@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ReservedOrder" targetNamespace="urn:bpmn-lean:scenarios:message-correlation-criteria:reserved-order">
+  <message id="Message_OrderConfirmed" name="order-confirmed" />
+  <process id="Process_ReservedOrder" name="Confirm an order whose stock is reserved" isExecutable="true">
+    <startEvent id="OrderPlaced" name="Order placed" />
+    <subProcess id="Reservation" name="Reservation">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="shelf">H-1</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="ReservationOpened" />
+      <userTask id="ReserveStock" name="Reserve the stock" />
+      <boundaryEvent id="ReservationUndone" name="Reservation undone" attachedToRef="ReserveStock">
+        <compensateEventDefinition id="ReservationUndone_Compensation" />
+      </boundaryEvent>
+      <userTask id="ReleaseStock" name="Release the stock" isForCompensation="true" />
+      <endEvent id="ReservationClosed" />
+      <sequenceFlow id="Flow_ReservationOpened" sourceRef="ReservationOpened" targetRef="ReserveStock" />
+      <sequenceFlow id="Flow_StockReserved" sourceRef="ReserveStock" targetRef="ReservationClosed" />
+      <association id="Association_Release" associationDirection="One" sourceRef="ReservationUndone" targetRef="ReleaseStock" />
+    </subProcess>
+    <intermediateCatchEvent id="AwaitConfirmation" name="Await confirmation">
+      <messageEventDefinition id="AwaitConfirmation_Message" messageRef="Message_OrderConfirmed" />
+    </intermediateCatchEvent>
+    <userTask id="FulfilOrder" name="Fulfil the order" />
+    <endEvent id="OrderFulfilled" name="Order fulfilled" />
+    <sequenceFlow id="Flow_Placed" sourceRef="OrderPlaced" targetRef="Reservation" />
+    <sequenceFlow id="Flow_Reserved" sourceRef="Reservation" targetRef="AwaitConfirmation" />
+    <sequenceFlow id="Flow_Confirmed" sourceRef="AwaitConfirmation" targetRef="FulfilOrder" />
+    <sequenceFlow id="Flow_Fulfilled" sourceRef="FulfilOrder" targetRef="OrderFulfilled" />
+  </process>
+</definitions>

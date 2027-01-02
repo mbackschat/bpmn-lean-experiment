@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_TriggerValuesArm" targetNamespace="urn:bpmn-lean:scenarios:process-listeners:trigger-values-arm">
+  <bpmn:message id="Message_Arm" name="Arm" />
+  <bpmn:message id="Message_Other" name="Other" />
+  <bpmn:process id="Process_TriggerValuesArm" name="An Event-Based arm and its gateway's end listener read the delivered variables" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:eventBasedGateway id="Gate">
+      <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('seenGate', '' + execution.getVariable('refArm'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    </bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="Arm">
+      <bpmn:extensionElements><camunda:executionListener event="start"><camunda:script scriptFormat="javascript">execution.setVariable('seenArmStart', '' + execution.getVariable('refArm'));</camunda:script></camunda:executionListener><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('seenArmEnd', '' + execution.getVariable('refArm'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+      <bpmn:messageEventDefinition id="MED_Arm" messageRef="Message_Arm" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="OtherArm">
+      <bpmn:messageEventDefinition id="MED_Other" messageRef="Message_Other" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:endEvent id="End" />
+    <bpmn:endEvent id="End_Other" />
+    <bpmn:sequenceFlow id="Flow_Start_Gate" sourceRef="Start" targetRef="Gate" />
+    <bpmn:sequenceFlow id="Flow_Gate_Arm" sourceRef="Gate" targetRef="Arm" />
+    <bpmn:sequenceFlow id="Flow_Gate_OtherArm" sourceRef="Gate" targetRef="OtherArm" />
+    <bpmn:sequenceFlow id="Flow_Arm_After" sourceRef="Arm" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End" sourceRef="After" targetRef="End" />
+    <bpmn:sequenceFlow id="Flow_OtherArm_End_Other" sourceRef="OtherArm" targetRef="End_Other" />
+  </bpmn:process>
+</bpmn:definitions>

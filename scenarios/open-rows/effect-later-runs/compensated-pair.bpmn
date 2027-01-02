@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_CompensatedPair"
+  targetNamespace="urn:bpmn-lean:scenarios:effect-later-runs:compensated-pair">
+  <bpmn:process id="Process_CompensatedPair" name="A charge that reads x beside a Human Task that writes it, both compensated once both are done" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:parallelGateway id="Gateway_Fork" gatewayDirection="Diverging" />
+    <bpmn:userTask id="UserTask_Price" name="Correct the price" />
+    <bpmn:parallelGateway id="Gateway_Join" gatewayDirection="Converging" />
+    <bpmn:intermediateThrowEvent id="ThrowEvent_Undo">
+      <bpmn:compensateEventDefinition id="CompensateEventDefinition_Undo" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge the order"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}"
+      camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="k">${x}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Boundary_UndoCharge" attachedToRef="ServiceTask_Charge">
+      <bpmn:compensateEventDefinition id="CompensateEventDefinition_UndoCharge" />
+    </bpmn:boundaryEvent>
+    <bpmn:scriptTask id="ScriptTask_UndoCharge" name="Undo charge" isForCompensation="true" scriptFormat="javascript" camunda:resultVariable="undone">
+      <bpmn:script>undone + 'C'</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:boundaryEvent id="Boundary_UndoPrice" attachedToRef="UserTask_Price">
+      <bpmn:compensateEventDefinition id="CompensateEventDefinition_UndoPrice" />
+    </bpmn:boundaryEvent>
+    <bpmn:scriptTask id="ScriptTask_UndoPrice" name="Undo price" isForCompensation="true" scriptFormat="javascript" camunda:resultVariable="undone">
+      <bpmn:script>undone + 'P'</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:userTask id="UserTask_Close" name="Close the order" />
+    <bpmn:endEvent id="EndEvent_Closed" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Fork" sourceRef="StartEvent_Ordered" targetRef="Gateway_Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Charge" sourceRef="Gateway_Fork" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Fork_Price" sourceRef="Gateway_Fork" targetRef="UserTask_Price" />
+    <bpmn:sequenceFlow id="Flow_Charge_Join" sourceRef="ServiceTask_Charge" targetRef="Gateway_Join" />
+    <bpmn:sequenceFlow id="Flow_Price_Join" sourceRef="UserTask_Price" targetRef="Gateway_Join" />
+    <bpmn:sequenceFlow id="Flow_Join_Undo" sourceRef="Gateway_Join" targetRef="ThrowEvent_Undo" />
+    <bpmn:sequenceFlow id="Flow_Undo_Close" sourceRef="ThrowEvent_Undo" targetRef="UserTask_Close" />
+    <bpmn:sequenceFlow id="Flow_Close_Closed" sourceRef="UserTask_Close" targetRef="EndEvent_Closed" />
+    <bpmn:association id="Association_UndoCharge" sourceRef="Boundary_UndoCharge" targetRef="ScriptTask_UndoCharge" associationDirection="One" />
+    <bpmn:association id="Association_UndoPrice" sourceRef="Boundary_UndoPrice" targetRef="ScriptTask_UndoPrice" associationDirection="One" />
+  </bpmn:process>
+</bpmn:definitions>

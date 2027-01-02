@@ -33,43 +33,66 @@
         "kind": "start",
         "commandId": "start-SettlementUnboundB",
         "instanceId": "SettlementUnboundB",
-        "variables": []
-      }
-    },
-    {
-      "kind": "instance",
-      "definitionRef": "message-key-correlation-unbound-key",
-      "instanceId": "SettlementUnboundB",
-      "stimulus": {
-        "kind": "deliver",
-        "commandId": "initialize-settlement-unbound-b",
-        "occurrence": {
-          "processInstanceId": "SettlementUnboundB",
-          "elementId": "MessageCatch_InitialSettlement",
-          "activation": 1
-        },
-        "trigger": {
-          "kind": "message",
-          "channel": {
-            "kind": "operationMessage",
-            "interfaceId": "Interface_ClearingHouse",
-            "interfaceOperationId": "Operation_ConfirmSettlement",
-            "messageId": "Message_SettlementConfirmed"
+        "variables": [
+          {
+            "name": "Property_SettlementReference",
+            "value": {
+              "kind": "string",
+              "value": "settlement-42"
+            }
           }
-        },
-        "payload": {
-          "kind": "string",
-          "value": "settlement-42"
-        }
+        ]
       }
     },
     {
       "kind": "publish",
-      "commandId": "publish-while-one-key-unbound",
+      "commandId": "publish-beside-the-refused-start",
       "address": {
-        "definition": {
-          "deploymentId": 1
-        },
+        "channel": {
+          "kind": "operationMessage",
+          "interfaceId": "Interface_ClearingHouse",
+          "interfaceOperationId": "Operation_ConfirmSettlement",
+          "messageId": "Message_SettlementConfirmed"
+        }
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "CorrelationKey_SettlementReference"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "settlement-42"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly"
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-unbound-key",
+      "instanceId": "SettlementUnboundA",
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-SettlementUnboundA-with-reference",
+        "instanceId": "SettlementUnboundA",
+        "variables": [
+          {
+            "name": "Property_SettlementReference",
+            "value": {
+              "kind": "string",
+              "value": "settlement-7"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "publish-of-the-settled-reference",
+      "address": {
         "channel": {
           "kind": "operationMessage",
           "interfaceId": "Interface_ClearingHouse",
@@ -98,7 +121,7 @@
       "instanceId": "SettlementUnboundA",
       "stimulus": {
         "kind": "deliver",
-        "commandId": "initialize-settlement-unbound-a",
+        "commandId": "replace-reference",
         "occurrence": {
           "processInstanceId": "SettlementUnboundA",
           "elementId": "MessageCatch_InitialSettlement",
@@ -115,17 +138,14 @@
         },
         "payload": {
           "kind": "string",
-          "value": "settlement-7"
+          "value": "settlement-8"
         }
       }
     },
     {
       "kind": "publish",
-      "commandId": "publish-after-every-key-bound",
+      "commandId": "publish-of-the-replaced-reference",
       "address": {
-        "definition": {
-          "deploymentId": 1
-        },
         "channel": {
           "kind": "operationMessage",
           "interfaceId": "Interface_ClearingHouse",
@@ -141,7 +161,33 @@
           },
           "expected": {
             "kind": "string",
-            "value": "settlement-42"
+            "value": "settlement-7"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly"
+    },
+    {
+      "kind": "publish",
+      "commandId": "publish-of-the-new-reference",
+      "address": {
+        "channel": {
+          "kind": "operationMessage",
+          "interfaceId": "Interface_ClearingHouse",
+          "interfaceOperationId": "Operation_ConfirmSettlement",
+          "messageId": "Message_SettlementConfirmed"
+        }
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "CorrelationKey_SettlementReference"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "settlement-8"
           }
         }
       ],

@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
   BPMN_AUTO_LAYOUT_EFFECTIVE_GENERATOR_SHA256,
   BpmnAutoLayoutPresentationAdapter,
+  LayoutLimit,
+  LayoutUnsupportedError,
 } from "../dist/index.js";
 import { runLayoutWorker } from "../dist/layout-worker-client.js";
 
@@ -35,11 +37,11 @@ test("binds the complete output-affecting layout and parser graph", () => {
   const exactGeneratorIdentity = [
     "bpmn-presentation-adapter-epoch@2",
     "bpmn-auto-layout@1.3.0",
-    "bpmn-moddle@10.0.0",
-    "moddle@8.2.0",
-    "moddle-xml@12.1.0",
+    "bpmn-moddle@10.3.1",
+    "moddle@8.2.1",
+    "moddle-xml@12.3.2",
     "min-dash@5.1.0",
-    "saxen@11.1.0",
+    "saxen@11.2.0",
     "",
   ].join("\n");
   assert.equal(
@@ -58,7 +60,7 @@ test("refuses the two-root Call Activity instead of returning partial DI", async
 
   await assert.rejects(
     adapter.generate(sourceXml, "CallerProcess"),
-    /exactly one root Process/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.SeveralProcesses,
   );
 });
 
@@ -128,7 +130,7 @@ test("reads a Conversation's BPMN 2.0.2 messageFlowRef children and refuses layo
   const sourceXml = await readFile(conversationSourcePath, "utf8");
   await assert.rejects(
     new BpmnAutoLayoutPresentationAdapter().generate(sourceXml, "Process_SettlementCorrelation"),
-    /generated layout does not support Collaborations/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.Collaboration,
   );
 });
 
@@ -202,7 +204,7 @@ test("source DI resolves a runtime-renamed Process through its exact Collaborati
   );
   await assert.rejects(
     adapter.generate(runtimeSource, runtimeProcessId),
-    /Collaborations/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.Collaboration,
   );
 
   const foreignProcess = runtimeSource
@@ -298,7 +300,7 @@ test("fails closed for every construct outside the generated-layout slice", asyn
   for (const excluded of excludedProcessContent) {
     await assert.rejects(
       adapter.generate(insertBeforeProcessEnd(sourceXml, `    ${excluded}`), "Process_UserTaskMetadata"),
-      /does not support/u,
+      LayoutUnsupportedError,
       excluded,
     );
   }
@@ -309,7 +311,7 @@ test("fails closed for every construct outside the generated-layout slice", asyn
   );
   await assert.rejects(
     adapter.generate(collaboration, "Process_UserTaskMetadata"),
-    /Collaborations/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.Collaboration,
   );
 });
 
@@ -344,4 +346,11 @@ test("rejects non-self-contained generated DI and terminates a genuinely stalled
     /deadline/u,
   );
   assert.ok(performance.now() - startedAt < 1_000);
+});
+
+test("rejects with an Error when the layout worker throws a value that is none", async () => {
+  await assert.rejects(
+    runLayoutWorker("", 5_000, 1, new URL("./throwing-worker.ts", import.meta.url)),
+    (failure: unknown) => failure instanceof Error && /BPMN layout worker failed: layout engine stopped/u.test(failure.message),
+  );
 });

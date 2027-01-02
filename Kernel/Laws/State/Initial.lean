@@ -43,11 +43,11 @@ is committed (`Laws.Step.orderJournal_committed` for every other). -/
 theorem initial_committed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Committed (State.initial instanceId variables businessKey) :=
   ⟨by simp only [initial_eq], by simp only [initial_eq], by simp only [initial_eq, occurrences_eq, occurrenceList_empty,
-      List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq], fun entry member root _ => by
+      List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq], fun entry member _ root _ => by
     simp only [initial_eq, scopes_eq, mem_scopeList_single] at member
-    exact absurd (by rw [member]) root, by simp only [initial_eq], by simp only [initial_eq]⟩
+    exact absurd (by rw [member]) root, by simp only [initial_eq], by simp only [initial_eq], by simp only [initial_eq]⟩
 
-/-- A start's fresh instance; `Kernel.Proofs.Step` queues its root's arming (`signal_queueSound`). -/
+/-- A start's fresh instance. -/
 theorem initial_wellFormed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     WellFormed program (State.initial instanceId variables businessKey) where
   issued := ⟨by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil, false_implies,
@@ -93,11 +93,9 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
     fun _ _ _ held => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
         reduceCtorEq] at held⟩
   queue := ⟨by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
-      occurrences_eq, occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals,
-          initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals,
-              initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, occurrences_eq,
-              occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals, initial_eq,
-                  Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true],
+        false_implies, implies_true],
+    by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+        false_implies, implies_true],
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
         false_implies, implies_true],
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
@@ -130,10 +128,9 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
               Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true],
     by simp only [initial_eq, multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
         multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
-            runs_mk, runList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals,
-                initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies,
-                implies_true], by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
-                    List.not_mem_nil, false_implies, implies_true]⟩
+            runs_mk, runList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
+                    List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+                      multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true]⟩
   attachedReserved := by simp only [AttachedReserved, initial_eq, itemList_empty, List.not_mem_nil, false_implies,
       implies_true]
   typed := by simp only [Typed, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true, allSignals,
@@ -146,6 +143,16 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       false_implies, implies_true]
   itemRoles := by simp only [ItemRoles, initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq,
       occurrenceList_empty, false_implies, implies_true]
+  sited := by simp only [ItemsSited, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
+  stagedItems := by simp only [StagedItems, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
+  startsPlaced := by simp only [StartsPlaced, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
+  instancesStand := fun k v found => by
+    simp only [initial_eq, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_empty] at found
+    split at found
+    · rename_i same
+      rw [← Std.LawfulEqCmp.compare_eq_iff_eq.mp same]
+      simp only [scopeIds, initial_eq, scopes_eq, List.mem_map, mem_scopeList_single, exists_eq_left]
+    · cases found
   raises := by simp only [RaisesSound, allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
       List.not_mem_nil, false_implies, implies_true]
   busy := initial_busy instanceId variables businessKey
@@ -165,7 +172,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   rounds := .empty (by simp only [initial_eq]) (by simp only [initial_eq])
   queues := .empty (by simp only [initial_eq]) (by simp only [initial_eq]) (by simp only [initial_eq])
   covered := by
-    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_,
+    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_,
       fun run member => by simp [initial_eq] at member, fun run member => by simp [initial_eq] at member,
       fun run member => by simp [initial_eq] at member,
       ⟨fun _ _ found => by simp [initial_eq] at found, fun _ member => by simp [initial_eq] at member,
@@ -187,12 +194,22 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       · cases found
   attached := by rw [AttachedIndexed, initial_eq]; exact .empty _
   elements := by rw [ElementsIndexed, initial_eq]; exact .empty _
+  exits := ⟨fun _ member => by simp_all [initial_eq, Keyed.toList_empty],
+    fun _ _ _ _ _ _ _ queued => by simp_all [allSignals, initial_eq, Keyed.toList_empty]⟩
 
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     ScopeIssued (State.initial instanceId variables businessKey) State.root :=
   (initial_historic instanceId variables businessKey).issued_key (by simp only [initial_eq, root_eq, List.mem_map,
       scopes_eq, mem_scopeList_single, exists_eq_left])
+
+/-- The fresh instance's root holds no element and calls no instance, so it declares the root process's elements. -/
+theorem initial_bare (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
+    ∀ entry ∈ (State.initial instanceId variables businessKey).scopes, entry.element = none ∧ entry.calledInstance = none := by
+  intro entry inside
+  simp only [initial_eq, scopes_eq, mem_scopeList_single] at inside
+  subst inside
+  exact ⟨rfl, rfl⟩
 
 /-- The fresh instance runs no Multi-Instance body. -/
 theorem initial_bodies (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

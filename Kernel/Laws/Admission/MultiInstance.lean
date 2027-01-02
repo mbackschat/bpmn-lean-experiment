@@ -30,6 +30,13 @@ theorem mayRunNone_of {loop : MultiInstance}
     all_goals rfl
   all_goals rfl
 
+/-- A loop the reading says may run no instance may (`Laws.Flow.MayRunNone`). -/
+theorem of_mayRunNone {loop : MultiInstance} (none : mayRunNone loop = true) :
+    ∀ count carrier, loop.count = .cardinality (.literal (.int count carrier)) → count ≤ 0 := by
+  intro count carrier counted
+  unfold Kernel.Admission.MultiInstance.mayRunNone at none
+  simpa only [counted, decide_eq_true_eq] using none
+
 /-- A sequential loop, and under `declarationDepthFirst` any, may begin its next instance as one completes. -/
 theorem beginsNext_of {options : ProfileOptions} {loop : MultiInstance}
     (next : loop.mode ≠ .parallel ∨ options.branchSchedule = .declarationDepthFirst) :
@@ -40,6 +47,21 @@ theorem beginsNext_of {options : ProfileOptions} {loop : MultiInstance}
     | sequential => rfl
     | parallel => exact absurd mode sequential
   · simp only [depthFirst, Bool.or_true]
+
+/-- Only a sequential loop or the depth-first schedule begins another instance on a completion. -/
+theorem of_beginsNext {options : ProfileOptions} {loop : MultiInstance} (next : beginsNext options loop = true) :
+    loop.mode ≠ .parallel ∨ options.branchSchedule = .declarationDepthFirst := by
+  unfold Kernel.Admission.MultiInstance.beginsNext Kernel.Admission.MultiInstance.runsAtOnce at next
+  cases mode : loop.mode <;> cases schedule : options.branchSchedule <;> simp_all
+
+/-- What `concurrentInstances` admits of a parallel loop under `orderInvariant`: instances that do not race and, with a
+completion condition, none that completes in the closure beginning them. -/
+theorem instances_of_concurrentInstances {options : ProfileOptions} {loop : MultiInstance} {races completes : Bool}
+    (free : concurrentInstances options loop races completes = none) (scheduled : options.branchSchedule = .orderInvariant)
+    (parallel : loop.mode = .parallel) :
+    races = false ∧ ¬ (loop.completionCondition.isSome = true ∧ completes = true) := by
+  unfold Kernel.Admission.MultiInstance.concurrentInstances Kernel.Admission.MultiInstance.runsAtOnce at free
+  cases races <;> cases completes <;> cases ended : loop.completionCondition.isSome <;> simp_all
 
 /-- Under `MultiInstanceCounters.cibLocals` a loop `activityLoop` admits names no item `loopCounter`
 (`multiInstance.itemNamedLikeCounter`), whatever its work submits. -/
@@ -55,8 +77,8 @@ theorem itemApart_of_activityLoop {options : ProfileOptions} {juel : Bool → Ex
       (·.any multiInstanceCounterNames.contains) := by
     intro named
     simp only [counters, beq_self_eq_true, named, Bool.and_true] at rest
-    repeat' split at rest
-    all_goals simp_all
+    simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, Option.or_eq_none_iff] at rest
+    simp_all
   refine ⟨fun same => named ?_, fun same => named ?_, fun same => named ?_⟩ <;>
     simp [same, Laws.IL.multiInstanceCounterNames_eq]
 
@@ -70,8 +92,9 @@ theorem outputsNamed_of_activityLoop {options : ProfileOptions} {juel : Bool →
   simp only [activityLoop, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   obtain ⟨-, -, -, rest⟩ := passed
   have result : instanceResult options submits loop = none := by
-    repeat' split at rest
-    all_goals simp_all
+    simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, Option.or_eq_none_iff] at rest
+    simp_all
+  clear rest
   unfold Kernel.Admission.MultiInstance.instanceResult at result
   cases submits <;> cases item : loop.outputDataItem <;> simp_all
 

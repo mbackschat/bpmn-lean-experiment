@@ -20,19 +20,19 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 
-theorem enterScope_owners {s : State} (indexed : OwnersIndexed s) (element : ElementId) (parent : ScopeOccurrenceId)
+theorem enterScope_owners {frame : Bool} {s : State} (indexed : OwnersIndexed s) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    OwnersIndexed (s.enterScope element parent locals owner).1 := by
+    OwnersIndexed (s.enterScope element parent locals owner frame).1 := by
   rw [enterScope_eq]
   dsimp only [OwnersIndexed]
-  exact indexed.enter _ ⟨_, _, _, owner, _⟩
+  exact indexed.enter _ { id := _, element := _, position := _, occurrence := owner, frame }
 
 theorem enterCalled_owners {s : State} (indexed : OwnersIndexed s) (program : Program) (call : Occurrence)
     (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
     OwnersIndexed (s.enterCalled program call variables definition businessKey).1 := by
   rw [enterCalled_eq]
   dsimp only [OwnersIndexed]
-  exact indexed.enter _ ⟨_, _, _, some call.id, _⟩
+  exact indexed.enter _ { id := _, element := _, position := _, occurrence := some call.id, calledInstance := _ }
 
 /-- Clearing inside a scope occurrence keeps the owner index coherent: it drops the entries it cuts from under their owners. -/
 theorem clearInside_owners {s : State} (ready : RangeKeyed s) (indexed : OwnersIndexed s) (scope : ScopeOccurrenceId)

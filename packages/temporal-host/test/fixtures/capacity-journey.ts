@@ -17,6 +17,8 @@ import type { HostConfig } from "../../src/protocol.ts";
 
 const { canonicalBytes, chainCapacity } = await import(new URL("../../dist/capacity.js", import.meta.url).href) as
   typeof import("../../src/capacity.ts");
+const { NotTakenError } = await import(new URL("../../dist/not-taken.js", import.meta.url).href) as
+  typeof import("../../src/not-taken.ts");
 
 const projectRoot = new URL("../../../../", import.meta.url);
 
@@ -162,7 +164,7 @@ async function profileOptions(profile: string) {
 /** The kernel program of `bytes` under the CIB Seven profile the multi-instance and cycle scenarios use, in wire form. */
 export async function cibProgram(bytes: Uint8Array): Promise<JsonValue> {
   const read = await readKernelProgram({
-    bytes, overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 4 * 1_048_576, parserDeadlineMs: 5_000 },
+    bytes, overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 4 * 1_048_576 },
   }, await profileOptions("cibseven-2.2.0"));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;
@@ -209,13 +211,13 @@ export function sizingModel(fills: number, inputs: readonly string[], scriptPad:
 
 /**
  * A model that leaves one more open wait with every completion of the User Task *Arm*: a parallel split sends one token
- * to a one-hour Timer catch (`timer`) or to the asynchronous Service Task *Effect* (`effect`), and one back to *Arm*.
+ * to a one-hour Timer catch (`timer`), to the asynchronous Service Task *Effect* (`effect`) or to a User Task that begins in a job (`job`), and one back to *Arm*.
  * A collection holds at most 32 members, so a Multi-Instance body cannot count past the pending-Activity bound.
  */
-export function armingModel(wait: "timer" | "effect"): Uint8Array {
+export function armingModel(wait: "timer" | "effect" | "job"): Uint8Array {
   const waiting = wait === "timer"
     ? `<bpmn:intermediateCatchEvent id="Wait"><bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`
-    : service("Wait", []);
+    : wait === "job" ? `<bpmn:userTask id="Wait" camunda:asyncBefore="true"/>` : service("Wait", []);
   return new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:bpmn-lean:test:capacity-arming">
@@ -279,7 +281,7 @@ export async function continuationCase(): Promise<Readonly<{
 
 /**
  * The largest knob whose last input `commits`: one character more is one carried byte more, so its successor carries
- * exactly the continuation bound.
+ * exactly the continuation bound, the reserves of the input ledger (`input-ledger.ts`) and of a halt (`chain-candidate.ts`) counted.
  */
 export async function continuationKnob(commits: (knob: number) => Promise<boolean>, above = 15_500): Promise<number> {
   let low = 0;
@@ -400,17 +402,26 @@ function freeableProgram(key: string, startEvent: string): Promise<JsonValue> {
 
 /**
  * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`) and the emitter
- * (`instanceId`, from program `emitter`) there, then deploys the freeable processes and fires each one's Timer start
+ * (`emitterInstance`, from program `emitter`) there, then deploys the freeable processes and fires each one's Timer start
  * once, so the ingress's ledger holds an entry for each (`freeHandoffRoom`). Answers whether the ingress took every
  * deployment and firing.
  */
-export async function handoffPopulation(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
+export async function handoffPopulation(...setup: Parameters<typeof populated>): Promise<boolean> {
+  try {
+    return await populated(...setup);
+  } catch (error) {
+    if (error instanceof NotTakenError) return false;
+    throw error;
+  }
+}
+
+async function populated(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
   emitter: keyof Omit<HandoffPrograms, "receiver" | "collector"> = "emitter",
-  receiver: "receiver" | "collector" = "receiver"): Promise<boolean> {
+  receiver: "receiver" | "collector" = "receiver", emitterInstance = instanceId): Promise<boolean> {
   const programs = await handoffPrograms();
   const deployments: number[] = [];
   for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]]] as const) {
-    const answer = await population.registerDeployment({ deploymentRequestId: request, digest: request, program });
+    const answer = await population.registerDeployment({ deploymentRequestId: request, label: null, digest: request, program });
     if (!("deploymentId" in answer)) return false;
     deployments.push(answer.deploymentId);
   }
@@ -421,10 +432,10 @@ export async function handoffPopulation(host: ProcessHost, population: Populatio
     assert.equal((await host.hostView(workflowId)).halt, null, `${workflowId} registered`);
   };
   await start(chains.receiver, programs[receiver], deployments[1]!, "Receiver_1");
-  await start(chains.emitter, programs[emitter], deployments[0]!, instanceId);
+  await start(chains.emitter, programs[emitter], deployments[0]!, emitterInstance);
   for (let index = 0; index < freeable; index += 1) {
     const key = `Free_${String(index)}`;
-    const answer = await population.registerDeployment({ deploymentRequestId: key, digest: key, program: await freeableProgram(key, "S") });
+    const answer = await population.registerDeployment({ deploymentRequestId: key, label: null, digest: key, program: await freeableProgram(key, "S") });
     if (!("deploymentId" in answer)) return false;
     const fired = await population.command("timerStart", {
       commandId: `fire-${String(answer.deploymentId)}`, deploymentId: answer.deploymentId, startEvent: "S", dueMs: answer.deployedAtMs,
@@ -435,10 +446,10 @@ export async function handoffPopulation(host: ProcessHost, population: Populatio
 }
 
 /** Frees the room the freeable deployments hold: a new version of each, whose Timer start nothing fired. */
-export async function freeHandoffRoom(population: PopulationHost): Promise<void> {
-  for (let index = 0; index < freeable; index += 1) {
+export async function freeHandoffRoom(population: PopulationHost, count = freeable): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
     const key = `Free_${String(index)}`;
-    const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, digest: `${key}/next`,
+    const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, label: null, digest: `${key}/next`,
       program: await freeableProgram(key, "S_next") });
     assert.ok("deploymentId" in answer, `the new version of ${key}: ${JSON.stringify(answer)}`);
   }
@@ -467,11 +478,14 @@ export const watchDelivery: JsonValue = {
     messageId: "Message_Watch" } },
 };
 
-/** The ticker's `activation`th firing of *Tick* at its due time, whose command identifier holds `characters` padding characters. */
-export const tickerFiring = (activation: number, characters: number): JsonValue => ({
-  kind: "timerFire", commandId: `tick-${String(activation)}-${"x".repeat(characters)}`,
-  occurrence: { processInstanceId: instanceId, elementId: "Tick", activation }, logicalTimeMs: activation * 1_000,
+/** The `activation`th firing of *Tick* at its due time, for the ticker `instance` that started at `startedMs`. */
+export const tickerFiring = (activation: number, instance = instanceId, startedMs = 0) => ({
+  kind: "timerFire", occurrence: { processInstanceId: instance, elementId: "Tick", activation }, logicalTimeMs: startedMs + activation * 1_000,
 });
+
+/** That firing as a caller submits it, whose command identifier holds `characters` padding characters. */
+export const submittedFiring = (activation: number, characters: number): JsonValue =>
+  ({ ...tickerFiring(activation), commandId: `tick-${String(activation)}-${"x".repeat(characters)}` });
 
 /** The emitter's `activation`th completion of *Task*, whose command identifier holds `characters` padding characters. */
 export const emitterCompletion = (activation: number, characters: number): JsonValue =>

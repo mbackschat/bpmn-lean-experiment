@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_LocalInBoundaryHost"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:local-in-boundary-host">
+  <bpmn:process id="Process_LocalInBoundaryHost" name="A Script Task that hosts an interrupting Timer boundary writes one variable locally" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:scriptTask id="S" name="Write" scriptFormat="javascript">
+      <bpmn:script>execution.setVariableLocal('x', 1); execution.setVariable('xDuring', execution.getVariable('x'));</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:boundaryEvent id="Expire" name="Time limit reached" attachedToRef="S">
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="U" name="Inspect" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:endEvent id="End_Expired" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_S" sourceRef="Start_Order" targetRef="S" />
+    <bpmn:sequenceFlow id="Flow_S_U" sourceRef="S" targetRef="U" />
+    <bpmn:sequenceFlow id="Flow_U_End_Order" sourceRef="U" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Expire_End_Expired" sourceRef="Expire" targetRef="End_Expired" />
+  </bpmn:process>
+</bpmn:definitions>

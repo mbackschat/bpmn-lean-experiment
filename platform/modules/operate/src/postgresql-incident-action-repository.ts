@@ -1,8 +1,10 @@
+import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   IncidentActionBinding,
@@ -27,16 +29,23 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
+  outcomeEffect,
+  requireActionColumns,
+  requireAuditMatches,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
   snapshotActionResult,
   snapshotAuditEvent,
+  subjectColumns,
+  waitsForCancel,
 } from "./incident-values.js";
+import { finishedIncidentOf, lockHostOfFinishedIncident, removeFinishedIncident } from "./postgresql-finished-incidents.js";
 import {
   applyPostgresqlIncidentRecoveryOutcome,
   applyPostgresqlIncidentRecoverySubmission,
 } from "./postgresql-incident-action-recovery-storage.js";
+import { OperatePostgresqlRecoveryFamily } from "./postgresql-operate-recovery-candidates.js";
 import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
 import {
   encodePostgresqlByteText,
@@ -53,6 +62,8 @@ const actionColumns = `
   incident_element_id,
   incident_activation,
   incident_generation,
+  held_step_life,
+  held_step_number,
   action_kind,
   binding_json,
   state,
@@ -82,16 +93,10 @@ export class PostgresqlIncidentActionRepository
     return row === undefined ? null : decodeActionRow(row);
   }
 
-  async getReservedAuditDelivery(
-    bindingValue: IncidentActionBinding,
-  ): Promise<Readonly<{ kind: "pending" | "acknowledged" }>> {
-    return queryReservedAuditDelivery(this.#runtime, snapshotActionBinding(bindingValue));
-  }
-
   async applyRecoverySubmission(
     session: PostgresqlSession, expectedValue: StoredIncidentAction,
-  ): Promise<void> {
-    await applyPostgresqlIncidentRecoverySubmission(
+  ): Promise<boolean> {
+    return applyPostgresqlIncidentRecoverySubmission(
       incidentRecoveryStorage,
       session,
       expectedValue,
@@ -104,6 +109,7 @@ export class PostgresqlIncidentActionRepository
     resultValue: IncidentActionResult,
     auditValue: IncidentAuditEvent,
   ): Promise<void> {
+    await lockHostOfFinishedIncident(session, snapshotAuditEvent(auditValue));
     await applyPostgresqlIncidentRecoveryOutcome(
       incidentRecoveryStorage,
       session,
@@ -125,6 +131,11 @@ export class PostgresqlIncidentActionRepository
       const retained = await selectAction(session, actionId, true);
       if (retained !== null) return classifyReservation(retained, binding);
       await requireRegistration(session, binding);
+      if (waitsForCancel(binding.interaction.kind)) {
+        const cancellations = await openCancellations(session, binding);
+        if (cancellations.length > 0) return { kind: "cancelUnderway", cancellations };
+      }
+      const subject = subjectColumns(binding);
       const inserted = await session.query({
         text: `
           INSERT INTO bpmn_platform.operate_incident_actions (
@@ -135,11 +146,13 @@ export class PostgresqlIncidentActionRepository
             incident_element_id,
             incident_activation,
             incident_generation,
+            held_step_life,
+            held_step_number,
             action_kind,
             binding_json,
             state,
             result_json
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'reserved', NULL)
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'reserved', NULL)
           ON CONFLICT DO NOTHING
           RETURNING ${actionColumns}
         `,
@@ -147,12 +160,12 @@ export class PostgresqlIncidentActionRepository
           actionId,
           encodePostgresqlByteText(binding.actorId),
           encodePostgresqlByteText(binding.hostingInstance.processInstanceId),
-          encodePostgresqlByteText(
-            binding.incident.id.effectId.processInstanceId,
-          ),
-          encodePostgresqlByteText(binding.incident.id.effectId.elementId),
-          binding.incident.id.effectId.activation,
-          binding.incident.id.generation,
+          subject.incident_process_instance_id === null ? null : encodePostgresqlByteText(subject.incident_process_instance_id),
+          subject.incident_element_id === null ? null : encodePostgresqlByteText(subject.incident_element_id),
+          subject.incident_activation,
+          subject.incident_generation,
+          subject.held_step_life === null ? null : encodePostgresqlByteText(subject.held_step_life),
+          subject.held_step_number,
           binding.interaction.kind,
           JSON.stringify(binding),
         ],
@@ -201,11 +214,12 @@ export class PostgresqlIncidentActionRepository
           const row = updated.rows[0];
           return row === undefined
             ? { kind: "conflict" }
-            : { kind: "acquired", action: decodeActionRow(row) };
+            : { kind: "acquired", from: action.state, action: decodeActionRow(row) };
         }
         case "submitting":
         case "committed":
         case "rejected":
+        case "outcomeUnknown":
           return { kind: "retained", action };
       }
     });
@@ -228,28 +242,28 @@ export class PostgresqlIncidentActionRepository
     requireAuditMatches(audit, binding, result.state);
     const actionId = encodePostgresqlByteText(binding.actionId);
     return await this.#runtime.transaction(async (session) => {
+      await lockHostOfFinishedIncident(session, audit);
       const current = await selectAction(session, actionId, true);
       if (current === null || !sameJson(current.binding, binding)) {
         return { kind: "conflict" };
       }
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeEffect(current, result)) {
+        case "contradict":
+          return { kind: "conflict" };
+        case "retain":
+          if (current.state === "indeterminate" && result.state === "indeterminate") await recordOutbox(session, audit);
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        await recordOutbox(session, audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       const updated = await session.query({
         text: `
           UPDATE bpmn_platform.operate_incident_actions
           SET state = $1, result_json = $2
-          WHERE action_id = $3 AND state = 'submitting'
+          WHERE action_id = $3 AND state = $4
           RETURNING ${actionColumns}
         `,
-        values: [result.state, JSON.stringify(result), actionId],
+        values: [result.state, JSON.stringify(result), actionId, current.state],
       });
       const row = updated.rows[0];
       if (row === undefined) return { kind: "conflict" };
@@ -259,18 +273,19 @@ export class PostgresqlIncidentActionRepository
     });
   }
 
-  async listReconciliableActions(): Promise<ReadonlyArray<StoredIncidentAction>> {
+  async listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT ${actionColumns}
+        SELECT action_id
         FROM bpmn_platform.operate_incident_actions
-        WHERE state IN ('submitting', 'indeterminate')
+        WHERE state IN ('reserved', 'submitting', 'indeterminate')
         ORDER BY action_id ASC
       `,
     });
-    return result.rows.map(decodeActionRow);
+    return readableItems(result.rows, (row) => requirePostgresqlByteText(row, "action_id"), reportUnreadable);
   }
 
+  /** The next events in their order, up to the first that cannot be read. That one is thrown where it is the next, named by its place. */
   async listUndeliveredAuditEvents(limitValue?: number): Promise<
     ReadonlyArray<IncidentAuditOutboxItem>
   > {
@@ -285,7 +300,7 @@ export class PostgresqlIncidentActionRepository
       `,
       ...(limit === undefined ? {} : { values: [limit] }),
     });
-    return result.rows.map(decodePostgresqlIncidentAuditItem);
+    return readableAuditEvents(DamagedEntryKind.IncidentAuditEvent, result.rows, decodePostgresqlIncidentAuditItem, (error) => error instanceof OperateIncidentStoredValueError);
   }
 
   async acknowledgeAuditEvent(eventIdValue: string): Promise<void> {
@@ -347,29 +362,48 @@ function classifyReservation(
 function decodeActionRow(row: PostgresqlRow): StoredIncidentAction {
   try {
     const action = decodeStoredAction(row.binding_json, row.state, row.result_json);
-    if (
-      requirePostgresqlByteText(row, "action_id") !== action.binding.actionId ||
-      requirePostgresqlByteText(row, "actor_id") !== action.binding.actorId ||
-      requirePostgresqlByteText(row, "hosting_process_instance_id") !==
-        action.binding.hostingInstance.processInstanceId ||
-      requirePostgresqlByteText(row, "incident_process_instance_id") !==
-        action.binding.incident.id.effectId.processInstanceId ||
-      requirePostgresqlByteText(row, "incident_element_id") !==
-        action.binding.incident.id.effectId.elementId ||
-      requirePostgresqlSafeInteger(row, "incident_activation", 1) !==
-        action.binding.incident.id.effectId.activation ||
-      requirePostgresqlSafeInteger(row, "incident_generation", 1) !==
-        action.binding.incident.id.generation ||
-      requirePostgresqlString(row, "action_kind") !==
-        action.binding.interaction.kind
-    ) {
-      throw new TypeError("stored incident-action columns disagree");
-    }
+    requireActionColumns(action.binding, {
+      action_id: requirePostgresqlByteText(row, "action_id"),
+      actor_id: requirePostgresqlByteText(row, "actor_id"),
+      hosting_process_instance_id: requirePostgresqlByteText(row, "hosting_process_instance_id"),
+      incident_process_instance_id: row.incident_process_instance_id === null
+        ? null
+        : requirePostgresqlByteText(row, "incident_process_instance_id"),
+      incident_element_id: row.incident_element_id === null ? null : requirePostgresqlByteText(row, "incident_element_id"),
+      incident_activation: row.incident_activation === null ? null : requirePostgresqlSafeInteger(row, "incident_activation", 1),
+      incident_generation: row.incident_generation === null ? null : requirePostgresqlSafeInteger(row, "incident_generation", 1),
+      held_step_life: row.held_step_life === null ? null : requirePostgresqlByteText(row, "held_step_life"),
+      held_step_number: row.held_step_number === null ? null : requirePostgresqlSafeInteger(row, "held_step_number", 1),
+      action_kind: requirePostgresqlString(row, "action_kind"),
+    });
     return action;
   } catch (error: unknown) {
     if (error instanceof OperateIncidentStoredValueError) throw error;
     throw new OperateIncidentStoredValueError(error);
   }
+}
+
+/**
+ * The cancellations of the instance that are stored without a final result. One that another transaction stores just now comes after this action.
+ * One that the recovery Workers gave up for good never gets a result, so nothing waits for it.
+ */
+async function openCancellations(session: PostgresqlSession, binding: IncidentActionBinding): Promise<readonly string[]> {
+  const { rows } = await session.query({
+    text: `
+      SELECT action_id
+      FROM bpmn_platform.operate_incident_actions AS action
+      WHERE hosting_process_instance_id = $1
+        AND action_kind IN ('cancelIncidentProcess', 'cancelInstance')
+        AND state IN ('reserved', 'submitting', 'indeterminate')
+        AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.recovery_leases AS lease
+          WHERE lease.family = '${OperatePostgresqlRecoveryFamily.IncidentAction}' AND lease.item_key = action.action_id AND lease.state = 'failed'
+        )
+      ORDER BY action_id
+    `,
+    values: [encodePostgresqlByteText(binding.hostingInstance.processInstanceId)],
+  });
+  return rows.map((row) => requirePostgresqlByteText(row, "action_id"));
 }
 
 async function requireRegistration(
@@ -388,7 +422,7 @@ async function requireRegistration(
         process_locator,
         observation
       FROM bpmn_platform.operate_process_instances
-      WHERE process_instance_id = $1
+      WHERE process_instance_id = $1 AND observation <> 'deleted'
       FOR SHARE
     `,
     values: [encodePostgresqlByteText(binding.hostingInstance.processInstanceId)],
@@ -414,11 +448,14 @@ async function requireRegistration(
   }
 }
 
+/** A reading from before a commit finds the ended incident by this event, so the same transaction takes it out of the stored list. */
 async function recordOutbox(
   session: PostgresqlSession,
   event: IncidentAuditEvent,
 ): Promise<void> {
   if (await findRetainedAudit(session, event, false)) return;
+  const finished = finishedIncidentOf(event);
+  if (finished !== null) await removeFinishedIncident(session, finished);
   await session.query({
     text: `
       SELECT head
@@ -445,8 +482,8 @@ async function recordOutbox(
   await session.query({
     text: `
       INSERT INTO bpmn_platform.operate_incident_action_audit_outbox (
-        ordinal, event_id, action_id, action_outcome, event_json, delivered
-      ) VALUES ($1, $2, $3, $4, $5, false)
+        ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+      ) VALUES ($1, $2, $3, $4, $5, false, $6)
     `,
     values: [
       ordinal,
@@ -454,6 +491,7 @@ async function recordOutbox(
       encodePostgresqlByteText(event.actionId),
       event.outcome,
       JSON.stringify(event),
+      encodePostgresqlByteText(event.hostingProcessInstanceId),
     ],
   });
 }
@@ -503,53 +541,6 @@ async function findRetainedAudit(
   return retained;
 }
 
-function decodeReservedAuditDelivery(
-  row: PostgresqlRow, binding: IncidentActionBinding,
-): Readonly<{ kind: "pending" | "acknowledged" }> {
-  try {
-    const item = decodePostgresqlIncidentAuditItem(row);
-    requireAuditMatches(item.event, binding, "reserved");
-    return row.delivered === true ? { kind: "acknowledged" } : { kind: "pending" };
-  } catch (error: unknown) {
-    if (error instanceof OperateIncidentStoredValueError) throw error;
-    throw new OperateIncidentStoredValueError(error);
-  }
-}
-
-async function queryReservedAuditDelivery(
-  session: PostgresqlSession, binding: IncidentActionBinding,
-): Promise<Readonly<{ kind: "pending" | "acknowledged" }>> {
-  const row = (await session.query({
-    text: `
-      SELECT ordinal, event_id, action_id, action_outcome, event_json, delivered
-      FROM bpmn_platform.operate_incident_action_audit_outbox
-      WHERE action_id = $1 AND action_outcome = 'reserved'
-    `,
-    values: [encodePostgresqlByteText(binding.actionId)],
-  })).rows[0];
-  if (row === undefined) {
-    throw new OperateIncidentIntegrityError(`incident action ${binding.actionId} has no reserved audit`);
-  }
-  return decodeReservedAuditDelivery(row, binding);
-}
-
-function requireAuditMatches(
-  event: IncidentAuditEvent,
-  binding: IncidentActionBinding,
-  outcome: IncidentAuditEvent["outcome"],
-): void {
-  if (
-    event.actorId !== binding.actorId ||
-    event.hostingProcessInstanceId !== binding.hostingInstance.processInstanceId ||
-    !sameJson(event.incidentId, binding.incident.id) ||
-    event.actionId !== binding.actionId ||
-    event.actionKind !== binding.interaction.kind ||
-    event.outcome !== outcome
-  ) {
-    throw new TypeError("incident audit event does not match its action transition");
-  }
-}
-
 function sameLogicalAudit(
   left: IncidentAuditEvent,
   right: IncidentAuditEvent,
@@ -562,7 +553,6 @@ function sameLogicalAudit(
 const incidentRecoveryStorage = {
   loadForUpdate: async (session: PostgresqlSession, actionId: string) =>
     await selectAction(session, encodePostgresqlByteText(actionId), true),
-  getReservedAuditDelivery: queryReservedAuditDelivery,
   recordOutbox,
   requireAuditMatches,
 };

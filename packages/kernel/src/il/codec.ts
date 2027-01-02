@@ -56,11 +56,12 @@ import {
   VariableCopyTag,
   MultiInstanceBinding,
   MultiInstanceCompensation,
+  CancelledInstanceCompensation,
   MultiInstanceCount,
   BusinessRuleTask,
   TaskDescription,
   SoleConditionalOutflow,
-  StartOutflow,
+  EventOutflow,
   LevelEnd,
   LinkCatchInflow,
   GatewayFlows,
@@ -69,11 +70,13 @@ import {
   StartForm,
   Initiator,
   StructuredParameters,
+  TaskOperations,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
   BranchSchedule,
   ConditionalRetrigger,
+  OvertakenFiring,
   MalformedTimer,
   MessageNames,
   MessageThrowForms,
@@ -91,7 +94,7 @@ import {
   MultiInstanceOutputs,
   Placement,
   RaisedCallOutputs,
-  ResultValues,
+  LocalValues,
   OutputContext,
   ScopeKindTag,
   SimpleBooleanTag,
@@ -103,6 +106,7 @@ import {
   TransactionMethods,
   TriggerTag,
   UndeclaredWrite,
+  InterruptedScopeEnd,
   UnhandledError,
   RootOutputsRerun,
   UnlistedThrow,
@@ -122,12 +126,18 @@ import {
   type CorrelationCriterion,
   type DefinitionRef,
   type EffectBinding,
+  type Connector,
   type ExtensionProperty,
   type FieldInjection,
   type Element,
   type Envelope,
   type EventRole,
   type ExecutionListener,
+  type ListenerHandler,
+  type ListenerImplementation,
+  type TaskListener,
+  type TaskProperty,
+  ListenerImplementationTag,
   type Expression,
   type Flow,
   type GatewayKind,
@@ -157,6 +167,7 @@ import {
   type Subscription,
   type Throw,
   type TimerSchedule,
+  type TimerTrigger,
   type TransactionMethod,
   type Trigger,
   type ResourceExpression,
@@ -167,16 +178,16 @@ import {
   type Work,
 } from "./types.js";
 import {
-  JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, type JuelBinaryNode, type JuelCall, type JuelCallNode,
+  JuelBinary, JuelCallTag, JuelDateMethod, JuelMethod, JuelNodeTag, JuelUnary, type JuelBinaryNode, type JuelCall, type JuelCallNode,
   type JuelChoiceNode, type JuelComputedCallNode, type JuelFunctionNode, type JuelNode,
 } from "./types/juel.js";
 import type { Binding } from "../state.js";
 import { decisionResource } from "./codec/decision.js";
 import {
-  accept, bool, entriesFromJson, entryToJson, inductive, int, isObject, list, mapDecoded, members, nat, objVal, objValD,
-  option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type JsonValue,
+  accept, bool, entriesFromJson, entryToJson, inductive, int, isObject, leaf, list, mapDecoded, members, nat, objVal, objValD,
+  option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type EntryJson, type JsonValue, ShapeTag, type Shape,
 } from "./codec/value.js";
-export { accept, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, type Decoded, type JsonValue };
+export { accept, type EntryJson, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, ShapeTag, type Decoded, type JsonValue, type Shape };
 
 // The kernel IL, in `Kernel.IL.Types` declaration order.
 
@@ -188,27 +199,33 @@ const simpleBoolean = inductive<SimpleBoolean>("SimpleBoolean", {
 });
 
 const juelMethod = members("JuelMethod", JuelMethod);
+const juelDateMethod = members("JuelDateMethod", JuelDateMethod);
 
 /**
  * `Kernel.Codec`'s hand-written `JuelCall` instances: a call target travels as the Java method name the reader read,
- * looked up among the listed methods, whose wire names are the Java names; any other name stays `other`.
+ * looked up among the listed methods and those of a `dateTime()` chain, whose wire names are the Java names; any other name
+ * stays `other`.
  */
 const juelCall: Codec<JuelCall> = {
   decode: (json) => {
     const listed = juelMethod.decode(json);
     if (listed.ok) return accept({ tag: JuelCallTag.Listed, method: listed.value });
+    const date = juelDateMethod.decode(json);
+    if (date.ok) return accept({ tag: JuelCallTag.Date, method: date.value });
     const name = string.decode(json);
     return name.ok ? accept({ tag: JuelCallTag.Other, name: name.value }) : refuseDecoding(`JuelCall: ${name.refusal}`);
   },
   encode: (call) => {
     switch (call.tag) {
       case JuelCallTag.Listed:
+      case JuelCallTag.Date:
         return call.method;
       case JuelCallTag.Other:
         return call.name;
     }
     return assertNever(call);
   },
+  shape: leaf("x"),
 };
 
 const juelNode = inductive<JuelNode>("JuelNode", {
@@ -266,15 +283,15 @@ const valueSource = inductive<ValueSource>("ValueSource", {
   [ValueSourceTag.Expression]: { body: expression },
 });
 
+const parameterScript = struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) });
+
 const parameterNode = inductive<ParameterNode>("ParameterNode", {
   [ParameterNodeTag.Value]: { body: expression },
   [ParameterNodeTag.List]: { items: list(nat) },
   [ParameterNodeTag.Map]: {
     entries: list(struct<ParameterEntry>("ParameterEntry", { key: string, keyValue: expression, value: nat })),
   },
-  [ParameterNodeTag.Script]: {
-    payload: struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) }),
-  },
+  [ParameterNodeTag.Script]: { payload: parameterScript },
   [ParameterNodeTag.Several]: { values: list(nat) },
 });
 
@@ -326,8 +343,10 @@ const itemDecl = struct<ItemDecl>("ItemDecl", {
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });
 
+const timerTrigger = struct<TimerTrigger>("TimerTrigger", { schedule: timerSchedule, exclusive: option(bool) });
+
 const trigger = inductive<Trigger>("Trigger", {
-  [TriggerTag.Timer]: { payload: struct("TimerTrigger", { schedule: timerSchedule, exclusive: option(bool) }) },
+  [TriggerTag.Timer]: { payload: timerTrigger },
   [TriggerTag.Message]: { payload: messageTrigger },
   [TriggerTag.Signal]: { payload: struct("SignalTrigger", { signalRef: option(qName), name: option(valueSource) }) },
   [TriggerTag.Condition]: {
@@ -357,14 +376,34 @@ const jobDefinitionKey = struct<JobDefinitionKey>("JobDefinitionKey", {
   element: string, subject: members("JobSubject", JobSubject), kind: members("JobDefinitionKind", JobDefinitionKind),
 });
 
+const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
+
+const listenerImplementation = inductive<ListenerImplementation>("ListenerImplementation", {
+  [ListenerImplementationTag.Handler]: {
+    payload: struct<ListenerHandler>("ListenerHandler", {
+      family: members("ImplementationFamily", ImplementationFamily),
+      text: string,
+      delegateRoot: option(string),
+      fields: list(fieldInjection),
+    }),
+  },
+  [ListenerImplementationTag.Script]: { payload: parameterScript },
+});
+
+const executionListener = struct<ExecutionListener>("ExecutionListener", {
+  event: option(string),
+  implementation: option(listenerImplementation),
+});
+
 const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   asyncBefore: bool,
   asyncAfter: bool,
   exclusive: option(bool),
-  retryCycles: list(string),
+  retryCycles: list(valueSource),
   inputs: list(mapping),
   outputs: list(mapping),
   priorities,
+  listeners: list(executionListener),
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -377,8 +416,8 @@ const boundary = struct<Boundary>("Boundary", {
 });
 
 const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string, operation: string });
-const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
 const extensionProperty = struct<ExtensionProperty>("ExtensionProperty", { name: option(string), value: option(string) });
+const connector = struct<Connector>("Connector", { id: string, inputs: list(mapping), outputs: list(mapping) });
 
 const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.None]: {},
@@ -393,8 +432,8 @@ const throwRecord = inductive<Throw>("Throw", {
       payload: list(mapping),
       implementation: option(string),
       resultVariable: option(string),
-      listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
       properties: list(extensionProperty),
+      connector: option(connector),
     }),
   },
   [ThrowTag.Signal]: {
@@ -447,6 +486,10 @@ const work = inductive<Work>("Work", {
       followUpDate: option(valueSource),
       priority: option(valueSource),
       description: option(valueSource),
+      taskListeners: list(struct<TaskListener>("TaskListener", {
+        event: option(string), id: option(string), implementation: option(listenerImplementation), timer: option(timerTrigger),
+      })),
+      properties: list(struct<TaskProperty>("TaskProperty", { id: string, name: option(string), write: option(mapping) })),
     }),
   },
   [WorkTag.Receive]: {
@@ -463,6 +506,7 @@ const work = inductive<Work>("Work", {
       fields: list(fieldInjection),
       taskDefinition: bool,
       properties: list(extensionProperty),
+      connector: option(connector),
     }),
   },
   [WorkTag.Send]: {
@@ -477,6 +521,7 @@ const work = inductive<Work>("Work", {
       messageRef: option(string),
       operationRef: option(string),
       properties: list(extensionProperty),
+      connector: option(connector),
     }),
   },
   [WorkTag.Script]: {
@@ -520,7 +565,7 @@ const multiInstance = struct<MultiInstance>("MultiInstance", {
   asyncBefore: bool,
   asyncAfter: bool,
   exclusive: option(bool),
-  retryCycles: list(string),
+  retryCycles: list(valueSource),
   loopDataInputRef: option(string),
   inputDataItemName: option(string),
   associations: list(mapping),
@@ -556,9 +601,10 @@ const envelope = struct<Envelope>("Envelope", {
   asyncBefore: bool,
   asyncAfter: bool,
   exclusive: option(bool),
-  retryCycles: list(string),
+  retryCycles: list(valueSource),
   standardLoop: option(standardLoop),
   priorities,
+  listeners: list(executionListener),
 });
 
 const transactionMethod = inductive<TransactionMethod>("TransactionMethod", {
@@ -641,7 +687,9 @@ const element = inductive<Element>("Element", {
   },
 });
 
-const flow = struct<Flow>("Flow", { id: string, source: string, target: string, condition: option(expression), immediate: bool });
+const flow = struct<Flow>("Flow", {
+  id: string, source: string, target: string, condition: option(expression), immediate: bool, listeners: list(executionListener),
+});
 
 const compensationHandlerFailure = inductive<CompensationHandlerFailure>("CompensationHandlerFailure", {
   [CompensationHandlerFailureTag.FailsInstance]: {},
@@ -655,8 +703,8 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   submission: members("SubmissionRule", SubmissionRule),
   scopeChainSubmissionBytes: option(nat),
   bounds: struct<Bounds>("Bounds", {
-    containerLevels: nat, containerMembers: nat, valueNodes: nat, canonicalBytes: nat, textBytes: nat, instanceIdentityBytes: nat,
-    scriptAnswers: nat, closureSteps: nat, closureWork: nat,
+    containerLevels: nat, containerMembers: nat, valueNodes: nat, canonicalBytes: nat, textBytes: nat, keyBytes: nat,
+    instanceIdentityBytes: nat, scriptAnswers: nat, listenerAnswers: nat, scriptOperations: nat, closureSteps: nat, closureWork: nat,
   }),
   undeclaredWrite: members("UndeclaredWrite", UndeclaredWrite),
   errorPathOutputs: members("ErrorPathOutputs", ErrorPathOutputs),
@@ -674,16 +722,18 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   implicitCompensation: members("ImplicitCompensation", ImplicitCompensation),
   errorExitCompensation: members("ErrorExitCompensation", ErrorExitCompensation),
   multiInstanceCompensation: members("MultiInstanceCompensation", MultiInstanceCompensation),
+  cancelledInstanceCompensation: members("CancelledInstanceCompensation", CancelledInstanceCompensation),
   transactionMethods: members("TransactionMethods", TransactionMethods),
   compensationReferenceScope: members("CompensationReferenceScope", CompensationReferenceScope),
   abnormalScopeEnd: members("AbnormalScopeEnd", AbnormalScopeEnd),
+  interruptedScopeEnd: members("InterruptedScopeEnd", InterruptedScopeEnd),
   unhandledError: members("UnhandledError", UnhandledError),
   rootOutputsRerun: members("RootOutputsRerun", RootOutputsRerun),
   errorCatchVariables: members("ErrorCatchVariables", ErrorCatchVariables),
   callBindingTime: members("CallBindingTime", CallBindingTime),
   timerZone: option(string),
   multiInstanceBinding: members("MultiInstanceBinding", MultiInstanceBinding),
-  effectResultValues: members("ResultValues", ResultValues),
+  localValues: members("LocalValues", LocalValues),
   outputContext: members("OutputContext", OutputContext),
   multiInstanceCounters: members("MultiInstanceCounters", MultiInstanceCounters),
   multiInstanceInputFailure: members("MultiInstanceInputFailure", MultiInstanceInputFailure),
@@ -695,6 +745,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   inclusiveJoinReach: members("InclusiveJoinReach", InclusiveJoinReach),
   branchSchedule: members("BranchSchedule", BranchSchedule),
   conditionalRetrigger: members("ConditionalRetrigger", ConditionalRetrigger),
+  overtakenFiring: members("OvertakenFiring", OvertakenFiring),
   malformedTimer: members("MalformedTimer", MalformedTimer),
   messageNames: members("MessageNames", MessageNames),
   scopeStart: members("ScopeStart", ScopeStart),
@@ -708,7 +759,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   handlerEscalation: members("HandlerEscalation", HandlerEscalation),
   taskDescription: members("TaskDescription", TaskDescription),
   soleConditionalOutflow: members("SoleConditionalOutflow", SoleConditionalOutflow),
-  startOutflow: members("StartOutflow", StartOutflow),
+  eventOutflow: members("EventOutflow", EventOutflow),
   levelEnd: members("LevelEnd", LevelEnd),
   linkCatchInflow: members("LinkCatchInflow", LinkCatchInflow),
   gatewayFlows: members("GatewayFlows", GatewayFlows),
@@ -717,6 +768,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   startForm: members("StartForm", StartForm),
   initiator: members("Initiator", Initiator),
   structuredParameters: members("StructuredParameters", StructuredParameters),
+  taskOperations: members("TaskOperations", TaskOperations),
   defaultRetryCycle: option(string),
   defaultJobRetries: nat,
   inertExtensions: list(struct("InertExtension", { name: qName, form: members("ExtensionForm", ExtensionForm), readOn: list(string) })),
@@ -725,7 +777,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
 const program = struct<Program>("Program", {
   identity: struct("ProgramIdentity", {
     processId: string, namespace: option(string), sourceSha256: string, profile: string, deployment: option(nat),
-    version: option(nat), versionTag: option(string),
+    version: option(nat), versionTag: option(string), tenant: option(string),
   }),
   options: profileOptions,
   elements: list(element),
@@ -738,6 +790,7 @@ const program = struct<Program>("Program", {
     executable: bool,
     declarations: list(itemDecl),
     priorities,
+    listeners: list(executionListener),
   })),
   executable: bool,
   decisionResources: list(decisionResource),
@@ -748,6 +801,7 @@ const program = struct<Program>("Program", {
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
   priorities,
+  listeners: list(executionListener),
   jobPriorityOverrides: list(struct<JobPriorityOverride>("JobPriorityOverride", { definition: jobDefinitionKey, priority: string })),
 });
 
@@ -765,6 +819,9 @@ export function decodeJobDefinitionKey(json: unknown): Decoded<JobDefinitionKey>
   return strictly(jobDefinitionKey.decode, jobDefinitionKey.encode, json);
 }
 
+/** What an element's codec reads (`codec/value.ts#Shape`). */
+export const elementShape: Shape = element.shape;
+
 /** An IL expression, strictly (`Codec.strictly` over Lean's derived `FromJson Expression`). */
 export function decodeExpression(json: unknown): Decoded<Expression> {
   return strictly(expression.decode, expression.encode, json);
@@ -779,10 +836,10 @@ export function encodeExpression(value: Expression): JsonValue {
 
 /** `[{name, value}]`, the scenario contract's variable bindings. */
 export function bindingsFromJson(json: unknown): Decoded<readonly Binding[]> {
-  return entriesFromJson(json);
+  return nestsTooDeep(json) ? refuseDecoding(tooDeep) : entriesFromJson(json);
 }
 
-export function bindingsToJson(bindings: readonly Binding[]): JsonValue {
+export function bindingsToJson(bindings: readonly Binding[]): readonly EntryJson[] {
   return bindings.map(entryToJson);
 }
 
@@ -796,6 +853,29 @@ export enum CodecRefusalCode {
   UnknownField = "codec.unknownField",
   MissingField = "codec.missingField",
   Malformed = "codec.malformed",
+  Depth = "codec.depth",
+}
+
+/**
+ * The most levels of arrays and objects a decoded document nests (CIB-LIM-0210). The decoders, the canonical encoding
+ * and its comparison recurse over a document before any bound of the profile is read, so every strict decoding, and
+ * every list of bindings a host hands over by itself, passes `nestsTooDeep` first. A value inside the profile's four
+ * containers takes at most 15 levels, and the fixed forms around it fewer than 30.
+ */
+export const jsonDepthLimit = 200;
+
+const tooDeep = `${CodecRefusalCode.Depth}: more than ${jsonDepthLimit} levels of arrays and objects`;
+
+/** Whether `json` nests deeper than `jsonDepthLimit`, read level by level, so that the reading has no depth of its own. */
+export function nestsTooDeep(json: unknown): boolean {
+  const containers = (values: readonly unknown[]): object[] =>
+    values.filter((value): value is object => typeof value === "object" && value !== null);
+  let level = containers([json]);
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth === jsonDepthLimit) return true;
+    level = level.flatMap((container) => containers(Object.values(container)));
+  }
+  return false;
 }
 
 /** Prefix a refusal that carries no code with `codec.malformed`. */
@@ -834,6 +914,7 @@ export function parseStrict(text: string): Decoded<unknown> {
   } catch (error) {
     return refuseDecoding(coded(error instanceof Error ? error.message : String(error)));
   }
+  if (nestsTooDeep(json)) return refuseDecoding(tooDeep);
   return textMembers(text) === jsonMembers(json) ? accept(json) : refuseDecoding(`${CodecRefusalCode.DuplicateField}: an object repeats a key`);
 }
 
@@ -866,6 +947,7 @@ export function shapeRefusal(path: string, input: unknown, canonical: unknown): 
 
 /** Decode `json` through `decode` and accept it only in the canonical encoding `encode` gives. */
 export function strictly<T>(decode: (json: unknown) => Decoded<T>, encode: (value: T) => JsonValue, json: unknown): Decoded<T> {
+  if (nestsTooDeep(json)) return refuseDecoding(tooDeep);
   const decoded = decode(json);
   if (!decoded.ok) return refuseDecoding(coded(decoded.refusal));
   const refusal = shapeRefusal("$", json, encode(decoded.value));

@@ -31,6 +31,7 @@ theorem identical_iff_eq : ∀ (left right : Value), Value.identical left right 
     cases right <;> simp [Value.identical, identicalItems_iff_eq items]
   | .map entries, right => by
     cases right <;> simp [Value.identical, identicalBindings_iff_eq entries]
+  | .opaque _, right => by cases right <;> simp [Value.identical]
 
 theorem identicalItems_iff_eq : ∀ (left right : List Value), Value.identicalItems left right = true ↔ left = right
   | [], right => by cases right <;> simp [Value.identicalItems]

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 
 import type {
   CapturedJson,
@@ -22,7 +23,7 @@ import {
   stopWorker,
   verifyAndReplay,
 } from "../test/host-control.ts";
-import { privateFactPaths } from "../test/private-fact-scan.ts";
+import { privateFactPaths } from "@bpmn-lean/platform-contracts/testing";
 
 const apiOrigin = requireApiOrigin();
 
@@ -165,18 +166,29 @@ test("operates both graduated current incidents through the production boundary"
   await expect(incidentsHeading).toBeFocused();
   await expect(page.getByRole("status").filter({ hasText: "Retry action" }))
     .toContainText("committed");
-  await expect(page.getByRole("table", { name: "Current incidents" }))
-    .not.toContainText(retryStarted.processInstanceId);
   const retryCalls = (await capturedBrowserTransport(page)).filter(({ path }) =>
     path.startsWith("/api/v1/incident-actions/"));
   expect(retryCalls).toHaveLength(2);
   expect(exactRequest(retryCalls[1])).toEqual(exactRequest(retryCalls[0]));
 
+  // The handler fails once more, and the step is repaired a second time as an incident of its own.
+  capture(publicCaptures, await waitForSnapshot("the second failure of the retried step", ({ incidents }) =>
+    incidents.some(({ incident: { id } }) =>
+      id.effectId.processInstanceId === retryStarted.processInstanceId && id.generation === 2)));
+  await operationsTabs.getByRole("tab", { name: "Process instances" }).click();
+  await operationsTabs.getByRole("tab", { name: "Incidents" }).click();
+  await selectIncident(page, retryStarted.processInstanceId, 2);
+  await expect(page.getByText("Another Retry calls its handler again")).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(incidentsHeading).toBeFocused();
+  await expect(page.getByRole("table", { name: "Current incidents" }))
+    .not.toContainText(retryStarted.processInstanceId);
+
   await selectIncident(page, cancellationIncident.incident.id.effectId.processInstanceId);
   const cancelButton = page.getByRole("button", { name: "Cancel Process", exact: true });
   await cancelButton.click();
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await expect(dialog).toContainText("removes all remaining live work");
+  await expect(dialog).toContainText("This ends the instance and every instance it called.");
   await expect(dialog.getByRole("button", { name: "Keep Process running" }))
     .toBeFocused();
   await stopWorker();
@@ -192,16 +204,16 @@ test("operates both graduated current incidents through the production boundary"
   await expect(actionHistory).toBeVisible();
   await actionHistory.getByLabel("Activity type", { exact: true }).selectOption("incidents");
   await actionHistory.getByRole("button", { name: "Apply filters", exact: true }).click();
-  const topAudit = actionHistory.getByRole("table", { name: "Incident actions", exact: true });
+  const topAudit = actionHistory.getByRole("table", { name: "Operator actions", exact: true });
   await expect(topAudit).toContainText("Retry service");
   await expect(topAudit).toContainText("Cancel process");
   await expect(topAudit).toContainText("demo-user");
-  await expect(topAudit.getByText("Completed successfully", { exact: true })).toHaveCount(2);
+  await expect(topAudit.getByText("Completed successfully", { exact: true })).toHaveCount(3);
   await actionHistory.getByLabel("Process instance ID", { exact: true }).fill(retryStarted.processInstanceId);
   await actionHistory.getByRole("button", { name: "Apply filters", exact: true }).click();
   await expect(topAudit).toContainText(retryStarted.processInstanceId);
   await expect(topAudit).not.toContainText(cancellationStarted.processInstanceId);
-  await expect(topAudit.getByText("Completed successfully", { exact: true })).toHaveCount(1);
+  await expect(topAudit.getByText("Completed successfully", { exact: true })).toHaveCount(2);
 
   await operationsTabs.getByRole("tab", { name: "Process instances" }).click();
   await page.getByRole("textbox", { name: "Process-instance ID" })
@@ -217,12 +229,17 @@ test("operates both graduated current incidents through the production boundary"
   })).toContainText(retryProfile);
 
   const audit = capture(publicCaptures, await readIncidentAudit(apiOrigin)).value;
-  expect(audit.events.map(({ actionKind, outcome }) => [actionKind, outcome]))
+  expect(audit.events.map((event) => {
+    const subject = incidentAuditSubjectParts(event);
+    return [event.actionKind, subject.kind === "incident" ? subject.generation : subject.kind, event.outcome];
+  }))
     .toEqual([
-      ["retryIncident", "reserved"],
-      ["retryIncident", "committed"],
-      ["cancelIncidentProcess", "reserved"],
-      ["cancelIncidentProcess", "committed"],
+      ["retryIncident", 1, "reserved"],
+      ["retryIncident", 1, "committed"],
+      ["retryIncident", 2, "reserved"],
+      ["retryIncident", 2, "committed"],
+      ["cancelIncidentProcess", 1, "reserved"],
+      ["cancelIncidentProcess", 1, "committed"],
     ]);
   const evidence = await verifyAndReplay(
     retryStarted.processInstanceId,
@@ -231,15 +248,15 @@ test("operates both graduated current incidents through the production boundary"
   expect(evidence).toEqual({
     retry: {
       status: "completed",
-      activityCompletions: 2,
-      acceptedUpdates: 2,
-      completedUpdates: 2,
+      activityCompletions: 5,
+      acceptedUpdates: 3,
+      completedUpdates: 3,
       openIncidents: 0,
       replayed: true,
     },
     cancellation: {
       status: "cancelled",
-      activityCompletions: 1,
+      activityCompletions: 3,
       acceptedUpdates: 2,
       completedUpdates: 2,
       openIncidents: 0,
@@ -254,26 +271,29 @@ test("operates both graduated current incidents through the production boundary"
   })).toEqual([]);
 });
 
-async function selectIncident(page: Page, processInstanceId: string): Promise<void> {
+async function selectIncident(page: Page, processInstanceId: string, generation = 1): Promise<void> {
   await page.getByRole("button", {
-    name: `View incident ${processInstanceId} ${effectElementId} activation 1 generation 1`,
+    name: `View incident ${processInstanceId} ${effectElementId} activation 1 generation ${generation}`,
   }).click();
 }
 
-async function waitForTwoIncidents(): Promise<CapturedJson<Awaited<
-  ReturnType<typeof listIncidents>
->["value"]>> {
-  let captured = await listIncidents(apiOrigin);
-  for (let attempt = 0; attempt < 100 && captured.value.incidents.length !== 2; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
+type CapturedSnapshot = Awaited<ReturnType<typeof listIncidents>>;
+
+function waitForTwoIncidents(): Promise<CapturedSnapshot> {
+  return waitForSnapshot("two current incidents", ({ incidents }) => incidents.length === 2);
+}
+
+async function waitForSnapshot(
+  expected: string,
+  matches: (snapshot: CapturedSnapshot["value"]) => boolean,
+): Promise<CapturedSnapshot> {
+  let captured: CapturedSnapshot | undefined;
+  // Without a limit of its own: the test's ends a wait for what never comes.
+  await expect.poll(async () => {
     captured = await listIncidents(apiOrigin);
-  }
-  if (captured.value.incidents.length !== 2) {
-    throw new Error(
-      `two current incidents did not become visible, observed ${captured.value.incidents.length}`,
-    );
-  }
-  return captured;
+    return matches(captured.value) ? expected : `${captured.value.incidents.length} incidents`;
+  }, { timeout: 0, intervals: [25] }).toBe(expected);
+  return captured!;
 }
 
 function capture<Result>(

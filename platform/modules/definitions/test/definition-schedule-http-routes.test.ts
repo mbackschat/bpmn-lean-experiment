@@ -2,21 +2,31 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  DefinitionScheduleApiErrorCodes,
   DefinitionScheduleStatus,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleIntegrityError,
+  DefinitionScheduleNotInForceError,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
   DefinitionReference,
   DefinitionSchedule,
+  DefinitionScheduleRecord,
   DefinitionScheduleReference,
+  DefinitionScheduleState,
   PutDefinitionSchedule,
   PutDefinitionScheduleResult,
 } from "@bpmn-lean/platform-definitions";
@@ -24,6 +34,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const dueAt = "2026-08-11T12:00:01.250Z";
 const definition = {
@@ -52,6 +63,11 @@ const scheduled = {
   status: DefinitionScheduleStatus.Scheduled,
   instance: null,
 } as const satisfies DefinitionSchedule;
+const takenRecord: DefinitionScheduleRecord = {
+  reference: { processId: definition.processId, version: definition.version, scheduleId: "evening" }, definition,
+  timerStart: definition.startCapabilities.timerStarts[0], dueAt, identity: { processInstanceId: "private-instance", hostScheduleId: "private-host" },
+  state: "creatingHost", cleanupComplete: false, cancellationOrigin: null, processLocator: null, refusalCode: null,
+};
 const cancelled = {
   ...scheduled,
   status: DefinitionScheduleStatus.Cancelled,
@@ -95,6 +111,11 @@ test("lists, reads, and cancels schedules without exposing private host identity
   assert.equal(JSON.stringify(deleted).includes("workflowId"), false);
 });
 
+test("a schedule whose record is damaged is counted beside the others", async () => {
+  const response = await createFixture({ damaged: 2 }).routes.handle(new Request(collectionUrl()));
+  assert.deepEqual([response?.status, await responseJson(response)], [200, { definition, schedules: [scheduled], unnamed: 2 }]);
+});
+
 test("lists the engine's occurrences with an optional from and a bounded limit", async () => {
   const fixture = createFixture();
   const occurrences = (query: string) => fixture.routes.handle(new Request(
@@ -132,6 +153,20 @@ test("publishes a refused firing with the engine's code and no instance", async 
 
   assert.equal(response?.status, 200);
   assert.deepEqual(await responseJson(response), refused);
+
+  const explained = createFixture({ getResult: { ...refused, refusal: "host.capacity.pendingTimers" } });
+  assert.deepEqual(await responseJson(await explained.routes.handle(scheduleRequest("GET"))),
+    { ...refused, refusal: "host.capacity.pendingTimers", refusalReason: "tooManyTimers" });
+});
+
+test("publishes a schedule whose outcome nobody can tell any more", async () => {
+  const unknown = { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown } as const satisfies DefinitionSchedule;
+  const fixture = createFixture({ getResult: unknown });
+
+  const response = await fixture.routes.handle(scheduleRequest("GET"));
+
+  assert.equal(response?.status, 200);
+  assert.deepEqual(await responseJson(response), unknown);
 });
 
 test("returns 200 for an identical idempotent PUT retry", async () => {
@@ -201,7 +236,7 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
 
   const cases = [
     {
-      error: new DefinitionScheduleConflictError("private conflict detail"),
+      error: new DefinitionScheduleConflictError("private conflict detail", DefinitionScheduleConflict.DateHeld, "evening"),
       status: 409,
       code: PublicApiErrorCode.Conflict,
     },
@@ -241,6 +276,82 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
   }
 });
 
+test("an engine that does not answer has one code where nothing is stored and another where something is, and only a failure fills the log", async () => {
+  for (const cause of [undefined, new Error("private Temporal failure")]) {
+    for (const [record, code] of [[null, PublicApiErrorCode.EngineUnanswered], [takenRecord, PublicApiErrorCode.StartUndecided]] as const) {
+      const recorded = recordingInternalFailures();
+      const error = new DefinitionScheduleUnansweredError(record, cause === undefined ? {} : { cause });
+      const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
+      const { error: told } = decodePublicApiErrorResponse(await response!.json(), DefinitionScheduleApiErrorCodes);
+      assert.deepEqual([response?.status, response?.headers.get("retry-after"), told.code], [503, "5", code]);
+      assert.match(told.message, record === null ? /Nothing was planned by this request/u : /^The planned start "evening" is stored/u);
+      assert.doesNotMatch(told.message, /private|Temporal/u);
+      assert.deepEqual(recorded.reports.map((report) => report.error), cause === undefined ? [] : [cause]);
+    }
+  }
+});
+
+test("every conflict with a planned start that is stored names it, what is so and a way on", async () => {
+  const words: Readonly<Record<DefinitionScheduleConflict, string>> = {
+    dateHeld: 'The planned start "evening" has this date already, and a date of a version takes only one at a time. Read how it stands. To plan a further one, choose another date and another ID.',
+    dateNotFreed: 'The planned start "evening" still has this date: its cancellation is stored, but not confirmed, so it may still start its instance. Read it again: that confirms the cancellation as soon as the engine answers. When it is told as cancelled, the date can be planned again with another ID.',
+    idUsed: 'The planned start "evening" has another date. An ID keeps its date for good, also after a cancellation, so nothing was planned now. Choose another ID for this date.',
+    pastCancelling: 'The planned start "evening" cannot be cancelled any more, since its date has come. Read it again: it tells whether it started an instance, and that instance can be cancelled by itself. While it is still told as scheduled, the engine has not answered yet, so ask again after a moment.',
+    notRemovableYet: 'The planned start "evening" cannot be removed yet, because a late request for it may still reach the engine. Remove it again in a few minutes.',
+    removed: 'The planned start "evening" was removed by another request in the meantime. Read the planned starts of this version again before you plan anew.',
+  };
+  const refused = async (conflict: DefinitionScheduleConflict, scheduleId: string | null): Promise<string> => {
+    const error = new DefinitionScheduleConflictError("private conflict detail", conflict, scheduleId);
+    const response = await createFixture({ putError: error }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.Conflict);
+    return message;
+  };
+  for (const conflict of Object.values(DefinitionScheduleConflict)) assert.equal(await refused(conflict, "evening"), words[conflict]);
+  assert.match(await refused(DefinitionScheduleConflict.DateHeld, null), /^Another planned start, which the list of this version does not show, has this date already/u);
+});
+
+test("an ID of the engine that another installation holds has a code of its own, what is so and who can end it, and fills no log", async () => {
+  const words = async (state: DefinitionScheduleState, cancellationOrigin: "creatingHost" | "scheduled" | null = null): Promise<string> => {
+    const error = new DefinitionScheduleNotInForceError({ ...takenRecord, state, cancellationOrigin }, definitionScheduleIdTaken);
+    const recorded = recordingInternalFailures();
+    const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    assert.deepEqual(recorded.reports, [], "the service tells the operator log, which holds repeats back");
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.ScheduleIdTaken);
+    assert.match(message, /by another installation on the same engine or by an earlier one of your own, as from before an update\..*ask whoever runs the platform to end it/u);
+    assert.doesNotMatch(message, /at least until|asks? again/u, "nobody knows how long the other one stays, and a local platform asks only when somebody reads it");
+    assert.doesNotMatch(message, /Temporal|Namespace|Task Queue|Run ID|private/iu);
+    return message;
+  };
+  assert.match(await words("creatingHost"), /^The planned start "evening" is stored here, .*it starts nothing.*by hand/u);
+  assert.match(await words("cancelling", "creatingHost"), /^The cancellation of the planned start "evening" is stored, so it is not planned later either\. It is complete only once the ID is free\. .*starts nothing/u);
+  for (const sent of [await words("scheduled"), await words("cancelling", "scheduled")]) {
+    assert.match(sent, /list of process instances/u);
+    assert.doesNotMatch(sent, /starts nothing/u, "it may have fired");
+  }
+});
+
+test("a schedule that the engine does not have as stored has a code of its own, says what is stored and whom to tell, and fills no log", async () => {
+  const words = async (status: DefinitionScheduleNotInForceError["status"], state: DefinitionScheduleState): Promise<string> => {
+    const error = new DefinitionScheduleNotInForceError({ ...takenRecord, state, cancellationOrigin: null }, status, { cause: new Error("private evidence") });
+    const recorded = recordingInternalFailures();
+    const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    assert.deepEqual(recorded.reports, []);
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.ScheduleNotInForce);
+    assert.match(message, /Tell whoever runs the platform, whose log says more\./u);
+    assert.doesNotMatch(message, /Temporal|Namespace|Task Queue|Run ID|private/iu);
+    return message;
+  };
+  assert.match(await words(definitionScheduleUnserved, "creatingHost"), /^The planned start "evening" is stored here, but the engine has not taken the start, because it lacks something that this version of the process needs\. So it starts nothing\. .*Do not count on its date/u);
+  assert.match(await words(definitionScheduleUnconfirmed, "scheduled"), /^The planned start "evening" is stored here, but not confirmed: .*nobody can say whether it starts an instance at its date\..*look in the list of process instances/u);
+  assert.match(await words(definitionScheduleUnconfirmed, "cancelling"), /^The cancellation of the planned start "evening" is stored, but not confirmed: .*whether it starts an instance/u);
+});
+
 test("reports the caught error, route, method and pathname without the query of a failed occurrence preview", async () => {
   const failure = new Error("private Temporal failure");
   const recorded = recordingInternalFailures();
@@ -271,10 +382,9 @@ test("returns 404 for missing schedule items and exact Allow headers for wrong m
     (await missing.routes.handle(scheduleRequest("GET")))?.status,
     404,
   );
-  assert.equal(
-    (await missing.routes.handle(scheduleRequest("DELETE")))?.status,
-    404,
-  );
+  const absent = await missing.routes.handle(scheduleRequest("DELETE"));
+  assert.deepEqual([absent?.status, await absent?.json()], [404, { error: { code: "notFound",
+    message: "The definition schedule was not found. A request to plan it may still be under way: ask again before you rely on it." } }]);
 
   const itemWrong = await createFixture().routes.handle(scheduleRequest("POST"));
   assert.equal(itemWrong?.status, 405);
@@ -309,14 +419,32 @@ test("rejects malformed/query/body route input and leaves unknown paths unclaime
   );
   assert.equal(
     await fixture.routes.handle(new Request(
-      "http://platform.test/api/v1/definitions/Process/versions/2/start",
+      "http://platform.test/api/v1/definitions/Process/versions/2/starts/id",
     )),
     null,
   );
   assert.equal(fixture.puts.length, 0);
 });
 
+test("only a member of the operations group plans a start or cancels one, and everybody signed in reads them", async () => {
+  const fixture = createFixture({ operator: () => null });
+  const unread = validPutRequest();
+  for (const request of [unread, putRequest("nonsense"), scheduleRequest("DELETE"), new Request(`${scheduleUrl()}?why=1`, { method: "DELETE" })]) {
+    const response = await fixture.routes.handle(request);
+    assert.deepEqual([response?.status, await responseJson(response)], [403, { error: {
+      code: PublicApiErrorCode.Forbidden, message: "Only members of the operations group can plan a start for a date or cancel one. This request changed nothing.",
+    } }]);
+  }
+  assert.equal(unread.bodyUsed, false);
+  assert.deepEqual([fixture.puts, fixture.deletes], [[], []]);
+  for (const url of [collectionUrl(), scheduleUrl(), "http://platform.test/api/v1/definitions/Process%2FTimer/versions/2/schedule-occurrences"]) {
+    assert.equal((await fixture.routes.handle(new Request(url)))?.status, 200, url);
+  }
+});
+
 type FixtureOptions = Readonly<{
+  operator?: () => Readonly<{ actorId: string }> | null;
+  damaged?: number;
   reportInternalFailure?: InternalFailureReporter;
   definition?: DefinitionMetadata | null;
   putResult?: PutDefinitionScheduleResult;
@@ -329,9 +457,11 @@ type FixtureOptions = Readonly<{
 function createFixture(options: FixtureOptions = {}): Readonly<{
   routes: DefinitionScheduleHttpRoutes;
   puts: PutDefinitionSchedule[];
+  deletes: DefinitionScheduleReference[];
   occurrenceQueries: Array<Readonly<{ from: string | null; limit: number }>>;
 }> {
   const puts: PutDefinitionSchedule[] = [];
+  const deletes: DefinitionScheduleReference[] = [];
   const occurrenceQueries: Array<Readonly<{ from: string | null; limit: number }>> = [];
   const service = {
     put: async (request: PutDefinitionSchedule): Promise<PutDefinitionScheduleResult> => {
@@ -345,16 +475,16 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
     },
     get: async (_reference: DefinitionScheduleReference) =>
       structuredClone(options.getResult === undefined ? scheduled : options.getResult),
-    list: async (_reference: DefinitionReference) => [structuredClone(scheduled)],
+    list: async (_reference: DefinitionReference) => ({ schedules: [structuredClone(scheduled)], unnamed: options.damaged ?? 0 }),
     occurrences: async (_reference: DefinitionReference, from: string | null, limit: number) => {
       occurrenceQueries.push({ from, limit });
       if (options.occurrencesError !== undefined) throw options.occurrencesError;
       return { definition, timerStart: definition.startCapabilities.timerStarts[0], occurrences: [{ dueAt }] };
     },
-    delete: async (_reference: DefinitionScheduleReference) =>
-      structuredClone(
-        options.deleteResult === undefined ? cancelled : options.deleteResult,
-      ),
+    delete: async (reference: DefinitionScheduleReference) => {
+      deletes.push(reference);
+      return structuredClone(options.deleteResult === undefined ? cancelled : options.deleteResult);
+    },
   };
   const definitions = {
     getDefinitionMetadata: async (reference: DefinitionReference) =>
@@ -366,12 +496,14 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
         : null,
   };
   return {
-    routes: new DefinitionScheduleHttpRoutes(
+    routes: withTakenErrors(new DefinitionScheduleHttpRoutes(
       service,
       definitions,
       options.reportInternalFailure ?? unexpectedInternalFailure,
-    ),
+      options.operator ?? (() => ({ actorId: "olga" })),
+    ), () => (body) => decodePublicApiErrorResponse(body, DefinitionScheduleApiErrorCodes)),
     puts,
+    deletes,
     occurrenceQueries,
   };
 }

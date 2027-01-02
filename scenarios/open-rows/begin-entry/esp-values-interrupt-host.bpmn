@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EspValuesInterruptHost"
+  targetNamespace="urn:bpmn-lean:scenarios:begin-entry:esp-values-interrupt-host">
+  <bpmn:message id="Message_Note" name="note" />
+  <bpmn:process id="Process_EspValuesInterruptHost" name="A delivered value that makes the Conditional boundary around its Event Sub-Process true" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Region">
+      <bpmn:startEvent id="Region_Start" />
+      <bpmn:userTask id="Work" name="Work" />
+      <bpmn:endEvent id="Region_End" />
+      <bpmn:sequenceFlow id="F_RegionStart_Work" sourceRef="Region_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="F_Work_RegionEnd" sourceRef="Work" targetRef="Region_End" />
+      <bpmn:subProcess id="ESP_Note" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_Note" isInterrupting="false">
+          <bpmn:extensionElements>
+            <camunda:executionListener event="start" expression="${execution.setVariable('runs', runs.concat('s'))}" />
+          </bpmn:extensionElements>
+          <bpmn:messageEventDefinition id="Start_Note_Med" messageRef="Message_Note" />
+        </bpmn:startEvent>
+        <bpmn:sequenceFlow id="F_StartNote_Handled" sourceRef="Start_Note" targetRef="Handled" />
+        <bpmn:userTask id="Handled" name="Handled" />
+        <bpmn:sequenceFlow id="F_Handled_End" sourceRef="Handled" targetRef="End_Note" />
+        <bpmn:endEvent id="End_Note" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Ready" name="Ready" attachedToRef="Region">
+      <bpmn:conditionalEventDefinition id="Ready_Ced" camunda:variableName="hit">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${hit == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="Handler_Ready" name="Handle the readiness" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Ready" />
+    <bpmn:sequenceFlow id="F_StartOrder_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="F_Region_After" sourceRef="Region" targetRef="After" />
+    <bpmn:sequenceFlow id="F_After_EndAfter" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="F_Ready_HandlerReady" sourceRef="Ready" targetRef="Handler_Ready" />
+    <bpmn:sequenceFlow id="F_HandlerReady_EndReady" sourceRef="Handler_Ready" targetRef="End_Ready" />
+  </bpmn:process>
+</bpmn:definitions>

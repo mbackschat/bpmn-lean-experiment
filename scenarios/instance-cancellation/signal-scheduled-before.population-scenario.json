@@ -1,0 +1,151 @@
+{
+  "kind": "populationScenario",
+  "id": "instance-cancellation-signal-scheduled-before",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "batch-receiver",
+      "bpmn": {
+        "id": "instance-cancellation-batch-receiver",
+        "relativePath": "scenarios/instance-cancellation/batch-receiver.bpmn",
+        "sha256": "22fe64d81882229774e28a76e06c7edc786cafa91e23c3d970ba1b81b13bb709",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "batch-sender-asynchronous",
+      "bpmn": {
+        "id": "instance-cancellation-batch-sender-asynchronous",
+        "relativePath": "scenarios/instance-cancellation/batch-sender-asynchronous.bpmn",
+        "sha256": "449e4013d0a8a2bba687a559ab99ad09ecc3137a057ca387b0a98af41f8a6564",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "batch-receiver",
+      "instanceId": "Receiver_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-receiver",
+        "instanceId": "Receiver_1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "batch-sender-asynchronous",
+      "instanceId": "Sender_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-sender",
+        "instanceId": "Sender_1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "batch-sender-asynchronous",
+      "instanceId": "Sender_1",
+      "at": 10,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "s03-pack-batch",
+        "occurrence": {
+          "processInstanceId": "Sender_1",
+          "elementId": "PackBatch",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "batch-sender-asynchronous",
+      "instanceId": "Sender_1",
+      "at": 6000,
+      "stimulus": {
+        "kind": "cancelInstance",
+        "commandId": "s04-cancel-sender",
+        "processInstanceId": "Sender_1",
+        "externallyTerminated": true
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "batch-receiver",
+      "instanceId": "Receiver_1",
+      "at": 6000,
+      "stimulus": {
+        "kind": "timerFire",
+        "commandId": "s05-deliver-signal",
+        "occurrence": {
+          "processInstanceId": "Receiver_1",
+          "elementId": "AwaitBatch",
+          "activation": 1,
+          "role": "job"
+        },
+        "logicalTimeMs": 10,
+        "at": 6000
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "batch-sender-asynchronous",
+      "instanceId": "Sender_1",
+      "at": 6000,
+      "stimulus": {
+        "kind": "timerFire",
+        "commandId": "s06-late-timer",
+        "occurrence": {
+          "processInstanceId": "Sender_1",
+          "elementId": "PickupDue",
+          "activation": 1
+        },
+        "logicalTimeMs": 5010,
+        "at": 6000
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "batch-sender-asynchronous",
+      "instanceId": "Sender_1",
+      "at": 6000,
+      "stimulus": {
+        "kind": "effectResult",
+        "commandId": "s07-late-label",
+        "occurrence": {
+          "processInstanceId": "Sender_1",
+          "elementId": "PrintLabel",
+          "activation": 1
+        },
+        "outcome": {
+          "kind": "success",
+          "outputs": []
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §13.5.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine-rest/engine-rest/src/main/java/org/cibseven/bpm/engine/rest/sub/runtime/impl/ProcessInstanceResourceImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/AbstractDeleteProcessInstanceCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationDeleteCascade.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/EventSubscriptionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/ProcessEventJobHandler.java"
+    ]
+  }
+}

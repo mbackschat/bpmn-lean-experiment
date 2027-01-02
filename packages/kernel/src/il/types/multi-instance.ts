@@ -4,7 +4,7 @@
  * writes ([Multi-Instance semantics](../../../../../docs/kernel/semantics/MULTI-INSTANCE-SEMANTICS-SPEC.md)). Part of
  * `il/types.ts`, which re-exports it.
  */
-import type { Expression, Mapping } from "./expression.js";
+import type { Expression, Mapping, ValueSource } from "./expression.js";
 
 /** Guarded type: `feature/multi-instance` owns matching on it. */
 export enum MultiInstanceMode { Sequential = "sequential", Parallel = "parallel" }
@@ -63,7 +63,7 @@ export interface MultiInstance {
   readonly asyncAfter: boolean;
   /** The inner instances' job settings, as `Envelope.exclusive` and `Envelope.retryCycles` carry the body's. */
   readonly exclusive: boolean | null;
-  readonly retryCycles: readonly string[];
+  readonly retryCycles: readonly ValueSource[];
   /**
    * The element `loopDataInputRef` names and the `inputDataItem`'s `name`, which `MultiInstanceBinding.LoopReferences`
    * binds instead of the Data Associations (CIB-INT-0014).

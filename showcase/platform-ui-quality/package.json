@@ -12,6 +12,6 @@
     "test:e2e:update-snapshots": "pnpm run type-test && playwright test --grep \"Process execution Diagram visual @visual\" --project=chromium-1600 --update-snapshots"
   },
   "devDependencies": {
-    "@playwright/test": "1.62.1"
+    "@playwright/test": "1.65.2"
   }
 }

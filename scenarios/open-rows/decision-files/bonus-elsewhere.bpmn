@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_BonusElsewhere" targetNamespace="urn:bpmn-lean:scenarios:decision-files">
+  <process id="Process_BonusElsewhere" name="Grant a bonus in another process" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_StartEvent_Start_UserTask_Register" sourceRef="StartEvent_Start" targetRef="UserTask_Register" />
+    <sequenceFlow id="Flow_UserTask_Register_Rule_Bonus" sourceRef="UserTask_Register" targetRef="Rule_Bonus" />
+    <sequenceFlow id="Flow_Rule_Bonus_UserTask_Confirm" sourceRef="Rule_Bonus" targetRef="UserTask_Confirm" />
+    <sequenceFlow id="Flow_UserTask_Confirm_EndEvent_Done" sourceRef="UserTask_Confirm" targetRef="EndEvent_Done" />
+    <userTask id="UserTask_Register" name="Register the customer" />
+    <businessRuleTask id="Rule_Bonus" name="Look up the bonus" camunda:decisionRef="customerBonus" camunda:mapDecisionResult="singleEntry" camunda:resultVariable="bonus" />
+    <userTask id="UserTask_Confirm" name="Confirm the bonus" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

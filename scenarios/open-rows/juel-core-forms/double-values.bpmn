@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleValues" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-values">
+  <process id="Process_DoubleValues" name="Pass Doubles as values" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Enter" sourceRef="StartEvent_Start" targetRef="UserTask_Enter" />
+    <userTask id="UserTask_Enter" name="Enter the rate">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="literal">${1.5}</camunda:inputParameter>
+          <camunda:inputParameter name="exactQuotient">${6 / 2}</camunda:inputParameter>
+          <camunda:inputParameter name="third">${1.0 / 3}</camunda:inputParameter>
+          <camunda:inputParameter name="sumOfTenths">${0.1 + 0.2}</camunda:inputParameter>
+          <camunda:inputParameter name="zero">${0 - 0.0}</camunda:inputParameter>
+          <camunda:inputParameter name="smallest">${4.9E-324}</camunda:inputParameter>
+          <camunda:inputParameter name="largest">${1.7976931348623157E308}</camunda:inputParameter>
+          <camunda:inputParameter name="infinite">${1 / 0}</camunda:inputParameter>
+          <camunda:inputParameter name="negativeInfinite">${-1 / 0}</camunda:inputParameter>
+          <camunda:inputParameter name="nan">${0 / 0}</camunda:inputParameter>
+          <camunda:inputParameter name="held">${amount}</camunda:inputParameter>
+          <camunda:inputParameter name="member">${rates[1]}</camunda:inputParameter>
+          <camunda:inputParameter name="computedRates">
+            <camunda:list>
+              <camunda:value>${amount * 2}</camunda:value>
+              <camunda:value>${0 / 0}</camunda:value>
+            </camunda:list>
+          </camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="Flow_Enter_Check" sourceRef="UserTask_Enter" targetRef="UserTask_Check" />
+    <userTask id="UserTask_Check" name="Check the rate">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="entered">${rate}</camunda:inputParameter>
+          <camunda:inputParameter name="enteredText">v=${rate}</camunda:inputParameter>
+          <camunda:inputParameter name="doubled">${rate * 2}</camunda:inputParameter>
+          <camunda:inputParameter name="amountIsStillEqual">${amount == 0.1}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="Flow_Check_Done" sourceRef="UserTask_Check" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

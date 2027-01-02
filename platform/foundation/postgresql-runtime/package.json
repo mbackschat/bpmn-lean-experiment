@@ -9,9 +9,17 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./exact-text": {
+      "types": "./dist/exact-text.d.ts",
+      "import": "./dist/exact-text.js"
+    },
     "./migrations": {
       "types": "./dist/postgresql-migrations.d.ts",
       "import": "./dist/postgresql-migrations.js"
+    },
+    "./shared-reading": {
+      "types": "./dist/shared-reading.d.ts",
+      "import": "./dist/shared-reading.js"
     }
   },
   "files": [
@@ -25,10 +33,10 @@
     "test": "pnpm run build && pnpm run test:built"
   },
   "dependencies": {
-    "node-pg-migrate": "9.0.0",
-    "pg": "8.22.0"
+    "node-pg-migrate": "9.0.1",
+    "pg": "8.23.1"
   },
   "devDependencies": {
-    "@types/pg": "8.20.0"
+    "@types/pg": "8.23.1"
   }
 }

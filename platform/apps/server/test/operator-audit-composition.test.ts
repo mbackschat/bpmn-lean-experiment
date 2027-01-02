@@ -18,6 +18,7 @@ import {
   SqliteConfirmedProcessInstanceRepository,
   SqliteDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
+import { sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   SqliteIncidentActionRepository,
 } from "@bpmn-lean/platform-operate";
@@ -28,11 +29,14 @@ import {
   SqliteWorkRepository,
 } from "@bpmn-lean/platform-work";
 
-test("exports both pending audit streams exactly once and converges across restart", async () => {
+import { makeLocalStores } from "./support/local-stores.ts";
+
+test("exports both pending audit streams exactly once and converges across restart", () => sendingOnce(async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-operator-audit-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const config = platformConfig(origin, port, dataDirectory);
+  await makeLocalStores(dataDirectory);
   await seedConfirmedInstance(dataDirectory);
   let runtime = await createPlatformServer(config);
   try {
@@ -40,14 +44,14 @@ test("exports both pending audit streams exactly once and converges across resta
     assert.equal(await runtime.listen(), origin);
 
     const firstBytes = await fetchOperatorAudit(origin);
-    assertExportContainsOneEventPerStream(firstBytes);
+    assertExportContainsEachEventOnce(firstBytes);
     await runtime.close();
 
     runtime = await createPlatformServer(config);
     assert.equal(await runtime.listen(), origin);
     const restartedBytes = await fetchOperatorAudit(origin);
     assert.deepEqual(restartedBytes, firstBytes);
-    assertExportContainsOneEventPerStream(restartedBytes);
+    assertExportContainsEachEventOnce(restartedBytes);
 
     const work = new SqliteWorkRepository(join(dataDirectory, "work.sqlite"));
     const incidents = new SqliteIncidentActionRepository(
@@ -64,7 +68,7 @@ test("exports both pending audit streams exactly once and converges across resta
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
   }
-});
+}));
 
 const instance = {
   processInstanceId: "operator-audit-instance",
@@ -113,6 +117,8 @@ const incidentEvent = {
   actionKind: "retryIncident",
   outcome: "reserved",
 } as const satisfies IncidentAuditEvent;
+/** Without its end the next start would send the action, and add what comes of it. */
+const incidentEnd = { ...incidentEvent, eventId: "incident-committed", outcome: "committed" } as const satisfies IncidentAuditEvent;
 
 async function seedConfirmedInstance(dataDirectory: string): Promise<void> {
   const databaseFile = join(dataDirectory, "definitions.sqlite");
@@ -143,7 +149,7 @@ async function seedPendingAuditEvents(dataDirectory: string): Promise<void> {
         conflict: workAuditEvent("conflict"),
       },
     })).kind, "claimed");
-    assert.equal((await incidents.reserve({
+    const action = {
       actionId: incidentEvent.actionId,
       actorId: incidentEvent.actorId,
       hostingInstance: instance,
@@ -158,9 +164,12 @@ async function seedPendingAuditEvents(dataDirectory: string): Promise<void> {
         },
       },
       interaction: retryIncident,
-    }, incidentEvent)).kind, "reserved");
+    } as const;
+    assert.equal((await incidents.reserve(action, incidentEvent)).kind, "reserved");
+    await incidents.beginSubmission(action.actionId, action);
+    await incidents.recordOutcome(action, { state: "committed", actionId: action.actionId, interaction: retryIncident }, incidentEnd);
     assert.equal((await work.listUndeliveredAuditEvents()).length, 1);
-    assert.equal((await incidents.listUndeliveredAuditEvents()).length, 1);
+    assert.equal((await incidents.listUndeliveredAuditEvents()).length, 2);
   } finally {
     incidents.close();
     await work.close();
@@ -189,16 +198,20 @@ async function fetchOperatorAudit(origin: string): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-function assertExportContainsOneEventPerStream(bytes: Uint8Array): void {
+function assertExportContainsEachEventOnce(bytes: Uint8Array): void {
   const exported = decodeCanonicalOperatorAuditExport(bytes, instance);
   assert.deepEqual(exported.instance, instance);
   assert.deepEqual(exported.work, {
     headEventId: workEvent.eventId,
     events: [workEvent],
+    marks: [],
+    completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
   });
   assert.deepEqual(exported.incidentActions, {
-    headEventId: incidentEvent.eventId,
-    events: [incidentEvent],
+    headEventId: incidentEnd.eventId,
+    events: [incidentEvent, incidentEnd],
+    marks: [],
+    completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
   });
 }
 
@@ -232,12 +245,12 @@ function platformConfig(
     publicOrigin: origin,
     dataDirectory,
     maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 1_000,
     temporalAddress: "127.0.0.1:7233",
+    temporalTls: null,
     temporalNamespace: "default",
     temporalTaskQueue: "bpmn-semantic",
     temporalConnectTimeoutMs: 5_000,
-    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
+    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
     fakeActorId: "operator-1",
     fakeActorGroups: ["operators"],
     operationsGroupId: "operators",

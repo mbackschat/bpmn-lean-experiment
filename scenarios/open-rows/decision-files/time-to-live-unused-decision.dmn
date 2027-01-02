@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_Bonus" name="Bonus" namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="customerBonus" name="customerBonus">
+    <decisionTable id="DecisionTable_customerBonus" hitPolicy="FIRST">
+      <input id="Input_customerBonus" label="Customer class">
+        <inputExpression id="InputExpression_customerBonus" typeRef="string"><text>customerClass</text></inputExpression>
+      </input>
+      <output id="Output_customerBonus" label="Bonus" name="bonus" typeRef="integer" />
+      <rule id="Rule1_customerBonus">
+        <inputEntry id="InputEntry1_customerBonus"><text>"gold"</text></inputEntry>
+        <outputEntry id="OutputEntry1_customerBonus"><text>5</text></outputEntry>
+      </rule>
+      <rule id="Rule2_customerBonus">
+        <inputEntry id="InputEntry2_customerBonus"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry2_customerBonus"><text>1</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <decision id="unusedBonus" name="unusedBonus" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:historyTimeToLive="P5d">
+    <decisionTable id="DecisionTable_unusedBonus" hitPolicy="FIRST">
+      <input id="Input_unusedBonus" label="Customer class">
+        <inputExpression id="InputExpression_unusedBonus" typeRef="string"><text>customerClass</text></inputExpression>
+      </input>
+      <output id="Output_unusedBonus" label="Bonus" name="bonus" typeRef="integer" />
+      <rule id="Rule1_unusedBonus">
+        <inputEntry id="InputEntry1_unusedBonus"><text>"gold"</text></inputEntry>
+        <outputEntry id="OutputEntry1_unusedBonus"><text>5</text></outputEntry>
+      </rule>
+      <rule id="Rule2_unusedBonus">
+        <inputEntry id="InputEntry2_unusedBonus"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry2_unusedBonus"><text>1</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

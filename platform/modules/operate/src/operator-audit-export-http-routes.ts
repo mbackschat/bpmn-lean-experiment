@@ -1,5 +1,6 @@
 import {
   decodeCanonicalOperatorAuditExport,
+  isOperatorAuditWhole,
   decodePublicProcessInstanceIdentity,
   matchOperatorAuditExportPath,
   OperatorAuditUnavailableMessage,
@@ -30,7 +31,7 @@ type ConfirmedInstanceLookup = Readonly<{
 }>;
 
 type OperatorAuditExporter = Readonly<{
-  create(instance: PublicProcessInstanceIdentity): Promise<Uint8Array>;
+  create(instance: PublicProcessInstanceIdentity, signal?: AbortSignal): Promise<Uint8Array>;
 }>;
 
 export type OperatorAuditExportHttpRoutesOptions = Readonly<{
@@ -94,29 +95,34 @@ export class OperatorAuditExportHttpRoutes {
     }
 
     try {
-      const bytes = await this.options.exports.create(instance);
-      decodeCanonicalOperatorAuditExport(bytes, instance);
+      const bytes = await this.options.exports.create(instance, request.signal);
+      const isWhole = isOperatorAuditWhole(decodeCanonicalOperatorAuditExport(bytes, instance));
       return new Response(bytes, {
         status: 200,
         headers: {
           "content-type": "application/json; charset=utf-8",
           "content-disposition":
-            `attachment; filename="${operatorAuditExportFilename(processInstanceId)}"`,
+            `attachment; filename="${operatorAuditExportFilename(processInstanceId, isWhole)}"`,
         },
       });
-    } catch {
+    } catch (error: unknown) {
+      this.#report(request, error);
       return operatorAuditUnavailable();
     }
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "OperatorAuditExportHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 }
 

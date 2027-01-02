@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_BatchSenderAsynchronous" targetNamespace="urn:bpmn-lean:scenarios:instance-cancellation:batch-sender-asynchronous">
+  <signal id="Signal_BatchReady" name="batch-ready" />
+  <process id="Process_BatchSenderAsynchronous" name="Announce a batch and wait for its pickup" isExecutable="true">
+    <startEvent id="StartBatch" name="Batch started" />
+    <userTask id="PackBatch" name="Pack the batch" />
+    <intermediateThrowEvent id="AnnounceBatch" name="Batch ready">
+      <signalEventDefinition id="AnnounceBatch_Signal" signalRef="Signal_BatchReady" camunda:async="true" />
+    </intermediateThrowEvent>
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <serviceTask id="PrintLabel" name="Print the label" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true" />
+    <endEvent id="LabelPrinted" name="Label printed" />
+    <intermediateCatchEvent id="PickupDue" name="Pickup due">
+      <timerEventDefinition id="PickupDue_Timer"><timeDuration xsi:type="tFormalExpression">PT5S</timeDuration></timerEventDefinition>
+    </intermediateCatchEvent>
+    <userTask id="CallCarrier" name="Call the carrier" />
+    <endEvent id="CarrierCalled" name="Carrier called" />
+    <sequenceFlow id="Flow_Started" sourceRef="StartBatch" targetRef="PackBatch" />
+    <sequenceFlow id="Flow_Packed" sourceRef="PackBatch" targetRef="AnnounceBatch" />
+    <sequenceFlow id="Flow_Announced" sourceRef="AnnounceBatch" targetRef="Fork" />
+    <sequenceFlow id="Flow_Print" sourceRef="Fork" targetRef="PrintLabel" />
+    <sequenceFlow id="Flow_Printed" sourceRef="PrintLabel" targetRef="LabelPrinted" />
+    <sequenceFlow id="Flow_Await" sourceRef="Fork" targetRef="PickupDue" />
+    <sequenceFlow id="Flow_Overdue" sourceRef="PickupDue" targetRef="CallCarrier" />
+    <sequenceFlow id="Flow_Called" sourceRef="CallCarrier" targetRef="CarrierCalled" />
+  </process>
+</definitions>

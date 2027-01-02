@@ -14,36 +14,6 @@
       "commandId": "start-unbound",
       "instanceId": "Instance_1",
       "variables": []
-    },
-    {
-      "kind": "deliver",
-      "commandId": "deliver-while-unbound",
-      "occurrence": {
-        "processInstanceId": "Instance_1",
-        "elementId": "MessageCatch_CorrelatedSettlement",
-        "activation": 1
-      },
-      "trigger": {
-        "kind": "message",
-        "channel": {
-          "kind": "operationMessage",
-          "interfaceId": "Interface_ClearingHouse",
-          "interfaceOperationId": "Operation_ConfirmSettlement",
-          "messageId": "Message_SettlementConfirmed"
-        }
-      },
-      "correlation": [
-        {
-          "target": {
-            "kind": "processVariable",
-            "name": "CorrelationKey_SettlementReference"
-          },
-          "expected": {
-            "kind": "string",
-            "value": "settlement-42"
-          }
-        }
-      ]
     }
   ],
   "provenance": {

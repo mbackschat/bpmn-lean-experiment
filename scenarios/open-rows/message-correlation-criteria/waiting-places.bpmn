@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_WaitingPlaces" targetNamespace="urn:bpmn-lean:scenarios:message-correlation-criteria:waiting-places">
+  <message id="Message_Released" name="order-released" />
+  <message id="Message_CarrierNamed" name="carrier-named" />
+  <message id="Message_PickupNamed" name="pickup-named" />
+  <message id="Message_PackingStopped" name="packing-stopped" />
+  <message id="Message_LabelPrinted" name="label-printed" />
+  <message id="Message_LabelLost" name="label-lost" />
+  <message id="Message_NoteAdded" name="note-added" />
+  <process id="Process_WaitingPlaces" name="Wait for one order's Messages at every place a process may wait" isExecutable="true">
+    <startEvent id="OrderPlaced" name="Order placed" />
+    <parallelGateway id="Split" name="Split" gatewayDirection="Diverging" />
+    <intermediateCatchEvent id="AwaitRelease" name="Await release">
+      <messageEventDefinition id="AwaitRelease_Message" messageRef="Message_Released" />
+    </intermediateCatchEvent>
+    <endEvent id="Released" name="Released" />
+    <eventBasedGateway id="AwaitTransport" name="Await transport" />
+    <intermediateCatchEvent id="CarrierNamed" name="Carrier named">
+      <messageEventDefinition id="CarrierNamed_Message" messageRef="Message_CarrierNamed" />
+    </intermediateCatchEvent>
+    <intermediateCatchEvent id="PickupNamed" name="Pickup named">
+      <messageEventDefinition id="PickupNamed_Message" messageRef="Message_PickupNamed" />
+    </intermediateCatchEvent>
+    <endEvent id="CarrierKnown" name="Carrier known" />
+    <endEvent id="PickupKnown" name="Pickup known" />
+    <userTask id="PackOrder" name="Pack the order">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="station">S-1</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <boundaryEvent id="PackingStopped" name="Packing stopped" attachedToRef="PackOrder">
+      <messageEventDefinition id="PackingStopped_Message" messageRef="Message_PackingStopped" />
+    </boundaryEvent>
+    <endEvent id="Packed" name="Packed" />
+    <endEvent id="Stopped" name="Stopped" />
+    <subProcess id="LabelOrder" name="Label the order">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="printer">P-1</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="LabelRequested" name="Label requested" />
+      <intermediateCatchEvent id="AwaitLabel" name="Await label">
+        <messageEventDefinition id="AwaitLabel_Message" messageRef="Message_LabelPrinted" />
+      </intermediateCatchEvent>
+      <endEvent id="Labelled" name="Labelled" />
+      <sequenceFlow id="Flow_LabelRequested" sourceRef="LabelRequested" targetRef="AwaitLabel" />
+      <sequenceFlow id="Flow_LabelPrinted" sourceRef="AwaitLabel" targetRef="Labelled" />
+      <subProcess id="ReplaceLabel" name="Replace a lost label" triggeredByEvent="true">
+        <startEvent id="LabelLost" name="Label lost">
+          <messageEventDefinition id="LabelLost_Message" messageRef="Message_LabelLost" />
+        </startEvent>
+        <userTask id="WriteLabel" name="Write the label" />
+        <endEvent id="LabelWritten" name="Label written" />
+        <sequenceFlow id="Flow_LabelLost" sourceRef="LabelLost" targetRef="WriteLabel" />
+        <sequenceFlow id="Flow_LabelWritten" sourceRef="WriteLabel" targetRef="LabelWritten" />
+      </subProcess>
+    </subProcess>
+    <endEvent id="OrderLabelled" name="Order labelled" />
+    <sequenceFlow id="Flow_Placed" sourceRef="OrderPlaced" targetRef="Split" />
+    <sequenceFlow id="Flow_ToRelease" sourceRef="Split" targetRef="AwaitRelease" />
+    <sequenceFlow id="Flow_Released" sourceRef="AwaitRelease" targetRef="Released" />
+    <sequenceFlow id="Flow_ToTransport" sourceRef="Split" targetRef="AwaitTransport" />
+    <sequenceFlow id="Flow_ToCarrier" sourceRef="AwaitTransport" targetRef="CarrierNamed" />
+    <sequenceFlow id="Flow_ToPickup" sourceRef="AwaitTransport" targetRef="PickupNamed" />
+    <sequenceFlow id="Flow_CarrierNamed" sourceRef="CarrierNamed" targetRef="CarrierKnown" />
+    <sequenceFlow id="Flow_PickupNamed" sourceRef="PickupNamed" targetRef="PickupKnown" />
+    <sequenceFlow id="Flow_ToPacking" sourceRef="Split" targetRef="PackOrder" />
+    <sequenceFlow id="Flow_Packed" sourceRef="PackOrder" targetRef="Packed" />
+    <sequenceFlow id="Flow_Stopped" sourceRef="PackingStopped" targetRef="Stopped" />
+    <sequenceFlow id="Flow_ToLabel" sourceRef="Split" targetRef="LabelOrder" />
+    <sequenceFlow id="Flow_Labelled" sourceRef="LabelOrder" targetRef="OrderLabelled" />
+    <subProcess id="KeepNote" name="Keep a note" triggeredByEvent="true">
+      <startEvent id="NoteAdded" name="Note added" isInterrupting="false">
+        <messageEventDefinition id="NoteAdded_Message" messageRef="Message_NoteAdded" />
+      </startEvent>
+      <userTask id="ReadNote" name="Read the note" />
+      <endEvent id="NoteRead" name="Note read" />
+      <sequenceFlow id="Flow_NoteAdded" sourceRef="NoteAdded" targetRef="ReadNote" />
+      <sequenceFlow id="Flow_NoteRead" sourceRef="ReadNote" targetRef="NoteRead" />
+    </subProcess>
+  </process>
+</definitions>

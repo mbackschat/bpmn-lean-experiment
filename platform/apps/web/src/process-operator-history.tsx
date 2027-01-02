@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
+import { isOperatorAuditWhole } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentAuditEvent,
   OperatorAuditExport,
@@ -14,64 +15,36 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
-import { LatestRequest } from "./latest-request.ts";
+import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
+import { historyRows } from "./history-rows.ts";
+import type { HistoryRow } from "./history-rows.ts";
+import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
 import {
   downloadOperatorAudit,
 } from "./operator-audit-api.ts";
-import type {
-  OperatorAuditApi,
-  OperatorAuditDownload,
-} from "./operator-audit-api.ts";
+import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import styles from "./process-operator-history.module.css";
+import { RefreshNote } from "./refresh-note.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
+import { useOperatorHistory } from "./use-operator-history.ts";
 
 export type ProcessOperatorHistoryProps = Readonly<{
   api: OperatorAuditApi;
   instance: PublicProcessInstanceIdentity;
+  /** Whether the reader is at this history, on the page's tab and on that of Operations. */
   isActive: boolean;
 }>;
 
-enum OperatorHistoryLoadKind {
-  Pending = "pending",
-  Current = "current",
-  Failed = "failed",
-}
-
-type OperatorHistoryLoadState =
-  | Readonly<{ kind: OperatorHistoryLoadKind.Pending }>
-  | Readonly<{ kind: OperatorHistoryLoadKind.Current; download: OperatorAuditDownload }>
-  | Readonly<{ kind: OperatorHistoryLoadKind.Failed; message: string }>;
-
 /** Instance-local platform action history, independent from semantic execution publication. */
 export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOperatorHistoryProps) {
-  const [state, setState] = useState<OperatorHistoryLoadState>({
-    kind: OperatorHistoryLoadKind.Pending,
-  });
-  const requests = useMemo(() => new LatestRequest(), []);
-  const failure = useRef<HTMLParagraphElement>(null);
+  const { shown, failure, isRefreshing, oldSinceMs, notReadSinceMs } = useOperatorHistory(api, instance, isActive);
+  const alert = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
-    const generation = requests.begin();
-    setState({ kind: OperatorHistoryLoadKind.Pending });
-    void api.get(instance).then((download) => {
-      if (requests.isCurrent(generation)) {
-        setState({ kind: OperatorHistoryLoadKind.Current, download });
-      }
-    }, (cause: unknown) => {
-      if (requests.isCurrent(generation)) {
-        setState({ kind: OperatorHistoryLoadKind.Failed, message: errorMessage(cause) });
-      }
-    });
-    return () => {
-      requests.invalidate();
-      api.invalidate();
-    };
-  }, [api, instance, requests]);
-
-  useEffect(() => {
-    if (isActive && state.kind === OperatorHistoryLoadKind.Failed) {
-      requestAnimationFrame(() => { failure.current?.focus(); });
+    if (isActive && failure !== null) {
+      requestAnimationFrame(() => { alert.current?.focus(); });
     }
-  }, [isActive, state]);
+  }, [isActive, failure]);
 
   return (
     <section className={styles.history} data-ui="operator-history" aria-labelledby="operator-history-heading">
@@ -80,68 +53,63 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
           <p className={styles.eyebrow}>Action history</p>
           <h3 id="operator-history-heading">Operator history</h3>
           <p>Who performed which actions, and their recorded outcomes.</p>
-          <p>Task actions and incident actions are listed separately. Their timestamps do not establish a shared order across the two lists.</p>
+          <p>Task actions and operator actions are listed separately. Their timestamps do not establish a shared order across the two lists.</p>
         </div>
-        {state.kind === OperatorHistoryLoadKind.Current ? (
-          <Button onPress={() => { downloadOperatorAudit(state.download); }}>
-            Download operator audit
+        {shown === null ? null : (
+          <Button everyPress onPress={() => { downloadOperatorAudit(shown); }}>
+            {isOperatorAuditWhole(shown.value) ? "Download operator audit" : "Download incomplete operator audit"}
           </Button>
-        ) : null}
+        )}
       </div>
-      <OperatorHistoryState state={state} failure={failure} />
+      {isRefreshing ? <RefreshNote>Loading later actions…</RefreshNote> : null}
+      <OldReading sinceMs={oldSinceMs} what="The operator history" />
+      <NotReadAgain sinceMs={notReadSinceMs} what="The operator history" />
+      {shown !== null ? <OperatorAuditCollections value={shown.value} />
+        : failure === null ? <p className={styles.status} role="status">Loading the operator audit…</p>
+          : <p className={styles.error} ref={alert} role="alert" tabIndex={-1}>Operator audit unavailable. {failure.message}</p>}
     </section>
   );
 }
 
-function OperatorHistoryState({
-  failure,
-  state,
-}: Readonly<{
-  failure: React.RefObject<HTMLParagraphElement | null>;
-  state: OperatorHistoryLoadState;
-}>) {
-  switch (state.kind) {
-    case OperatorHistoryLoadKind.Pending:
-      return <p className={styles.status} role="status">Loading the complete operator audit…</p>;
-    case OperatorHistoryLoadKind.Current:
-      return <OperatorAuditCollections value={state.download.value} />;
-    case OperatorHistoryLoadKind.Failed:
-      return (
-        <p className={styles.error} ref={failure} role="alert" tabIndex={-1}>
-          Operator audit unavailable. {state.message}
-        </p>
-      );
-  }
-}
-
 /** Renders source arrays exactly as received, without timestamp sorting or interleaving. */
 export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAuditExport }>) {
+  const [work, incidentActions] = [historyRows(value.work), historyRows(value.incidentActions)];
   return (
     <div className={styles.collections}>
+      {value.release === null ? null : <p data-ui="instance-release">{releaseText(value.release)}</p>}
       <AuditCollectionHeading
         count={value.work.events.length}
         headEventId={value.work.headEventId}
         id="work-actions-heading"
         label="Work actions"
       />
-      {value.work.events.length === 0 ? (
+      <HistoryCompletenessLine completeness={value.work.completeness} isFiltered={false} />
+      {work.length === 0 ? (
         <p className={styles.empty}>No Work actions were captured through this empty head.</p>
       ) : (
-        <WorkActionsTable events={value.work.events} />
+        <WorkActionsTable rows={work} />
       )}
       <AuditCollectionHeading
         count={value.incidentActions.events.length}
         headEventId={value.incidentActions.headEventId}
         id="incident-actions-heading"
-        label="Incident actions"
+        label="Operator actions"
       />
-      {value.incidentActions.events.length === 0 ? (
-        <p className={styles.empty}>No incident actions were captured through this empty head.</p>
+      <HistoryCompletenessLine completeness={value.incidentActions.completeness} isFiltered={false} />
+      {incidentActions.length === 0 ? (
+        <p className={styles.empty}>No operator actions were captured through this empty head.</p>
       ) : (
-        <IncidentActionsTable events={value.incidentActions.events} />
+        <IncidentActionsTable rows={incidentActions} />
       )}
     </div>
   );
+}
+
+/** Why the platform follows the instance no more, by whom and when. */
+function releaseText({ actorId, recordedAt, cause, temporalPutBack }: NonNullable<OperatorAuditExport["release"]>): string {
+  const missing = cause === "tooEarly" ? " It was missing earlier than Temporal deletes an ended instance, as far as the platform could tell." : "";
+  const putBack = temporalPutBack ? " It was confirmed that Temporal had been put back on purpose." : "";
+  return `Released at ${recordedAt} by ${actorId}, because Temporal did not know this instance.${missing}${putBack}`;
 }
 
 function AuditCollectionHeading({
@@ -163,14 +131,14 @@ function AuditCollectionHeading({
   );
 }
 
-function WorkActionsTable({ events }: Readonly<{ events: readonly WorkAuditEvent[] }>) {
+function WorkActionsTable({ rows }: Readonly<{ rows: readonly HistoryRow<WorkAuditEvent>[] }>) {
   return (
     <DataTable
       aria-label="Work actions"
-      columns={workColumns}
+      columns={historyColumns(workColumns, rows)}
       responsiveMode={DataTableResponsiveMode.Cards}
-      rowId={(event) => event.eventId}
-      rows={events}
+      rowId={(row) => row.id}
+      rows={rows}
     />
   );
 }
@@ -213,14 +181,14 @@ const workColumns: readonly DataTableColumn<WorkAuditEvent>[] = [{
   cell: (event) => event.action.outcome,
 }];
 
-function IncidentActionsTable({ events }: Readonly<{ events: readonly IncidentAuditEvent[] }>) {
+function IncidentActionsTable({ rows }: Readonly<{ rows: readonly HistoryRow<IncidentAuditEvent>[] }>) {
   return (
     <DataTable
-      aria-label="Incident actions"
-      columns={incidentColumns}
+      aria-label="Operator actions"
+      columns={historyColumns(incidentColumns, rows)}
       responsiveMode={DataTableResponsiveMode.Cards}
-      rowId={(event) => event.eventId}
-      rows={events}
+      rowId={(row) => row.id}
+      rows={rows}
     />
   );
 }
@@ -247,46 +215,30 @@ const incidentColumns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
   cell: (event) => <code>{event.hostingProcessInstanceId}</code>,
 }, {
   id: "incident",
-  header: "Incident occurrence",
-  responsiveLabel: "Incident occurrence",
+  header: "Incident, held step or instance",
+  responsiveLabel: "Incident, held step or instance",
   cardWidth: DataTableCardWidth.Full,
-  cell: (event) => <code>{incidentLabel(event)}</code>,
+  cell: (event) => <code>{auditedSubjectLabel(event)}</code>,
 }, {
   id: "action",
   header: "Action",
   responsiveLabel: "Action",
-  cell: (event) => <><code>{event.actionId}</code><br />{incidentActionLabel(event)}</>,
+  cell: (event) => <><code>{event.actionId}</code><br />{auditedIncidentActionLabel(event.actionKind)}</>,
 }, {
   id: "outcome",
   header: "Outcome",
   responsiveLabel: "Outcome",
-  cell: (event) => event.outcome,
+  cell: (event) => auditedIncidentOutcomeLabel(event),
 }];
 
 function occurrenceLabel(value: WorkAuditEvent["taskId"]): string {
   return `${value.processInstanceId} / ${value.elementId} / activation ${value.activation}`;
 }
 
-function incidentLabel(event: IncidentAuditEvent): string {
-  const { effectId } = event.incidentId;
-  return `${effectId.processInstanceId} / ${effectId.elementId} / activation ${effectId.activation} / generation ${event.incidentId.generation}`;
-}
-
 function workActionLabel(event: WorkAuditEvent): string {
   switch (event.action.kind) {
     case "claim": return "Claim";
-    case "release": return "Release";
+    case "release": return event.action.heldBy === undefined ? "Release" : `Free task held by ${event.action.heldBy}`;
     case "completion": return "Complete";
   }
-}
-
-function incidentActionLabel(event: IncidentAuditEvent): string {
-  switch (event.actionKind) {
-    case "retryIncident": return "Retry";
-    case "cancelIncidentProcess": return "Cancel Process";
-  }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown operator audit failure";
 }

@@ -4,12 +4,12 @@
  * the subset reaches its stable code; each control is the same construct in its admitted form.
  */
 import {
-  activity, append, computed, conditionOn, definitionRef, end, flow, juel, mapping, refusalTests, ruleWork, start, task, userWork, variable,
+  activity, append, computed, conditionOn, definitionRef, end, flow, juel, mapping, refusalTests, ruleWork, start, task, text, userWork, variable,
   withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
-  any, between, cmp, decision, eq, grades, input, lit, output, resource, rule, ruleProgram, table, tests,
+  any, between, cmp, decision, eq, grades, input, lit, not, output, resource, rule, ruleProgram, table, tests,
 } from "./decision-support.ts";
 
 const withRule = (work: Json, resources: Json[] = [resource([grades("d", "unique")])]) =>
@@ -19,9 +19,15 @@ const admitted = withRule({});
 const withEnvelope = (env: Json) => (_program: Json): Json => ruleProgram({}, [resource([grades("d", "unique")])], env);
 /** A program carrying the one decision `d` with `logic`. */
 const withLogic = (logic: Json) => withRule({}, [resource([decision("d", logic)])]);
+/** The decision task writing `grade` from a table whose only output has no name. */
+const nameless = (work: Json) =>
+  withRule({ resultVariable: "grade", ...work }, [resource([decision("d", table("unique", [input("score")], [output(null)], []))])]);
 const oneRule = (inputs: Json[], outputs: Json[], entries: Array<Json | string>, results: Array<Json | string>, hitPolicy = "unique") =>
   withLogic(table(hitPolicy, inputs, outputs, [rule("r1", entries, results)]));
 const integerTest = (entry: Json | string) => oneRule([input("score")], [output("grade")], [entry], [lit.str("x")]);
+/** One rule whose entry tests the `date` input `due`. */
+const dateTest = (entry: Json | string) => oneRule([input("due", "date")], [output("grade")], [entry], [lit.str("x")]);
+const limit = tests({ compare: { operator: "lt", bound: lit.at("2026-01-01T00:00:00.5") } });
 const stringOutput = (value: Json | string, typeRef: Json | string | null = "string") =>
   oneRule([input("score")], [output("grade", typeRef)], [any], [value]);
 const foreignText = (text: string, language: string | null = null): Json => ({ foreign: { value: { language, text } } });
@@ -50,7 +56,7 @@ const inCalled = (copied: boolean) => (program: Json): Json => {
       copy(activity(`CT${suffix}`, ruleWork(), { incoming: [], outgoing: [] }), "CT"), copy(end(`CE${suffix}`), "CE")),
     flow(`cs${suffix}`, `CS${suffix}`, `CT${suffix}`), flow(`ce${suffix}`, `CT${suffix}`, `CE${suffix}`)),
     processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
-      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 
@@ -69,13 +75,27 @@ const rows: Row[] = [
     control: withEnvelope({ outputs: [mapping("copy", variable("grade"))] }) },
   { code: "work.rule.decisionExpression", description: "a decisionRef given by an expression",
     mutate: withRule({ decision: computed(variable("key")) }), control: admitted },
-  { code: "work.rule.binding", description: "a decisionRef bound by deployment", mutate: withRule({ binding: "deployment" }), control: admitted },
+  { code: "work.rule.binding", description: "a decisionRef bound by version",
+    mutate: withRule({ binding: { version: { value: text("1") } } }), control: withRule({ binding: "deployment" }) },
+  { code: "work.rule.binding", description: "a decisionRef bound by version tag",
+    mutate: withRule({ binding: { versionTag: { value: text("spring") } } }), control: admitted },
+  { code: "work.rule.decisionMissing", description: "a decisionRef bound by deployment that no carried resource declares",
+    mutate: withRule({ binding: "deployment" }, []), control: withRule({ binding: "deployment" }) },
   { code: "work.rule.tenant", description: "a decisionRef with a tenant", mutate: withRule({ tenant: { literal: { value: "t" } } }), control: admitted },
   { code: "work.rule.decisionMissing", description: "a decisionRef no carried resource declares", mutate: withRule({}, []), control: admitted },
   { code: "work.rule.acrossDeployments", description: "a decision task in a copy of another deployment's process",
     mutate: inCalled(true), control: inCalled(false) },
   { code: "work.rule.resultVariable", description: "a result variable named decisionResult",
     mutate: withRule({ resultVariable: "decisionResult" }), control: withRule({ resultVariable: "grade" }) },
+  { code: "work.rule.outputName", description: "a map of a nameless output",
+    mutate: nameless({ resultMapping: "singleResult" }), control: nameless({ resultMapping: "singleEntry" }) },
+  { code: "work.rule.outputName", description: "a list of maps of a nameless output",
+    mutate: nameless({ resultMapping: "resultList" }), control: nameless({ resultMapping: "collectEntries" }) },
+  { code: "work.rule.outputName", description: "a map of a nameless output into a variable",
+    mutate: nameless({ resultMapping: "singleResult" }), control: nameless({ resultMapping: "singleResult", resultVariable: null }) },
+  { code: "process.definition.binding", description: "a DMN resource bound to a tenant",
+    mutate: withRule({}, [resource([grades("d", "unique")], { tenant: "t" })]),
+    control: withRule({}, [resource([grades("d", "unique")], { tenant: null })]) },
   { code: "decision.namespace", description: "a DMN 1.1 resource",
     mutate: withRule({}, [resource([grades("d", "unique")], { namespace: "http://www.omg.org/spec/DMN/20151101/dmn.xsd" })]), control: admitted },
   { code: "decision.expressionLanguage", description: "a resource whose expression language is JUEL",
@@ -106,15 +126,35 @@ const rows: Row[] = [
     mutate: withLogic(table("unique", [input("score", { foreign: { name: "Integer" } })], [output("grade")], [])) },
   { code: "decision.typeRef", description: "an output typeRef double",
     mutate: withLogic(table("unique", [input("score")], [output("grade", { foreign: { name: "double" } })], [])) },
-  // A3 fills the `double` typeRef the IL carries; until then admission refuses it as it refuses the unread spelling.
-  { code: "decision.typeRef", description: "an input typeRef double",
-    mutate: withLogic(table("unique", [input("score", "double")], [output("grade")], [])) },
-  // A later level converts to the `long` and `date` typeRefs the IL carries; until then admission refuses both.
-  { code: "decision.typeRef", description: "an input typeRef long",
-    mutate: withLogic(table("unique", [input("score", "long")], [output("grade")], [])) },
-  { code: "decision.typeRef", description: "an output typeRef date",
-    mutate: withLogic(table("unique", [input("score")], [output("grade", "date")], [])) },
-  { code: "decision.outputName", description: "a nameless output", mutate: withLogic(table("unique", [input("score")], [output(null)], [])) },
+  ...(["2026-01-01T00:00:00Z", "2026-01-01T00:00:00+01:00", "2026-02-29T00:00:00", "2026-01-01T24:00:00", "2026-01-01T00:00:00.0001",
+    "0000-01-01T00:00:00", "2026-01-01t00:00:00", "2026-01-01", "2026-01-01T00:00", "2026-01-01T00:00:00@Europe/Berlin", "soon", ""]).flatMap((text): Row[] => [
+    { code: "decision.date", description: `a test ${JSON.stringify(text)} of a date input`, mutate: dateTest(tests(eq(lit.at(text)))), control: dateTest(limit) },
+    { code: "decision.date", description: `a bound ${JSON.stringify(text)} of a date input`,
+      mutate: dateTest(tests({ compare: { operator: "lt", bound: lit.at(text) } })), control: dateTest(limit) },
+    { code: "decision.date", description: `the high end ${JSON.stringify(text)} of an interval of a date input`,
+      mutate: dateTest(not({ interval: { value: { low: lit.at("2026-01-01T00:00:00"), lowClosed: true, high: lit.at(text), highClosed: true } } })),
+      control: dateTest(limit) },
+  ]),
+  ...([lit.str("2026-01-01T00:00:00"), lit.num(5), lit.bool(true)]).map((literal): Row => (
+    { code: "decision.testKind", description: `a test ${JSON.stringify(literal)} of a date input`, mutate: dateTest(tests(eq(literal))),
+      control: dateTest(tests(eq(lit.null))) })),
+  { code: "decision.testKind", description: "a number bound of a date input", mutate: dateTest(tests(cmp("lt", 5))), control: dateTest(limit) },
+  ...["string", "integer", "long", "double", "boolean"].map((typeRef): Row => (
+    { code: "decision.testKind", description: `a date test of a ${typeRef} input`,
+      mutate: oneRule([input("x", typeRef)], [output("grade")], [limit], [lit.str("x")]), control: dateTest(limit) })),
+  ...(["2026-01-01T00:00:00", "2026-01-01T00:00:00.500", "2026-01-01T00:00:00z", "2026-01-01t00:00:00Z", "2026-01-01T00:00:00+18:01", "2026-01-01T00:00:00+19:00",
+    "2026-02-29T00:00:00Z", "2026-01-01T00:00:00.0001Z", "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "2026-01-01"]).map((text): Row => (
+    { code: "decision.date", description: `an output ${JSON.stringify(text)} under date`, mutate: stringOutput(lit.at(text), "date"),
+      control: stringOutput(lit.at("2026-01-01T00:00:00.500+01:00"), "date") })),
+  ...([lit.str("2026-01-01T00:00:00"), lit.str("2026-01-01T00:00:00Z"), lit.num(5), lit.bool(true)]).map((literal): Row => (
+    { code: "decision.date", description: `an output ${JSON.stringify(literal)} under date`, mutate: stringOutput(literal, "date"),
+      control: stringOutput(lit.null, "date") })),
+  ...["string", "integer", "long", "double", "boolean", null].map((typeRef): Row => (
+    { code: "decision.date", description: `a date output under ${typeRef ?? "no type"}`, mutate: stringOutput(lit.at("2026-01-01T00:00:00Z"), typeRef),
+      control: stringOutput(lit.at("2026-01-01T00:00:00Z"), "date") })),
+  { code: "decision.outputName", description: "a nameless output beside another",
+    mutate: withLogic(table("unique", [input("score")], [output("grade"), output(null)], [])),
+    control: withLogic(table("unique", [input("score")], [output(null)], [])) },
   { code: "decision.outputName", description: "two outputs of one name",
     mutate: withLogic(table("unique", [input("score")], [output("grade"), output("grade")], [])),
     control: withLogic(table("unique", [input("score")], [output("grade"), output("label")], [])) },
@@ -144,14 +184,38 @@ const rows: Row[] = [
     control: stringOutput(lit.bool(true), "boolean") },
   { code: "decision.number", description: "an integer output beyond int", mutate: stringOutput(lit.num(2147483648), "integer"),
     control: stringOutput(lit.num(2147483647), "integer") },
-  { code: "decision.negativeInteger", description: "a negative number output under integer",
-    mutate: stringOutput(lit.num(-1), "integer"), control: stringOutput(lit.num(-1), "string") },
-  { code: "decision.negativeInteger", description: "a negative integer text output under integer",
-    mutate: stringOutput(lit.str("-1"), "integer"), control: stringOutput(lit.str("-0"), "integer") },
+  { code: "decision.number", description: "an integer output below int", mutate: stringOutput(lit.num(-2147483649), "integer"),
+    control: stringOutput(lit.num(-2147483648), "integer") },
+  ...["double", "long"].flatMap((typeRef): Row[] => [
+    { code: "decision.testKind", description: `a String literal test of a ${typeRef} input`,
+      mutate: oneRule([input("x", typeRef)], [output("grade")], [tests(eq(lit.str("5")))], [lit.str("x")]),
+      control: oneRule([input("x", typeRef)], [output("grade")], [tests(eq(lit.num(5)), eq(lit.num(25, 1)), eq(lit.null))], [lit.str("x")]) },
+    { code: "decision.testKind", description: `a Boolean literal test of a ${typeRef} input`,
+      mutate: oneRule([input("x", typeRef)], [output("grade")], [tests(eq(lit.bool(true)))], [lit.str("x")]) },
+    { code: "decision.number", description: `a sixteen-digit test of a ${typeRef} input`,
+      mutate: oneRule([input("x", typeRef)], [output("grade")], [tests(eq(lit.num("9007199254740991")))], [lit.str("x")]) },
+  ]),
+  { code: "decision.number", description: "a long output with a fraction", mutate: stringOutput(lit.num(25, 1), "long"),
+    control: stringOutput(lit.num(25), "long") },
+  { code: "decision.number", description: "a long output beyond the portable range", mutate: stringOutput(lit.num("10000000000000000"), "long"),
+    control: stringOutput(lit.num("9007199254740991"), "long") },
+  { code: "decision.number", description: "a long text output beyond the portable range", mutate: stringOutput(lit.str("9007199254740992"), "long"),
+    control: stringOutput(lit.str("-9007199254740991"), "long") },
+  ...["integer", "long"].map((typeRef): Row => (
+    { code: "decision.number", description: `a text output under ${typeRef} with a digit beyond ASCII, which Java reads`,
+      mutate: stringOutput(lit.str("٧"), typeRef), control: stringOutput(lit.str("seven"), typeRef) })),
+  { code: "decision.outputText", description: "a text output under boolean with a letter beyond ASCII, which Java folds",
+    mutate: stringOutput(lit.str("falſe"), "boolean"), control: stringOutput(lit.str("False"), "boolean") },
+  { code: "decision.number", description: "a double output of sixteen digits", mutate: stringOutput(lit.num("1234567890123456", 1), "double"),
+    control: stringOutput(lit.num("123456789012345", 1), "double") },
+  { code: "decision.number", description: "a double text output that is a negative zero", mutate: stringOutput(lit.str("-0.0"), "double"),
+    control: stringOutput(lit.str("0.0"), "double") },
+  { code: "decision.textTooLong", description: "a double text output of more digits than are computed with",
+    mutate: stringOutput(lit.str("1".repeat(4097)), "double"), control: stringOutput(lit.str("1".repeat(4096)), "double") },
   { code: "decision.textTooLong", description: "a String output over textBytes",
-    mutate: stringOutput(lit.str("x".repeat(1025))), control: stringOutput(lit.str("x".repeat(1024))) },
+    mutate: stringOutput(lit.str("x".repeat(8193))), control: stringOutput(lit.str("x".repeat(8192))) },
   { code: "decision.textTooLong", description: "an untyped String output over textBytes",
-    mutate: stringOutput(lit.str("é".repeat(513)), null), control: stringOutput(lit.str("é".repeat(512)), null) },
+    mutate: stringOutput(lit.str("é".repeat(4097)), null), control: stringOutput(lit.str("é".repeat(4096)), null) },
   { code: "decision.blankOutput", description: "a blank output entry", mutate: stringOutput("blank") },
   { code: "decision.schema", description: "a rule with fewer input entries than inputs",
     mutate: oneRule([input("score"), input("channel", "string")], [output("grade")], [any], [lit.str("x")]),

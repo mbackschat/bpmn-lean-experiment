@@ -6,6 +6,10 @@
   "license": "MIT",
   "exports": {
     ".": "./dist/index.js",
+    "./admission": {
+      "types": "./dist/admission-registry.d.ts",
+      "import": "./dist/admission-registry.js"
+    },
     "./testing": {
       "types": "./dist/run.d.ts",
       "import": "./dist/run.js"

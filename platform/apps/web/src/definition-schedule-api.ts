@@ -8,7 +8,7 @@ import {
   definitionSchedulePath,
   definitionSchedulesPath,
   DefinitionScheduleStatus,
-  LegacyPublicApiErrorCodes,
+  DefinitionScheduleApiErrorCodes,
   parseWireJson,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -19,6 +19,7 @@ import type {
   PutDefinitionScheduleRequest,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import {
   DefinitionApiError,
   DefinitionProtocolError,
@@ -39,7 +40,7 @@ export class DefinitionScheduleApiClient {
       throw new TypeError("definition schedule API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async create(
@@ -158,14 +159,18 @@ export class DefinitionScheduleApiClient {
     return await this.#readItem("GET", definition, scheduleId);
   }
 
+  /** The cancelled schedule, or the one the platform took away because nobody can tell its outcome any more. */
   async cancel(
     definition: DeployedDefinitionVersion,
     scheduleId: string,
   ): Promise<DefinitionSchedule> {
     const schedule = await this.#readItem("DELETE", definition, scheduleId);
-    if (schedule.status !== DefinitionScheduleStatus.Cancelled) {
+    if (
+      schedule.status !== DefinitionScheduleStatus.Cancelled &&
+      schedule.status !== DefinitionScheduleStatus.OutcomeUnknown
+    ) {
       throw new DefinitionProtocolError(
-        "definition-schedule cancellation response is not cancelled",
+        "definition-schedule cancellation response is neither cancelled nor of unknown outcome",
       );
     }
     return schedule;
@@ -208,7 +213,7 @@ export class DefinitionScheduleApiClient {
   async #throwApiError(response: Response): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, DefinitionScheduleApiErrorCodes),
       "definition-schedule API error response",
     );
     throw new DefinitionApiError(

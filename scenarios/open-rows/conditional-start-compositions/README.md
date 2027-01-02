@@ -25,6 +25,7 @@ A Condition start stimulus carries the context as its start variables and names 
 | [large-order-text-true](large-order-text-true.scenario.json) | large-order | `amount` as the String `2500`. |
 | [large-order-below-threshold](large-order-below-threshold.scenario.json) | large-order | `amount` as the Integer 10. |
 | [large-order-absent](large-order-absent.scenario.json) | large-order | No variable. |
+| [none-trigger-names-conditional-start](none-trigger-names-conditional-start.scenario.json) | large-order | A start with no trigger that names *Large order* and brings `amount` as the Integer 10. |
 | [expedited-order-true](expedited-order-true.scenario.json) | expedited-order | `expedite` as the Boolean true. |
 | [expedited-order-false](expedited-order-false.scenario.json) | expedited-order | `expedite` as the Boolean false. |
 | [expedited-order-null](expedited-order-null.scenario.json) | expedited-order | `expedite` as a present null. |

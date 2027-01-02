@@ -8,7 +8,10 @@ defaultTargets = ["Kernel", "kernelRun"]
 # option once Lean filters those tags by exposed body; the build modularity specification lists the definitions that keep it.
 # Auto-bound implicits stay off: with them an unresolved name in a statement silently became a quantified argument
 # (eight law statements in K0.11's item-position slice, 2026-11-23); a module declares such names with `variable`.
-leanOptions = { Elab.async = false, backward.match.sparseCases = false, autoImplicit = false, relaxedAutoImplicit = false }
+# Every declaration's elaboration is capped at 50,000 thousand heartbeats (guard 15, `kernelHeartbeatCap` in
+# scripts/kernel-guards-placement.ts): heartbeats count allocations, so a proof whose cost outgrows its definition fails
+# the build deterministically, where a time bound depends on the runner's load.
+leanOptions = { Elab.async = false, backward.match.sparseCases = false, autoImplicit = false, relaxedAutoImplicit = false, maxHeartbeats = 50000 }
 # Lean's own per-process memory limit in MiB: a module whose elaboration or kernel check exceeds 2 GiB
 # fails the build (owner decision 2026-10-25). It is a command-line argument because Lake v4.34.1 passes
 # `leanOptions` through `--setup` (Lake/Build/Actions.lean), which the shell does not read for `max_memory`.

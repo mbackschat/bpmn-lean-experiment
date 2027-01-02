@@ -11,6 +11,7 @@ const exactCommand = {
   initialVariables: [
     { name: "approved", value: { kind: "boolean", value: true } },
     { name: "attempt", value: { kind: "integer", value: 3 } },
+    { name: "balance", value: { kind: "integer", value: -3 } },
     { name: "items", value: { kind: "stringList", value: ["contract", "invoice", "receipt"] } },
     { name: "note", value: { kind: "string", value: "ready" } },
     { name: "optional", value: { kind: "null" } },
@@ -23,7 +24,7 @@ test("decodes and canonically serializes the complete Product 1 start-value doma
   const bytes = serializeDefinitionVersionStartCommand(exactCommand);
   assert.equal(
     new TextDecoder().decode(bytes),
-    '{"initialVariables":[{"name":"approved","value":{"kind":"boolean","value":true}},{"name":"attempt","value":{"kind":"integer","value":3}},{"name":"items","value":{"kind":"stringList","value":["contract","invoice","receipt"]}},{"name":"note","value":{"kind":"string","value":"ready"}},{"name":"optional","value":{"kind":"null"}}]}',
+    '{"initialVariables":[{"name":"approved","value":{"kind":"boolean","value":true}},{"name":"attempt","value":{"kind":"integer","value":3}},{"name":"balance","value":{"kind":"integer","value":-3}},{"name":"items","value":{"kind":"stringList","value":["contract","invoice","receipt"]}},{"name":"note","value":{"kind":"string","value":"ready"}},{"name":"optional","value":{"kind":"null"}}]}',
   );
   assert.deepEqual(decodeCanonicalDefinitionVersionStartCommand(bytes), exactCommand);
 });
@@ -60,9 +61,9 @@ test("rejects open, missing, noncanonical, duplicate, and malformed start comman
   );
   assert.throws(
     () => decodeDefinitionVersionStartCommand({
-      initialVariables: [{ name: "input", value: { kind: "integer", value: -1 } }],
+      initialVariables: [{ name: "input", value: { kind: "integer", value: -Number.MAX_SAFE_INTEGER - 1 } }],
     }),
-    /nonnegative safe integer/u,
+    /safe integer other than negative zero/u,
   );
   assert.throws(
     () => decodeDefinitionVersionStartCommand({
@@ -103,4 +104,23 @@ test("canonical recovery refuses equivalent but noncanonical, duplicate-key, and
     () => decodeCanonicalDefinitionVersionStartCommand(Uint8Array.of(0xff)),
     /malformed canonical definition start command/u,
   );
+});
+
+test("a command without a business key has the bytes it had before there was one, and a key is a member of its own", () => {
+  const text = (command: unknown) => new TextDecoder().decode(serializeDefinitionVersionStartCommand(command));
+  const values = [{ name: "item", value: { kind: "string", value: "contract" } }];
+  assert.equal(text({ initialVariables: values }), '{"initialVariables":[{"name":"item","value":{"kind":"string","value":"contract"}}]}');
+  assert.equal(text({ initialVariables: [], businessKey: "4711" }), '{"businessKey":"4711","initialVariables":[]}');
+  assert.deepEqual(decodeCanonicalDefinitionVersionStartCommand(new TextEncoder().encode('{"businessKey":"4711","initialVariables":[]}')),
+    { businessKey: "4711", initialVariables: [] });
+});
+
+test("a business key has 1 to 255 characters, and every other one is refused with a sentence", () => {
+  for (const businessKey of ["7", " ", "K".repeat(255), "\u{1F680}".repeat(255)]) {
+    assert.deepEqual(decodeDefinitionVersionStartCommand({ initialVariables: [], businessKey }), { initialVariables: [], businessKey });
+  }
+  for (const businessKey of ["", "K".repeat(256), "\ud800", null, 4711, undefined]) {
+    assert.throws(() => decodeDefinitionVersionStartCommand({ initialVariables: [], businessKey }),
+      { name: "TypeError", message: "The business key must have 1 to 255 characters. Leave it out for an instance without one." });
+  }
 });

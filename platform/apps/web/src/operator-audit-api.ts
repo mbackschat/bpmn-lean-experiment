@@ -1,6 +1,7 @@
 import {
   decodeCanonicalOperatorAuditExport,
   decodePublicApiErrorResponse,
+  isOperatorAuditWhole,
   operatorAuditExportFilename,
   operatorAuditExportPath,
   OperatorAuditApiErrorCodes,
@@ -12,6 +13,7 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import { LatestRequest } from "./latest-request.ts";
 
 const jsonMediaType = "application/json";
@@ -24,7 +26,6 @@ export type OperatorAuditDownload = Readonly<{
 
 export type OperatorAuditApi = Readonly<{
   get(instance: PublicProcessInstanceIdentity): Promise<OperatorAuditDownload>;
-  invalidate(): void;
 }>;
 
 export class OperatorAuditApiError extends Error {
@@ -65,7 +66,7 @@ export class OperatorAuditApiClient implements OperatorAuditApi {
       throw new TypeError("Operator audit API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async get(requestedInstance: PublicProcessInstanceIdentity): Promise<OperatorAuditDownload> {
@@ -77,26 +78,23 @@ export class OperatorAuditApiClient implements OperatorAuditApi {
     );
     this.#requireCurrent(generation);
     if (response.status !== 200) await this.#throwApiError(response);
-    requireCanonicalJsonMediaType(response);
-    const filename = requireAttachmentFilename(
-      response.headers.get("content-disposition"),
-      operatorAuditExportFilename(instance.processInstanceId),
-    );
+    requireJsonMediaType(response);
     const bytes = new Uint8Array(await response.arrayBuffer());
     this.#requireCurrent(generation);
+    let value: OperatorAuditExport;
     try {
-      const value = decodeCanonicalOperatorAuditExport(bytes, instance);
-      return { bytes: bytes.slice(), filename, value };
+      value = decodeCanonicalOperatorAuditExport(bytes, instance);
     } catch (cause: unknown) {
       throw new OperatorAuditProtocolError(
         "operator audit export is not the exact canonical representation",
         { cause },
       );
     }
-  }
-
-  invalidate(): void {
-    this.#requests.invalidate();
+    const filename = requireAttachmentFilename(
+      response.headers.get("content-disposition"),
+      operatorAuditExportFilename(instance.processInstanceId, isOperatorAuditWhole(value)),
+    );
+    return { bytes: bytes.slice(), filename, value };
   }
 
   #requireCurrent(generation: number): void {
@@ -153,12 +151,6 @@ function requireJsonMediaType(response: Response): void {
   const mediaType = response.headers.get("content-type")
     ?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== jsonMediaType) {
-    throw new OperatorAuditProtocolError("operator audit export has an unexpected media type");
-  }
-}
-
-function requireCanonicalJsonMediaType(response: Response): void {
-  if (response.headers.get("content-type")?.trim().toLowerCase() !== `${jsonMediaType}; charset=utf-8`) {
     throw new OperatorAuditProtocolError("operator audit export has an unexpected media type");
   }
 }

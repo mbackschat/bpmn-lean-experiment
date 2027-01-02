@@ -3,12 +3,18 @@ import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
 import {
+  DefinitionStartApiErrorCodes,
   ProcessInstanceStartStatus,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
+  undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCompilationStatus,
+  DefinitionStartDescriptionStatus,
+  DefinitionStartReadinessStatus,
+  definitionStartAddressTakenCode,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -21,11 +27,16 @@ import {
   ConfirmedProcessInstancePublicationService,
   DefinitionDeploymentService,
   DefinitionHttpRoutes,
+  DefinitionStartFailingError,
+  DefinitionStartUndecidedError,
   DefinitionStartService,
   InMemoryConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
+  DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
+  DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
   ExactArtifactStore,
@@ -36,6 +47,9 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { testDeployment } from "./support/direct-start-host.ts";
+import { noCalls } from "./support/no-calls.ts";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const bytes = new TextEncoder().encode("<exact-process/>");
 const storedDefinition = {
@@ -62,6 +76,7 @@ const StartBehavior = {
   IntegrityFailure: "integrityFailure",
   PrepareThrow: "prepareThrow",
   Throw: "throw",
+  AddressTaken: "addressTaken",
 } as const;
 
 type StartBehavior = typeof StartBehavior[keyof typeof StartBehavior];
@@ -81,6 +96,7 @@ test("starts an exact definition version and returns only the public instance id
   assert.equal(response?.headers.get("content-type"), "application/json; charset=utf-8");
   assert.deepEqual(await responseJson(response), {
     status: ProcessInstanceStartStatus.Started,
+    contentCompared: true,
     instance: {
       processInstanceId: "public-instance-1",
       definition: storedDefinition,
@@ -89,6 +105,22 @@ test("starts an exact definition version and returns only the public instance id
   assert.equal(fixture.repositoryGets, 1);
   assert.equal(fixture.startCalls, 1);
   assert.deepEqual(fixture.initialVariableCalls, [command.initialVariables]);
+});
+
+test("a start takes a business key of up to 255 characters, and refuses an empty or longer one with a sentence before the engine is asked", async () => {
+  for (const businessKey of ["7", "K".repeat(255)]) {
+    assert.equal((await createFixture(StartBehavior.Started).routes.handle(startRequest({ initialVariables: [], businessKey })))?.status, 201);
+  }
+  for (const businessKey of ["", "K".repeat(256)]) {
+    const fixture = createFixture(StartBehavior.Started);
+    const response = await fixture.routes.handle(startRequest({ initialVariables: [], businessKey }));
+    assert.equal(response?.status, 422);
+    assert.deepEqual(await responseJson(response), { error: {
+      code: PublicApiErrorCode.InvalidRequest,
+      message: "The business key must have 1 to 255 characters. Leave it out for an instance without one.",
+    } });
+    assert.equal(fixture.startCalls, 0);
+  }
 });
 
 test("maps pre-start rejection to 422 with the exact definition and opaque failure", async () => {
@@ -107,6 +139,47 @@ test("maps pre-start rejection to 422 with the exact definition and opaque failu
   });
 });
 
+test("a start the engine fails to carry on is told as such, and the cause goes to the internal report alone", async () => {
+  const internal = recordingInternalFailures();
+  const failing = new DefinitionStartFailingError(storedDefinition, { cause: new Error("private engine detail") });
+  const refused = async (): Promise<never> => { throw failing; };
+  const routes = withTakenErrors(new DefinitionHttpRoutes(
+    {} as DefinitionDeploymentService,
+    { start: refused } as unknown as DefinitionStartService,
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
+
+  const response = await routes.handle(startRequest({ initialVariables: [] }));
+
+  assert.equal(response?.status, 503, "the outcome is open, so the same start may be sent again");
+  assert.deepEqual(await responseJson(response), { error: {
+    code: PublicApiErrorCode.StartFailing,
+    message: "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
+  } });
+  assert.equal(internal.reports[0]?.error, failing);
+});
+
+test("a start whose outcome is open has a code of its own, tells to repeat the same request and when, and is no internal failure", async () => {
+  const internal = recordingInternalFailures();
+  const undecided = new DefinitionStartUndecidedError(storedDefinition, { cause: new Error("private engine detail") });
+  const refused = async (): Promise<never> => { throw undecided; };
+  const routes = withTakenErrors(new DefinitionHttpRoutes(
+    {} as DefinitionDeploymentService,
+    { start: refused } as unknown as DefinitionStartService,
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
+
+  const response = await routes.handle(startRequest({ initialVariables: [] }));
+
+  assert.equal(response?.status, 503);
+  assert.equal(response.headers.get("retry-after"), String(undecidedStartRetrySeconds));
+  assert.deepEqual(await responseJson(response), { error: {
+    code: PublicApiErrorCode.StartUndecided,
+    message: "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can.",
+  } });
+  assert.deepEqual(internal.reports, []);
+});
+
 test("returns 404 for an unknown exact version without entering engine start", async () => {
   const fixture = createFixture(StartBehavior.Started, []);
 
@@ -123,14 +196,14 @@ test("returns 404 for an unknown exact version without entering engine start", a
 test("rejects query, missing or wrong media type, and malformed claimed length before service entry", async () => {
   const cases = [
     { request: startRequest({ initialVariables: [] }, `${startUrl()}?unexpected=1`), status: 400 },
-    { request: new Request(startUrl(), { method: "POST" }), status: 415 },
+    { request: new Request(startUrl(), { method: "PUT" }), status: 415 },
     new Request(startUrl(), {
-      method: "POST",
+      method: "PUT",
       headers: { "content-type": "text/plain" },
       body: '{"initialVariables":[]}',
     }),
     { request: new Request(startUrl(), {
-      method: "POST",
+      method: "PUT",
       headers: { "content-type": "application/json", "content-length": "invalid" },
       body: '{"initialVariables":[]}',
     }), status: 400 },
@@ -156,7 +229,7 @@ test("rejects malformed chunked JSON and recursively invalid commands before ser
     },
   });
   const init = {
-    method: "POST",
+    method: "PUT",
     headers: { "content-type": "application/json" },
     body: stream,
     duplex: "half",
@@ -177,10 +250,10 @@ test("rejects malformed chunked JSON and recursively invalid commands before ser
 });
 
 test("refuses raw noncanonical start integers before typed command decoding", async () => {
-  for (const token of ["-1", "1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993"]) {
+  for (const token of ["-9007199254740992", "1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993"]) {
     const fixture = createFixture();
     const response = await fixture.routes.handle(new Request(startUrl(), {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "PUT", headers: { "content-type": "application/json" },
       body: `{"initialVariables":[{"name":"input","value":{"kind":"integer","value":${token}}}]}`,
     }));
     assert.equal(response?.status, 400, token);
@@ -191,11 +264,11 @@ test("refuses raw noncanonical start integers before typed command decoding", as
   // even at a position whose typed decoder would reject any number (contracts README, exact scalar boundary).
   const positioned = createFixture();
   const refused = await positioned.routes.handle(new Request(startUrl(), {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "PUT", headers: { "content-type": "application/json" },
     body: '{"initialVariables":[{"name":"input","value":{"kind":"string","value":1.5}}]}',
   }));
   assert.equal(refused?.status, 400);
-  assert.match(JSON.stringify(await refused?.json()), /canonical unsigned safe integers/u);
+  assert.match(JSON.stringify(await refused?.json()), /canonical safe integers, below zero only as an Integer value/u);
   assert.equal(positioned.startCalls, 0);
   const control = createFixture();
   const response = await control.routes.handle(startRequest({
@@ -203,6 +276,12 @@ test("refuses raw noncanonical start integers before typed command decoding", as
   }));
   assert.equal(response?.status, 201);
   assert.equal(control.startCalls, 1);
+  const negative = createFixture();
+  const started = await negative.routes.handle(startRequest({
+    initialVariables: [{ name: "input", value: { kind: "integer", value: -1 } }],
+  }));
+  assert.equal(started?.status, 201);
+  assert.equal(negative.startCalls, 1);
 });
 
 test("requires a nonempty start-command body", async () => {
@@ -213,7 +292,7 @@ test("requires a nonempty start-command body", async () => {
     },
   });
   const init = {
-    method: "POST",
+    method: "PUT",
     headers: { "content-type": "application/json", "content-length": "0" },
     body: stream,
     duplex: "half",
@@ -225,23 +304,25 @@ test("requires a nonempty start-command body", async () => {
   assert.equal(fixture.startCalls, 0);
 });
 
-test("returns Allow POST for every wrong method on the recognized start path", async () => {
-  for (const method of ["GET", "PUT", "DELETE"] as const) {
+test("returns Allow PUT for every wrong method on the recognized start path", async () => {
+  for (const method of ["GET", "POST", "DELETE"] as const) {
     const fixture = createFixture();
     const response = await fixture.routes.handle(new Request(startUrl(), { method }));
     assert.equal(response?.status, 405, method);
-    assert.equal(response?.headers.get("allow"), "POST", method);
+    assert.equal(response?.headers.get("allow"), "PUT", method);
     assert.equal(fixture.repositoryGets, 0, method);
   }
 });
 
 test("rejects malformed references and leaves unknown paths unclaimed", async () => {
   const invalidUrls = [
-    "http://platform.test/api/v1/definitions//versions/1/start",
-    "http://platform.test/api/v1/definitions/%FF/versions/1/start",
-    "http://platform.test/api/v1/definitions/Process/versions/0/start",
-    "http://platform.test/api/v1/definitions/Process/versions/1.5/start",
-    "http://platform.test/api/v1/definitions/Process/versions/9007199254740992/start",
+    "http://platform.test/api/v1/definitions//versions/1/starts/once",
+    "http://platform.test/api/v1/definitions/%FF/versions/1/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/0/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/1.5/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/9007199254740992/starts/once",
+    "http://platform.test/api/v1/definitions/Process/versions/1/starts/",
+    "http://platform.test/api/v1/definitions/Process/versions/1/starts/%FF",
   ];
   for (const url of invalidUrls) {
     const fixture = createFixture();
@@ -253,24 +334,24 @@ test("rejects malformed references and leaves unknown paths unclaimed", async ()
   assert.equal(
     await fixture.routes.handle(new Request(
       "http://platform.test/api/v1/definitions/Process/versions/1/run",
-      { method: "POST" },
+      { method: "PUT" },
     )),
     null,
   );
 });
 
-test("maps engine and start-integrity failures to the same generic 500", async () => {
-  for (const behavior of [StartBehavior.Throw, StartBehavior.IntegrityFailure]) {
+test("tells a start the engine gave no answer to as open, damaged data as a failure, and private detail of neither", async () => {
+  for (const [behavior, status, reports] of [[StartBehavior.Throw, 503, 0], [StartBehavior.IntegrityFailure, 500, 1]] as const) {
     const recorded = recordingInternalFailures();
     const fixture = createFixture(behavior, [storedDefinition], recorded.reporter);
     const response = await fixture.routes.handle(startRequest());
-    assert.equal(response?.status, 500, behavior);
+    assert.equal(response?.status, status, behavior);
     assert.doesNotMatch(
       await response!.text(),
       /private start detail|bounded opaque evidence|sha256/u,
       behavior,
     );
-    assert.equal(recorded.reports.length, 1, behavior);
+    assert.equal(recorded.reports.length, reports, behavior);
   }
 });
 
@@ -289,16 +370,40 @@ test("reports the caught start failure with the start route's route, method and 
   });
   assert.deepEqual(recorded.reports, [{
     route: "DefinitionHttpRoutes",
-    method: "POST",
-    path: "/api/v1/definitions/Process%2FOne/versions/1/start",
+    method: "PUT",
+    path: "/api/v1/definitions/Process%2FOne/versions/1/starts/once",
     error: prepareFailure,
   }]);
+});
+
+test("a start whose address another one holds is a conflict that says what the identity names and what to do about it", async () => {
+  const { processId, semanticProfile, version, source } = storedDefinition;
+  const holding = (other: Readonly<{ sourceSha256?: string; semanticProfile?: string }>) =>
+    ({ status: DefinitionStartDescriptionStatus.Divergent, held: { processId, semanticProfile, sourceOverlay: null, version, sourceSha256: source.sha256, ...other } });
+  const { routes } = createFixture(StartBehavior.AddressTaken, [storedDefinition], unexpectedInternalFailure, [
+    holding({}), { status: DefinitionStartDescriptionStatus.Divergent },
+    holding({ sourceSha256: "c".repeat(64) }), holding({ semanticProfile: "another-profile" }), { status: DefinitionStartDescriptionStatus.Missing },
+  ]);
+  const onlyForAnother = "This request started nothing. Use a new start ID only if you want to start another instance.";
+  const otherDetails = "was already used with different details or by another person. You can't add or change a business key by retrying. This request started nothing. To retry your own start, send its original details. Use a new start ID only if you want to start another instance.";
+  for (const told of [
+    `This start ID ${otherDetails}`,
+    `This start ID ${otherDetails}`,
+    `This start ID belongs to a start made when this version number had another file, semantic profile or overlay. ${onlyForAnother}`,
+    `This start ID belongs to a start made when this version number had another file, semantic profile or overlay. ${onlyForAnother}`,
+    `This start ID belongs to an earlier start that the engine no longer keeps. ${onlyForAnother}`,
+  ]) {
+    const response = await routes.handle(startRequest({ initialVariables: [] }));
+    assert.equal(response?.status, 409);
+    assert.equal((JSON.parse(await response!.text()) as { error: { message: string } }).error.message, told);
+  }
 });
 
 function createFixture(
   behavior: StartBehavior = StartBehavior.Started,
   definitions: ReadonlyArray<DefinitionMetadata> = [storedDefinition],
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
+  descriptions: DefinitionStartDescriptionResult[] = [],
 ): Readonly<{
   repositoryGets: number;
   routes: DefinitionHttpRoutes;
@@ -306,12 +411,17 @@ function createFixture(
   initialVariableCalls: unknown[];
 }> {
   let repositoryGets = 0;
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository & DefinitionHistoryDaysRepository = {
+    storedNumbers: async () => { throw new Error("deployment is outside this fixture"); },
+    allocateAt: async () => { throw new Error("deployment is outside this fixture"); },
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
       throw new Error("deployment is outside this fixture");
     },
     listLatest: async () => [],
-    listVersions: async () => [],
+    decisionFiles: async () => [], historyDays: async () => null, decisionsElsewhere: async () => [], listVersions: async () => [],
+    engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
+    hasRegisteredVersion: async () => true,
+    ...noCalls,
     listPendingEngineRegistrations: async () => {
       throw new Error("deployment is outside this fixture");
     },
@@ -351,6 +461,7 @@ function createFixture(
       switch (behavior) {
         case StartBehavior.Started:
         case StartBehavior.Throw:
+        case StartBehavior.AddressTaken:
           return {
             status: EngineDefinitionStartStatus.Admitted,
             ...common,
@@ -360,6 +471,7 @@ function createFixture(
               protocol: "bpmn-direct-start-v1",
               intentSha256: "b".repeat(64),
             },
+            deployment: testDeployment,
           };
         case StartBehavior.Rejected:
           return {
@@ -383,24 +495,34 @@ function createFixture(
           throw new Error("unreachable throw behavior");
       }
     },
-    startPreparedDefinitionVersion: async (request) => {
-      if (behavior === StartBehavior.Throw) {
-        throw new Error("private start detail");
-      }
-      return {
-        status: EngineDefinitionStartStatus.Started,
-        source: { ...storedDefinition.source },
-        definition: {
-        sourceOverlay: null,
-          processId: storedDefinition.processId,
-          semanticProfile: storedDefinition.semanticProfile,
-        },
-        processInstanceId: request.processInstanceId,
-      };
-    },
-    describeDefinitionVersionStart: async () => ({
-      status: "unavailable" as DefinitionStartDescriptionResult["status"],
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => {
+        if (behavior === StartBehavior.Throw) {
+          throw new Error("private start detail");
+        }
+        if (behavior === StartBehavior.AddressTaken) {
+          return {
+            status: EngineDefinitionStartStatus.IntegrityFailure,
+            source: { ...storedDefinition.source },
+            definition: { sourceOverlay: null, processId: storedDefinition.processId, semanticProfile: storedDefinition.semanticProfile },
+            processInstanceId: request.processInstanceId,
+            failure: { code: definitionStartAddressTakenCode, evidence: "bounded opaque evidence" },
+          };
+        }
+        return {
+          status: EngineDefinitionStartStatus.Started,
+          source: { ...storedDefinition.source },
+          definition: {
+          sourceOverlay: null,
+            processId: storedDefinition.processId,
+            semanticProfile: storedDefinition.semanticProfile,
+          },
+          processInstanceId: request.processInstanceId,
+        };
+      },
     }),
+    describeDefinitionVersionStart: async () => descriptions.shift() ?? { status: DefinitionStartDescriptionStatus.Unavailable },
     startDefinitionVersion: async () => {
       throw new Error("legacy direct start must not be used");
     },
@@ -411,6 +533,11 @@ function createFixture(
       status: DefinitionCompilationStatus.Accepted,
       source: { ...storedDefinition.source },
       diagnostics: [],
+      notices: [],
+      historyDays: { kind: "none" },
+      timerStartSchedule: null,
+      userTasks: [],
+      resources: [],
       definition: {
       sourceOverlay: null,
         processId: storedDefinition.processId,
@@ -430,16 +557,17 @@ function createFixture(
     repository,
     () => "public-instance-1",
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
     }),
   );
-  const routes = new DefinitionHttpRoutes(
+  const routes = withTakenErrors(new DefinitionHttpRoutes(
     deployment,
     start,
-    { maxSourceBytes: 128, reportInternalFailure },
-  );
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 128, reportInternalFailure },
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
   return {
     get repositoryGets() {
       return repositoryGets;
@@ -453,7 +581,7 @@ function createFixture(
 }
 
 function startUrl(): string {
-  return "http://platform.test/api/v1/definitions/Process%2FOne/versions/1/start";
+  return "http://platform.test/api/v1/definitions/Process%2FOne/versions/1/starts/once";
 }
 
 function startRequest(
@@ -461,7 +589,7 @@ function startRequest(
   url = startUrl(),
 ): Request {
   return new Request(url, {
-    method: "POST",
+    method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(command),
   });
@@ -471,3 +599,15 @@ async function responseJson(response: Response | null): Promise<unknown> {
   assert.ok(response !== null);
   return await response.json();
 }
+
+test("a start is taken under a startId of 1,024 bytes, and refused under a longer one with a sentence before the engine is asked", async () => {
+  const under = (startId: string) => startRequest({ initialVariables: [] }, startUrl().replace(/[^/]*$/u, startId));
+  const longest = "s".repeat(1_024);
+  assert.equal((await createFixture(StartBehavior.Started).routes.handle(under(longest)))?.status, 201);
+  const fixture = createFixture(StartBehavior.Started);
+  const refused = await fixture.routes.handle(under(`${longest}s`));
+  assert.equal(refused?.status, 400);
+  assert.deepEqual(await responseJson(refused), { error: { code: PublicApiErrorCode.InvalidRequest,
+    message: "The startId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
+  assert.equal(fixture.startCalls, 0);
+});

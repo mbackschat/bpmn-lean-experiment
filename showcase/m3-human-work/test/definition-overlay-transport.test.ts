@@ -71,7 +71,7 @@ for (const [name, id] of [["bare LF", "literal\nID"], ["bare CR", "literal\rID"]
       assert.equal(calls.length, 1);
       assert.deepEqual(calls[0], {
         bytes: source, sourceId: "source", semanticProfile: "profile", expectedSha256: undefined,
-        sourceOverlay,
+        sourceOverlay, resources: [],
       });
     } finally {
       await runtime.close();

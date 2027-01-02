@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_JoinedCall" targetNamespace="urn:bpmn-lean:scenarios:instance-cancellation:joined-call">
+  <process id="Process_Order" name="Check an order while its stock is counted" isExecutable="true">
+    <startEvent id="StartOrder" name="Order received" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <callActivity id="CountStock" name="Count the stock" calledElement="Process_Count" />
+    <userTask id="CheckOrder" name="Check the order" />
+    <parallelGateway id="Join" gatewayDirection="Converging" />
+    <userTask id="ShipOrder" name="Ship the order" />
+    <endEvent id="OrderShipped" name="Order shipped" />
+    <sequenceFlow id="Flow_Received" sourceRef="StartOrder" targetRef="Fork" />
+    <sequenceFlow id="Flow_Count" sourceRef="Fork" targetRef="CountStock" />
+    <sequenceFlow id="Flow_Check" sourceRef="Fork" targetRef="CheckOrder" />
+    <sequenceFlow id="Flow_Counted" sourceRef="CountStock" targetRef="Join" />
+    <sequenceFlow id="Flow_Checked" sourceRef="CheckOrder" targetRef="Join" />
+    <sequenceFlow id="Flow_Both" sourceRef="Join" targetRef="ShipOrder" />
+    <sequenceFlow id="Flow_Shipped" sourceRef="ShipOrder" targetRef="OrderShipped" />
+  </process>
+  <process id="Process_Count" name="Count one shelf" isExecutable="true">
+    <startEvent id="StartCount" name="Count requested" />
+    <userTask id="CountShelf" name="Count the shelf" />
+    <endEvent id="ShelfCounted" name="Shelf counted" />
+    <sequenceFlow id="Flow_CountRequested" sourceRef="StartCount" targetRef="CountShelf" />
+    <sequenceFlow id="Flow_ShelfCounted" sourceRef="CountShelf" targetRef="ShelfCounted" />
+  </process>
+</definitions>

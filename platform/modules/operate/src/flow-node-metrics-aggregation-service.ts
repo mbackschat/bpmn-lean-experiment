@@ -1,16 +1,9 @@
-import {
-  decodeFlowNodeMetricsResult,
-  FlowNodeMetricsResultKind,
-  FlowNodeOccurrenceRole,
-  FlowNodeOccurrenceTerminalKind,
-} from "@bpmn-lean/platform-contracts";
+import { FlowNodeMetricsResultKind, ProcessStop } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
-  FlowNodeMetric,
   FlowNodeMetricsResult,
 } from "@bpmn-lean/platform-contracts";
 
-import type { ProcessInstanceRepository } from "./contracts.js";
 import {
   ExecutionPublicationReconciliationKind,
 } from "./execution-publication-reconciliation-service.js";
@@ -23,7 +16,23 @@ import {
 import type {
   FlowNodeOccurrenceReconciliationService,
 } from "./flow-node-occurrence-reconciliation-service.js";
-import type { ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
+import { isFinal } from "./execution-publication-projection.js";
+import { FlowNodeOccurrenceProjectionStatus, reachesRetainedState } from "./flow-node-occurrence-projection.js";
+import { FlowNodeMetricsTally } from "./flow-node-metrics-tally.js";
+import type { StepTotals } from "./flow-node-metrics-tally.js";
+import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { stepCounts } from "./step-contribution.js";
+import type { StepContribution } from "./step-contribution.js";
+
+/** The instances of one definition version at one moment: the totals of the final ones, and the others by name. */
+export type StepStatisticsCut = Readonly<{
+  totals: StepTotals;
+  /** Every instance that is not in the totals, oldest first, or one more than the statistics take. */
+  open: readonly OperateProcessRegistration[];
+}>;
+
+/** How many instances that the totals do not hold one answer reads from the engine. */
+export const maximumOpenInstances = 100;
 
 export type FlowNodeMetricsDefinitionReference = Readonly<{
   processId: string;
@@ -36,152 +45,104 @@ export interface FlowNodeMetricsDefinitionResolver {
   ): Promise<DeployedDefinitionVersion | null>;
 }
 
+/**
+ * An aggregate, or that there is none. `cause` is set only when a failure nobody expects is behind that, not for an
+ * engine that has no answer yet or a population over the limit; the HTTP boundary reports it. `why` is one sentence for whoever asked,
+ * where the reason is known and is no such failure.
+ */
+export type FlowNodeMetricsAnswer =
+  | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }>
+  | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Unavailable }> & Readonly<{ cause?: unknown; why?: string }>;
+
 export type FlowNodeMetricsAggregationServiceOptions = Readonly<{
   definitions: FlowNodeMetricsDefinitionResolver;
-  population: Pick<ProcessInstanceRepository, "listExactDefinitionVersion">;
+  statistics: Readonly<{ cut(definition: DeployedDefinitionVersion): Promise<StepStatisticsCut> }>;
   executions: Pick<ExecutionPublicationReconciliationService, "reconcile">;
-  occurrences: Pick<FlowNodeOccurrenceReconciliationService, "reconcile">;
+  occurrences: Pick<FlowNodeOccurrenceReconciliationService, "reconcile" | "retained">;
+  now?: () => number;
 }>;
 
-/** Produces one all-or-unavailable exact-version aggregate from the request-start cut. */
+/**
+ * Produces one all-or-unavailable exact-version aggregate from the request-start cut. The engine is asked only for the
+ * instances that the totals do not hold, so that how many have finished does not matter.
+ */
 export class FlowNodeMetricsAggregationService {
   constructor(private readonly options: FlowNodeMetricsAggregationServiceOptions) {}
 
   async get(
     reference: FlowNodeMetricsDefinitionReference,
-  ): Promise<FlowNodeMetricsResult | null> {
+  ): Promise<FlowNodeMetricsAnswer | null> {
     const resolved = await this.options.definitions.get(reference);
     if (resolved === null) return null;
     const definition = structuredClone(resolved);
-    let population;
+    const beganAtMs = (this.options.now ?? Date.now)();
     try {
-      population = await this.options.population.listExactDefinitionVersion(definition);
-    } catch {
-      return unavailable();
-    }
-    if (population.length > 100) return unavailable();
-
-    const projected: ProjectedFlowNodeOccurrence[] = [];
-    for (const registration of population) {
-      try {
-        const execution = await this.options.executions.reconcile(
-          registration.instance.processInstanceId,
-        );
-        if (execution.kind !== ExecutionPublicationReconciliationKind.Available) {
-          return unavailable();
-        }
-        const occurrences = await this.options.occurrences.reconcile(registration);
-        if (occurrences.kind !== FlowNodeOccurrenceReconciliationKind.Available) {
-          return unavailable();
-        }
-        projected.push(...occurrences.projection.occurrences
-          .filter((value) => counted(value, registration.instance.processInstanceId))
-          .map((value) => structuredClone(value)));
-      } catch {
-        return unavailable();
+      const { totals, open } = await this.options.statistics.cut(definition);
+      if (open.length > maximumOpenInstances) return unavailableFlowNodeMetrics({ why: tooManyForMetrics(maximumOpenInstances) });
+      const tally = new FlowNodeMetricsTally(totals);
+      for (const registration of open) {
+        const read = await this.#read(registration, beganAtMs);
+        if ("unavailable" in read) return unavailableFlowNodeMetrics({ cause: read.unavailable });
+        tally.add(read);
       }
-    }
-    try {
-      const result: FlowNodeMetricsResult = {
-        kind: FlowNodeMetricsResultKind.Available,
-        snapshot: {
-          definition: structuredClone(definition),
-          population: {
-            processInstances: population.length,
-            label: "allRetainedEvidence",
-          },
-          flowNodes: aggregate(projected),
-        },
-      };
-      return decodeFlowNodeMetricsResult(result, definition);
-    } catch {
-      return unavailable();
+      return tally.result(definition);
+    } catch (error: unknown) {
+      return unavailableFlowNodeMetrics({ cause: error });
     }
   }
-}
 
-type MutableMetric = {
-  running: bigint;
-  completed: bigint;
-  cancelled: bigint;
-};
-
-/**
- * Counts an occurrence of the hosting instance's own diagram: a called process's interior runs under its own instance
- * key and stays out, and a Multi-Instance body shares its Activity's element id, so only the instances count as that
- * element's executions.
- */
-function counted(occurrence: ProjectedFlowNodeOccurrence, hostingProcessInstanceId: string): boolean {
-  return occurrence.occurrence.processInstanceId === hostingProcessInstanceId &&
-    occurrence.occurrence.role === FlowNodeOccurrenceRole.Element;
-}
-
-function aggregate(occurrences: readonly ProjectedFlowNodeOccurrence[]): FlowNodeMetric[] {
-  const metrics = new Map<string, MutableMetric>();
-  for (const occurrence of occurrences) {
-    const elementId = occurrence.occurrence.elementId;
-    const metric = metrics.get(elementId) ?? emptyMetric();
-    switch (occurrence.terminal) {
-      case null:
-        metric.running += 1n;
+  /** What one instance adds, or the cause why nobody can tell at the moment. */
+  async #read(registration: OperateProcessRegistration, beganAtMs: number): Promise<Pick<StepContribution, "stopped" | "steps" | "gap"> | Readonly<{ unavailable: unknown }>> {
+    const { processInstanceId } = registration.instance;
+    const execution = await this.options.executions.reconcile(processInstanceId, beganAtMs);
+    switch (execution.kind) {
+      case ExecutionPublicationReconciliationKind.EndedOutside: {
+        const retained = await this.options.occurrences.retained(processInstanceId);
+        if (retained?.status === FlowNodeOccurrenceProjectionStatus.Lost) return { stopped: ProcessStop.EndedOutsideEngine, steps: null, gap: true };
+        return {
+          stopped: ProcessStop.EndedOutsideEngine,
+          steps: reachesRetainedState(retained, execution.projection) ? stepCounts(processInstanceId, retained.occurrences) : null,
+        };
+      }
+      case ExecutionPublicationReconciliationKind.Available:
         break;
-      case FlowNodeOccurrenceTerminalKind.Completed:
-        metric.completed += 1n;
-        break;
-      case FlowNodeOccurrenceTerminalKind.Cancelled:
-        metric.cancelled += 1n;
-        break;
+      case ExecutionPublicationReconciliationKind.NotFound:
+        return { unavailable: undefined };
+      case ExecutionPublicationReconciliationKind.Unavailable:
+      case ExecutionPublicationReconciliationKind.Gap:
+        return { unavailable: execution.cause };
     }
-    metrics.set(elementId, metric);
-  }
-  return [...metrics.entries()]
-    .sort(([left], [right]) => compareCanonicalStrings(left, right))
-    .map(([elementId, metric]) => toPublicMetric(elementId, metric));
-}
-
-function emptyMetric(): MutableMetric {
-  return {
-    running: 0n,
-    completed: 0n,
-    cancelled: 0n,
-  };
-}
-
-function toPublicMetric(elementId: string, metric: MutableMetric): FlowNodeMetric {
-  const frequency = metric.running + metric.completed + metric.cancelled;
-  return {
-    elementId,
-    frequency: safeNumber(frequency),
-    running: safeNumber(metric.running),
-    completed: safeNumber(metric.completed),
-    cancelled: safeNumber(metric.cancelled),
-    // Neither publication carries a timestamp, so no elapsed duration can be derived from the projection.
-    completedDuration: null,
-  };
-}
-
-function safeNumber(value: bigint): number {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new RangeError("flow-node metric exhausted the safe integer domain");
-  }
-  return Number(value);
-}
-
-function compareCanonicalStrings(left: string, right: string): number {
-  const leftPoints = Array.from(left, (character) => character.codePointAt(0)!);
-  const rightPoints = Array.from(right, (character) => character.codePointAt(0)!);
-  const length = Math.min(leftPoints.length, rightPoints.length);
-  for (let index = 0; index < length; index += 1) {
-    if (leftPoints[index] !== rightPoints[index]) {
-      return leftPoints[index]! - rightPoints[index]!;
+    const { projection } = execution;
+    const stopped = projection.current?.stopped ?? null;
+    const steps = await this.options.occurrences.reconcile(registration, isFinal(projection) ? projection.headRevision : undefined, beganAtMs);
+    switch (steps.kind) {
+      case FlowNodeOccurrenceReconciliationKind.Available:
+        return { stopped, steps: stepCounts(processInstanceId, steps.projection.occurrences) };
+      case FlowNodeOccurrenceReconciliationKind.Lost:
+        return { stopped, steps: null, gap: true };
+      case FlowNodeOccurrenceReconciliationKind.EndedOutside:
+        // An instance retained as running is known to have ended from its next reading on.
+        if (stopped === null) return { unavailable: undefined };
+        return {
+          stopped,
+          steps: reachesRetainedState(steps.projection, projection) ? stepCounts(processInstanceId, steps.projection.occurrences) : null,
+        };
+      case FlowNodeOccurrenceReconciliationKind.Unavailable:
+      case FlowNodeOccurrenceReconciliationKind.Gap:
+        return { unavailable: steps.cause };
     }
   }
-  return leftPoints.length - rightPoints.length;
 }
 
-function unavailable(): FlowNodeMetricsResult {
+export function tooManyForMetrics(limit: number): string {
+  return `This version has more than ${String(limit)} Process instances that are open or not yet counted, and the metrics take no more.`;
+}
+
+export function unavailableFlowNodeMetrics({ cause, why }: Readonly<{ cause?: unknown; why?: string }>): FlowNodeMetricsAnswer {
   return {
     kind: FlowNodeMetricsResultKind.Unavailable,
     reason: "flowNodeMetricsUnavailable",
+    ...(cause === undefined ? {} : { cause }),
+    ...(why === undefined ? {} : { why }),
   };
 }

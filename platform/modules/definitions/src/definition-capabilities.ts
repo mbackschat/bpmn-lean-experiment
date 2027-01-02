@@ -1,3 +1,4 @@
+import { UndecodableValueError, parseStoredJson } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionMessageStartCapability,
   DefinitionStartCapabilities,
@@ -11,15 +12,15 @@ export function cloneDefinitionStartCapabilities(
     !isRecord(value) ||
     !hasOnlyKeys(value, ["messageStarts", "timerStarts"])
   ) {
-    throw new TypeError(
+    throw new UndecodableValueError(
       "definition start capabilities must contain only messageStarts and timerStarts",
     );
   }
   if (!Array.isArray(value.messageStarts)) {
-    throw new TypeError("definition messageStarts capability must be an array");
+    throw new UndecodableValueError("definition messageStarts capability must be an array");
   }
   if (!Array.isArray(value.timerStarts)) {
-    throw new TypeError("definition timerStarts capability must be an array");
+    throw new UndecodableValueError("definition timerStarts capability must be an array");
   }
   return {
     messageStarts: value.messageStarts.map(decodeMessageStartCapability),
@@ -36,15 +37,9 @@ export function encodeDefinitionStartCapabilities(
 export function decodeDefinitionStartCapabilities(
   encoded: string,
 ): DefinitionStartCapabilities {
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(encoded);
-  } catch {
-    throw new TypeError("SQLite definition row has invalid start_capabilities_json");
-  }
-  const capabilities = cloneDefinitionStartCapabilities(decoded);
+  const capabilities = cloneDefinitionStartCapabilities(parseStoredJson(encoded, "stored start_capabilities_json"));
   if (encodeDefinitionStartCapabilities(capabilities) !== encoded) {
-    throw new TypeError(
+    throw new UndecodableValueError(
       "SQLite definition row has noncanonical start_capabilities_json",
     );
   }
@@ -69,7 +64,7 @@ function decodeTimerStartCapability(value: unknown): DefinitionTimerStartCapabil
     (value.durationMs !== null &&
       (typeof value.durationMs !== "number" || !Number.isSafeInteger(value.durationMs) || value.durationMs <= 0))
   ) {
-    throw new TypeError("definition timerStarts capability is invalid");
+    throw new UndecodableValueError("definition timerStarts capability is invalid");
   }
   return {
     startEventId: value.startEventId,
@@ -80,33 +75,19 @@ function decodeTimerStartCapability(value: unknown): DefinitionTimerStartCapabil
 function decodeMessageStartCapability(
   value: unknown,
 ): DefinitionMessageStartCapability {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, ["startEventId", "channel"]) ||
-    !isNonemptyWellFormedString(value.startEventId) ||
-    !isRecord(value.channel) ||
-    !hasOnlyKeys(value.channel, [
-      "kind",
-      "interfaceId",
-      "interfaceOperationId",
-      "messageId",
-    ]) ||
-    value.channel.kind !== "operationMessage" ||
-    !isNonemptyWellFormedString(value.channel.interfaceId) ||
-    !isNonemptyWellFormedString(value.channel.interfaceOperationId) ||
-    !isNonemptyWellFormedString(value.channel.messageId)
-  ) {
-    throw new TypeError("definition messageStarts capability is invalid");
+  if (isRecord(value) && hasOnlyKeys(value, ["startEventId", "channel"]) && isNonemptyWellFormedString(value.startEventId) && isRecord(value.channel)) {
+    const { kind, interfaceId, interfaceOperationId, messageId } = value.channel;
+    if (kind === "directMessage" && hasOnlyKeys(value.channel, ["kind", "messageId"]) && isNonemptyWellFormedString(messageId)) {
+      return { startEventId: value.startEventId, channel: { kind, messageId } };
+    }
+    if (
+      kind === "operationMessage" && hasOnlyKeys(value.channel, ["kind", "interfaceId", "interfaceOperationId", "messageId"]) &&
+      isNonemptyWellFormedString(interfaceId) && isNonemptyWellFormedString(interfaceOperationId) && isNonemptyWellFormedString(messageId)
+    ) {
+      return { startEventId: value.startEventId, channel: { kind, interfaceId, interfaceOperationId, messageId } };
+    }
   }
-  return {
-    startEventId: value.startEventId,
-    channel: {
-      kind: value.channel.kind,
-      interfaceId: value.channel.interfaceId,
-      interfaceOperationId: value.channel.interfaceOperationId,
-      messageId: value.channel.messageId,
-    },
-  };
+  throw new UndecodableValueError("definition messageStarts capability is invalid");
 }
 
 function isNonemptyWellFormedString(value: unknown): value is string {

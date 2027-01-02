@@ -85,4 +85,9 @@ test("an incident retry's count and due date and a technical failure's message a
   assert.equal(stimulusRefusal(retry({ dueMs: "soon" })), "codec.malformed");
   assert.ok(stimulusFromJson(failure({ kind: "technicalFailure", message: "refused" })).ok);
   assert.equal(stimulusRefusal(failure({ kind: "technicalFailure", message: null })), "codec.malformed");
+  const worker = (report: Json) => failure({ kind: "technicalFailure", worker: { retries: 1, variables: [], locals: [], ...report } });
+  assert.ok(stimulusFromJson(worker({})).ok);
+  assert.equal(stimulusRefusal(worker({ retries: -1 })), "codec.malformed");
+  assert.equal(stimulusRefusal(worker({ extra: 1 })), "codec.unknownField");
+  assert.ok(stimulusFromJson(failure({ kind: "success", outputs: [], locals: [] })).ok);
 });

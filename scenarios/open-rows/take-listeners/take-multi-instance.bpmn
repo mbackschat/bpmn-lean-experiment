@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TakeMultiInstance"
+  targetNamespace="urn:bpmn-lean:scenarios:take-listeners:take-multi-instance">
+  <bpmn:process id="Process_TakeMultiInstance" name="A take listener on the flow a sequential Multi-Instance Human Task leaves by" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Work" name="Do the work twice">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.setVariable('trace', trace.concat('e'))}" />
+      </bpmn:extensionElements>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:userTask id="Next" name="Do the next step">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('trace', trace.concat('n'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_Next" sourceRef="Work" targetRef="Next">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take" expression="${execution.setVariable('trace', trace.concat('t'))}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Next_End_Order" sourceRef="Next" targetRef="End_Order" />
+  </bpmn:process>
+</bpmn:definitions>

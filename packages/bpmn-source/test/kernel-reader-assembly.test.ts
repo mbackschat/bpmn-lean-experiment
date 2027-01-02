@@ -47,7 +47,7 @@ const leaf = definitions("urn:b", `<bpmn:process id="Leaf" isExecutable="true"><
 
 async function deployment(deploymentId: number, xml: string): Promise<AssemblyDeployment> {
   const read: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   return { deploymentId, program: (read as Extract<KernelRead, { kind: "read" }>).program };
@@ -101,7 +101,7 @@ test("a copy's process lists its renamed top-level elements, and its nested elem
 
 test("a copy's flows are renamed with their source and target, and only its own flows are copied", async () => {
   const program = await assembled();
-  assert.deepEqual(flow(program, carriedId("s", 2)), { id: carriedId("s", 2), source: carriedId("S", 2), target: carriedId("X", 2), condition: null, immediate: true });
+  assert.deepEqual(flow(program, carriedId("s", 2)), { id: carriedId("s", 2), source: carriedId("S", 2), target: carriedId("X", 2), condition: null, immediate: true, listeners: [] });
   assert.equal(program.flows.length, 1 + 2 * 6);
 });
 

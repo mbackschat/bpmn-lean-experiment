@@ -9,3 +9,12 @@ export function canonicalJson(value: unknown): string {
       ? Object.fromEntries(Object.keys(member).sort().map((key) => [key, (member as Record<string, unknown>)[key]]))
       : member);
 }
+
+/** `value` as `canonicalJson` writes it, `null` where JSON has no form for it. */
+export function jsonText(value: unknown): string | null {
+  try {
+    return (canonicalJson(value) as string | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}

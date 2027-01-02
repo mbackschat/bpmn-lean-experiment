@@ -29,7 +29,10 @@ def enterCalled (state : State) (program : Program) (call : Occurrence) (variabl
       scopeMap := state.scopeMap.modify id fun occurrence => { occurrence with calledInstance := some name }
       calledIn := countMark state.calledIn [name]
       slots := { state.slots with instances := state.slots.instances.insert id { businessKey, definition := some definition } }
-      draft := { state.draft with instances := state.draft.instances ++
+      draft := { state.draft with
+        writes := state.draft.writes ++ entryFacts (.instance name) (.instance name) ∅
+          (Variables.ofBindings variables).toList
+        instances := state.draft.instances ++
         [{ processInstanceId := name, definition := some definition, businessKey, caller := some callerKey }] } }, id)
 
 end State

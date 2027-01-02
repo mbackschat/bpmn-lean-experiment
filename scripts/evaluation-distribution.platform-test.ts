@@ -55,6 +55,7 @@ test("Docker-only launcher admits all prepared human processes and refuses alter
   const bundleRoot = path.join(temporary, "bundle");
   const launcher = path.join(bundleRoot, "deploy/evaluation/demo");
   const curlLog = path.join(temporary, "curl.log");
+  const addressLog = path.join(temporary, "address.log");
   const fakeBin = path.join(temporary, "bin");
   const revision = "a".repeat(40);
   const sourceTree = "b".repeat(64);
@@ -63,6 +64,7 @@ test("Docker-only launcher admits all prepared human processes and refuses alter
     await copyFile(fileURLToPath(publishedLauncherPath), launcher);
     await mkdir(fakeBin);
     await writeFile(path.join(fakeBin, "docker"), `#!/bin/sh
+if [ "$1" = compose ]; then printf '%s\\n' "$BPMN_EVALUATION_ADDRESS" >> "$EVALUATION_ADDRESS_LOG"; fi
 if [ "$1" = image ]; then
   case "$4" in
     *source-tree-sha256*) printf '%s\\n' '${sourceTree}' ;;
@@ -86,10 +88,13 @@ printf '201'
       `BPMN_EVALUATION_PLATFORM_RECOVERY_WORKER_IMAGE=${image("platform-recovery-worker")}`,
     ].join("\n") + "\n");
     const run = () => spawnSync("sh", [launcher, "prepare"], {
-      encoding: "utf8", env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}`, EVALUATION_CURL_LOG: curlLog },
+      encoding: "utf8", env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}`, EVALUATION_CURL_LOG: curlLog,
+        EVALUATION_ADDRESS_LOG: addressLog, BPMN_EVALUATION_ADDRESS: "192.0.2.7" },
     });
     const prepared = run();
     assert.equal(prepared.status, 0, prepared.stderr);
+    // The origin that the launcher asks is this address, whatever the terminal says for a stack of its own.
+    assert.deepEqual([...new Set((await readFile(addressLog, "utf8")).trimEnd().split("\n"))], ["127.0.0.1"]);
     const catalog = await buildProcessShowcaseCatalog(projectRoot);
     const human = catalog.filter((entry) => entry.showcase?.mode === "human");
     const requests = (await readFile(curlLog, "utf8")).trimEnd().split("\n");
@@ -125,6 +130,8 @@ test("evaluation distribution has the closed healthy topology", async () => {
     serviceBlock(compose, "platform-api"),
     /platform-migrate:\n\s+condition: service_completed_successfully/u,
   );
+  // Its pages tell why the Worker is not ready, so it does not wait for that; that it depends on it at all has it stop first.
+  assert.match(serviceBlock(compose, "platform-api"), /bpmn-worker:\n\s+condition: service_started/u);
   assert.match(
     serviceBlock(compose, "platform-recovery-worker"),
     /platform-migrate:\n\s+condition: service_completed_successfully/u,
@@ -148,12 +155,19 @@ test("evaluation distribution has the closed healthy topology", async () => {
   );
   assert.match(
     serviceBlock(compose, "platform-api"),
-    /"\$\{BPMN_EVALUATION_PORT:-3000\}:3000"/u,
+    /^ {4}ports:\n(?: {6}#[^\n]*\n)*? {6}- "\$\{BPMN_EVALUATION_ADDRESS:-127\.0\.0\.1\}:\$\{BPMN_EVALUATION_PORT:-3000\}:3000"\n {4}[a-z]/mu,
+    "without a sign-in only this computer reaches the page, unless somebody opens it on purpose",
+  );
+  assert.equal(compose.match(/^\s+ports:/gmu)?.length, 1, "no other service is published");
+  assert.match(
+    serviceBlock(compose, "platform-api"),
+    /test: \["CMD", "node", "-e", "fetch\('http:\/\/127\.0\.0\.1:3000\/readyz'\)/u,
   );
   assert.match(
     serviceBlock(compose, "platform-api"),
     /PLATFORM_PUBLIC_ORIGIN: \$\{BPMN_EVALUATION_ORIGIN:-http:\/\/localhost:3000\}/u,
   );
+  assert.match(serviceBlock(compose, "platform-api"), /^ {6}PLATFORM_IDENTITY: singleUser$/mu, "a shared server does not start without it");
   assert.match(
     serviceBlock(compose, "platform-api"),
     /PLATFORM_PROJECTION_MAX_AGE_MS: \$\{BPMN_EVALUATION_PROJECTION_MAX_AGE_MS:-30000\}/u,
@@ -167,6 +181,36 @@ test("evaluation distribution has the closed healthy topology", async () => {
     /PLATFORM_PROJECTION_MAX_AGE_MS/u,
   );
   assert.doesNotMatch(serviceBlock(compose, "temporal"), /^\s+ports:/mu);
+});
+
+test("no service's log can fill the disk that PostgreSQL and Temporal write to", async () => {
+  const compose = await readFile(composePath, "utf8");
+  assert.match(compose, /^x-logging: &logging\n {2}driver: json-file\n {2}options:\n {4}max-size: 10m\n {4}max-file: "5"$/mu);
+  const services = compose.slice(compose.indexOf("\nservices:\n"), compose.indexOf("\nvolumes:\n"));
+  const names = [...services.matchAll(/^ {2}(?<name>[a-z][a-z-]*):$/gmu)].map((match) => match.groups!.name!);
+  assert.equal(names.length, 6);
+  for (const name of names) assert.match(serviceBlock(compose, name), /^ {4}logging: \*logging$/mu, name);
+});
+
+test("the recovery Worker's health check fails before its start succeeded and while a family fails, and names the family", async () => {
+  const block = serviceBlock(await readFile(composePath, "utf8"), "platform-recovery-worker");
+  const [command, ...args] = (JSON.parse(/^ {6}test: (?<test>\[.+\])$/mu.exec(block)?.groups?.["test"] ?? "[]") as string[]).slice(1);
+  assert.equal(command, "node");
+  assert.match(block, /PLATFORM_RECOVERY_WORKER_HEALTH_FILE: \/tmp\//u);
+  const directory = await mkdtemp(path.join(os.tmpdir(), "recovery-worker-health-"));
+  const file = path.join(directory, "health");
+  const check = () => spawnSync(process.execPath, args, { encoding: "utf8", env: { PLATFORM_RECOVERY_WORKER_HEALTH_FILE: file } });
+  try {
+    assert.equal(check().status, 1);
+    await writeFile(file, "");
+    assert.equal(check().status, 0);
+    await writeFile(file, "work.audit cannot list or claim its items since 2026-12-29T10:00:00.000Z\n");
+    const { status, stdout } = check();
+    assert.equal(status, 1);
+    assert.match(stdout, /^work\.audit cannot list or claim its items since 2026-/u);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("the API and the recovery Worker read one engine deployment, the repository's profile catalog", async () => {
@@ -263,18 +307,27 @@ test("evaluation readiness and fresh setup share one explicitly selected Namespa
     readFile(publishedLauncherPath, "utf8"), readFile(workflowPath, "utf8"),
   ]);
   for (const service of ["bpmn-worker", "platform-api", "platform-recovery-worker"]) {
-    assert.match(serviceBlock(compose, service), /(?:BPMN|PLATFORM)_TEMPORAL_NAMESPACE: \$\{BPMN_EVALUATION_NAMESPACE:-default\}/u);
+    assert.match(serviceBlock(compose, service), /(?:BPMN|PLATFORM)_TEMPORAL_NAMESPACE: \$\{BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation\}/u);
   }
+  assert.match(launcher, /^BPMN_EVALUATION_NAMESPACE=\$\{BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation\}$/mu);
+  // The development server makes this one by itself, as the health check before any setup relies on, and fresh setup refuses it.
+  assert.match(serviceBlock(compose, "temporal"), /"describe", .*"--namespace", "default"/u);
   assert.match(serviceBlock(compose, "bpmn-worker"), /8080\/readyz/u);
   assert.match(runtimeStage(dockerfile, "bpmn-worker"), /ENTRYPOINT \["node", "dist\/evaluation-worker-main\.js"\]\nCMD \[\]/u);
   assert.match(launcher, /bpmn-lean-evaluation-published/u);
   assert.match(launcher, /export BPMN_EVALUATION_NAMESPACE/u);
   const prepare = launcher.slice(launcher.indexOf("  prepare)"), launcher.indexOf("  start)"));
   const start = launcher.slice(launcher.indexOf("  start)"), launcher.indexOf("  status)"));
-  assert.match(prepare, /compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never bpmn-worker initialize-fresh-namespace --retention-seconds 86400\n\s+compose up --no-build --pull never --wait/u);
+  const command = "bpmn-worker initialize-fresh-namespace --retention-seconds 604800";
+  assert.match(prepare, new RegExp(String.raw`compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never ${command}\n\s+compose up --no-build --pull never --wait`, "u"));
   assert.doesNotMatch(start, /initialize-fresh-namespace/u);
-  assert.match(workflow, /BPMN_EVALUATION_NAMESPACE: bpmn-evaluation/u);
-  assert.match(workflow, /docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400/u);
+  // The hosted job runs what the README prints, on the Namespace a newcomer gets.
+  assert.doesNotMatch(workflow, /BPMN_EVALUATION_NAMESPACE/u);
+  const extraction = /^ {10}(?<line>commands="\$\(awk .*README\.md\)")\n {10}bash -euxc "\$\{commands:\?[^}]+\}"$/mu.exec(workflow)?.groups?.["line"];
+  assert.ok(extraction !== undefined, "the workflow takes its commands from the README");
+  const printed = spawnSync("bash", ["-c", `${extraction}; printf '%s' "$commands"`], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
+  assert.deepEqual(printed.stdout.split("\n"), ["docker compose build", "docker compose up --no-build --wait temporal",
+    `docker compose run --rm --no-deps ${command}`, "docker compose up --no-build --wait"], printed.stderr);
 });
 
 const walkthroughPath = new URL("../docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md", import.meta.url);
@@ -332,7 +385,7 @@ test("every effect descriptor an advertised model binds has a declared handler w
       { bpmn: { relationships: string[] } }).bpmn.relationships;
     const read = await reader.readKernelProgram({
       bytes: new Uint8Array(await readFile(path.join(projectRoot, source))), overlay: null, profile,
-      limits: { maxBytes: 1 << 20, parserDeadlineMs: 10_000 },
+      limits: { maxBytes: 1 << 20 },
     }, reader.kernelProfileOptions(relations));
     assert.equal(read.kind, "read", `${source} must be readable by the reader the platform uses`);
     if (read.kind !== "read") continue;
@@ -357,10 +410,26 @@ test("every effect descriptor an advertised model binds has a declared handler w
   }
 });
 
+test("PostgreSQL's health check leaves no process behind that could restart the server", async () => {
+  const service = serviceBlock(await readFile(composePath, "utf8"), "postgresql");
+  const [, own] = /^ {6}test: \["CMD", "pg_isready", "--timeout=(\d+)", "--username=bpmn_admin", "--dbname=postgres"\]$/mu.exec(service) ?? [];
+  const [, allowed] = /^ {6}timeout: (\d+)s$/mu.exec(service) ?? [];
+  assert.ok(Number(own) < Number(allowed), "it runs without a shell, not on the database that a restore renames, and ends by itself");
+});
+
 test("the BPMN Worker's health check allows for the Workflow bundle it builds first", async () => {
   const healthcheck = /healthcheck:\n(?<body>(?: {6}.*\n)+)/u.exec(serviceBlock(await readFile(composePath, "utf8"), "bpmn-worker"))?.groups?.["body"];
   assert.ok(healthcheck !== undefined);
   assert.match(healthcheck, /^ {6}start_period: (?:[3-9][0-9]|[1-9][0-9]{2,})s$/mu, "start_period must cover the measured bundle build with a margin");
+});
+
+test("the BPMN Worker and the recovery Worker can end themselves: neither is the first process of its container, and Docker starts them again", async () => {
+  const compose = await readFile(composePath, "utf8");
+  for (const service of ["bpmn-worker", "platform-recovery-worker"]) {
+    assert.match(serviceBlock(compose, service), /^ {4}init: true$/mu, service);
+    assert.match(serviceBlock(compose, service), /^ {4}restart: unless-stopped$/mu, service);
+  }
+  assert.doesNotMatch(await readFile(publishedComposePath, "utf8"), /^ {4}(?:init|restart):/mu, "the published stack keeps both");
 });
 
 test("the dispatch restarts every stack it brings up and requires its open work to survive", async () => {
@@ -376,10 +445,13 @@ test("the dispatch restarts every stack it brings up and requires its open work 
   };
   order([
     "Verify the public application origin", "Set up Node for the restart proofs",
-    "Prove that a no-build, no-pull restart preserves open work", "Show service state after failure", "Stop the evaluation distribution",
+    "Prove that a no-build, no-pull restart preserves open work", "Prove that an engine Worker that hangs ends itself and a Message still arrives",
+    "Prove that the guide's commands bring back open work after both volumes are gone", "Show service state after failure", "Stop the evaluation distribution",
   ]);
   assert.match(step("Set up Node for the restart proofs"), /node-version-file: \.node-version/u);
   assert.match(step("Prove that a no-build, no-pull restart preserves open work"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts source$/mu);
+  assert.match(step("Prove that the guide's commands bring back open work after both volumes are gone"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts restored$/mu);
+  assert.match(step("Prove that an engine Worker that hangs ends itself and a Message still arrives"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts hung$/mu);
   assert.doesNotMatch(step("Prove that a no-build, no-pull restart preserves open work"), /^ {8}if:/mu, "the source stack is proven on every dispatch");
   order([
     "Prove anonymous zero-build startup from exact published digests",
@@ -425,6 +497,8 @@ test("project images carry fail-closed demo source provenance", async () => {
     dockerfile,
     /org\.opencontainers\.image\.revision="\$\{BPMN_EVALUATION_SOURCE_REVISION\}"/u,
   );
+  assert.match(dockerfile, /^ENV BPMN_RELEASE_REVISION=\$\{BPMN_EVALUATION_SOURCE_REVISION\}$/mu, "what a program tells of itself is what its image's label says");
+  assert.match(compose, /^ {2}args:\n {4}BPMN_EVALUATION_SOURCE_REVISION: \$\{BPMN_EVALUATION_SOURCE_REVISION:-unbound\}$/mu);
   assert.match(
     dockerfile,
     /io\.bpmn-lean\.evaluation\.source-tree-sha256="\$\{BPMN_EVALUATION_SOURCE_TREE_SHA256\}"/u,
@@ -498,11 +572,11 @@ test("evaluation workflow is manual or tagged and never routine", async () => {
   );
   assert.match(
     workflow,
-    /uses: docker\/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3/u,
+    /uses: docker\/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4\.4\.0/u,
   );
   assert.match(
     workflow,
-    /uses: docker\/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3/u,
+    /uses: docker\/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4\.4\.1/u,
   );
   assert.match(workflow, /--platform linux\/amd64,linux\/arm64/u);
   assert.match(workflow, /--tag "\$image:sha-\$GITHUB_SHA"/u);
@@ -577,6 +651,7 @@ test("migration and runtime database credentials stay separate", async () => {
     roles,
     /GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bpmn_runtime;/u,
   );
+  assert.match(roles, /IN SCHEMA bpmn_platform\n  GRANT USAGE, SELECT ON SEQUENCES TO bpmn_runtime;/u, "a deployment takes its place among the stored files from a sequence");
 });
 
 function serviceBlock(compose: string, service: string): string {

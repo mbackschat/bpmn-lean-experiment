@@ -9,6 +9,7 @@ import type {
   ArtifactPutResult,
 } from "@bpmn-lean/platform-artifact-store";
 import {
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -19,8 +20,10 @@ import type {
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstancePublicationService,
+  ConfirmedProcessInstanceState,
   DefinitionArtifactIntegrityError,
   DefinitionStartIntegrityError,
+  DefinitionStartUndecidedError,
   DefinitionStartService,
   DefinitionVersionStartStatus,
   InMemoryConfirmedProcessInstanceRepository,
@@ -29,9 +32,13 @@ import type {
   DefinitionMetadata,
   DefinitionReference,
   DefinitionRepository,
+  DefinitionStartReference,
   ExactArtifactStore,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import { serializeDefinitionVersionStartCommand } from "@bpmn-lean/platform-contracts";
+import type { DefinitionVersionStartCommand } from "@bpmn-lean/platform-contracts";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const encoder = new TextEncoder();
 const emptyStartCommand = { initialVariables: [] } as const;
@@ -53,13 +60,13 @@ test("starts the exact requested stored version instead of the latest version", 
     }],
   } as const;
   const result = await fixture.service.start(
-    { processId: "Process_A", version: 1 },
+    { processId: "Process_A", version: 1, startId: "start" },
     command,
   );
 
   assert.equal(result.status, DefinitionVersionStartStatus.Started);
   assert.deepEqual(fixture.repositoryReferences, [{ processId: "Process_A", version: 1 }]);
-  assert.equal(fixture.generatedIds, 1);
+  assert.deepEqual(fixture.startReferences, [{ processId: "Process_A", version: 1, startId: "start" }]);
   assert.deepEqual(fixture.startCalls, [{
     bytes: versionOneBytes,
     sourceId: "source-v1",
@@ -69,9 +76,12 @@ test("starts the exact requested stored version instead of the latest version", 
     version: 1,
     processInstanceId: "instance-1",
     initialVariables: command.initialVariables,
+    resources: [],
   }]);
   assert.deepEqual(result, {
     status: DefinitionVersionStartStatus.Started,
+    created: true,
+    contentCompared: true,
     instance: {
       processInstanceId: "instance-1",
       definition: versionOne,
@@ -79,11 +89,53 @@ test("starts the exact requested stored version instead of the latest version", 
   });
 });
 
-test("returns not found without reading artifacts, generating identity, or starting", async () => {
+test("a start names its business key to the engine and to Operate alone, and a repeat with another key is a conflict", async () => {
+  const bytes = encoder.encode("exact-source");
+  const stored = definition(1, "source-v1", "3".repeat(64), bytes);
+  const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]));
+  const start = async (command: DefinitionVersionStartCommand) =>
+    await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, command);
+  const started = await start({ initialVariables: [], businessKey: "4711" });
+  assert.equal(started.status, DefinitionVersionStartStatus.Started);
+  assert.equal(fixture.startCalls[0]?.businessKey, "4711");
+  const { instance, locator } = (await fixture.starts.get("instance-1"))!;
+  assert.deepEqual(fixture.delivered, { operate: [{ instance, locator, businessKey: "4711" }], work: [{ instance, locator }] });
+  const repeated = await start({ initialVariables: [], businessKey: "4711" });
+  assert.deepEqual([repeated.status, "created" in repeated && repeated.created], [DefinitionVersionStartStatus.Started, false]);
+  for (const other of [{ initialVariables: [], businessKey: "4712" }, emptyStartCommand]) {
+    assert.equal((await start(other)).status, DefinitionVersionStartStatus.Conflict);
+  }
+});
+
+test("a repeat of a start stored before there were business keys is still answered with its instance, its values compared", async () => {
+  const bytes = encoder.encode("exact-source");
+  const stored = definition(1, "source-v1", "3".repeat(64), bytes);
+  const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]));
+  await fixture.starts.reserveDirect({
+    instance: { processInstanceId: "instance-1", definition: stored }, locator: "earlier-locator",
+    intent: { protocol: "bpmn-kernel-direct-start", intentSha256: "e".repeat(64) },
+    startCommandBytes: encoder.encode('{"initialVariables":[{"name":"item","value":{"kind":"string","value":"contract"}}]}'),
+  });
+  for (const state of ["starting", "confirmed"] as const) {
+    await fixture.starts.compareAndSetState((await fixture.starts.get("instance-1"))!, state);
+  }
+  const result = await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" },
+    { initialVariables: [{ name: "item", value: { kind: "string", value: "contract" } }] });
+  assert.deepEqual(result, {
+    status: DefinitionVersionStartStatus.Started, created: false, contentCompared: true,
+    instance: { processInstanceId: "instance-1", definition: stored },
+  });
+  const withKey = await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" },
+    { initialVariables: [{ name: "item", value: { kind: "string", value: "contract" } }], businessKey: "4711" });
+  assert.equal(withKey.status, DefinitionVersionStartStatus.Conflict);
+  assert.deepEqual(fixture.startCalls, []);
+});
+
+test("returns not found without reading artifacts or starting", async () => {
   const fixture = createFixture([], new Map());
 
   const result = await fixture.service.start(
-    { processId: "Missing", version: 3 },
+    { processId: "Missing", version: 3, startId: "start" },
     emptyStartCommand,
   );
 
@@ -92,7 +144,6 @@ test("returns not found without reading artifacts, generating identity, or start
     reference: { processId: "Missing", version: 3 },
   });
   assert.deepEqual(fixture.artifactGets, []);
-  assert.equal(fixture.generatedIds, 0);
   assert.deepEqual(fixture.startCalls, []);
 });
 
@@ -108,15 +159,14 @@ test("refuses a repository that redirects an exact reference to the latest versi
   );
 
   await assert.rejects(
-    fixture.service.start({ processId: "Process_A", version: 1 }, emptyStartCommand),
+    fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
     (error: unknown) => error instanceof DefinitionStartIntegrityError,
   );
   assert.deepEqual(fixture.artifactGets, []);
-  assert.equal(fixture.generatedIds, 0);
   assert.deepEqual(fixture.startCalls, []);
 });
 
-test("rejects missing and wrong-length artifacts before identity generation or start", async () => {
+test("rejects missing and wrong-length artifacts before a start", async () => {
   const expectedBytes = encoder.encode("exact-source");
   const stored = definition(1, "source-v1", "3".repeat(64), expectedBytes);
   const cases = [
@@ -131,7 +181,7 @@ test("rejects missing and wrong-length artifacts before identity generation or s
     const fixture = createFixture([stored], candidate.artifacts);
 
     await assert.rejects(
-      fixture.service.start({ processId: "Process_A", version: 1 }, emptyStartCommand),
+      fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
       (error: unknown) => {
         assert.ok(error instanceof DefinitionArtifactIntegrityError, candidate.name);
         assert.deepEqual(error.definition, { processId: "Process_A", version: 1 });
@@ -139,7 +189,6 @@ test("rejects missing and wrong-length artifacts before identity generation or s
         return true;
       },
     );
-    assert.equal(fixture.generatedIds, 0, candidate.name);
     assert.deepEqual(fixture.startCalls, [], candidate.name);
   }
 });
@@ -162,7 +211,7 @@ test("snapshots the selected metadata and returned artifact before the starter y
     }],
   };
   const started = fixture.service.start(
-    { processId: "Process_A", version: 1 },
+    { processId: "Process_A", version: 1, startId: "start" },
     mutableCommand,
   );
   await fixture.startEntered;
@@ -186,6 +235,7 @@ test("snapshots the selected metadata and returned artifact before the starter y
       name: "items",
       value: { kind: "stringList", value: ["captured"] },
     }],
+    resources: [],
   });
   assert.equal(result.instance.definition.source.id, "snapshot-source");
   assert.equal(result.instance.definition.semanticProfile, "profile-v1");
@@ -201,7 +251,7 @@ test("returns a cloned rejection bound to the exact stored definition", async ()
   });
 
   const result = await fixture.service.start(
-    { processId: "Process_A", version: 1 },
+    { processId: "Process_A", version: 1, startId: "start" },
     emptyStartCommand,
   );
 
@@ -235,7 +285,7 @@ test("treats every started identity drift and gateway integrity result as an int
       startedDrift: drift,
     });
     await assert.rejects(
-      fixture.service.start({ processId: "Process_A", version: 1 }, emptyStartCommand),
+      fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
       (error: unknown) => error instanceof DefinitionStartIntegrityError,
     );
   }
@@ -246,7 +296,7 @@ test("treats every started identity drift and gateway integrity result as an int
   );
   await assert.rejects(
     returnedDrift.service.start(
-      { processId: "Process_A", version: 1 },
+      { processId: "Process_A", version: 1, startId: "start" },
       emptyStartCommand,
     ),
     (error: unknown) => error instanceof DefinitionStartIntegrityError,
@@ -262,7 +312,7 @@ test("treats every started identity drift and gateway integrity result as an int
   );
   await assert.rejects(
     integrityFixture.service.start(
-      { processId: "Process_A", version: 1 },
+      { processId: "Process_A", version: 1, startId: "start" },
       emptyStartCommand,
     ),
     (error: unknown) => error instanceof DefinitionStartIntegrityError,
@@ -275,8 +325,8 @@ test("an unresolved start keeps the engine failure that left it indeterminate as
   const lost = new Error("engine answer lost");
   const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]), { startThrows: lost });
   await assert.rejects(
-    fixture.service.start({ processId: "Process_A", version: 1 }, emptyStartCommand),
-    (error: unknown) => error instanceof DefinitionStartIntegrityError && error.cause === lost,
+    fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
+    (error: unknown) => error instanceof DefinitionStartUndecidedError && error.cause === lost,
   );
 });
 
@@ -288,7 +338,7 @@ test("a start the publication lifecycle failed keeps that failure and the host's
     startOnlyDrift: true,
   });
   await assert.rejects(
-    fixture.service.start({ processId: "Process_A", version: 1 }, emptyStartCommand),
+    fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
     (error: unknown) =>
       error instanceof DefinitionStartIntegrityError &&
       error.cause instanceof ConfirmedProcessInstanceIntegrityError &&
@@ -296,18 +346,47 @@ test("a start the publication lifecycle failed keeps that failure and the host's
   );
 });
 
-test("requires one synchronous nonempty well-formed generated instance identity", async () => {
+for (const state of [ConfirmedProcessInstanceState.Reserved, ConfirmedProcessInstanceState.Indeterminate]) {
+  test(`a repeat of a start stored as ${state} asks for the stored intent, though the engine would prepare another one now`, async () => {
+    const bytes = encoder.encode("changed-engine-source");
+    const stored = definition(1, "changed-engine-source", "a".repeat(64), bytes);
+    const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]), { preparedIntentSha256: "b".repeat(64) });
+    const { record } = await fixture.starts.reserveDirect({
+      instance: { processInstanceId: "instance-1", definition: stored },
+      locator: "private-direct-locator",
+      intent: { protocol: "bpmn-direct-start-v1", intentSha256: "a".repeat(64) },
+      startCommandBytes: serializeDefinitionVersionStartCommand(emptyStartCommand),
+    });
+    if (state === ConfirmedProcessInstanceState.Indeterminate) {
+      const starting = await fixture.starts.compareAndSetState(record, ConfirmedProcessInstanceState.Starting);
+      assert.ok(await fixture.starts.compareAndSetState(starting!, state));
+    }
+
+    const result = await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand);
+
+    // Only the reserved one was still to be sent.
+    assert.deepEqual(result, {
+      status: DefinitionVersionStartStatus.Started,
+      created: state === ConfirmedProcessInstanceState.Reserved,
+      contentCompared: true,
+      instance: { processInstanceId: "instance-1", definition: stored },
+    });
+    assert.deepEqual(fixture.startCalls, []);
+    assert.deepEqual(fixture.intentsAsked, ["a".repeat(64)]);
+  });
+}
+
+test("requires a nonempty well-formed instance identity", async () => {
   const bytes = encoder.encode("identity-source");
   const stored = definition(1, "identity-source", "8".repeat(64), bytes);
   for (const invalidId of ["", "\ud800"] as const) {
     const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]), {
-      generatedId: invalidId,
+      instanceId: invalidId,
     });
     await assert.rejects(
-      fixture.service.start({ processId: "Process_A", version: 1 }, emptyStartCommand),
+      fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
       /nonempty well-formed Unicode/u,
     );
-    assert.equal(fixture.generatedIds, 1);
     assert.deepEqual(fixture.startCalls, []);
   }
 });
@@ -372,7 +451,7 @@ function mutableDefinition(
 }
 
 type StartFixtureOptions = Readonly<{
-  generatedId?: string;
+  instanceId?: string;
   resultStatus?:
     | typeof EngineDefinitionStartStatus.Started
     | typeof EngineDefinitionStartStatus.Rejected
@@ -383,6 +462,8 @@ type StartFixtureOptions = Readonly<{
   startOnlyDrift?: boolean;
   /** Thrown by the prepared start, as a lost engine answer is; the description then answers `missing`. */
   startThrows?: Error;
+  /** The intent the engine prepares for every start, by default `a` 64 times. */
+  preparedIntentSha256?: string;
   startedDrift?: Readonly<{
     processInstanceId?: string;
     sourceId?: string;
@@ -399,12 +480,20 @@ function createFixture(
   options: StartFixtureOptions = {},
 ): Readonly<{
   artifactGets: string[];
-  generatedIds: number;
+  startReferences: DefinitionStartReference[];
   repositoryReferences: DefinitionReference[];
   service: DefinitionStartService;
   startCalls: DefinitionVersionStartRequest[];
   startEntered: Promise<void>;
+  starts: InMemoryConfirmedProcessInstanceRepository;
+  /** What each subscriber got of a confirmed instance. */
+  delivered: Readonly<Record<"operate" | "work", unknown[]>>;
+  /** The intents the engine was asked to make ready or to describe. */
+  intentsAsked: string[];
 }> {
+  const starts = new InMemoryConfirmedProcessInstanceRepository();
+  const intentsAsked: string[] = [];
+  const delivered: Record<"operate" | "work", unknown[]> = { operate: [], work: [] };
   const repositoryReferences: DefinitionReference[] = [];
   const repository: DefinitionRepository = {
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
@@ -413,7 +502,7 @@ function createFixture(
     listLatest: async () => definitions.length === 0
       ? []
       : [definitions[definitions.length - 1]!],
-    listVersions: async (processId) => definitions.filter(
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async (processId) => definitions.filter(
       (candidate) => candidate.processId === processId,
     ),
     get: async (reference) => {
@@ -483,8 +572,9 @@ function createFixture(
             locator: "private-direct-locator",
             intent: {
               protocol: "bpmn-direct-start-v1",
-              intentSha256: "a".repeat(64),
+              intentSha256: options.preparedIntentSha256 ?? "a".repeat(64),
             },
+            deployment: testDeployment,
           };
         case EngineDefinitionStartStatus.Rejected:
           return {
@@ -500,61 +590,70 @@ function createFixture(
           };
       }
     },
-    startPreparedDefinitionVersion: async (request) => {
-      markStartEntered();
-      await options.startGate;
-      if (options.startThrows !== undefined) throw options.startThrows;
+    readyDefinitionVersionStart: async (request) => {
+      intentsAsked.push(request.expectedIntent.intentSha256);
       return {
-        status: EngineDefinitionStartStatus.Started,
-        source: {
-          kind: "bpmnSource",
-          id: options.startedDrift?.sourceId ?? request.sourceId,
-          sha256: options.startedDrift?.sourceSha256 ?? request.expectedSha256,
-          byteLength:
-            options.startedDrift?.sourceByteLength ?? request.bytes.byteLength,
-          declaredEncoding: null,
-          decodedAs: "UTF-8",
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          markStartEntered();
+          await options.startGate;
+          if (options.startThrows !== undefined) throw options.startThrows;
+          return {
+            status: EngineDefinitionStartStatus.Started,
+            source: {
+              kind: "bpmnSource",
+              id: options.startedDrift?.sourceId ?? request.sourceId,
+              sha256: options.startedDrift?.sourceSha256 ?? request.expectedSha256,
+              byteLength:
+                options.startedDrift?.sourceByteLength ?? request.bytes.byteLength,
+              declaredEncoding: null,
+              decodedAs: "UTF-8",
+            },
+            definition: {
+              sourceOverlay: null,
+              processId: options.startedDrift?.processId ?? request.expectedProcessId,
+              semanticProfile:
+                options.startedDrift?.semanticProfile ?? request.semanticProfile,
+            },
+            processInstanceId:
+              options.startedDrift?.processInstanceId ?? request.processInstanceId,
+          };
         },
-        definition: {
-        sourceOverlay: null,
-          processId: options.startedDrift?.processId ?? request.expectedProcessId,
-          semanticProfile:
-            options.startedDrift?.semanticProfile ?? request.semanticProfile,
-        },
-        processInstanceId:
-          options.startedDrift?.processInstanceId ?? request.processInstanceId,
       };
     },
-    describeDefinitionVersionStart: async () => ({
-      status: (options.startThrows === undefined ? "matching" : "missing") as DefinitionStartDescriptionResult["status"],
-    }),
+    describeDefinitionVersionStart: async ({ expectedIntent }) => {
+      intentsAsked.push(expectedIntent!.intentSha256);
+      return { status: (options.startThrows === undefined ? "matching" : "missing") as DefinitionStartDescriptionResult["status"] };
+    },
     startDefinitionVersion: async () => {
       throw new Error("legacy direct start is outside this fixture");
     },
   };
-  let generatedIds = 0;
+  const startReferences: DefinitionStartReference[] = [];
   const service = new DefinitionStartService(
     starter,
     artifactStore,
     repository,
-    () => {
-      generatedIds += 1;
-      return options.generatedId ?? `instance-${generatedIds}`;
+    (reference) => {
+      startReferences.push(reference);
+      return options.instanceId ?? "instance-1";
     },
     new ConfirmedProcessInstancePublicationService({
-      repository: new InMemoryConfirmedProcessInstanceRepository(),
-      operate: { recordConfirmedProcessInstance: async () => undefined },
-      work: { recordConfirmedProcessInstance: async () => undefined },
+      reportFailure: () => undefined,
+      repository: starts,
+      operate: { recordConfirmedProcessInstance: async (publication) => { delivered.operate.push(publication); } },
+      work: { recordConfirmedProcessInstance: async (publication) => { delivered.work.push(publication); } },
     }),
   );
   return {
+    delivered,
     artifactGets,
-    get generatedIds() {
-      return generatedIds;
-    },
+    startReferences,
     repositoryReferences,
     service,
     startCalls,
     startEntered,
+    starts,
+    intentsAsked,
   };
 }

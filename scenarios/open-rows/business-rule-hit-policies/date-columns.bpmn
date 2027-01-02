@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateColumns" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:date-columns">
+  <process id="Process_DateColumns" name="Decide over Date columns" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_StartEvent_Start_SubProcess_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="moment">${dateTime().plusDays(1).toDate()}</camunda:inputParameter>
+          <camunda:inputParameter name="tests">unset</camunda:inputParameter>
+          <camunda:inputParameter name="output">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <businessRuleTask id="Rule_Test" name="Collect the tests the moment meets" camunda:decisionRef="dateTests"
+                        camunda:mapDecisionResult="collectEntries" camunda:resultVariable="tests" />
+      <businessRuleTask id="Rule_Output" name="Look up the date of the region" camunda:decisionRef="dateOutputs"
+                        camunda:mapDecisionResult="singleEntry" camunda:resultVariable="output" />
+      <userTask id="UserTask_Inspect" name="Inspect results" camunda:dueDate="${output}">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="before">${tests.contains('before')}</camunda:inputParameter>
+            <camunda:inputParameter name="equal">${tests.contains('equal')}</camunda:inputParameter>
+            <camunda:inputParameter name="after">${tests.contains('after')}</camunda:inputParameter>
+            <camunda:inputParameter name="outputText">output=${output}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <endEvent id="EndEvent_Held" />
+      <sequenceFlow id="Flow_StartEvent_Hold_Rule_Test" sourceRef="StartEvent_Hold" targetRef="Rule_Test" />
+      <sequenceFlow id="Flow_Rule_Test_Rule_Output" sourceRef="Rule_Test" targetRef="Rule_Output" />
+      <sequenceFlow id="Flow_Rule_Output_UserTask_Inspect" sourceRef="Rule_Output" targetRef="UserTask_Inspect" />
+      <sequenceFlow id="Flow_UserTask_Inspect_EndEvent_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_SubProcess_Hold_EndEvent_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_CalledEndRaises" targetNamespace="urn:bpmn-lean:scenarios:process-listeners:called-end-listener-raises">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_CalledEndRaisesCaller" name="A Call whose called process's end listener raises a BPMN Error the Call's Error boundary could catch" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:callActivity id="Call" calledElement="Process_CalledEndRaises" />
+    <bpmn:boundaryEvent id="Caught" name="Raised error caught" attachedToRef="Call">
+      <bpmn:errorEventDefinition id="ED_Caught" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="After the Call" />
+    <bpmn:userTask id="Handled" name="Handle the raised error" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Caught" />
+    <bpmn:sequenceFlow id="Flow_Start_Call" sourceRef="Start" targetRef="Call" />
+    <bpmn:sequenceFlow id="Flow_Call_After" sourceRef="Call" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Caught_Handled" sourceRef="Caught" targetRef="Handled" />
+    <bpmn:sequenceFlow id="Flow_Handled_End_Caught" sourceRef="Handled" targetRef="End_Caught" />
+  </bpmn:process>
+  <bpmn:process id="Process_CalledEndRaises" name="A called process whose end listener raises a BPMN Error" isExecutable="true">
+    <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the called process end listener');</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    <bpmn:startEvent id="Called_Start" />
+    <bpmn:userTask id="Hold" name="Hold" />
+    <bpmn:endEvent id="Called_End" />
+    <bpmn:sequenceFlow id="Flow_Called_Start_Hold" sourceRef="Called_Start" targetRef="Hold" />
+    <bpmn:sequenceFlow id="Flow_Hold_Called_End" sourceRef="Hold" targetRef="Called_End" />
+  </bpmn:process>
+</bpmn:definitions>

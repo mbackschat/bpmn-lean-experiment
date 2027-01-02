@@ -1,0 +1,105 @@
+{
+  "kind": "scenario",
+  "id": "listener-scope-raises-scope-end-raise-own-handler",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-scope-raises-scope-end-raise-own-handler",
+    "relativePath": "scenarios/open-rows/listener-scope-raises/scope-end-raise-own-handler.bpmn",
+    "sha256": "80701dbb78128c3b144975937d6d4237eea86e25d647b72ca6280f7ab83b8fd9",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "runs",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Handler_Inside",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Inside",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Handler_Inside-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Inside",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Handler_Region",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Region",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-After",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityInstanceEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/executionlistener/ExecutionListenerTest.java"
+    ]
+  }
+}

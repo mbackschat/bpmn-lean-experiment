@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateObjects" targetNamespace="urn:bpmn-lean:scenarios:timer-data-derived:date-objects">
+  <process id="Process_DateObjects" name="Timers whose expression gives a Date" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <parallelGateway id="Gateway_Split" gatewayDirection="Diverging" />
+    <sequenceFlow id="Flow_StartEvent_Start_Gateway_Split" sourceRef="StartEvent_Start" targetRef="Gateway_Split" />
+    <intermediateCatchEvent id="Catch_Date" name="Wait until a Date">
+      <timerEventDefinition>
+        <timeDate xsi:type="tFormalExpression">${dateTime().plusDays(2).toDate()}</timeDate>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <endEvent id="End_Catch_Date" />
+    <sequenceFlow id="Flow_Gateway_Split_Catch_Date" sourceRef="Gateway_Split" targetRef="Catch_Date" />
+    <sequenceFlow id="Flow_Catch_Date_End_Catch_Date" sourceRef="Catch_Date" targetRef="End_Catch_Date" />
+    <intermediateCatchEvent id="Catch_Duration" name="Wait for a duration that is a Date">
+      <timerEventDefinition>
+        <timeDuration xsi:type="tFormalExpression">${dateTime().plusHours(1).toDate()}</timeDuration>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <endEvent id="End_Catch_Duration" />
+    <sequenceFlow id="Flow_Gateway_Split_Catch_Duration" sourceRef="Gateway_Split" targetRef="Catch_Duration" />
+    <sequenceFlow id="Flow_Catch_Duration_End_Catch_Duration" sourceRef="Catch_Duration" targetRef="End_Catch_Duration" />
+    <intermediateCatchEvent id="Catch_Cycle" name="Wait for a cycle that is a Date">
+      <timerEventDefinition>
+        <timeCycle xsi:type="tFormalExpression">${dateTime().plusMinutes(5).toDate()}</timeCycle>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <endEvent id="End_Catch_Cycle" />
+    <sequenceFlow id="Flow_Gateway_Split_Catch_Cycle" sourceRef="Gateway_Split" targetRef="Catch_Cycle" />
+    <sequenceFlow id="Flow_Catch_Cycle_End_Catch_Cycle" sourceRef="Catch_Cycle" targetRef="End_Catch_Cycle" />
+    <userTask id="Host" name="Work against a limit" />
+    <boundaryEvent id="Limit" name="Limit" attachedToRef="Host" cancelActivity="true">
+      <timerEventDefinition>
+        <timeCycle xsi:type="tFormalExpression">${dateTime().plusSeconds(90).toDate()}</timeCycle>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <endEvent id="End_Limit" />
+    <sequenceFlow id="Flow_Limit_End_Limit" sourceRef="Limit" targetRef="End_Limit" />
+    <endEvent id="End_Host" />
+    <sequenceFlow id="Flow_Gateway_Split_Host" sourceRef="Gateway_Split" targetRef="Host" />
+    <sequenceFlow id="Flow_Host_End_Host" sourceRef="Host" targetRef="End_Host" />
+  </process>
+</definitions>

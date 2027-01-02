@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_NestedHostBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:event-subprocess-before-jobs:nested-host-boundary">
+  <bpmn:message id="Message_OrderAmended" name="order-amended" />
+  <bpmn:message id="Message_StageCancelled" name="stage-cancelled" />
+  <bpmn:process id="Process_NestedHostBoundary" name="Run an order stage that may be amended" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:subProcess id="Stage" name="Handle the order">
+      <bpmn:startEvent id="Stage_Start" />
+      <bpmn:userTask id="Register" name="Register the order" />
+      <bpmn:endEvent id="Stage_End" />
+      <bpmn:sequenceFlow id="Flow_StageStart_Register" sourceRef="Stage_Start" targetRef="Register" />
+      <bpmn:sequenceFlow id="Flow_Register_StageEnd" sourceRef="Register" targetRef="Stage_End" />
+      <bpmn:subProcess id="Amend" name="Amend the order" triggeredByEvent="true" camunda:asyncBefore="true">
+        <bpmn:startEvent id="Start_Amended" isInterrupting="true">
+          <bpmn:messageEventDefinition id="MessageDefinition_OrderAmended" messageRef="Message_OrderAmended" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="Revise" name="Revise the order" />
+        <bpmn:endEvent id="End_Revised" />
+        <bpmn:sequenceFlow id="Flow_Amended_Revise" sourceRef="Start_Amended" targetRef="Revise" />
+        <bpmn:sequenceFlow id="Flow_Revise_Revised" sourceRef="Revise" targetRef="End_Revised" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_Cancelled" attachedToRef="Stage" cancelActivity="true">
+      <bpmn:messageEventDefinition id="MessageDefinition_StageCancelled" messageRef="Message_StageCancelled" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="End_Handled" />
+    <bpmn:endEvent id="End_Cancelled" />
+    <bpmn:sequenceFlow id="Flow_Received_Stage" sourceRef="Start_Received" targetRef="Stage" />
+    <bpmn:sequenceFlow id="Flow_Stage_Handled" sourceRef="Stage" targetRef="End_Handled" />
+    <bpmn:sequenceFlow id="Flow_Cancelled_End" sourceRef="Boundary_Cancelled" targetRef="End_Cancelled" />
+  </bpmn:process>
+</bpmn:definitions>

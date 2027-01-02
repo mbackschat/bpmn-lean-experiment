@@ -57,8 +57,8 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
   if (loop.$type !== "bpmn:MultiInstanceLoopCharacteristics") {
     throw new ReadRefusal(ReadRefusalCode.UnknownElement, optionalId(activity), String(loop.$type));
   }
-  const inputs = list(activity, "dataInputAssociations");
-  const outputs = list(activity, "dataOutputAssociations");
+  const inputs = ctx.dataInputAssociations(activity);
+  const outputs = ctx.dataOutputAssociations(activity);
   const folded = new Set<ElementRecord>();
 
   const inputCollection = asElement(loop.loopDataInputRef);
@@ -95,7 +95,7 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
       outputDataItem: itemOutputName,
       outputCollection: collectionOutput === undefined ? optionalItem(outputCollection) : associationTargetItem(collectionOutput),
       ...asyncContinuations(ctx, loop),
-      ...jobSettings(ctx, loop),
+      ...jobSettings(ctx, loop, activity),
       loopDataInputRef: optionalItem(inputCollection),
       inputDataItemName: inputDataItem === undefined ? null : text(inputDataItem, "name"),
       associations,

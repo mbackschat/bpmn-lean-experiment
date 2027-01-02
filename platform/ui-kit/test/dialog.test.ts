@@ -9,6 +9,8 @@ test("uses React Aria modal semantics with a safe initial focus and dismiss rest
   assert.match(source, /isDismissable/u);
   assert.match(source, /<Dialog/u);
   assert.match(source, /slot="title"/u);
-  assert.match(source, /<Button autoFocus variant=\{ButtonVariant\.Secondary\}/u);
+  assert.match(source, /<Button everyPress autoFocus variant=\{ButtonVariant\.Secondary\}/u);
   assert.match(source, /onOpenChange=\{\(open\) => \{ if \(!open\) onCancel\(\); \}\}/u);
+  // The confirming button holds the click rule, so that the second click of a pair whose first opened the dialog answers nothing.
+  assert.match(source, /<Button variant=\{ButtonVariant\.Danger\} onPress=\{onConfirm\}>/u);
 });

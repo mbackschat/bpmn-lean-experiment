@@ -191,10 +191,15 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** The counter an occurrence is numbered on; absent on the wire for the element's own counter. */
+  /**
+   * The counter an occurrence is numbered on; absent on the wire for the element's own counter. The published reference's
+   * roles (`scenario.schema.json#/$defs/publishedOccurrenceId`), which scripts/occurrence-role-schema.test.ts holds this
+   * enum to: an Error exit's compensation-run trigger is named among a handler failure's related occurrences.
+   */
   public enum ActivationRole implements ScenarioWireValue {
     MULTI_INSTANCE_BODY("multiInstanceBody"),
-    JOB("job");
+    JOB("job"),
+    ERROR_EXIT("errorExit");
 
     private final String wireValue;
 
@@ -265,9 +270,10 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = Command.class, name = "command"),
     @JsonSubTypes.Type(value = Deliver.class, name = "deliver"),
     @JsonSubTypes.Type(value = TimerFire.class, name = "timerFire"),
-    @JsonSubTypes.Type(value = EffectResult.class, name = "effectResult")
+    @JsonSubTypes.Type(value = EffectResult.class, name = "effectResult"),
+    @JsonSubTypes.Type(value = CancelInstance.class, name = "cancelInstance")
   })
-  public sealed interface Stimulus permits Start, Command, Deliver, TimerFire, EffectResult {
+  public sealed interface Stimulus permits Start, Command, Deliver, TimerFire, EffectResult, CancelInstance {
     String commandId();
 
     /**
@@ -385,13 +391,25 @@ public final class ScenarioProtocol {
 
   public record ConditionStart() implements StartTrigger {}
 
+  /** A command names an occurrence or, a variable command alone, a process instance: exactly one of them. */
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Command(String commandId, OccurrenceId occurrence, CommandAction action, Long at, Issuer issuer)
+  public record Command(
+      String commandId,
+      OccurrenceId occurrence,
+      String processInstanceId,
+      CommandAction action,
+      Long at,
+      Issuer issuer)
       implements Stimulus {
     public Command {
       Objects.requireNonNull(commandId, "commandId");
-      Objects.requireNonNull(occurrence, "occurrence");
       Objects.requireNonNull(action, "action");
+      if ((occurrence == null) == (processInstanceId == null)) {
+        throw new IllegalArgumentException("A command names exactly one occurrence or processInstanceId");
+      }
+      if (processInstanceId != null && !(action instanceof SetVariables) && !(action instanceof RemoveVariables)) {
+        throw new IllegalArgumentException("Only a variable command names a processInstanceId");
+      }
       requireLogicalTime(at);
     }
   }
@@ -431,7 +449,10 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** `variables`, absent on the wire when empty, are the ones the delivery carries beside its payload. */
+  /**
+   * `variables`, `localVariables` and `triggeredScopeVariables`, each absent on the wire when empty, are the ones the
+   * delivery carries beside its payload, for CIB's `setVariables`, `setVariablesLocal` and `setVariablesToTriggeredScope`.
+   */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Deliver(
       String commandId,
@@ -440,6 +461,8 @@ public final class ScenarioProtocol {
       List<CorrelationMatch> correlation,
       VariableValue payload,
       List<VariableBinding> variables,
+      List<VariableBinding> localVariables,
+      List<VariableBinding> triggeredScopeVariables,
       Long at,
       Issuer issuer) implements Stimulus {
     public Deliver {
@@ -448,11 +471,25 @@ public final class ScenarioProtocol {
       Objects.requireNonNull(trigger, "trigger");
       correlation = correlation == null ? null : List.copyOf(correlation);
       variables = variables == null ? null : ScenarioVariableBindings.requireCanonical(variables, "variables");
+      localVariables = localVariables == null
+          ? null
+          : ScenarioVariableBindings.requireCanonical(localVariables, "localVariables");
+      triggeredScopeVariables = triggeredScopeVariables == null
+          ? null
+          : ScenarioVariableBindings.requireCanonical(triggeredScopeVariables, "triggeredScopeVariables");
       requireLogicalTime(at);
     }
 
     List<VariableBinding> declaredVariables() {
       return variables == null ? List.of() : variables;
+    }
+
+    List<VariableBinding> declaredLocalVariables() {
+      return localVariables == null ? List.of() : localVariables;
+    }
+
+    List<VariableBinding> declaredTriggeredScopeVariables() {
+      return triggeredScopeVariables == null ? List.of() : triggeredScopeVariables;
     }
 
     List<CorrelationMatch> declaredCorrelation() {
@@ -549,6 +586,35 @@ public final class ScenarioProtocol {
     }
   }
 
+  /**
+   * An operator's deletion of the process instance it names, the root or a called one, in the one form CIB's REST
+   * interface calls it (`ProcessInstanceResourceImpl.java:69-81`) when the request sets no option: externally terminated,
+   * skipping nothing. A scenario states `externallyTerminated: true`, since CIB's Java overloads without the flag mean
+   * `false`; every other form is refused, so none runs as this one.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record CancelInstance(
+      String commandId,
+      String processInstanceId,
+      Boolean skipSubprocesses,
+      Boolean skipCustomListeners,
+      Boolean skipIoMappings,
+      Boolean externallyTerminated,
+      Long at,
+      Issuer issuer) implements Stimulus {
+    public CancelInstance {
+      Objects.requireNonNull(commandId, "commandId");
+      Objects.requireNonNull(processInstanceId, "processInstanceId");
+      if (!Boolean.TRUE.equals(externallyTerminated)
+          || Boolean.TRUE.equals(skipSubprocesses)
+          || Boolean.TRUE.equals(skipCustomListeners)
+          || Boolean.TRUE.equals(skipIoMappings)) {
+        throw new IllegalArgumentException("cancelInstance runs only externally terminated and without a skip option");
+      }
+      requireLogicalTime(at);
+    }
+  }
+
   @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
   @JsonSubTypes({
     @JsonSubTypes.Type(value = EffectSuccess.class, name = "success"),
@@ -589,6 +655,8 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = StringListValue.class, name = "stringList"),
     @JsonSubTypes.Type(value = NullValue.class, name = "null"),
     @JsonSubTypes.Type(value = DecimalValue.class, name = "decimal"),
+    @JsonSubTypes.Type(value = DoubleValue.class, name = "double"),
+    @JsonSubTypes.Type(value = DateValue.class, name = "date"),
     @JsonSubTypes.Type(value = ListValue.class, name = "list"),
     @JsonSubTypes.Type(value = MapValue.class, name = "map")
   })
@@ -599,6 +667,8 @@ public final class ScenarioProtocol {
           StringListValue,
           NullValue,
           DecimalValue,
+          DoubleValue,
+          DateValue,
           ListValue,
           MapValue {}
 
@@ -646,21 +716,23 @@ public final class ScenarioProtocol {
 
   /** The scenario schema's `integerCarrier`: the Java class of an Integer, each bounding its value to its range. */
   public enum IntegerCarrier implements ScenarioWireValue {
-    INTEGER("integer", Integer.MAX_VALUE),
-    LONG("long", Long.MAX_VALUE),
-    SHORT("short", Short.MAX_VALUE);
+    INTEGER("integer", Integer.MIN_VALUE, Integer.MAX_VALUE),
+    LONG("long", Long.MIN_VALUE, Long.MAX_VALUE),
+    SHORT("short", Short.MIN_VALUE, Short.MAX_VALUE);
 
     private final String wireValue;
+    private final long minimum;
     private final long maximum;
 
-    IntegerCarrier(String wireValue, long maximum) {
+    IntegerCarrier(String wireValue, long minimum, long maximum) {
       this.wireValue = wireValue;
+      this.minimum = minimum;
       this.maximum = maximum;
     }
 
-    /** The largest value of the class; the wire's Integers are nonnegative, so the minimum is never reached. */
-    long maximum() {
-      return maximum;
+    /** Whether the class holds `value`. */
+    boolean holds(long value) {
+      return minimum <= value && value <= maximum;
     }
 
     @Override
@@ -686,6 +758,20 @@ public final class ScenarioProtocol {
   public record DecimalValue(String coefficient, int scale) implements VariableValue {
     public DecimalValue {
       ScenarioVariableValueProjection.requireDecimal(coefficient, scale);
+    }
+  }
+
+  /** A Java double by its IEEE 754 binary64 bits as an unsigned decimal text, which the kernel's value codec writes. */
+  public record DoubleValue(String bits) implements VariableValue {
+    public DoubleValue {
+      ScenarioVariableValueProjection.requireDouble(bits);
+    }
+  }
+
+  /** A Java Date by its milliseconds after 1970-01-01T00:00:00Z as a signed decimal text. */
+  public record DateValue(String epochMs) implements VariableValue {
+    public DateValue {
+      ScenarioVariableValueProjection.requireDate(epochMs);
     }
   }
 
@@ -984,8 +1070,8 @@ public final class ScenarioProtocol {
   }
 
   private static void requireJob(JobPhase phase, String flow, long dueMs) {
-    if (phase == null || (phase == JobPhase.BEFORE) != (flow == null) || flow != null && flow.isEmpty()) {
-      throw new IllegalArgumentException("a before job has no flow and an after job a non-empty one");
+    if (phase == null || (phase == JobPhase.AFTER) == (flow == null) || flow != null && flow.isEmpty()) {
+      throw new IllegalArgumentException("only an after job has a flow, a non-empty one");
     }
     if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
       throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
@@ -1035,10 +1121,19 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** Which side of its element a job stands on: in place of an arrival (`asyncBefore`) or after its completion. */
+  /**
+   * Which side of its element a job stands on: in place of an arrival (`asyncBefore`), after its completion, for an
+   * element with no outgoing flow after its completion with its path's end deferred (`finish`), or in place of a
+   * Multi-Instance instance's begin, its loop's `asyncBefore` (`instance`, R-01), on the instance's own identity, or after a
+   * Multi-Instance instance's completion, its loop's `asyncAfter` (`instanceAfter`, R-04), whose run counts the instance.
+   */
   public enum JobPhase implements ScenarioWireValue {
     BEFORE("before"),
-    AFTER("after");
+    AFTER("after"),
+    FINISH("finish"),
+    INSTANCE("instance"),
+    INSTANCE_AFTER("instanceAfter"),
+    DELIVERY("delivery");
 
     private final String wireValue;
 
@@ -1060,7 +1155,9 @@ public final class ScenarioProtocol {
 
   /**
    * An asynchronous continuation's job, run by a `timerFire`: its side, an `asyncAfter` job's flow and its due time. A
-   * `before` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`).
+   * `before`, `instance` or `instanceAfter` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`;
+   * the inner activity of a Multi-Instance body leaves by no transition of its own), nor has a `delivery` job, which
+   * hands an asynchronously thrown Signal to its catch (CIB-EXT-0073).
    */
   public record JobDetail(JobPhase phase, String flow, long dueMs) implements WaitDetail {
     public JobDetail {

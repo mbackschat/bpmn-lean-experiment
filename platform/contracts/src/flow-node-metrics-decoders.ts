@@ -6,8 +6,10 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodeDeployedDefinitionVersion } from "./deployed-definition-decoder.js";
 import type { DeployedDefinitionVersion } from "./definitions.js";
+import { ProcessStop } from "./execution-publications.js";
 import { FlowNodeMetricsResultKind } from "./flow-node-metrics.js";
 import type {
   CompletedFlowNodeDuration,
@@ -56,7 +58,9 @@ function requireSnapshot(
   expectedDefinition: DeployedDefinitionVersion,
 ): void {
   requireObject(value, "flow-node metrics snapshot");
+  const isAged = Object.hasOwn(value, "aged");
   requireExactKeys(value, "flow-node metrics snapshot", [
+    ...(isAged ? ["aged"] : []),
     "definition",
     "population",
     "flowNodes",
@@ -70,19 +74,54 @@ function requireSnapshot(
   }
   const population = readOwn(value, "population");
   requireObject(population, "flow-node metrics snapshot.population");
+  const lostRecords = Object.hasOwn(population, "lostRecords");
   requireExactKeys(population, "flow-node metrics snapshot.population", [
+    ...(lostRecords ? ["lostRecords"] : []),
     "processInstances",
     "label",
+    "stopped",
+    "withoutSteps",
+    "notYetCounted",
+    "withGap",
+    "released",
   ]);
   const processInstances = requireNonnegativeSafeInteger(
     readOwn(population, "processInstances"),
     "flow-node metrics snapshot.population.processInstances",
   );
-  if (processInstances > 100) {
-    throw new TypeError("flow-node metrics snapshot.population.processInstances must not exceed 100");
-  }
   if (readOwn(population, "label") !== "allRetainedEvidence") {
     throw new TypeError("flow-node metrics snapshot.population.label must be allRetainedEvidence");
+  }
+  const stoppedInstances = requireStoppedInstances(readOwn(population, "stopped"));
+  if (stoppedInstances > processInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.stopped counts more than the process instances");
+  }
+  const withoutSteps = requireNonnegativeSafeInteger(
+    readOwn(population, "withoutSteps"), "flow-node metrics snapshot.population.withoutSteps");
+  if (withoutSteps > stoppedInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.withoutSteps counts more than the stopped instances");
+  }
+  const notYetCounted = requireNonnegativeSafeInteger(
+    readOwn(population, "notYetCounted"), "flow-node metrics snapshot.population.notYetCounted");
+  if (notYetCounted > processInstances - stoppedInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.notYetCounted counts more than the instances beside the stopped ones");
+  }
+  const withGap = requireNonnegativeSafeInteger(
+    readOwn(population, "withGap"), "flow-node metrics snapshot.population.withGap");
+  if (withGap > processInstances - withoutSteps - notYetCounted) {
+    throw new TypeError("flow-node metrics snapshot.population.withGap counts more than the other instances");
+  }
+  const released = requireNonnegativeSafeInteger(
+    readOwn(population, "released"), "flow-node metrics snapshot.population.released");
+  if (released > withGap || released > processInstances - stoppedInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.released counts more than the instances with a gap that did not stop");
+  }
+  if (lostRecords) requirePositiveSafeInteger(readOwn(population, "lostRecords"), "flow-node metrics snapshot.population.lostRecords");
+  if (isAged) {
+    const { ofProcessInstances } = decodePublicAgedReadings(readOwn(value, "aged"), "flow-node metrics snapshot.aged");
+    if (ofProcessInstances > processInstances) {
+      throw new TypeError("flow-node metrics snapshot.aged counts more than the process instances");
+    }
   }
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {
@@ -96,6 +135,21 @@ function requireSnapshot(
     index === 0 || compareFlowNodeCanonicalStrings(decoded[index - 1]!.elementId, metric.elementId) < 0)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must use canonical elementId order");
   }
+  if (processInstances === withoutSteps + notYetCounted + withGap && decoded.length > 0) {
+    throw new TypeError("flow-node metrics snapshot.flowNodes count steps without an instance that adds steps");
+  }
+  if (stoppedInstances === withoutSteps && decoded.some(({ stopped }) => stopped > 0)) {
+    throw new TypeError("flow-node metrics snapshot.flowNodes count stopped steps without a stopped instance that adds steps");
+  }
+}
+
+function requireStoppedInstances(value: unknown): number {
+  const label = "flow-node metrics snapshot.population.stopped";
+  const reasons = Object.values(ProcessStop);
+  requireObject(value, label);
+  requireExactKeys(value, label, reasons);
+  return reasons.reduce((sum, reason) =>
+    sum + requireNonnegativeSafeInteger(readOwn(value, reason), `${label}.${reason}`), 0);
 }
 
 function requireMetric(value: unknown, label: string): FlowNodeMetric {
@@ -106,6 +160,7 @@ function requireMetric(value: unknown, label: string): FlowNodeMetric {
     "running",
     "completed",
     "cancelled",
+    "stopped",
     "completedDuration",
   ]);
   const elementId = requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`);
@@ -113,8 +168,9 @@ function requireMetric(value: unknown, label: string): FlowNodeMetric {
   const running = requireNonnegativeSafeInteger(readOwn(value, "running"), `${label}.running`);
   const completed = requireNonnegativeSafeInteger(readOwn(value, "completed"), `${label}.completed`);
   const cancelled = requireNonnegativeSafeInteger(readOwn(value, "cancelled"), `${label}.cancelled`);
-  if (frequency !== running + completed + cancelled ||
-    !Number.isSafeInteger(running + completed + cancelled)) {
+  const stopped = requireNonnegativeSafeInteger(readOwn(value, "stopped"), `${label}.stopped`);
+  const counted = running + completed + cancelled + stopped;
+  if (frequency !== counted || !Number.isSafeInteger(counted)) {
     throw new TypeError(`${label}.frequency must equal its safe status-count sum`);
   }
   const durationValue = readOwn(value, "completedDuration");
@@ -134,6 +190,7 @@ function requireMetric(value: unknown, label: string): FlowNodeMetric {
     running,
     completed,
     cancelled,
+    stopped,
     completedDuration: durationValue as CompletedFlowNodeDuration | null,
   };
 }

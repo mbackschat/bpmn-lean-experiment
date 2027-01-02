@@ -1,3 +1,4 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -124,6 +126,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     observeOpenWork: async () => ({
       status: "open" as const,
       openUserTasks: [structuredClone(task)],
+      unsupportedTasks: [],
     }),
     readWorkDetail: async () => {
       detailCalls += 1;
@@ -135,12 +138,16 @@ async function createHarness(task: PublicWorkTask["task"]) {
     },
   };
   const work = new WorkService({
+    ends: { hasKnownEnd: async () => false },
+    hasUnrecordedInstances: async () => false,
     repository,
     gateway,
     actors,
-    authorization: new TaskAuthorizationPolicy(),
-    catalogs: { readHumanTaskCatalog: async () => null },
+    authorization: new TaskAuthorizationPolicy("operators"),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     limits: { maxProcesses: 1, maxTasks: 1 },
+    reportUnread: (failure) => assert.fail(failure),
   });
   const outbox = new WorkAuditOutboxService(repository, {
     record: async ({ event }) => {
@@ -149,12 +156,15 @@ async function createHarness(task: PublicWorkTask["task"]) {
     },
   });
   const service = new WorkMutationService({
+    inPersonsTime: withoutPerson,
     work,
     details: new WorkTaskDetailService({ work, gateway }),
     actors,
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     repository,
     gateway,
     outbox,
+    reportFailure: (error) => assert.fail(String(error)),
     auditEvents: {
       create: (input) => ({
         ...structuredClone(input),

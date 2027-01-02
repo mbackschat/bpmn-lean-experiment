@@ -56,8 +56,13 @@ class Cursor {
     return ctor("number", { coefficient: String(negative ? -magnitude : magnitude), scale: fraction.length });
   }
 
-  /** `'"' ( any char except '"', '\', CR, LF | '\"' | '\\' )* '"'`. */
   string(): KernelJson | null {
+    const value = this.quoted();
+    return value === null ? null : ctor("string", { value });
+  }
+
+  /** `'"' ( any char except '"', '\', CR, LF | '\"' | '\\' )* '"'`. */
+  private quoted(): string | null {
     const start = this.position;
     if (!this.take("\"")) return null;
     let value = "";
@@ -65,7 +70,7 @@ class Cursor {
       const char = this.text[this.position];
       if (char === undefined || char === "\r" || char === "\n") break;
       this.position += 1;
-      if (char === "\"") return ctor("string", { value });
+      if (char === "\"") return value;
       if (char !== "\\") {
         value += char;
         continue;
@@ -79,25 +84,46 @@ class Cursor {
     return null;
   }
 
+  /** `"date and time" ws* "(" ws* string ws* ")"`, its text as written; admission reads the date. */
+  dateTime(): KernelJson | null {
+    const start = this.position;
+    if (this.take("date and time")) {
+      this.skipSpace();
+      if (this.take("(")) {
+        this.skipSpace();
+        const text = this.quoted();
+        this.skipSpace();
+        if (text !== null && this.take(")")) return ctor("dateTime", { text });
+      }
+    }
+    this.position = start;
+    return null;
+  }
+
+  /** What a comparison and an interval may be bounded by. */
+  bound(): KernelJson | null {
+    return this.dateTime() ?? this.number();
+  }
+
   literal(): KernelJson | null {
     if (this.keyword("true")) return ctor("bool", { value: true });
     if (this.keyword("false")) return ctor("bool", { value: false });
     if (this.keyword("null")) return "null";
-    return this.string() ?? this.number();
+    return this.string() ?? this.bound();
   }
 
-  /** `( "[" | "(" | "]" ) number ".." number ( "]" | ")" | "[" )`: only `[` closes the low end and `]` the high end. */
+  /** `( "[" | "(" | "]" ) bound ".." bound ( "]" | ")" | "[" )`: only `[` closes the low end and `]` the high end. */
   interval(): KernelJson | null {
     const start = this.position;
     const open = this.text[this.position];
     if (open !== "[" && open !== "(" && open !== "]") return null;
     this.position += 1;
     this.skipSpace();
-    const low = this.number();
+    const low = this.bound();
     this.skipSpace();
     const dots = low !== null && this.take("..");
     this.skipSpace();
-    const high = dots ? this.number() : null;
+    const high = dots ? this.bound() : null;
     this.skipSpace();
     const close = this.text[this.position];
     if (high === null || (close !== "]" && close !== ")" && close !== "[")) {
@@ -113,7 +139,7 @@ class Cursor {
       const start = this.position;
       if (!this.take(token)) continue;
       this.skipSpace();
-      const bound = this.number();
+      const bound = this.bound();
       if (bound !== null) return ctor("compare", { operator, bound });
       this.position = start;
       return null;

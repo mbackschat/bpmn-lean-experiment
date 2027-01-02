@@ -6,7 +6,8 @@
     "profile": "cibseven-2.2.0",
     "deployment": null,
     "version": null,
-    "versionTag": null
+    "versionTag": null,
+    "tenant": null
   },
   "options": {
     "relations": [
@@ -106,6 +107,9 @@
       "CIB-EXT-0062",
       "CIB-EXT-0063",
       "CIB-EXT-0064",
+      "CIB-EXT-0065",
+      "CIB-EXT-0066",
+      "CIB-EXT-0078",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -137,7 +141,9 @@
       "CIB-INT-0038",
       "CIB-INT-0039",
       "CIB-INT-0043",
+      "CIB-INT-0048",
       "CIB-INT-0097",
+      "CIB-INT-0099",
       "CIB-LIM-0001",
       "CIB-LIM-0002",
       "CIB-LIM-0003",
@@ -163,6 +169,9 @@
       "CIB-LIM-0085",
       "CIB-LIM-0097",
       "CIB-LIM-0120",
+      "CIB-LIM-0202",
+      "CIB-LIM-0203",
+      "CIB-LIM-0204",
       "CIB-OP-0001",
       "CIB-OP-0005",
       "CIB-OP-0006",
@@ -182,9 +191,12 @@
       "containerMembers": 32,
       "valueNodes": 256,
       "canonicalBytes": 16384,
-      "textBytes": 1024,
+      "textBytes": 8192,
+      "keyBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
+      "listenerAnswers": 64,
+      "scriptOperations": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },
@@ -204,16 +216,18 @@
     "implicitCompensation": "everySubProcess",
     "errorExitCompensation": "drops",
     "multiInstanceCompensation": "perSubProcessInstance",
+    "cancelledInstanceCompensation": "compensable",
     "transactionMethods": "compatibilityAsCompensate",
     "compensationReferenceScope": "eventSubProcessParent",
     "abnormalScopeEnd": "completesNormally",
+    "interruptedScopeEnd": "completed",
     "unhandledError": "endsThrowingPath",
     "rootOutputsRerun": "rollsBack",
     "errorCatchVariables": "eventScope",
     "callBindingTime": "programAssembly",
     "timerZone": null,
     "multiInstanceBinding": "loopReferences",
-    "effectResultValues": "activityLocals",
+    "localValues": "activityLocals",
     "outputContext": "activityScope",
     "multiInstanceCounters": "cibLocals",
     "multiInstanceInputFailure": "rollback",
@@ -225,6 +239,7 @@
     "inclusiveJoinReach": "outgoingOnly",
     "branchSchedule": "declarationDepthFirst",
     "conditionalRetrigger": "eachWrite",
+    "overtakenFiring": "refused",
     "malformedTimer": "rollsBackArming",
     "messageNames": "addresses",
     "scopeStart": "required",
@@ -238,7 +253,7 @@
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
     "soleConditionalOutflow": "evaluated",
-    "startOutflow": "endsPath",
+    "eventOutflow": "endsPath",
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
@@ -247,6 +262,7 @@
     "startForm": "initialMetadata",
     "initiator": "installsActor",
     "structuredParameters": "built",
+    "taskOperations": "taskService",
     "defaultRetryCycle": null,
     "defaultJobRetries": 3,
     "inertExtensions": [
@@ -1250,7 +1266,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1285,7 +1302,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1324,7 +1342,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1387,7 +1406,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1450,7 +1470,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1486,7 +1507,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1513,7 +1536,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1549,7 +1573,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1576,7 +1602,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1618,7 +1645,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1679,7 +1707,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1714,7 +1743,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1750,7 +1780,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1777,7 +1809,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1816,7 +1849,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1828,91 +1862,104 @@
       "source": "ParcelReady",
       "target": "SplitParcel",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_ToCarrier",
       "source": "SplitParcel",
       "target": "AwaitCarrier",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_ToPayment",
       "source": "SplitParcel",
       "target": "AwaitPayment",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_ToArrived",
       "source": "AwaitCarrier",
       "target": "CarrierArrived",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_ToOverdue",
       "source": "AwaitCarrier",
       "target": "CarrierOverdue",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Arrived",
       "source": "CarrierArrived",
       "target": "LoadParcel",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Overdue",
       "source": "CarrierOverdue",
       "target": "ReassignCarrier",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Loaded",
       "source": "LoadParcel",
       "target": "Collected",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Reassigned",
       "source": "ReassignCarrier",
       "target": "Collected",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Collected",
       "source": "Collected",
       "target": "ParcelSettled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Paid",
       "source": "AwaitPayment",
       "target": "ParcelSettled",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Settled",
       "source": "ParcelSettled",
       "target": "CloseOrder",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Closed",
       "source": "CloseOrder",
       "target": "OrderClosed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -1927,5 +1974,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

@@ -211,6 +211,17 @@ test("a source the kernel refuses has no program to classify, and an admitted on
   );
 });
 
+test("one process deployed with different decision files is admitted for each file on its own", async () => {
+  const admitted = async (name: string) => {
+    const witness = scenarios.find(({ relativePath }) => relativePath === `scenarios/open-rows/decision-files/${name}.scenario.json`);
+    assert.ok(witness !== undefined, name);
+    const admission = await admitSource(witness, witness.sources[0]!);
+    return admission.status === "rejected" ? admission.refusal : admission.status;
+  };
+  assert.deepEqual([await admitted("reduced-to-the-table"), await admitted("default-output"), await admitted("without-rule-id")],
+    ["accepted", "source.defaultOutputEntry", "decision.schema"]);
+});
+
 test("a restriction row whose refusal code no retained scenario exhibits is stale", async () => {
   const manifest = requireExecutableModelCorpusManifest(await loadManifest());
   const exhibitors = await exhibiting("scope.withoutStart");

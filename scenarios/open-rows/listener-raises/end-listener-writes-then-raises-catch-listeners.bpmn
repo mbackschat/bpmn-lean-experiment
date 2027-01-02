@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EndListenerWritesThenRaisesCatchListeners"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-raises:end-listener-writes-then-raises-catch-listeners">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_EndListenerWritesThenRaisesCatchListeners" name="Witness 6 with listeners on the Error boundary that catches the raise" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Region">
+      <bpmn:startEvent id="Region_Start" />
+      <bpmn:userTask id="Work" name="Do the work">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end">
+            <camunda:script scriptFormat="javascript">execution.setVariable('flag', execution.getVariable('go')); throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised after the write');</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+      </bpmn:userTask>
+      <bpmn:boundaryEvent id="Caught" name="Raised error caught" attachedToRef="Work">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="start" expression="${execution.setVariable('runs', runs.concat('s'))}" />
+          <camunda:executionListener event="end">
+            <camunda:script scriptFormat="javascript">execution.setVariable('runs', execution.getVariable('runs') + (execution.isCanceled() ? 'c' : 'n'));</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+        <bpmn:errorEventDefinition id="ED_Caught" errorRef="Error_Raised" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="Handler_Caught" name="Handle the raised error" />
+      <bpmn:endEvent id="Region_End" />
+      <bpmn:endEvent id="Region_Caught_End" />
+      <bpmn:sequenceFlow id="Flow_Region_Start_Work" sourceRef="Region_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="Flow_Work_Region_End" sourceRef="Work" targetRef="Region_End" />
+      <bpmn:sequenceFlow id="Flow_Caught_Handler_Caught" sourceRef="Caught" targetRef="Handler_Caught" />
+      <bpmn:sequenceFlow id="Flow_Handler_Caught_Region_Caught_End" sourceRef="Handler_Caught" targetRef="Region_Caught_End" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Ready" name="Ready" attachedToRef="Region">
+      <bpmn:conditionalEventDefinition id="Ready_Ced">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="Handler_Ready" name="Handle the readiness" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Ready" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_After" sourceRef="Region" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Ready_Handler_Ready" sourceRef="Ready" targetRef="Handler_Ready" />
+    <bpmn:sequenceFlow id="Flow_Handler_Ready_End_Ready" sourceRef="Handler_Ready" targetRef="End_Ready" />
+  </bpmn:process>
+</bpmn:definitions>

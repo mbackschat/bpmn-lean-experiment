@@ -55,6 +55,8 @@ import {
 
 export const taskQueue = "bpmn-m3-human-work";
 export const operationDeadlineMs = 10_000;
+/** Ends a wait for what never comes. How fast Temporal, its Worker and the platform are is not under test, so no wait ends after a number of looks. */
+const giveUpAfterMs = 30_000;
 export const temporalCacheDirectory = fileURLToPath(
   new URL("../../../.cache/temporal-cli/", import.meta.url),
 );
@@ -84,6 +86,7 @@ export async function startPlatform(
   dataDirectory: string,
   temporalAddress: string,
   temporalNamespace: string,
+  fakeActorGroups: readonly string[] = ["reviewers", "operators"],
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
@@ -92,15 +95,17 @@ export async function startPlatform(
     publicOrigin: origin,
     dataDirectory,
     maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 5_000,
     temporalAddress,
+    temporalTls: null,
     temporalNamespace,
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
+    fakeActorGroups,
     maxWorkProcesses: 10,
     maxWorkTasks: 20,
+    // The schedule alone starts the occurrence.
+    timerStartDefault: "held",
   });
   try {
     assert.equal(await runtime.listen(), origin);
@@ -117,7 +122,7 @@ export async function waitForStartedSchedule(
   scheduleId: string,
 ): Promise<Extract<DefinitionSchedule, { status: "started" }>> {
   let latest: DefinitionSchedule | undefined;
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = (await getDefinitionSchedule(origin, definition, scheduleId)).value;
     if (latest.status === DefinitionScheduleStatus.Started) return latest;
     await delay(25);
@@ -130,7 +135,7 @@ export async function waitForAcceptedPublication(
   publicationId: string,
 ): Promise<Extract<MessageStartPublication, { status: "accepted" }>> {
   let latest: MessageStartPublication | undefined;
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = (await getMessageStartPublication(origin, publicationId)).value;
     if (latest.status === MessageStartPublicationStatus.Accepted) return latest;
     await delay(25);
@@ -154,7 +159,7 @@ export async function waitForWorkflow(
   workflowId: string,
   label: string,
 ): Promise<TemporalWorkflowExecution> {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     const found = (await listWorkflowExecutions(client)).find((execution) => execution.workflowId === workflowId);
     if (found !== undefined) return found;
     await delay(25);
@@ -169,7 +174,7 @@ export async function waitForOnlyNewWorkflow(
 ): Promise<TemporalWorkflowExecution> {
   const previous = new Set(before.map(({ workflowId }) => workflowId));
   let latest: readonly TemporalWorkflowExecution[] = [];
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await listWorkflowExecutions(client);
     const added = latest.filter(({ workflowId }) => !previous.has(workflowId));
     if (added.length === 1) return added[0]!;
@@ -189,11 +194,11 @@ export async function waitForOneOpenTask(
     execution.runId,
   );
   let latest: readonly OpenUserTask[] = [];
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     try {
       latest = openUserTasks(await withDeadline(
         observationOf(handle),
-        1_000,
+        operationDeadlineMs,
         `${expectedName} state observation Query`,
       ));
       if (latest.length === 1 && latest[0]?.name === expectedName) return latest[0];

@@ -6,6 +6,8 @@
 
 The approved direct runtime dependency is [`bpmn-moddle@10.0.0`](https://www.npmjs.com/package/bpmn-moddle), isolated in the [`@bpmn-lean/bpmn-source`](../packages/bpmn-source/README.md) workspace package. Lean, the TypeScript kernel and the Temporal host remain independent of the parser.
 
+The owner raised the direct dependency to `bpmn-moddle@10.3.1` on 2026-12-16; the decision and audit below record the 2026-07-24 adoption of `10.0.0` as history, and [SOURCES](SOURCES.md#bpmn-xmlmetamodel-reference) owns the current graph.
+
 The kernel rewrite kept this decision unchanged and replaced only what consumes the parser's output: the package's [kernel reader](../packages/bpmn-source/src/kernel-reader/index.ts) reads the model directly into the [kernel IL](kernel/IL-SPEC.md), and every semantic refusal moved to kernel admission. The bounded evidence behind the original adoption is the [BPMN XML ingestion experiment at `404a39d7`](https://github.com/mbackschat/bpmn-lean-experiment/blob/404a39d7/docs/experiments/BPMN-XML-INGESTION-EXPERIMENT.md).
 
 ## Decision
@@ -143,7 +145,7 @@ The package does not export raw moddle objects as a public cross-package contrac
 
 Any parser warning blocks admission until a project rule explicitly classifies that warning as safe for the declared profile. The first implementation uses one stable `parserWarning` diagnostic code with the upstream message as evidence rather than a growing set of message-string special cases. The code and the message stay exactly that; what the record adds is the referring element when the parser named one, so several warnings in one file locate several places rather than reading as one complaint repeated.
 
-The importer accepts bytes plus a required caller-provided byte limit and parser Promise-settlement deadline. It rejects a DTD/DOCTYPE before structural parsing. The published parser probe did not resolve internal or external entities, but it accepted a bare DOCTYPE without warning; the explicit preflight avoids relying on that incidental behavior. Parsing untrusted large models is synchronous inside the library, so the current deadline cannot preempt blocked CPU work and a production upload boundary must eventually isolate parsing in a bounded Worker or process.
+The importer accepts bytes plus a required caller-provided byte limit. It rejects a DTD/DOCTYPE before structural parsing. The published parser probe did not resolve internal or external entities, but it accepted a bare DOCTYPE without warning; the explicit preflight avoids relying on that incidental behavior. Parsing untrusted large models is synchronous inside the library, so no timer in the same thread can end it, and a production upload boundary must eventually isolate parsing in a bounded Worker or process.
 
 Encoding support remains an explicit open compatibility boundary. Six pinned MIWG files declare ISO-8859-1, while `bpmn-moddle` reports that encoding as unsupported and falls back to UTF-8. The ingestion package must not hide that warning. A later reviewed change can add a byte decoder and feed a derived UTF-8 parse buffer while retaining original bytes, declared encoding, and transformation provenance.
 

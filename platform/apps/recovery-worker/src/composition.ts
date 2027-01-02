@@ -2,26 +2,43 @@ import { randomUUID } from "node:crypto";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import {
+  ActionHistoryCheck,
+  AuditEventFactory,
+  dueActionHistoryChecksSql,
   IncidentAuditEventFactory,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import {
+  announcingRegistrations,
   ConfirmedProcessInstancePublicationService,
   DefinitionStartService,
+  DefinitionTimerStartService,
   DefinitionsRecoveryFamily,
   PostgresqlConfirmedRegistrationRecoveryStep,
   PostgresqlEngineRegistrationRecoveryStep,
+  MissingHistoryDays,
+  PostgresqlHistoryDaysRecoveryStep,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRecoveryStep,
   PostgresqlDefinitionsRecoveryCandidateSource,
+  PostgresqlDefinitionTimerStartRepository,
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
+  PostgresqlTimerStartRecoveryStep,
+  EngineDeploymentVersions,
+  readCalledDefinitionToKeep,
+  storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
   createBpmnEngineGatewayRuntime,
   engineDeploymentRuntimeOptions,
+  messageStartPublicationCommandId,
+  definitionStartProcessInstanceId,
+  messageStartPublicationProcessInstanceId,
+  messageStartPublicationWorkflowId,
+  sendingBefore,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   BpmnEngineGatewayRuntime,
@@ -31,14 +48,31 @@ import {
   IncidentActionReconciliationService,
   IncidentMutationService,
   OperatePostgresqlRecoveryFamily,
-  PostgresqlExecutionRecoveryStep,
-  PostgresqlFlowNodeOccurrenceRecoveryStep,
+  EnginePopulationService,
+  InstanceReleaseService,
+  InstanceSearchService,
+  EngineRetention,
+  SentMessageRecovery,
+  SentSignalRecovery,
+  stepOfEveryKind,
+  takingUp,
+  enginePopulationLines,
+  PostgresqlEnginePopulationRepository,
+  PostgresqlInstanceReleaseRepository,
+  PostgresqlInstanceSearchRepository,
+  PostgresqlSentMessageRepository,
+  PostgresqlHistoryDeletionStep,
+  PostgresqlSentSignalRepository,
+  PostgresqlInstanceHistory,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
-  PostgresqlIncidentSnapshotRecoveryStep,
+  PostgresqlOpenIncidents,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { DiagnosedFailure, FailureDiagnosis, TimerStartWish, withoutPerson } from "@bpmn-lean/platform-contracts";
+import { writeFactLine } from "@bpmn-lean/platform-failure-log";
+import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -46,7 +80,13 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import {
+  columnKey,
+  instanceLookDueSql,
+  InstanceLookService,
+  longestLeaseWaitMs,
+  PostgresqlInstanceLookRepository,
   PostgresqlRecoveryLeaseStore,
+  RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
@@ -54,9 +94,10 @@ import type {
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
   PostgresqlWorkAuditRecoveryStep,
+  PostgresqlWorkCompletionRecoveryStep,
   PostgresqlWorkRecoveryCandidateSource,
   PostgresqlWorkRepository,
-  PostgresqlWorkSnapshotRecoveryStep,
+  PostgresqlOpenTasks,
   WorkPostgresqlRecoveryFamily,
 } from "@bpmn-lean/platform-work";
 
@@ -68,22 +109,32 @@ import type {
 } from "./config.js";
 import {
   createRecoveryLoops,
+  handleActionHistoryCheck,
   handleDefinitionsRecoveryStep,
-  mapOperateRecoveryStep,
-  mapWorkSnapshotRecoveryStep,
-  prepareIncidentActionRecovery,
+  handleEnginePopulation,
+  handleInstanceLook,
+  handleStepOfMany,
+  handleIncidentActionRecovery,
+  handleStepStatistics,
   RecoveryWorkerFamily,
 } from "./family-loops.js";
+import { pacedListRequests } from "./list-requests.js";
 import type {
   RecoveryFamilyBinding,
   SupervisedRecoveryLoop,
 } from "./family-loops.js";
+import { InstanceReading } from "./instance-reading.js";
 import {
   checkRecoveryWorkerReadiness,
+  confirmRecoveryWorkerStore,
 } from "./readiness.js";
 import type {
   RecoveryWorkerReadinessOptions,
 } from "./readiness.js";
+import { FailingFamilies } from "./failing-families.js";
+import { createRecoveryFailureReporter } from "./recovery-failure-reporter.js";
+import type { RecoveryFailureFamily } from "./recovery-failure-reporter.js";
+import { sendingShares } from "./sending-shares.js";
 import {
   RecoveryWorkerRuntime,
 } from "./runtime.js";
@@ -91,17 +142,22 @@ import type {
   RecoveryRunReporter,
 } from "./runtime.js";
 
+const instanceLookKey = new TextEncoder().encode("look");
+
 export type RecoveryWorkerCompositionOverrides = Readonly<{
   createPostgresqlRuntime?: (config: RecoveryWorkerConfig) => PostgresqlRuntime;
-  createEngineRuntime?: (config: RecoveryWorkerConfig) => BpmnEngineGatewayRuntime;
+  createEngineRuntime?: (config: RecoveryWorkerConfig, reportFailure: FailureReporter<RecoveryFailureFamily>) => BpmnEngineGatewayRuntime;
   checkReadiness?: (options: RecoveryWorkerReadinessOptions) => Promise<void>;
   createLoops?: (
     runtime: PostgresqlRuntime,
     engineRuntime: BpmnEngineGatewayRuntime,
     config: RecoveryWorkerConfig,
     store: RecoveryLeaseStore,
+    reportFailure: FailureReporter<RecoveryWorkerFamily>,
   ) => readonly SupervisedRecoveryLoop[];
   report?: RecoveryRunReporter;
+  /** Told each failure that is answered with an outcome; JSON lines on stderr when absent (`createRecoveryFailureReporter`). */
+  reportFailure?: FailureReporter<RecoveryFailureFamily>;
 }>;
 
 /** Creates both caller-owned runtimes, proves bounded readiness, then wires the closed loop set. */
@@ -110,38 +166,48 @@ export async function createRecoveryWorker(
   overrides: RecoveryWorkerCompositionOverrides = {},
 ): Promise<RecoveryWorkerRuntime> {
   const config = snapshotRecoveryWorkerConfig(configValue);
+  const failing = config.healthFile === null ? null : new FailingFamilies(config.healthFile);
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
+  const reportFailure = overrides.reportFailure ?? createRecoveryFailureReporter();
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
     const createEngine = overrides.createEngineRuntime ?? createEngineGatewayRuntime;
-    engine = createEngine(config);
+    engine = createEngine(config, reportFailure);
     const store = new PostgresqlRecoveryLeaseStore(database);
-    await (overrides.checkReadiness ?? checkRecoveryWorkerReadiness)({
-      runtime: database,
-      engineRuntime: engine,
-      leaseStore: store,
-      workerId: new TextEncoder().encode(config.workerId),
-      leaseDurationMs: config.leaseDurationMs,
-      createLeaseToken: randomUUID,
-      createReadinessItemKey: () => new TextEncoder().encode(randomUUID()),
-    });
+    await (overrides.checkReadiness ?? checkRecoveryWorkerReadiness)({ ...storeCheck(database, config, store), engineRuntime: engine });
     const loops = (overrides.createLoops ?? createDomainRecoveryLoops)(
       database,
       engine,
       config,
       store,
+      reportFailure,
     );
+    failing?.started();
     return new RecoveryWorkerRuntime(
       loops,
       engine,
       database,
       overrides.report,
+      (family, isFailing) => failing?.note(family, isFailing),
     );
   } catch (error: unknown) {
     await closeOwners(engine === null ? [database] : [engine, database]);
     throw error;
   }
+}
+
+function storeCheck(
+  database: PostgresqlRuntime, config: RecoveryWorkerConfig, store: RecoveryLeaseStore,
+): Omit<RecoveryWorkerReadinessOptions, "engineRuntime"> {
+  return {
+    runtime: database,
+    leaseStore: store,
+    workerId: new TextEncoder().encode(config.workerId),
+    leaseDurationMs: config.leaseDurationMs,
+    createLeaseToken: randomUUID,
+    createReadinessItemKey: () => new TextEncoder().encode(randomUUID()),
+  };
 }
 
 function createDatabaseRuntime(config: RecoveryWorkerConfig): PostgresqlRuntime {
@@ -161,15 +227,19 @@ function createDatabaseRuntime(config: RecoveryWorkerConfig): PostgresqlRuntime 
 
 function createEngineGatewayRuntime(
   config: RecoveryWorkerConfig,
+  reportFailure: FailureReporter<RecoveryFailureFamily>,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
+    inPersonsTime: withoutPerson,
     maxSourceBytes: config.maxSourceBytes,
-    parserDeadlineMs: config.parserDeadlineMs,
     temporalAddress: config.temporalAddress,
+    temporalTls: config.temporalTls,
     temporalNamespace: config.temporalNamespace,
     temporalTaskQueue: config.temporalTaskQueue,
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
+    reportFailure: (error) => reportFailure("engine", error),
+    reportRefusedCompletion: (refused) => { writeFactLine({ event: "completionRefused", ...refused }); },
   });
 }
 
@@ -178,18 +248,24 @@ function createDomainRecoveryLoops(
   engine: BpmnEngineGatewayRuntime,
   config: RecoveryWorkerConfig,
   store: RecoveryLeaseStore,
+  reportFailure: FailureReporter<RecoveryWorkerFamily>,
 ): readonly SupervisedRecoveryLoop[] {
   return createRecoveryLoops({
     store,
-    bindings: createDomainRecoveryBindings(database, engine, config),
+    bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
+    sendingBefore,
     workerId: new TextEncoder().encode(config.workerId),
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,
     itemDeadlineMs: config.itemDeadlineMs,
     retryDelayMs: config.retryDelayMs,
     concurrency: config.concurrencyPerFamily,
+    readingsAtOnce: config.readingsAtOnce,
+    sendingsAtOnce: config.sendingsAtOnce,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
+    confirmStore: async () => { await confirmRecoveryWorkerStore(storeCheck(database, config, store)); },
+    reportFailure,
   });
 }
 
@@ -197,6 +273,7 @@ function createDomainRecoveryBindings(
   database: PostgresqlRuntime,
   engine: BpmnEngineGatewayRuntime,
   config: RecoveryWorkerConfig,
+  reportFailure: FailureReporter<RecoveryWorkerFamily>,
 ): readonly RecoveryFamilyBinding[] {
   const definitionsCandidates = new PostgresqlDefinitionsRecoveryCandidateSource(database);
   const operateCandidates = new PostgresqlOperateRecoveryCandidateSource(database);
@@ -207,6 +284,7 @@ function createDomainRecoveryBindings(
   const operate = new PostgresqlProcessInstanceRepository(database);
   const work = new PostgresqlWorkRepository(database);
   const confirmedPublications = new ConfirmedProcessInstancePublicationService({
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsDirectStart, error),
     repository: confirmedRepository,
     operate: {
       recordConfirmedProcessInstance: async (publication) => {
@@ -219,7 +297,7 @@ function createDomainRecoveryBindings(
     engine.gateway,
     artifacts,
     definitions,
-    randomUUID,
+    definitionStartProcessInstanceId,
     confirmedPublications,
   ).directStartRecoveryHost();
   const incidentActions = new PostgresqlIncidentActionRepository(database);
@@ -229,14 +307,19 @@ function createDomainRecoveryBindings(
     incidentAudit,
   );
   const recoveryOnlyAggregation = {
-    currentSnapshot: async () => {
+    publishedSubject: async () => {
       throw new Error("interactive incident aggregation is unavailable in recovery-worker");
     },
     registration: async () => {
       throw new Error("interactive incident aggregation is unavailable in recovery-worker");
     },
   };
+  const releases = new PostgresqlInstanceReleaseRepository(database);
+  const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentMutations = new IncidentMutationService({
+    inPersonsTime: withoutPerson,
+    isReleased,
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.OperateIncidentAction, error),
     aggregation: recoveryOnlyAggregation,
     repository: incidentActions,
     recovery: incidentActions,
@@ -250,13 +333,47 @@ function createDomainRecoveryBindings(
   const incidentReconciliation = new IncidentActionReconciliationService(
     incidentActions,
     incidentMutations,
-    incidentOutbox,
   );
 
+  const enginePopulation = new EnginePopulationService({
+    repository: new PostgresqlEnginePopulationRepository(database),
+    engine: engine.processOperations,
+    hasRegisteredVersion: async () => await definitions.hasRegisteredVersion(),
+    ...enginePopulationLines(config, (line) => { process.stdout.write(line); }),
+  });
+  const instanceReleases = new InstanceReleaseService({ repository: releases, population: enginePopulation, engine: engine.processOperations });
+  const listRequests = pacedListRequests(engine.processOperations);
+  const instanceSearch = new InstanceSearchService({
+    askSetAside: async (sendBeforeEpochMs) => await instanceReleases.askSetAside(sendBeforeEpochMs),
+    repository: new PostgresqlInstanceSearchRepository(database),
+    engine: listRequests.search,
+    population: enginePopulation,
+    recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
+    version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
+    deployments: new EngineDeploymentVersions({ repository: definitions, engine: engine.processOperations }),
+    reportDamaged: (failure) => reportFailure(RecoveryWorkerFamily.OperateInstanceSearch, failure),
+    takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
+  });
+  const retention = new EngineRetention(engine.processOperations);
+  const sentCommands = [
+    new SentMessageRecovery({ repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention }),
+    new SentSignalRecovery({ repository: new PostgresqlSentSignalRepository(database), sender: engine.signals, retention }),
+  ];
+  const historyDeletion = new PostgresqlHistoryDeletionStep(database);
+  const instanceLook = new InstanceLookService({
+    repository: new PostgresqlInstanceLookRepository(database),
+    ...listRequests.look,
+    everyMs: config.projectionRefreshAfterMs,
+    reportSlowLook: () => { reportFailure(RecoveryWorkerFamily.InstancesLook, new DiagnosedFailure(FailureDiagnosis.InstanceListSlow)); },
+  });
+  const actionHistoryCheck = new ActionHistoryCheck(database);
+  const checkCandidates = new RecoveryCandidatePager();
+  const lookCandidates = new RecoveryCandidatePager();
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,
     artifacts,
-    registrar: engine.gateway,
+    // A look without an answer is told by the family that looks for the engine, which is due at once then.
+    registrar: announcingRegistrations(engine.gateway, async () => { await enginePopulation.follow(); }),
   });
   const confirmed = new PostgresqlConfirmedRegistrationRecoveryStep({
     runtime: database,
@@ -266,6 +383,20 @@ function createDomainRecoveryBindings(
       },
     },
     work,
+  });
+  const timerStarts = new PostgresqlTimerStartRecoveryStep(new DefinitionTimerStartService({
+    repository: new PostgresqlDefinitionTimerStartRepository(database),
+    definitions,
+    host: engine.timerStarts,
+    now: Date.now,
+    // The setting decides for a version when it is stored, which a Worker never does.
+    defaultWish: TimerStartWish.Held,
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
+    inPersonsTime: withoutPerson,
+  }));
+  const historyDays = new PostgresqlHistoryDaysRecoveryStep({ runtime: database, artifacts, compiler: engine.gateway });
+  const missingHistoryDays = new MissingHistoryDays({
+    runtime: database, now: () => performance.now(), reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsHistoryDays, error),
   });
   const directStart = new PostgresqlDirectStartRecoveryStep({
     runtime: database,
@@ -281,6 +412,12 @@ function createDomainRecoveryBindings(
   const messageStart = new PostgresqlMessageStartRecoveryStep({
     runtime: database,
     artifacts,
+    definitions,
+    identities: {
+      processInstanceId: messageStartPublicationProcessInstanceId,
+      commandId: messageStartPublicationCommandId,
+      workflowId: (processInstanceId) => messageStartPublicationWorkflowId(engine.population, processInstanceId),
+    },
     host: engine.messageStartHost,
     locators: engine.processWork,
   });
@@ -288,31 +425,39 @@ function createDomainRecoveryBindings(
     source: incidentActions,
     sink: incidentAudit,
   });
-  const execution = new PostgresqlExecutionRecoveryStep({
-    runtime: database,
-    gateway: engine.processExecution,
-  });
-  const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({
-    runtime: database,
-    gateway: engine.processFlowNodeOccurrences,
-  });
-  const incidentSnapshot = new PostgresqlIncidentSnapshotRecoveryStep({
-    runtime: database,
-    gateway: engine.processOperations,
-    maxIncidentsPerProcess: config.maxIncidentsPerProcess,
-  });
   const workAudit = new PostgresqlWorkAuditRecoveryStep({
     source: work,
     sink: new PostgresqlAuditRepository(database),
   });
-  const workSnapshot = new PostgresqlWorkSnapshotRecoveryStep({
+  const workCompletion = new PostgresqlWorkCompletionRecoveryStep({
     runtime: database,
     gateway: engine.processWork,
-    catalogs: {
-      readHumanTaskCatalog: async (reference) =>
-        await definitions.getHumanTaskCatalog(reference),
-    },
-    maxTasks: config.maxWorkTasksPerProcess,
+    isReleased,
+    auditEvents: new AuditEventFactory({
+      generateId: randomUUID,
+      now: () => new Date(),
+    }),
+  });
+  const instanceReading = new InstanceReading({
+    database,
+    family: RecoveryWorkerFamily.InstancesReading,
+    longestWaitMs: longestLeaseWaitMs(config),
+    engine: engine.processReading,
+    incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: config.maxIncidentsPerProcess }),
+    tasks: new PostgresqlOpenTasks({
+      catalogs: {
+        readHumanTaskCatalog: async (reference) =>
+          await definitions.getHumanTaskCatalog(reference),
+        readCalledDefinition: async (hosting, called) => await readCalledDefinitionToKeep(definitions, hosting, called),
+      },
+      maxTasks: config.maxWorkTasksPerProcess,
+    }),
+    history: new PostgresqlInstanceHistory({
+      gateway: engine.processExecution, population: enginePopulation, reportFailure: (error) => reportFailure(RecoveryWorkerFamily.InstancesReading, error),
+    }),
+    candidates: operateCandidates,
+    candidateLimit: config.candidateLimit,
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.InstancesReading, error),
   });
 
   return [
@@ -322,6 +467,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       engineRegistration.prepare.bind(engineRegistration),
       config.candidateLimit,
+      timerStarts.neededBy.bind(timerStarts),
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsConfirmedRegistration,
@@ -329,6 +475,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       confirmed.prepare.bind(confirmed),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsDirectStart,
@@ -336,6 +483,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       directStart.prepare.bind(directStart),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsSchedule,
@@ -343,6 +491,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       schedules.prepare.bind(schedules),
       config.candidateLimit,
+      schedules.neededBy.bind(schedules),
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsMessageStart,
@@ -350,20 +499,45 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       messageStart.prepare.bind(messageStart),
       config.candidateLimit,
+      null,
+    ),
+    definitionsBinding(
+      RecoveryWorkerFamily.DefinitionsTimerStart,
+      DefinitionsRecoveryFamily.TimerStart,
+      definitionsCandidates,
+      timerStarts.prepare.bind(timerStarts),
+      config.candidateLimit,
+      timerStarts.neededBy.bind(timerStarts),
+    ),
+    definitionsBinding(
+      RecoveryWorkerFamily.DefinitionsHistoryDays,
+      DefinitionsRecoveryFamily.HistoryDays,
+      {
+        listCandidateKeys: async (family, limit) => {
+          await missingHistoryDays.addWhenDue();
+          return await definitionsCandidates.listCandidateKeys(family, limit);
+        },
+      },
+      historyDays.prepare.bind(historyDays),
+      config.candidateLimit,
+      null,
     ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
-      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
-        OperatePostgresqlRecoveryFamily.IncidentAction,
-        config.candidateLimit,
-      ),
-      handle: async (lease) => await prepareIncidentActionRecovery(
+      neededBy: null,
+      shares: sendingShares({
+        listUntried: async () => await operateCandidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, config.candidateLimit),
+        listUnanswered: async () => await operateCandidates.listUnansweredActions(longestLeaseWaitMs(config)),
+      }, config),
+      handle: async (lease, context) => await handleIncidentActionRecovery(
         incidentReconciliation,
         lease.itemKey,
+        context,
       ),
     },
     {
       family: RecoveryWorkerFamily.OperateIncidentAudit,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.IncidentAudit,
         config.candidateLimit,
@@ -373,51 +547,95 @@ function createDomainRecoveryBindings(
           lease.itemKey,
           config.auditBatchSize,
         );
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
-    operateBinding(
-      RecoveryWorkerFamily.OperateCommittedExecution,
-      OperatePostgresqlRecoveryFamily.CommittedExecution,
-      operateCandidates,
-      execution.prepare.bind(execution),
-      config,
-    ),
-    operateBinding(
-      RecoveryWorkerFamily.OperateFlowNodeOccurrence,
-      OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
-      operateCandidates,
-      occurrences.prepare.bind(occurrences),
-      config,
-    ),
-    operateBinding(
-      RecoveryWorkerFamily.OperateIncidentSnapshot,
-      OperatePostgresqlRecoveryFamily.IncidentSnapshot,
-      operateCandidates,
-      incidentSnapshot.prepare.bind(incidentSnapshot),
-      config,
-    ),
+    {
+      family: RecoveryWorkerFamily.OperateEnginePopulation,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.EnginePopulation,
+        config.candidateLimit,
+      ),
+      handle: async () => await handleEnginePopulation(enginePopulation),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateInstanceSearch,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.InstanceSearch,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await handleStepOfMany(instanceSearch, context),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateSentMessages,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.SentMessages,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await handleStepOfMany({ step: async (deadlineEpochMs) => await stepOfEveryKind(sentCommands, deadlineEpochMs) }, context),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateHistoryDeletion,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.HistoryDeletion,
+        config.candidateLimit,
+      ),
+      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: (await historyDeletion.step()).apply, cause: null }),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateStepStatistics,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.StepStatistics,
+        config.candidateLimit,
+      ),
+      handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
+    },
     {
       family: RecoveryWorkerFamily.WorkAudit,
+      neededBy: null,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkAudit,
         config.candidateLimit,
       ),
       handle: async (lease) => {
         const result = await workAudit.prepare(lease.itemKey, config.auditBatchSize);
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
     {
-      family: RecoveryWorkerFamily.WorkSnapshot,
-      listCandidateKeys: async () => await workCandidates.listCandidateKeys(
-        WorkPostgresqlRecoveryFamily.WorkSnapshot,
-        config.candidateLimit,
-        config.projectionRefreshAfterMs,
+      family: RecoveryWorkerFamily.WorkCompletion,
+      // A deadline in the engine can overtake the completion, but the platform does not know its date.
+      neededBy: null,
+      shares: sendingShares({
+        listUntried: async () => await workCandidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, config.candidateLimit),
+        listUnanswered: async () => await workCandidates.listUnansweredCompletions(longestLeaseWaitMs(config)),
+      }, config),
+      handle: workCompletion.handle.bind(workCompletion),
+    },
+    {
+      family: RecoveryWorkerFamily.InstancesLook,
+      neededBy: null,
+      listCandidateKeys: async () => await lookCandidates.singleton(database, instanceLookKey, instanceLookDueSql),
+      handle: async (_lease, context) => await handleInstanceLook(instanceLook, context),
+    },
+    {
+      family: RecoveryWorkerFamily.InstancesReading,
+      neededBy: null,
+      shares: instanceReading.shares({ places: config.readingsAtOnce, questionsAtMost: config.questionsAtMost }),
+      handle: async (lease, context) => await instanceReading.handle(lease, context),
+    },
+    {
+      family: RecoveryWorkerFamily.ActionsHistoryCheck,
+      neededBy: null,
+      listCandidateKeys: async () => await checkCandidates.page(
+        database, { family: RecoveryWorkerFamily.ActionsHistoryCheck, text: dueActionHistoryChecksSql, key: columnKey("candidate_key") }, config.candidateLimit,
       ),
-      handle: async (lease) => mapWorkSnapshotRecoveryStep(
-        await workSnapshot.prepare(lease.itemKey),
-      ),
+      handle: async (lease, context) => await handleActionHistoryCheck(actionHistoryCheck, lease.itemKey, context),
     },
   ];
 }
@@ -425,38 +643,20 @@ function createDomainRecoveryBindings(
 function definitionsBinding(
   family: RecoveryWorkerFamily,
   sourceFamily: DefinitionsRecoveryFamily,
-  source: PostgresqlDefinitionsRecoveryCandidateSource,
+  source: Pick<PostgresqlDefinitionsRecoveryCandidateSource, "listCandidateKeys">,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
+  neededBy: RecoveryFamilyBinding["neededBy"],
 ): RecoveryFamilyBinding {
   return {
     family,
+    neededBy,
     listCandidateKeys: async () => await source.listCandidateKeys(sourceFamily, limit),
     handle: async (lease, context) => await handleDefinitionsRecoveryStep(
       prepare,
       lease.itemKey,
       context,
     ),
-  };
-}
-
-function operateBinding(
-  family: RecoveryWorkerFamily,
-  sourceFamily: OperatePostgresqlRecoveryFamily,
-  source: PostgresqlOperateRecoveryCandidateSource,
-  prepare: (itemKey: Uint8Array) => ReturnType<PostgresqlExecutionRecoveryStep["prepare"]>,
-  config: RecoveryWorkerConfig,
-): RecoveryFamilyBinding {
-  return {
-    family,
-    listCandidateKeys: async () => await source.listCandidateKeys(
-      sourceFamily,
-      config.candidateLimit,
-      sourceFamily === OperatePostgresqlRecoveryFamily.IncidentSnapshot
-        ? config.projectionRefreshAfterMs
-        : undefined,
-    ),
-    handle: async (lease) => mapOperateRecoveryStep(await prepare(lease.itemKey)),
   };
 }
 

@@ -1,0 +1,77 @@
+{
+  "kind": "scenario",
+  "id": "held-event-subprocess-release-takeover-held-then-released",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "held-event-subprocess-release-held-takeover",
+    "relativePath": "scenarios/open-rows/held-event-subprocess-release/held-takeover.bpmn",
+    "sha256": "6de9589aa9b1bb9497d8bffa794a2fe29ea5c3d6ef7b4c8c83fd3ca11ae68d4b",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_takeover_held_then_released",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-TakeoverStart",
+      "occurrence": {
+        "processInstanceId": "Instance_takeover_held_then_released",
+        "elementId": "TakeoverStart",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Takeover"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Prepare",
+      "occurrence": {
+        "processInstanceId": "Instance_takeover_held_then_released",
+        "elementId": "Prepare",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "DataOutput_Context",
+            "value": {
+              "kind": "string",
+              "value": "ready"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-TakeoverTask",
+      "occurrence": {
+        "processInstanceId": "Instance_takeover_held_then_released",
+        "elementId": "TakeoverTask",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 Clause 13.5.4"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

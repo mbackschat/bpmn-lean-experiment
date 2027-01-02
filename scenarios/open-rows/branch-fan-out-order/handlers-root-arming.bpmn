@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_HandlersRootArming" targetNamespace="urn:bpmn-lean:scenarios:branch-fan-out-order:handlers-root-arming" expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1">
+  <process id="Process_HandlersRootArming" isExecutable="true">
+    <property id="overdue" name="overdue" />
+    <startEvent id="Started" />
+    <subProcess id="Book_A">
+      <startEvent id="Book_A_S" /><manualTask id="Book_A_T" /><endEvent id="Book_A_E" />
+      <sequenceFlow id="Book_A_0" sourceRef="Book_A_S" targetRef="Book_A_T" /><sequenceFlow id="Book_A_1" sourceRef="Book_A_T" targetRef="Book_A_E" />
+    </subProcess>
+    <boundaryEvent id="Compensate_A" attachedToRef="Book_A"><compensateEventDefinition /></boundaryEvent>
+    <userTask id="Undo_A" isForCompensation="true" />
+    <userTask id="Wait" />
+    <endEvent id="Undo"><compensateEventDefinition /></endEvent>
+    <sequenceFlow id="f1" sourceRef="Started" targetRef="Book_A" />
+    <sequenceFlow id="f2" sourceRef="Book_A" targetRef="Wait" />
+    <sequenceFlow id="f3" sourceRef="Wait" targetRef="Undo" />
+    <subProcess id="Escalate" triggeredByEvent="true">
+      <startEvent id="Overdue" isInterrupting="false"><conditionalEventDefinition><condition xsi:type="tFormalExpression">isPresent(overdue)</condition></conditionalEventDefinition></startEvent>
+      <manualTask id="Book_B" />
+      <endEvent id="Escalated" />
+      <subProcess id="Undo_Escalate" triggeredByEvent="true">
+        <startEvent id="Undo_Escalate_S"><compensateEventDefinition /></startEvent><userTask id="Undo_B" /><endEvent id="Undo_Escalate_E" />
+        <sequenceFlow id="u0" sourceRef="Undo_Escalate_S" targetRef="Undo_B" /><sequenceFlow id="u1" sourceRef="Undo_B" targetRef="Undo_Escalate_E" />
+      </subProcess>
+      <sequenceFlow id="e0" sourceRef="Overdue" targetRef="Book_B" />
+      <sequenceFlow id="e1" sourceRef="Book_B" targetRef="Escalated" />
+    </subProcess>
+    <association id="a1" associationDirection="One" sourceRef="Compensate_A" targetRef="Undo_A" />
+  </process>
+</definitions>

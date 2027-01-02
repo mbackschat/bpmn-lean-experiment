@@ -15,19 +15,23 @@ test("requires two-sided mutation evidence inside production-backed user journey
     fixedFixtureJourney,
     productionJourney,
     workInbox,
+    openTask,
     completionOperation,
   ] = await Promise.all([
     read("showcase/platform-ui-quality/e2e/ui-quality.spec.ts"),
     read("showcase/m3-human-work/e2e/human-work.spec.ts"),
     read("platform/apps/web/src/work-inbox-panel.tsx"),
+    read("platform/apps/web/src/open-work-task.tsx"),
     read("platform/apps/web/src/work-completion-operation.ts"),
   ]);
 
   assert.match(fixedFixtureJourney, /test\("unclaimed tasks cannot enter the completion flow"/u);
   assert.match(fixedFixtureJourney, /test\("known completion conflicts are not presented as unknown delivery"/u);
-  assert.match(workInbox, /cell: \(row\) => <span>\{row\.task\.name \?\? row\.task\.id\.elementId\}<\/span>/u);
+  assert.match(workInbox, /cell: \(row\) => <span>\{row\.task\.name \?\? row\.task\.id\.elementId\}<EntryMark mayBeOver=\{row\.mayBeOver\}>[^<]*<\/EntryMark><\/span>/u);
   assert.match(fixedFixtureJourney, /test\("unclaimed tasks cannot enter the completion flow"[\s\S]*name: "Edit task: Validate corporate ownership evidence"[\s\S]*toHaveCount\(0\)/u);
-  assert.match(workInbox, /error instanceof WorkApiError && error\.status >= 400 && error\.status < 500/u);
+  assert.match(openTask, /resolveCompletionError\(operation, error\)/u);
+  assert.match(completionOperation, /!refusesSubmission\(error, operation\.submittedBefore\)\) \{[\s\S]*WorkCompletionViewKind\.TransportFailed[\s\S]*WorkCompletionViewKind\.NotAccepted/u);
+  assert.doesNotMatch(openTask, /error\.status/u, "the completion operation alone judges whether an error is a refusal");
   assert.match(completionOperation, /if \(claim === null\)[\s\S]*must claim the task before completion/u);
   assert.deepEqual(workAuditIsolationViolations(productionJourney), []);
   assert.deepEqual(workAuditIsolationViolations(
@@ -97,7 +101,7 @@ test("keeps Product 2 UI quality outside every Product 1 feedback loop", async (
   assert.match(workflow, /^\s*- "pnpm-workspace\.yaml"$/mu);
   assert.match(
     workflow,
-    /image:\s*mcr\.microsoft\.com\/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac/u,
+    /image:\s*mcr\.microsoft\.com\/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c/u,
   );
   assert.doesNotMatch(workflow, /playwright install/u);
   assert.match(workflow, /regenerate_baselines/u);
@@ -115,7 +119,7 @@ test("keeps Product 2 UI quality outside every Product 1 feedback loop", async (
     scripts?: Readonly<Record<string, string>>;
   }>;
   assert.deepEqual(showcase.dependencies, undefined);
-  assert.deepEqual(showcase.devDependencies, { "@playwright/test": "1.62.1" });
+  assert.deepEqual(showcase.devDependencies, { "@playwright/test": "1.65.2" });
   assert.equal(
     showcase.scripts?.["test:e2e:visual"],
     "pnpm run type-test && playwright test --grep \"Process execution Diagram visual @visual\" --project=chromium-1600",
@@ -230,7 +234,7 @@ test("diagram visual evidence waits for the completed render and marker mutation
 
   assert.match(
     component,
-    /data-diagram-status=\{rendering \? "rendering" : renderError === null \? "ready" : "failed"\}/u,
+    /data-diagram-status=\{rendering \? "rendering" : renderError === null \? "ready" : hasNoDiagram\(renderError\) \? "none" : "failed"\}/u,
   );
   assert.match(fixtures, /\[data-ui="definition-diagram-surface"\]\[data-diagram-status="ready"\]/u);
   assert.doesNotMatch(fixtures, /Rendering diagram[\s\S]{0,160}\.catch\(\(\) => undefined\)/u);
@@ -322,7 +326,7 @@ test("rejects a planted browser showcase with an out-of-graph web runtime", () =
   assert.equal(
     hasUndeclaredWebRuntime(
       'command: "pnpm --filter @bpmn-lean/platform-web exec vite"',
-      '{"devDependencies":{"@playwright/test":"1.62.1"}}',
+      '{"devDependencies":{"@playwright/test":"1.65.2"}}',
     ),
     true,
   );

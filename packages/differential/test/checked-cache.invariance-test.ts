@@ -165,7 +165,7 @@ test("the field table names an ordered map without a key order, a map its entrie
 
 /**
  * The input that reaches each index's writer: a corpus scenario, the hand-built compensation run of
- * `checked-cache-run.ts` (`null`), or its program `offer-witness`.
+ * `checked-cache-run.ts` (`null`), or its program of the name given.
  */
 const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.State.tokensIn": "scenarios/open-rows/signal-throw-literal/throw-interrupts-own-region.scenario.json",
@@ -180,17 +180,18 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.FeatureSlots.parkedIndex": "scenarios/parallel-fork-join/a-then-b.scenario.json",
   "Kernel.MultiInstanceRecord.begun": "scenarios/parallel-multi-instance/all.scenario.json",
   "Kernel.MultiInstanceRecord.completed": "scenarios/parallel-multi-instance/all.scenario.json",
+  "Kernel.MultiInstanceRecord.terminated": "termination-witness",
   "Kernel.MultiInstanceRecord.active": "scenarios/parallel-multi-instance/all.scenario.json",
   "Kernel.Compensations.holders": null,
   "Kernel.Compensations.resumes": null,
   "Kernel.Compensations.triggers": null,
   "Kernel.Compensations.retainedIn": "scenarios/open-rows/transaction-and-error-exits/error-end-in-subprocess.scenario.json",
   "Kernel.State.reporting": "scenarios/root-parallel-forks/onboarding-documents-first.scenario.json",
-  "Kernel.Step.reofferIndexed": "offer-witness",
+  "Kernel.Step.readyIndexed": "offer-witness",
   "Kernel.Compensations.removeReach": "resume-witness",
 };
 
-for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Kernel.Step.reofferIndexed" },
+for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Kernel.Step.readyIndexed" },
   { lean: "Kernel.Compensations.removeReach" }]) {
   test(`the checked build flags a mutant that drops a writer's upkeep of ${row.lean} and runs its witness clean otherwise`, {
     timeout: pipelineTestTimeoutMs(),
@@ -203,6 +204,13 @@ for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Ke
       assert.deepEqual(read(await program("./checked-cache-run.ts", ["compensation-witness"])), { afterPut: 0, afterRemove: [] });
       const mutated = read(await program("./checked-cache-run.ts", ["compensation-witness"], { imports: ["./checked-cache-mutant.ts"], env: mutant }));
       assert.deepEqual(mutated.afterRemove.map((violation) => violation.row), [row.lean]);
+      return;
+    }
+    if (witness === "termination-witness") {
+      const read = (stdout: string): { afterBegin: number; afterTermination: { row: string }[] } => JSON.parse(stdout) as never;
+      assert.deepEqual(read(await program("./checked-cache-run.ts", [witness])), { afterBegin: 0, afterTermination: [] });
+      const mutated = read(await program("./checked-cache-run.ts", [witness], { imports: ["./checked-cache-mutant.ts"], env: mutant }));
+      assert.deepEqual(mutated.afterTermination.map((violation) => violation.row), [row.lean]);
       return;
     }
     if (witness === "resume-witness") {

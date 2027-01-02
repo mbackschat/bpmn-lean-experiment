@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step.Compacted
+import Kernel.Laws.State.Claim
 
 /-! # Laws of the step function: the commit's touched keys cover the state it renames (DC12, DC21)
 
@@ -222,7 +223,7 @@ theorem committed_of_empty (empty : u.issued.isEmpty = true) (keyed : Activation
       ⟨position (tabled.2.2.2 k c found).1, child (tabled.2.2.2 k c found).2⟩⟩
   refine ⟨fun run member => ⟨?_, ?_, fun k r found =>
       ⟨position (records.pending run member k r found).1, record (records.pending run member k r found).2⟩,
-    fun held inside found => ⟨scope ((settled.runsPlaced run member).2 held
+    fun held inside found => ⟨scope (settled.runsPlaced run member held
       (Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr
         (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (by rw [found]; rfl))))).1,
       record (records.running run member held inside found)⟩,
@@ -230,8 +231,9 @@ theorem committed_of_empty (empty : u.issued.isEmpty = true) (keyed : Activation
     fun k inside => position (records.readied run member k inside),
     fun id leave => ordinal (records.leaves run member id leave),
     fun id leave resume => ordinal (settled.resumed run member id leave resume).1,
-    fun element at_ leave resume => scope (resumes run member { element, scope := at_, leave }
-      (by rw [resume, Option.bind_some, Laws.State.suspended?_occur]))⟩,
+    fun element at_ leave resume => scope ((resumes run member).1 { element, scope := at_, leave }
+      (by rw [resume, Option.bind_some, Laws.State.suspended?_occur])),
+    fun code message decided resume => scope ((resumes run member).2 code message decided resume)⟩,
     fun k r found => ⟨position (records.retained k r found).1, record (records.retained k r found).2⟩⟩
   · obtain ⟨entry, present, named⟩ := List.mem_map.mp (standing run member)
     exact scope (named ▸ issued.scopes entry present)
@@ -263,10 +265,10 @@ theorem body_standing (rooted : Rooted u) (covered : RenameCovered u) {k : Occur
 /-- A record's running scope occurrence was issued (`SlotsSettled.placed`), through its coherent instances. -/
 theorem active_issued (settled : SlotsSettled u) {k : OccurrenceId} {v : MultiInstanceRecord}
     (found : u.slots.multiInstanceMap[k]? = some v) {x : ScopeOccurrenceId} (kept : x ∈ v.active) : ScopeIssued u x := by
-  have run : v.toRun k ∈ u.slots.multiInstances := by
+  have run : v.asRun k ∈ u.slots.multiInstances := by
     rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
   have coherent := settled.coherent _ run
-  obtain ⟨i, held⟩ := coherent.compact x (by simpa only [toRun_active] using kept)
+  obtain ⟨i, held⟩ := coherent.compact x (by simpa only [asRun_active] using kept)
   have slot := (coherent.running x i).mpr held
   rw [← coherent.getElem?] at slot
   exact (settled.placed _ run x (List.mem_of_getElem? slot)).1
@@ -349,6 +351,16 @@ theorem covers_variables (counted : CountersFrom start u) (issued : IssuedBelow 
       standing_apart counted rooted issued _ (standing k v found) _ (standing k' v' found') same⟩
   rw [standing_fixed (schedule := schedule) (start := start) (log := log) issued (standing k v found) committed]
 
+/-- The instance slots: each sits under a standing scope occurrence's key (`InstancesStand`). -/
+theorem covers_instances (counted : CountersFrom start u) (issued : IssuedBelow u) (rooted : Rooted u)
+    (stand : InstancesStand u) :
+    TouchedCovers (fun k v => (renameScope (commitRenaming schedule start log u) k, v)) ScopeOccurrenceId.fresh
+      (touchedScopes u.issued) u.slots.instances :=
+  ⟨fun k v found committed => by
+      rw [standing_fixed (schedule := schedule) (start := start) (log := log) issued (stand k v found) committed],
+    fun k v found fresh => standing_listed issued (stand k v found) fresh, touchedScopes_nodup _,
+    fun k v k' v' found found' same => standing_apart counted rooted issued _ (stand k v found) _ (stand k' v' found') same⟩
+
 /-- The occurrences: one under a committed key holds a committed position and activation and a continuation of
 committed identities (`RenameCovered.occurrences`), and its scope occurrence is its key's (`Owned.occurrenceKeys`). -/
 theorem covers_occurrences (counted : CountersFrom start u) (issued : IssuedBelow u) (owned : Owned u) (rooted : Rooted u)
@@ -368,12 +380,19 @@ theorem covers_occurrences (counted : CountersFrom start u) (issued : IssuedBelo
     obtain ⟨position, activation, continuation⟩ := covered.occurrences v (inside found) committed
     obtain ⟨scopeFix, idFix⟩ := renameId_issued (schedule := schedule) (start := start) (log := log) (issued.occurrences v (inside found)) committed
     rw [owned.occurrenceKeys v (inside found)] at scopeFix
+    have releasedFix : (v.released.map fun source =>
+        { source with activation := commitRenaming schedule start log u source.activation }) = v.released := by
+      cases held : v.released with
+      | none => rfl
+      | some source =>
+        show some { source with activation := _ } = some source
+        rw [rename_committed fixes ((covered.released v (inside found) source held).1 committed)]
     have same : renameOccurrence (commitRenaming schedule start log u) (commitPositioning schedule start log u)
         (commitRekey schedule start log u) v = v := by
       rw [renameOccurrence_eq]
-      show { v with id := _, scope := _, position := _, continuation := _, activation := _ } = v
+      show { v with id := _, scope := _, position := _, continuation := _, activation := _, released := _ } = v
       rw [idFix, scopeFix, rename_committed positions position, rekey_settled continuation,
-        rename_committed fixes activation]
+        rename_committed fixes activation, releasedFix]
     rw [same]
   · have named : v.id = k := distinct.occurrencesKeyed k v found
     subst named
@@ -410,14 +429,13 @@ theorem covers_items (counted : CountersFrom start u) (issued : IssuedBelow u) (
       (owner ▸ issued.occurrences occurrence present) ordinal
     have itemScope : v.scope = v.id.occurrence.scope := by
       rw [← scope, ← owner, owned.occurrenceKeys occurrence present]
-    have hostFix : v.attachedTo.map (renameId (commitRenaming schedule start log u)) = v.attachedTo := by
-      cases h : v.attachedTo with
-      | none => rfl
-      | some o =>
+    have hostFix : v.site.mapHost (renameId (commitRenaming schedule start log u)) = v.site := by
+      have fix : ∀ o, v.attachedTo = some o → renameId (commitRenaming schedule start log u) o = o := fun o h => by
         obtain ⟨attached, there, same, ⟨-, -⟩⟩ := owned.attachments v (inside found) o h
-        have fixed := (renameId_issued (schedule := schedule) (start := start) (log := log)
+        exact (renameId_issued (schedule := schedule) (start := start) (log := log)
           (same ▸ issued.occurrences attached there) (host o h)).2
-        simp only [Option.map_some, fixed]
+      rw [Laws.State.openItem_attachedTo_def] at fix
+      exact Laws.State.mapHost_fixed fix
     have same : renameOpenItem (commitRenaming schedule start log u) v = v := by
       rw [renameOpenItem_eq, renameItemKey_eq, idFix, rename_committed fixes committed, rename_committed fixes position,
         itemScope, scopeFix, hostFix, ← itemScope]
@@ -453,13 +471,13 @@ theorem covers_parked (counted : CountersFrom start u) (owned : Owned u) (rooted
 /-- The held occurrences: each stands under an issued key in its own scope occurrence (`RenameCovered.held`). -/
 theorem covers_held (counted : CountersFrom start u) (rooted : Rooted u) (covered : RenameCovered u) :
     TouchedCovers (fun k v => (renameId (commitRenaming schedule start log u) k,
-      renameScope (commitRenaming schedule start log u) v)) (fun id => id.ordinal.isFresh) (freshOccurrences u.issued)
-      u.slots.heldMap := by
+      { v with scope := renameScope (commitRenaming schedule start log u) v.scope })) (fun id => id.ordinal.isFresh)
+      (freshOccurrences u.issued) u.slots.heldMap := by
   refine ⟨fun k v found committed => ?_, fun k v found fresh => ordinal_listed (covered.held k v found).2.2.2 fresh,
     freshOccurrences_nodup _, fun k v k' v' found found' same => ?_⟩
-  · obtain ⟨rfl, -, kIssued⟩ := covered.held k v found
+  · obtain ⟨keyedAt, -, kIssued⟩ := covered.held k v found
     obtain ⟨scopeFix, idFix⟩ := renameId_issued (schedule := schedule) (start := start) (log := log) kIssued committed
-    rw [idFix, scopeFix]
+    rw [idFix, keyedAt, scopeFix, ← keyedAt]
   · obtain ⟨-, -, ⟨H, history, held⟩, ordinal⟩ := covered.held k v found
     obtain ⟨-, standing, -, ordinal'⟩ := covered.held k' v' found'
     exact renameId_apart history counted (rooted_parents rooted) held ordinal ordinal' standing same
@@ -631,13 +649,13 @@ theorem modifyFolds_getElem? {κ β : Type} (g : β → β) (i : Nat) :
 
 /-- **A coherent record's instances moved at its found running-scope entries are its instances renamed whole**
 (`State.renameRecordAt`), when the renaming fixes every running scope occurrence the found ones leave out. -/
-theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : OccurrenceId} (coherent : Coherent (v.toRun k))
+theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : OccurrenceId} (coherent : Coherent (v.asRun k))
     {moved : List (ScopeOccurrenceId × TreeMap Nat Unit compare)} {T : ScopeOccurrenceId → Prop} (on : FoundOn T moved v.active)
     (fixes : ∀ x ∈ v.active, ¬ T x → renameScope r x = x) :
     moved.foldl (fun iterations entry => entry.2.foldl (fun iterations item _ => iterations.modify item (renameIteration r))
       iterations) v.iterations = v.iterations.map fun _ => renameIteration r := by
   have running : ∀ x i, v.iterations[i]? = some (.active x) ↔ i ∈ v.active.getD x ∅ := by
-    simpa only [toRun_iterations, toRun_active] using coherent.running
+    simpa only [asRun_iterations, asRun_active] using coherent.running
   have runs : ∀ {e}, e ∈ moved → ∀ j, j ∈ e.2 → v.iterations[j]? = some (.active e.1) := fun inside j held => by
     rw [running, Std.ExtTreeMap.getD_eq_getD_getElem?, ((on.mem _).mp inside).2]; exact held
   have apart : moved.Pairwise (fun a b => ∀ j, j ∈ a.2 → j ∉ b.2) :=
@@ -654,8 +672,9 @@ theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : 
   cases found : v.iterations[i]? with
   | none => simp
   | some slot =>
-    cases slot with
-    | active x =>
+    cases runs_ : slot.runningIn? with
+    | some x =>
+      obtain rfl := runningIn?_eq.mp runs_
       have held := (running x i).mp found
       have kept := mem_of_mem_activeGetD held
       by_cases t : T x
@@ -666,8 +685,7 @@ theorem iterationsMoved_eq {r : Issue → Issue} {v : MultiInstanceRecord} {k : 
           exact t (this ▸ ((on.mem e).mp member).1)
         rw [ite_eq_right none]
         simp only [Option.map_some, renameIteration_active, fixes x kept t]
-    | waiting => split <;> simp [renameIteration_waiting]
-    | completed output => split <;> simp [renameIteration_completed]
+    | none => split <;> simp [renameIteration_idle runs_]
 
 /-- The record a body keeps, renamed at the scope occurrences the closure issued. -/
 theorem covers_records (settled : SlotsSettled u) :
@@ -679,7 +697,7 @@ theorem covers_records (settled : SlotsSettled u) :
     fun x _ there fresh =>
       issued_listed (active_issued settled found (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by rw [there]; rfl))) fresh
   obtain ⟨T, on, outside⟩ := touchedFound_on (touchedScopes u.issued).length listed (touchedScopes_nodup _)
-  have run : v.toRun k ∈ u.slots.multiInstances := by
+  have run : v.asRun k ∈ u.slots.multiInstances := by
     rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
   have coherent := settled.coherent _ run
   have fixes : ∀ x ∈ v.active, ¬ T x → renameScope (commitRenaming schedule start log u) x = x := by
@@ -695,7 +713,7 @@ theorem covers_bodies (counted : CountersFrom start u) (issued : IssuedBelow u) 
     TouchedCovers (fun k v => (renameId (commitRenaming schedule start log u) k, renamedRecord (commitRenaming schedule start log u) v))
       (fun body => body.ordinal.isFresh || u.slots.touchedBodies.contains body) (bodyKeys u) u.slots.multiInstanceMap := by
   have run : ∀ {k : OccurrenceId} {v : MultiInstanceRecord}, u.slots.multiInstanceMap[k]? = some v →
-      v.toRun k ∈ u.slots.multiInstances := fun found => by
+      v.asRun k ∈ u.slots.multiInstances := fun found => by
     rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
   have bodyIssued : ∀ {k : OccurrenceId} {v : MultiInstanceRecord}, u.slots.multiInstanceMap[k]? = some v → OccurrenceIssued u k := fun found => by
     simpa only [run_occurrence] using (settled.bodies _ (run found)).1
@@ -707,7 +725,7 @@ theorem covers_bodies (counted : CountersFrom start u) (issued : IssuedBelow u) 
     have coherent := settled.coherent _ (run found)
     have fixes : ∀ x ∈ v.active, ¬ False → renameScope (commitRenaming schedule start log u) x = x := by
       intro x kept _
-      obtain ⟨i, held⟩ := coherent.compact x (by simpa only [toRun_active] using kept)
+      obtain ⟨i, held⟩ := coherent.compact x (by simpa only [asRun_active] using kept)
       have slot := (coherent.running x i).mpr held
       rw [← coherent.getElem?] at slot
       exact issued_fixed ((settled.placed _ (run found) x (List.mem_of_getElem? slot)).1) (activeFresh x kept)
@@ -797,7 +815,7 @@ theorem ordered_covered {state : State} (issued : IssuedBelow state) (settled : 
         covered.resumesIssued covered.runTriggers
       exact ⟨fun run member _ => all.1 run member, fun k record found _ => all.2 k record found⟩
   refine ⟨covered.scopes, covered.occurrences, fun o member => (covered.continuations o member).grow grows issuedGrows,
-    covered.activations, covered.itemPositions, covered.items,
+    covered.activations, covered.released, covered.itemPositions, covered.items,
     fun k v found => let ⟨same, standing, held⟩ := covered.held k v found; ⟨same, standing, issuedGrows _ held⟩,
     covered.bodies, fun k v found committed unmarked => ?_, fun _ queued => absurd queued (quiet_queued quiet),
     covered.runsStanding, covered.resumesIssued.grow grows fun _ member => member,
@@ -853,35 +871,6 @@ theorem orderJournal_spec {program : Program} {start state : State} {after : Sta
 
 /-! ## The committed state -/
 
-/-- A key issued under an empty issue table holds only committed segments: each fresh one would be tabled. -/
-theorem scope_committed {s : State} (empty : s.issued = ∅) {x : ScopeOccurrenceId} (issued : ScopeIssued s x) :
-    ∀ segment ∈ x.segments, segment.ordinal.isFresh = false := by
-  obtain ⟨H, history, held⟩ := issued
-  rw [← ScopeOccurrenceId.ofSegments_eta x] at held
-  generalize x.segments = segments at held ⊢
-  induction segments with
-  | nil => intro _ member; cases member
-  | cons segment rest step =>
-    intro found member
-    rcases List.mem_cons.mp member with rfl | inside
-    · cases ho : found.ordinal with
-      | committed n => exact isFresh_committed n
-      | fresh unit index =>
-        have tabled := history.tabled found rest unit index held ho
-        rw [empty] at tabled; simp at tabled
-    · exact step (history.closed segment rest held) found inside
-
-/-- A continuation issued under an empty issue table holds no fresh issue. -/
-theorem continuation_committed {s : State} (empty : s.issued = ∅) :
-    ∀ {continuation : Continuation}, ContinuationIssued s continuation → ContinuationSettled continuation :=
-  fun issued => ⟨fun body same => by
-    obtain ⟨scope, ordinal⟩ := issued.body body same
-    refine ⟨?_, scope_committed empty scope⟩
-    cases ho : body.ordinal with
-    | committed n => exact isFresh_committed n
-    | fresh unit index => have tabled := ordinal.2.2 unit index ho; rw [empty] at tabled; simp at tabled,
-    fun run same => scope_committed empty (issued.run run same)⟩
-
 /-- **The touched keys cover the state a commit leaves**: the ordered state as it is when the closure issued nothing,
 and otherwise a state whose issue table is empty, so every key it issued holds committed segments and ordinals, and every
 position and activation the commit renamed from a tabled issue is committed (`renamed_issue`). -/
@@ -933,7 +922,7 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
   have bodies : ∀ (k : OccurrenceId) v, t.slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys t ∧
       ∀ entry ∈ t.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k :=
       fun k v found => by
-    have run : v.toRun k ∈ t.slots.multiInstances := by
+    have run : v.asRun k ∈ t.slots.multiInstances := by
       rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
     obtain ⟨old, held, same⟩ := compact_bodies ran run
     have scope : v.scope = renameScope (commitRenaming schedule start log u) old.scope := by
@@ -944,8 +933,8 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
       have moved := congrArg MultiInstanceRun.occurrence same
       rw [run_occurrence] at moved
       exact moved.symm
-    obtain ⟨standing, link⟩ := covered.bodies old.occurrence old.toRecord (mem_multiInstanceList.mp held)
-    have recorded : old.toRecord.scope = old.scope := by
+    obtain ⟨standing, link⟩ := covered.bodies old.occurrence old.asRecord (mem_multiInstanceList.mp held)
+    have recorded : old.asRecord.scope = old.scope := by
       have moved := congrArg MultiInstanceRun.scope (run_record old)
       rw [run_eq] at moved
       exact moved
@@ -963,15 +952,22 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     rw [scopeIds, ← standingKeys, compact_scopes ran]
     exact List.mem_map_of_mem (covered.runsStanding run runIn)
-  have resumes : ResumesIssued t := fun run' member waiting held => by
+  have resumes : ResumesIssued t := fun run' member => by
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
-    cases resumed : run.resume with
-    | none => simp [resumed] at held
-    | some resume =>
-      simp only [resumed, Option.map_some, Option.bind_some, suspended_renamed] at held
-      obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp held
-      exact compact_scopeIssued ran counted rooted
-        (covered.resumesIssued run runIn was (by rw [resumed, Option.bind_some]; exact wasHeld))
+    refine ⟨fun waiting held => ?_, fun code message decided raised => ?_⟩
+    · rw [renamedRun_resume] at held
+      cases resumed : run.resume with
+      | none => simp [resumed] at held
+      | some resume =>
+        simp only [resumed, Option.map_some, Option.bind_some, suspended_renamed] at held
+        obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp held
+        exact compact_scopeIssued ran counted rooted
+          ((covered.resumesIssued run runIn).1 was (by rw [resumed, Option.bind_some]; exact wasHeld))
+    · rw [renamedRun_resume] at raised
+      obtain ⟨resume, resumed, renamed⟩ := Option.map_eq_some_iff.mp raised
+      obtain ⟨old, rfl, -, renamedScope⟩ := Laws.State.renameResume_raises.mp renamed
+      rw [← renamedScope]
+      exact compact_scopeIssued ran counted rooted ((covered.resumesIssued run runIn).2 code message old resumed)
   have numbered : ∀ activation slot, u.issued[activation]? = some (.activation slot) →
       (commitRenaming schedule start log u activation).isFresh = false :=
     fun activation _ held => renamed activation fun _ _ same => ⟨_, same ▸ held⟩
@@ -1032,7 +1028,7 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     fun found inside _ => ⟨committedOf _ fun unit index fresh =>
         let ⟨_, tabled⟩ := issuedAfter.occurrencePositions found inside unit index fresh; none _ _ tabled,
       activation found inside, continuation_committed empty (continued found inside)⟩,
-    continued, fun found inside unit index fresh => ?_, fun item inside unit index fresh => ?_,
+    continued, fun found inside unit index fresh => ?_, fun found inside source named => ?_, fun item inside unit index fresh => ?_,
     fun item inside _ => ⟨itemPosition item inside, fun host attached => ?_⟩, fun k v found => ?_, bodies,
     fun k v found _ _ => ⟨scopeFresh _ ?_, fun x kept => scopeFresh x (active_issued settled found kept)⟩,
     fun _ queued => absurd queued (quiet_queued quiet), standing, resumes, triggered, records,
@@ -1041,17 +1037,25 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     exact ordinal _ (same ▸ issuedAfter.occurrences occurrence present)
   · have committed := activation found inside
     rw [fresh, isFresh_fresh] at committed; cases committed
+  · obtain ⟨old, held, rfl⟩ := compact_occurrence_eq ran inside
+    obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp named
+    have committed : (commitRenaming schedule start log u was.activation).isFresh = false :=
+      renamed _ fun unit index same => let ⟨_, tabled⟩ := (covered.released old held was wasHeld).2 unit index same; ⟨_, tabled⟩
+    refine ⟨fun _ => committed, fun unit index fresh => ?_⟩
+    rw [show commitRenaming schedule start log u was.activation = .fresh unit index from fresh, isFresh_fresh] at committed
+    cases committed
   · have committed := itemPosition item inside
     rw [fresh, isFresh_fresh] at committed; cases committed
   · obtain ⟨occurrence, present, same, -⟩ := owned.attachments item inside host attached
     exact ordinal _ (same ▸ issuedAfter.occurrences occurrence present)
-  · have member : { occurrence := k, scope := v } ∈ t.slots.held := by rw [held_eq, mem_heldList]; exact found
+  · have member : { occurrence := k, scope := v.scope } ∈ t.slots.held := by rw [held_eq, mem_heldList, found]; rfl
     rw [compact_slots ran] at member
     obtain ⟨old, held, same⟩ := renameSlots_held_of member
     simp only [Held.mk.injEq] at same
-    obtain ⟨rfl, rfl⟩ := same
-    obtain ⟨scope, standing, xi⟩ := covered.held old.occurrence old.scope (mem_heldList.mp held)
-    refine ⟨by rw [scope, renameId_eq], ?_, compact_occurrenceIssued ran counted (rooted_parents rooted) xi⟩
+    obtain ⟨rfl, sameScope⟩ := same
+    obtain ⟨w, foundOld, wScope⟩ := Option.map_eq_some_iff.mp (mem_heldList.mp held)
+    obtain ⟨scope, standing, xi⟩ := covered.held old.occurrence w foundOld
+    refine ⟨by rw [sameScope, ← wScope, scope, renameId_eq], ?_, compact_occurrenceIssued ran counted (rooted_parents rooted) xi⟩
     rw [renameId_eq]
     exact compact_scopes ran |>.mpr (List.mem_map_of_mem standing)
   · obtain ⟨standing, -⟩ := bodies k v found

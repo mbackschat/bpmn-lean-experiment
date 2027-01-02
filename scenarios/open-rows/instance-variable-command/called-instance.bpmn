@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CalledInstance"
+  targetNamespace="urn:bpmn-lean:scenarios:instance-variable-command">
+  <bpmn:process id="Process_Caller" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:callActivity id="Check" calledElement="Process_Called">
+      <bpmn:extensionElements>
+        <camunda:in source="level" target="level" />
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:intermediateCatchEvent id="Wait_Caller">
+      <bpmn:conditionalEventDefinition id="Definition_Wait_Caller">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${level == 5}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Reached_Caller" name="Reached Caller" />
+    <bpmn:endEvent id="End_Check" />
+    <bpmn:endEvent id="End_Reached_Caller" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Check" sourceRef="Fork" targetRef="Check" />
+    <bpmn:sequenceFlow id="Flow_Fork_Wait_Caller" sourceRef="Fork" targetRef="Wait_Caller" />
+    <bpmn:sequenceFlow id="Flow_Check_End_Check" sourceRef="Check" targetRef="End_Check" />
+    <bpmn:sequenceFlow id="Flow_Wait_Caller_Reached_Caller" sourceRef="Wait_Caller" targetRef="Reached_Caller" />
+    <bpmn:sequenceFlow id="Flow_Reached_Caller_End_Reached_Caller" sourceRef="Reached_Caller" targetRef="End_Reached_Caller" />
+  </bpmn:process>
+  <bpmn:process id="Process_Called" isExecutable="true">
+    <bpmn:startEvent id="Start_Called" />
+    <bpmn:parallelGateway id="Fork_Called" />
+    <bpmn:userTask id="Assess" name="Assess" />
+    <bpmn:intermediateCatchEvent id="Wait_Called">
+      <bpmn:conditionalEventDefinition id="Definition_Wait_Called">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${level == 5}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Reached_Called" name="Reached Called" />
+    <bpmn:endEvent id="End_Assess" />
+    <bpmn:endEvent id="End_Reached_Called" />
+    <bpmn:sequenceFlow id="Flow_Start_Called_Fork_Called" sourceRef="Start_Called" targetRef="Fork_Called" />
+    <bpmn:sequenceFlow id="Flow_Fork_Called_Assess" sourceRef="Fork_Called" targetRef="Assess" />
+    <bpmn:sequenceFlow id="Flow_Fork_Called_Wait_Called" sourceRef="Fork_Called" targetRef="Wait_Called" />
+    <bpmn:sequenceFlow id="Flow_Assess_End_Assess" sourceRef="Assess" targetRef="End_Assess" />
+    <bpmn:sequenceFlow id="Flow_Wait_Called_Reached_Called" sourceRef="Wait_Called" targetRef="Reached_Called" />
+    <bpmn:sequenceFlow id="Flow_Reached_Called_End_Reached_Called" sourceRef="Reached_Called" targetRef="End_Reached_Called" />
+  </bpmn:process>
+</bpmn:definitions>

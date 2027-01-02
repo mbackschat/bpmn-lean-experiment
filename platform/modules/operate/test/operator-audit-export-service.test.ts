@@ -19,9 +19,11 @@ import {
   operatorAuditInstance,
   operatorAuditWorkEvent,
 } from "./operator-audit-export-fixture.ts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 test("reconciles and snapshots both audit streams in the fixed source-local sequence", async () => {
   const calls: string[] = [];
+  const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "operator", recordedAt: "2026-12-28T10:00:00.000Z", cause: "tooEarly", temporalPutBack: true } as const;
   const service = new OperatorAuditExportService({
     workOutbox: { reconcileAll: async () => { calls.push("work-reconcile"); } },
     incidentOutbox: { reconcileAll: async () => { calls.push("incident-reconcile"); } },
@@ -32,7 +34,7 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
           maxEvents: OperatorAuditMaximumEventsPerStream,
           maxStoredBytes: OperatorAuditMaximumStoredJsonBytesPerStream,
         });
-        return { headEventId: "work-1", events: [operatorAuditWorkEvent] };
+        return { headEventId: "work-1", events: [operatorAuditWorkEvent], ...wholeHistory };
       },
     },
     incidentAudit: {
@@ -42,7 +44,13 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
           maxEvents: OperatorAuditMaximumEventsPerStream,
           maxStoredBytes: OperatorAuditMaximumStoredJsonBytesPerStream,
         });
-        return { headEventId: "incident-1", events: [operatorAuditIncidentEvent] };
+        return { headEventId: "incident-1", events: [operatorAuditIncidentEvent], ...wholeHistory };
+      },
+    },
+    releases: {
+      audit: async (processInstanceId) => {
+        calls.push(`release:${processInstanceId}`);
+        return release;
       },
     },
   });
@@ -53,11 +61,13 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
     {
       format: "bpmn-lean.operator-audit.v1",
       instance: operatorAuditInstance,
-      work: { headEventId: "work-1", events: [operatorAuditWorkEvent] },
+      work: { headEventId: "work-1", events: [operatorAuditWorkEvent], ...wholeHistory },
       incidentActions: {
         headEventId: "incident-1",
         events: [operatorAuditIncidentEvent],
+        ...wholeHistory,
       },
+      release,
     },
   );
   assert.deepEqual(calls, [
@@ -65,6 +75,7 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
     "incident-reconcile",
     "work-snapshot:Instance/1",
     "incident-snapshot:Instance/1",
+    "release:Instance/1",
   ]);
 });
 
@@ -93,15 +104,16 @@ test("stops before later audit work when an earlier completeness step fails", as
       workAudit: {
         snapshotHostingProcessInstance: async () => {
           step("work-snapshot");
-          return { headEventId: null, events: [] };
+          return { headEventId: null, events: [], ...wholeHistory };
         },
       },
       incidentAudit: {
         snapshotHostingProcessInstance: async () => {
           step("incident-snapshot");
-          return { headEventId: null, events: [] };
+          return { headEventId: null, events: [], ...wholeHistory };
         },
       },
+      releases: { audit: async () => null },
     });
     await assert.rejects(() => service.create(operatorAuditInstance), /unavailable/u);
     assert.deepEqual(calls, expectedCalls);
@@ -122,15 +134,17 @@ test("keeps the two snapshots independent when incident audit advances after Wor
     workAudit: {
       snapshotHostingProcessInstance: async () => {
         incidentEvents = [operatorAuditIncidentEvent, laterIncident];
-        return { headEventId: "work-1", events: [operatorAuditWorkEvent] };
+        return { headEventId: "work-1", events: [operatorAuditWorkEvent], ...wholeHistory };
       },
     },
     incidentAudit: {
       snapshotHostingProcessInstance: async () => ({
         headEventId: incidentEvents.at(-1)!.eventId,
         events: incidentEvents,
+        ...wholeHistory,
       }),
     },
+    releases: { audit: async () => null },
   });
 
   const value = decodeCanonicalOperatorAuditExport(
@@ -221,7 +235,7 @@ function filteredService(
         const events = workRows.filter((event) =>
           event.hostingProcessInstanceId === hostingProcessInstanceId
         );
-        return { headEventId: events.at(-1)?.eventId ?? null, events };
+        return { headEventId: events.at(-1)?.eventId ?? null, events, ...wholeHistory };
       },
     },
     incidentAudit: {
@@ -229,8 +243,9 @@ function filteredService(
         const events = incidentRows.filter((event) =>
           event.hostingProcessInstanceId === hostingProcessInstanceId
         );
-        return { headEventId: events.at(-1)?.eventId ?? null, events };
+        return { headEventId: events.at(-1)?.eventId ?? null, events, ...wholeHistory };
       },
     },
+    releases: { audit: async () => null },
   });
 }

@@ -1,0 +1,40 @@
+{
+  "kind": "scenario",
+  "id": "error-catch-conditional-order-interrupted-outputs-outer-conditional",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "error-catch-conditional-order-interrupted-outputs-outer-conditional",
+    "relativePath": "scenarios/open-rows/error-catch-conditional-order/interrupted-outputs-outer-conditional.bpmn",
+    "sha256": "ceba316d1367826d44ac3d3956de8d2d537f628e6e4f220fc4fd0c37fbf7e433",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "flag",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BoundaryConditionalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStart.java"
+    ]
+  }
+}

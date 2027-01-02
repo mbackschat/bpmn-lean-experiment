@@ -203,6 +203,96 @@ theorem begunChildren_count (record : Compensable) (context : ScopeOccurrenceId)
   rw [begunChildren_eq]
   omega
 
+/-- The records `releaseKept` hands back are filled when each group of `direct` and `below` keeps a record in `below`, no
+two records of either share a completion position, and every group key of `below` names one. -/
+theorem releaseKept_filled (context : ScopeOccurrenceId) :
+    ∀ (direct below : List CompensableChild), (direct.map (·.completion)).Nodup → (below.map (·.completion)).Nodup →
+      (∀ child ∈ direct, child.handler = none → ∃ inner ∈ below, inner.group = [child.completion]) →
+      (∀ child ∈ below, child.group ≠ []) → GroupsFilled below →
+      ∀ record ∈ Feature.Compensation.releaseKept context direct below, Filled record
+  | [], _, _, _, _, _, _, record, member => by simp [Feature.Compensation.releaseKept] at member
+  | child :: direct, below, apart, belowApart, first, keyed, nested, record, member => by
+    simp only [Feature.Compensation.releaseKept, List.partition_eq_filter_filter, List.mem_cons] at member
+    obtain ⟨own, apart⟩ := List.nodup_cons.mp apart
+    rcases member with rfl | later
+    · have values : ∀ kept, kept ∈ (Feature.Compensation.childRecords ((below.filter fun record =>
+          record.group.head? == some child.completion).map fun record => { record with group := record.group.tail })).values ↔
+            ∃ old ∈ below, old.group.head? = some child.completion ∧ { old with group := old.group.tail } = kept := fun kept => by
+        rw [Laws.State.Keyed.values_eq, childRecords_eq, Laws.State.Keyed.mem_ofList (by
+          rw [List.map_map]
+          exact belowApart.sublist (List.filter_sublist.map CompensableChild.completion))]
+        simp only [List.mem_map, List.mem_filter, beq_iff_eq, and_assoc]
+      refine ⟨fun group => ?_, fun kept inside group => ?_⟩
+      · obtain ⟨inner, inside, direct⟩ := first child List.mem_cons_self group
+        exact ⟨_, (values _).mpr ⟨inner, inside, by simp [direct], rfl⟩, by simp [direct]⟩
+      · obtain ⟨old, member, head, rfl⟩ := (values kept).mp inside
+        obtain ⟨inner, innerIn, direct⟩ := nested old member group
+        obtain ⟨position, rest, split⟩ := List.exists_cons_of_ne_nil (keyed old member)
+        refine ⟨_, (values _).mpr ⟨inner, innerIn, ?_, rfl⟩, ?_⟩
+        · rw [direct, split]; rw [split] at head; exact head
+        · simp [direct, split]
+    · refine releaseKept_filled context direct _ apart (belowApart.sublist (List.filter_sublist.map _))
+        (fun other inside group => ?_) (fun other inside => keyed other (List.mem_filter.mp inside).1)
+        (fun other inside group => ?_) record later
+      · obtain ⟨inner, innerIn, named⟩ := first other (List.mem_cons_of_mem _ inside) group
+        refine ⟨inner, List.mem_filter.mpr ⟨innerIn, ?_⟩, named⟩
+        have differs : other.completion ≠ child.completion := fun same => own (List.mem_map.mpr ⟨other, inside, same⟩)
+        simp [named, differs]
+      · obtain ⟨member, outside⟩ := List.mem_filter.mp inside
+        obtain ⟨inner, innerIn, named⟩ := nested other member group
+        obtain ⟨position, rest, split⟩ := List.exists_cons_of_ne_nil (keyed other member)
+        refine ⟨inner, List.mem_filter.mpr ⟨innerIn, ?_⟩, named⟩
+        simp only [split, Function.comp_apply, named] at outside ⊢
+        simpa using outside
+
+/-- A begun record's children are filled when it is and its kept records' completion positions are apart. -/
+theorem begunChildren_filled {record : Compensable} (context : ScopeOccurrenceId) (filled : Filled record)
+    (apart : (record.children.values.map (·.completion)).Nodup) :
+    ∀ child ∈ Feature.Compensation.begunChildren record context, Filled child := by
+  rw [begunChildren_eq]
+  refine releaseKept_filled context _ _ (apart.sublist (List.filter_sublist.map _)) (apart.sublist (List.filter_sublist.map _))
+    (fun child inside group => ?_) (fun child inside => by simpa using (List.mem_filter.mp inside).2) (fun child inside group => ?_)
+  · obtain ⟨member, direct⟩ := List.mem_filter.mp inside
+    obtain ⟨inner, innerIn, named⟩ := filled.2 child member group
+    rw [List.isEmpty_iff.mp direct] at named
+    exact ⟨inner, List.mem_filter.mpr ⟨innerIn, by simp [named]⟩, by simpa using named⟩
+  · obtain ⟨inner, innerIn, named⟩ := filled.2 child (List.mem_filter.mp inside).1 group
+    exact ⟨inner, List.mem_filter.mpr ⟨innerIn, by simp [named]⟩, named⟩
+
+/-- A filled group begins with a record. -/
+theorem begunChildren_ne_nil {record : Compensable} (context : ScopeOccurrenceId) (filled : Filled record)
+    (group : record.handler = none) : Feature.Compensation.begunChildren record context ≠ [] := by
+  obtain ⟨child, inside, direct⟩ := filled.1 group
+  have member : child ∈ record.children.values.filter (·.group.isEmpty) := List.mem_filter.mpr ⟨inside, by simp [direct]⟩
+  rw [begunChildren_eq]
+  intro none
+  cases shape : record.children.values.filter (·.group.isEmpty) with
+  | nil => rw [shape] at member; cases member
+  | cons first rest => rw [shape] at none; simp [Feature.Compensation.releaseKept] at none
+
+/-- A record that keeps, flat, the filled records `inner` retained in its scope occurrence is filled where it is no group
+around none. -/
+theorem kept_filled {inner : List Compensable} {record : Compensable} (filled : ∀ kept ∈ inner, Filled kept)
+    (apart : ((inner.flatMap Feature.Compensation.keptRecords).map (·.completion)).Nodup)
+    (children : record.children = Feature.Compensation.childRecords (inner.flatMap Feature.Compensation.keptRecords))
+    (grouped : record.handler = none → inner ≠ []) : Filled record := by
+  have values : ∀ child, child ∈ record.children.values ↔
+      ∃ kept ∈ inner, child ∈ Feature.Compensation.keptRecords kept := fun child => by
+    rw [children, Laws.State.Keyed.values_eq, childRecords_eq, Laws.State.Keyed.mem_ofList apart, List.mem_flatMap]
+  refine ⟨fun group => ?_, fun child inside group => ?_⟩
+  · obtain ⟨first, rest, rfl⟩ := List.exists_cons_of_ne_nil (grouped group)
+    exact ⟨_, (values _).mpr ⟨first, List.mem_cons_self, List.mem_cons_self⟩, rfl⟩
+  · obtain ⟨kept, member, at_⟩ := (values child).mp inside
+    have below : ∀ inner ∈ kept.children.values,
+        { inner with group := kept.completion :: inner.group } ∈ record.children.values := fun inner innerIn =>
+      (values _).mpr ⟨kept, member, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨inner, innerIn, rfl⟩)⟩
+    rcases List.mem_cons.mp at_ with rfl | later
+    · obtain ⟨inner, innerIn, direct⟩ := (filled kept member).1 group
+      exact ⟨_, below inner innerIn, by simp [direct]⟩
+    · obtain ⟨old, oldIn, rfl⟩ := List.mem_map.mp later
+      obtain ⟨inner, innerIn, named⟩ := (filled kept member).2 old oldIn group
+      exact ⟨_, below inner innerIn, by simp [named]⟩
+
 theorem recordsOf_eq (records : List Compensable) :
     Feature.Compensation.recordsOf records = Laws.State.Keyed.ofList (·.completion) records := by
   unfold Feature.Compensation.recordsOf Laws.State.Keyed.ofList; rfl

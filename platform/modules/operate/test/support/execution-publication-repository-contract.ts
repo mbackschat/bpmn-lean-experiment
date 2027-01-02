@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 
 import {
+  ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "@bpmn-lean/platform-operate";
 import type {
@@ -60,8 +61,8 @@ export function registerExecutionPublicationRepositoryContract(
         await assert.rejects(fixture.executions.applyPage(exact, substituted),
           { name: "ExecutionPublicationIntegrityError" });
         assert.deepEqual(serializeCanonicalExecutionPublicationValue(await fixture.executions.export("Instance_1")), bytes);
-        await fixture.executions.mark(exact, ExecutionPublicationProjectionStatus.Gap);
-        assert.equal(await fixture.executions.export("Instance_1"), null);
+        assert.equal(await fixture.executions.mark(exact, ExecutionPublicationProjectionStatus.Gap), false, "it is over and whole");
+        assert.deepEqual(serializeCanonicalExecutionPublicationValue(await fixture.executions.export("Instance_1")), bytes);
         await fixture.executions.replaceFromPages(exact, [firstPage(3), suffix]);
         assert.deepEqual(serializeCanonicalExecutionPublicationValue(await fixture.executions.export("Instance_1")), bytes);
       } finally {
@@ -121,6 +122,12 @@ export function registerExecutionPublicationRepositoryContract(
         }))?.pageThroughRevision,
         3,
       );
+      for (const afterRevision of [1, 4]) {
+        await assert.rejects(
+          fixture.executions.page(registration.instance.processInstanceId, { afterRevision }),
+          ExecutionPublicationCursorError,
+        );
+      }
       assert.equal(
         (await fixture.executions.export(registration.instance.processInstanceId))
           ?.headRevision,

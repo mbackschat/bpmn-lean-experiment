@@ -8,18 +8,23 @@ import {
   muePreviewAlphaExecutionPage,
 } from "./mue-preview-alpha-fixtures.ts";
 
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } } as const;
+
 export enum ExecutionPublicationFixtureState {
   Available = "available",
   Delayed = "delayed",
   Gap = "gap",
-  MalformedExport = "malformedExport",
+  BrokenOffExport = "brokenOffExport",
   SequentialAlpha = "sequentialAlpha",
   SequentialInterrupted = "sequentialInterrupted",
   SequentialNatural = "sequentialNatural",
+  Old = "old",
 }
 
 export type ExecutionPublicationFixtureCapture = Readonly<{
   publicResponses: unknown[];
+  /** While it is silent, each answer is the one of 6 minutes ago. */
+  engine: { isSilent: boolean };
 }>;
 
 export const executionPublicationLabels = {
@@ -186,6 +191,7 @@ const pageBody = {
   pageThroughRevision: 5,
   headRevision: 5,
   batches: [batch],
+  gaps: [],
   current,
 } as const;
 
@@ -199,6 +205,7 @@ const exportBody = {
   ...publicationIdentity,
   headRevision: 5,
   batches: [batch],
+  gaps: [],
   current,
 } as const;
 
@@ -208,6 +215,7 @@ export async function installExecutionPublicationFixtures(
 ): Promise<ExecutionPublicationFixtureCapture> {
   await installPublicApiFixtures(page);
   const publicResponses: unknown[] = [];
+  const engine = { isSilent: state === ExecutionPublicationFixtureState.Old };
   let sequentialExecutionRequests = 0;
   const selectedInstance = isAlphaFixtureState(state) ? alphaInstance : instance;
   const alphaBase = {
@@ -217,7 +225,7 @@ export async function installExecutionPublicationFixtures(
     processInstanceId: alphaPublicationIdentity.processInstanceId,
   } as const;
 
-  function alphaPage(journey: AlphaFixtureJourney): unknown {
+  function alphaPage(journey: AlphaFixtureJourney): object {
     return muePreviewAlphaExecutionPage(alphaBase, journey, sequentialExecutionRequests);
   }
 
@@ -233,7 +241,11 @@ export async function installExecutionPublicationFixtures(
     const url = new URL(request.url());
     const path = url.pathname;
     if (request.method() === "GET" && path === "/api/v1/process-instances") {
-      return json(route, { instances: [selectedInstance], nextCursor: null }, publicResponses);
+      return json(route, { instances: [selectedInstance], takenUp: [], released: [], nextCursor: null }, publicResponses);
+    }
+    // The engine was asked and no step waits, so the Diagram tab shows its open waits alone.
+    if (request.method() === "GET" && path === `/api/v1/process-instances/${encodeURIComponent(selectedInstance.processInstanceId)}/waiting-steps`) {
+      return json(route, { readAt: "2026-01-01T00:00:00.000Z", waitingSteps: null }, publicResponses);
     }
     const executionPath = `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`;
     if (request.method() === "GET" && path === executionPath) {
@@ -248,25 +260,29 @@ export async function installExecutionPublicationFixtures(
         }, publicResponses, 503);
       }
       if (state === ExecutionPublicationFixtureState.SequentialAlpha) {
-        return json(route, alphaPage(AlphaFixtureJourney.Running), publicResponses);
+        return json(route, followingPage(alphaPage(AlphaFixtureJourney.Running), request.url()), publicResponses);
       }
       if (state === ExecutionPublicationFixtureState.SequentialNatural) {
-        return json(route, alphaPage(AlphaFixtureJourney.Natural), publicResponses);
+        return json(route, followingPage(alphaPage(AlphaFixtureJourney.Natural), request.url()), publicResponses);
       }
       if (state === ExecutionPublicationFixtureState.SequentialInterrupted) {
-        return json(route, alphaPage(AlphaFixtureJourney.Interrupted), publicResponses);
+        return json(route, followingPage(alphaPage(AlphaFixtureJourney.Interrupted), request.url()), publicResponses);
       }
-      return json(route, pageBody, publicResponses);
+      return json(route, followingPage(pageBody, request.url()), publicResponses, 200,
+        state === ExecutionPublicationFixtureState.Old ? projectionAge(engine.isSilent ? 360_000 : 0) : {});
     }
     if (request.method() === "GET" && path === `${executionPath}/export`) {
-      if (state === ExecutionPublicationFixtureState.MalformedExport) {
+      if (state === ExecutionPublicationFixtureState.BrokenOffExport) {
+        // The server tells the length first, and ends the answer short of it where it finds a fault too late to refuse.
+        const whole = executionPublicationExportBytes();
         return route.fulfill({
           status: 200,
           headers: {
             "content-type": "application/json; charset=utf-8",
             "content-disposition": `attachment; filename="execution-${instance.processInstanceId}.json"`,
+            "content-length": String(whole.byteLength),
           },
-          body: JSON.stringify({ workflowId: "private-host-fact" }),
+          body: Buffer.from(whole.subarray(0, whole.byteLength >> 1)),
         });
       }
       const body = isAlphaFixtureState(state) ? alphaExportBytes() : executionPublicationExportBytes();
@@ -287,8 +303,9 @@ export async function installExecutionPublicationFixtures(
       const body = {
         format: "bpmn-lean.operator-audit.v1",
         instance: selectedInstance,
-        work: { headEventId: null, events: [] },
-        incidentActions: { headEventId: null, events: [] },
+        work: { headEventId: null, events: [], ...wholeHistory },
+        incidentActions: { headEventId: null, events: [], ...wholeHistory },
+        release: null,
       } as const;
       publicResponses.push(body);
       return route.fulfill({
@@ -308,7 +325,17 @@ export async function installExecutionPublicationFixtures(
     }
     return route.fallback();
   });
-  return { publicResponses };
+  return { publicResponses, engine };
+}
+
+/**
+ * A stand-in's one page as it answers a request for what follows the cursor in `url`. A page that reads an instance again asks
+ * from the head it shows, and an answer from another revision would make it load everything anew.
+ */
+export function followingPage(page: object, url: string): object {
+  const { batches } = page as Readonly<{ batches: readonly Readonly<{ fromRevision: number }>[] }>;
+  const after = Number(new URL(url).searchParams.get("afterRevision"));
+  return { ...page, requestedAfterRevision: after, batches: batches.filter(({ fromRevision }) => fromRevision >= after) };
 }
 
 function isAlphaFixtureState(state: ExecutionPublicationFixtureState): boolean {
@@ -320,7 +347,8 @@ function isAlphaFixtureState(state: ExecutionPublicationFixtureState): boolean {
     case ExecutionPublicationFixtureState.Available:
     case ExecutionPublicationFixtureState.Delayed:
     case ExecutionPublicationFixtureState.Gap:
-    case ExecutionPublicationFixtureState.MalformedExport:
+    case ExecutionPublicationFixtureState.Old:
+    case ExecutionPublicationFixtureState.BrokenOffExport:
       return false;
   }
 }
@@ -390,9 +418,18 @@ async function json(
   body: unknown,
   capture: unknown[],
   status = 200,
+  headers: Readonly<Record<string, string>> = {},
 ): Promise<void> {
   capture.push(body);
-  await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) });
+}
+
+/** What the server of a shared installation tells of an answer that is `ageMs` old, where 30 seconds are permitted. */
+export function projectionAge(ageMs: number): Readonly<Record<string, string>> {
+  const now = Date.UTC(2026, 11, 31, 14, 38);
+  return {
+    "Bpmn-Projection-Observed-After-Epoch-Ms": String(now - ageMs), "Bpmn-Projection-Now-Epoch-Ms": String(now), "Bpmn-Projection-Max-Age-Ms": "30000",
+  };
 }
 
 async function delay(milliseconds: number): Promise<void> {

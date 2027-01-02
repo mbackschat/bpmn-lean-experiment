@@ -13,10 +13,14 @@ import type {
 import {
   LeaseMutationResult,
   PostgresqlRecoveryLeaseStore,
+  RecoveryCandidatePager,
+  RecoveryHandlerOutcomeKind,
+  RecoveryLoop,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryLease,
 } from "@bpmn-lean/platform-recovery-runtime";
+import { claimDue } from "./claim-due.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -47,7 +51,7 @@ if (baseUrl === undefined) {
     const first = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const second = new PostgresqlRecoveryLeaseStore(secondRuntime);
     const key = Uint8Array.of(0, 255, 0, 1);
-    const [workerA] = await first.claimCandidates({
+    const [workerA] = await claimDue(first, {
       ...claim("dispatch", key, "worker-a"),
       leaseDurationMs: 100,
     });
@@ -60,7 +64,7 @@ if (baseUrl === undefined) {
     );
 
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
-    const [workerB] = await second.claimCandidates(claim("dispatch", key, "worker-b"));
+    const [workerB] = await claimDue(second, claim("dispatch", key, "worker-b"));
     assert.ok(workerB);
     let staleIntermediateCalls = 0;
     assert.equal(
@@ -96,7 +100,7 @@ if (baseUrl === undefined) {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const key = Uint8Array.of(2, 0, 255, 0);
-    const [current] = await store.claimCandidates(claim("rollback", key, "worker-current"));
+    const [current] = await claimDue(store, claim("rollback", key, "worker-current"));
     assert.ok(current);
     const beforeFailure = await storedLease(firstRuntime, current);
 
@@ -144,6 +148,42 @@ if (baseUrl === undefined) {
       "second-apply",
     ]);
     assert.equal(await storedLease(firstRuntime, current), undefined);
+  });
+
+  test("an attempt that outlives its time in its own transaction holds up only its item, which is taken again after the lease", async () => {
+    await reset(firstRuntime);
+    const writes = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const failures: string[] = [];
+    const attempts: number[] = [];
+    let slowWrite: Promise<LeaseMutationResult> | undefined;
+    const loop = new RecoveryLoop(new PostgresqlRecoveryLeaseStore(firstRuntime), {
+      family: "slow", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 1_000, retryDelayMs: 0,
+      concurrency: 1, pollingDelayMs: 1, createLeaseToken: randomUUID,
+      listCandidateKeys: async () => await new RecoveryCandidatePager().singleton(firstRuntime, Uint8Array.of(7), "SELECT 1"),
+      handle: async ({ attempt }, context) => {
+        attempts.push(attempt);
+        const write = context.applyWhileOwned(async (session) => {
+          await insertWitness(session, `attempt-${String(attempt)}`);
+          await writes[attempt - 1]?.promise;
+        });
+        slowWrite ??= write;
+        await write;
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+      },
+      reportFailure: (error) => { failures.push(String(error)); },
+    });
+    const run = { claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
+    assert.deepEqual(await loop.runOnce(), { ...run, retried: 1 });
+    assert.deepEqual(failures, ["Error: recovery handler deadline exceeded"]);
+    assert.deepEqual(await loop.runOnce(), { ...run, claimed: 0 }, "the lease still runs");
+
+    writes[0]?.resolve();
+    assert.equal(await slowWrite, LeaseMutationResult.Applied);
+    await firstRuntime.query({ text: "UPDATE bpmn_platform.recovery_leases SET lease_expires_at = clock_timestamp() - interval '1 second'" });
+    writes[1]?.resolve();
+    assert.deepEqual(await loop.runOnce(), { ...run, completed: 1 });
+    assert.deepEqual(attempts, [1, 2]);
+    assert.deepEqual(await witnessIds(firstRuntime), ["attempt-1", "attempt-2"]);
   });
 }
 

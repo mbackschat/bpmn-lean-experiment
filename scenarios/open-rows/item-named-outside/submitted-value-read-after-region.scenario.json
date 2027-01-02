@@ -1,0 +1,58 @@
+{
+  "kind": "scenario",
+  "id": "item-named-outside-submitted-value-read-after-region",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "item-named-outside-gateway-after-region",
+    "relativePath": "scenarios/open-rows/item-named-outside/gateway-after-region.bpmn",
+    "sha256": "e7c3cfb1ccc61cee5fffd0ad843066feaf859cf031e27e9ebd96cb07d3dfa62d",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "x",
+          "value": {
+            "kind": "integer",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-fill",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "Fill",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 5
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.4.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java"
+    ]
+  }
+}

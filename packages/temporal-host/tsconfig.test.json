@@ -7,6 +7,7 @@
     "paths": {
       "@bpmn-lean/temporal-host/client": ["./src/client.ts"],
       "@bpmn-lean/temporal-host/testing": ["./src/testing.ts"],
+      "@bpmn-lean/temporal-host/transmissions": ["./src/transmissions.ts"],
       "@bpmn-lean/temporal-host/worker": ["./src/worker.ts"],
       "@bpmn-lean/temporal-host/workflow": ["./src/workflows.ts"]
     }

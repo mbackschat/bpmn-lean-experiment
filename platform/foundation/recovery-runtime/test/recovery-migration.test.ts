@@ -4,13 +4,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("binds the ordinal-0006 migration name to its exact bytes", async () => {
+test("binds the name of each migration to its exact bytes", async () => {
   const directory = fileURLToPath(new URL("../migrations", import.meta.url));
-  const names = await readdir(directory);
-  assert.equal(names.length, 1);
-  const name = names[0];
-  assert.match(name ?? "", /^0006_recovery-leases__[0-9a-f]{64}\.sql$/u);
-  const bytes = await readFile(`${directory}/${name}`);
-  const digest = createHash("sha256").update(bytes).digest("hex");
-  assert.equal(name, `0006_recovery-leases__${digest}.sql`);
+  const names = (await readdir(directory)).toSorted();
+  const labels = ["0006_recovery-leases", "0022_snapshot-failures-read-again", "0026_snapshot-failures-told-as-unread", "0031_snapshot-closed-count", "0043_lists-of-open-items", "0047_later-actions-and-settled-losses", "0052_instance-readings", "0056_due-readings", "0065_deleted-instances", "0066_tried-leases"];
+  assert.deepEqual(names, await Promise.all(labels.map(async (label) => {
+    const name = names.find((candidate) => candidate.startsWith(`${label}__`)) ?? assert.fail(label);
+    const digest = createHash("sha256").update(await readFile(`${directory}/${name}`)).digest("hex");
+    return `${label}__${digest}.sql`;
+  })));
 });

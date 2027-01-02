@@ -5,6 +5,7 @@ import {
 import type {
   CommittedTransitionBatch,
   CommittedTransitionRecord,
+  ExecutionHistoryGap,
   ExecutionRole,
 } from "@bpmn-lean/platform-contracts";
 
@@ -12,31 +13,80 @@ import styles from "./process-instance-execution-history.module.css";
 
 export type ProcessInstanceExecutionHistoryProps = Readonly<{
   batches: readonly CommittedTransitionBatch[];
+  gaps: readonly ExecutionHistoryGap[];
+  inLocalMode: boolean;
 }>;
 
-/** Complete revision-ordered semantic history. Every row is one published kernel micro-step. */
+const rangesNamed = 3;
+
+/** The revisions that `gaps` leave out, in words: the first ranges, and how many more there are. */
+export function missingRevisions(gaps: readonly ExecutionHistoryGap[]): string {
+  const ranges = gaps.slice(0, rangesNamed).map(({ afterRevision, throughRevision }) =>
+    afterRevision + 1 === throughRevision ? String(throughRevision) : `${String(afterRevision + 1)} to ${String(throughRevision)}`);
+  return `${gaps.length === 1 && gaps[0]!.afterRevision + 1 === gaps[0]!.throughRevision ? "revision" : "revisions"} ${ranges.reduce((all, next) => `${all}, ${next}`)}${
+    gaps.length > rangesNamed ? ` and ${String(gaps.length - rangesNamed)} more range${gaps.length === rangesNamed + 1 ? "" : "s"}` : ""}`;
+}
+
+/** Revision-ordered semantic history. Every row is one published kernel micro-step, or what is missing in its place. */
 export function ProcessInstanceExecutionHistory({
   batches,
+  gaps,
+  inLocalMode,
 }: ProcessInstanceExecutionHistoryProps) {
-  const records = batches.flatMap((batch) => batch.transitions.map((record) => ({
-    commandId: batch.commandId,
-    record,
-  })));
+  const entries = [
+    ...batches.flatMap((batch) => batch.transitions.map((record) => ({ revision: record.revision, commandId: batch.commandId, record }))),
+    ...gaps.map((gap) => ({ revision: gap.afterRevision + 1, gap })),
+  ].sort((left, right) => left.revision - right.revision);
   return (
     <section className={styles.panel} data-ui="execution-history" aria-labelledby="execution-history-heading">
       <div>
         <p className={styles.eyebrow}>Committed semantic history</p>
         <h3 id="execution-history-heading">History</h3>
-        <p className={styles.summary}>Every record is one committed engine step in revision order: what caused it and the element it acted on. Records of one command share its command ID.</p>
+        <p className={styles.summary}>Every record is one committed engine step in revision order: what caused it and the element it acted on. Records of one command share its command ID. An element of a called Process has the ID of its own model here, which can be the same as one of this Process.</p>
+        {inLocalMode ? (
+          <p className={styles.summary} data-ui="local-mode-history">
+            In local mode a complete history is not guaranteed. This server reads the steps only when somebody opens the instance, downloads its history or
+            asks for the metrics of its version. Steps that Temporal has deleted by then are missing.
+          </p>
+        ) : null}
       </div>
       <ol className={styles.records}>
-        {records.map(({ commandId, record }) => (
-          <li key={record.revision} className={styles.record} data-revision={record.revision}>
-            <TransitionRecord commandId={commandId} record={record} />
+        {entries.map((entry) => "gap" in entry ? (
+          <li key={entry.revision} className={styles.record} data-gap={entry.revision}>
+            <MissingRecords gap={entry.gap} />
+          </li>
+        ) : (
+          <li key={entry.revision} className={styles.record} data-revision={entry.revision}>
+            <TransitionRecord commandId={entry.commandId} record={entry.record} />
           </li>
         ))}
       </ol>
     </section>
+  );
+}
+
+function MissingRecords({ gap }: Readonly<{ gap: ExecutionHistoryGap }>) {
+  const noticedAt = new Date(gap.noticedAtEpochMs);
+  const range = missingRevisions([gap]);
+  return (
+    <>
+      <div className={styles.recordHeading}>
+        <strong>The platform can no longer reach these steps</strong>
+        <span>{range[0]!.toUpperCase()}{range.slice(1)}</span>
+      </div>
+      <dl className={styles.facts}>
+        <dt>Noticed</dt><dd><time dateTime={noticedAt.toISOString()}>{noticedAt.toLocaleString()}</time></dd>
+        {gap.early === undefined ? null : (
+          <>
+            <dt>Unexpected</dt>
+            <dd>
+              Somebody deleted these steps in Temporal before their time, or the platform was connected to another server, or it could not read for how
+              long Temporal keeps them, which the log of the recovery Worker then says. The platform looked for them for a day.
+            </dd>
+          </>
+        )}
+      </dl>
+    </>
   );
 }
 
@@ -82,7 +132,7 @@ function inputTitle(input: ExecutionInputKind): string {
     case ExecutionInputKind.Deliver:
       return "Delivery";
     case ExecutionInputKind.TimerFire:
-      return "Timer firing";
+      return "Timer or job firing";
     case ExecutionInputKind.EffectResult:
       return "Effect result";
     case ExecutionInputKind.CancelInstance:

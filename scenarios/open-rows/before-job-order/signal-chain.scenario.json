@@ -1,0 +1,81 @@
+{
+  "kind": "scenario",
+  "id": "before-job-order-signal-chain",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "before-job-order-signal-chain",
+    "relativePath": "scenarios/open-rows/before-job-order/signal-chain.bpmn",
+    "sha256": "06715682c99940012a247ceca21e2b3e36e8e5be4c0c2c35c23c259dfa2985b2",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Catch-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Catch",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Hold-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Hold",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Catch-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Catch",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Catch-job-3",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Catch",
+        "activation": 3,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/AtomicOperationInvocation.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionCreateScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java"
+    ]
+  }
+}

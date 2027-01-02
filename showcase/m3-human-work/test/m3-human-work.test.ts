@@ -68,8 +68,6 @@ const processWorkflowId = (processInstanceId: string): string =>
 
 test("runs the complete durable Human Work slice", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m3-human-work-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m3-human-work-service-${process.pid}`,
@@ -78,6 +76,9 @@ test("runs the complete durable Human Work slice", async () => {
     40_000,
     "M3 Human Work Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   const namespace = environmentNamespace(environment);
   const client = environment.client;
   let platform: PlatformServerRuntime | undefined;
@@ -176,6 +177,17 @@ test("runs the complete durable Human Work slice", async () => {
     assert.equal(Object.hasOwn(timerTask, "metadata"), false);
     assert.equal(Object.hasOwn(messageTask, "metadata"), false);
 
+    await platform.close();
+    platform = undefined;
+    platform = await startPlatform(
+      origin,
+      port,
+      dataDirectory,
+      environment.address,
+      namespace,
+      // The operations group alone deploys and plans; what is checked from here on is what the others see.
+      ["reviewers"],
+    );
     const initialTasks = capture(publicCaptures, await listWorkTasks(origin));
     assert.equal(initialTasks.value.tasks.length, 1);
     assertConfirmedRegistrationAgreement(dataDirectory, [
@@ -185,7 +197,10 @@ test("runs the complete durable Human Work slice", async () => {
     ]);
     const task = requireMetadataTask(initialTasks.value.tasks[0], direct);
     const detail = capture(publicCaptures, await readTaskDetail(origin, task.task.id));
+    const valueVersions = detail.value.form?.valueVersions;
+    assert.equal(valueVersions?.length, 1);
     assert.deepEqual(detail.value.form, {
+      valueVersions,
       fields: [{
         key: "approved",
         type: "boolean",
@@ -215,6 +230,7 @@ test("runs the complete durable Human Work slice", async () => {
       dataDirectory,
       environment.address,
       namespace,
+      ["reviewers"],
     );
     const afterRestart = capture(publicCaptures, await listWorkTasks(origin));
     assert.deepEqual(afterRestart.value.tasks[0]?.claim, claimed.value.claim);
@@ -260,6 +276,7 @@ test("runs the complete durable Human Work slice", async () => {
       dataDirectory,
       environment.address,
       namespace,
+      ["reviewers"],
     );
     const retained = capture(publicCaptures, await completeTask(
       origin,

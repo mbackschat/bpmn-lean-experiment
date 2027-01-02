@@ -19,6 +19,7 @@ import path from "node:path";
 import { beforeEach } from "node:test";
 
 import * as kernel from "@bpmn-lean/kernel";
+import * as kernelAdmission from "@bpmn-lean/kernel/admission";
 import * as kernelTesting from "@bpmn-lean/kernel/testing";
 import type {
   Decoded, Input, JsonValue, Outcome, Program, ScopeOccurrenceId, State, TimerFiring,
@@ -26,11 +27,13 @@ import type {
 
 export {
   CodecRefusalCode, CommandTag, DefinitionSelectorTag, DeliveryTriggerTag, DeploymentOutcomeTag, EffectOutcomeTag,
-  FailureTag, FanOutEntryTag, FanOutNextTag, InputTag, MessageAddressTag, PendingTag, PublishMode, ReceiverTag,
-  ResolutionTag, ScopeKindTag, SignalAddressTag, SignalReach, StartTriggerTag, StimulusTag, ThrowTag, UnlistedThrow,
-  UnlistedTrigger, VisitTag, WorkTag,
+  ElementTag, EventRoleTag, FailureTag, FanOutEntryTag, FanOutNextTag, GatewayKindTag, HaltTag, InputTag, MappingDialect,
+  MessageAddressTag, MultiInstanceMode, PendingTag, Placement, PublishMode, ReceiverTag, ResolutionTag, ScopeKindTag,
+  SignalAddressTag, SignalReach, StartTriggerTag, StimulusTag, ThrowTag, TimerScheduleTag, TriggerTag, UnlistedThrow,
+  UnlistedTrigger, WorkTag,
 } from "@bpmn-lean/kernel";
-export { Check } from "@bpmn-lean/kernel";
+export { Check, VisitTag } from "@bpmn-lean/kernel/admission";
+export { ShapeTag } from "@bpmn-lean/kernel/testing";
 
 export const rootScope = "" as ScopeOccurrenceId;
 
@@ -65,9 +68,15 @@ type Json = Record<string, unknown>;
 const sink = process.env["KERNEL_LEAN_PAIRS"];
 const recorded = new Set<string>();
 let currentTest = "<module>";
+/**
+ * Whether this process runs a test file. A program a test spawns (the cost witness, the key-order cases) imports this
+ * helper too, and `beforeEach` there would start node:test's harness, whose report on exit corrupts the JSON the program
+ * writes to its parent (stack55's Verify run 50578901600); such a program records under its own file name instead.
+ */
+const runsTestFile = /\.(?:[a-z-]+-)?test\.ts$/u.test(process.argv[1] ?? "");
 if (sink !== undefined) {
   mkdirSync(sink, { recursive: true });
-  beforeEach((context) => { currentTest = context.fullName; });
+  if (runsTestFile) beforeEach((context) => { currentTest = context.fullName; });
 }
 
 /** The TypeScript answer to a batch case, in the form `kernelRun --batch` prints it. */
@@ -79,13 +88,16 @@ function batchAnswer(batchCase: Json): Json {
   }
 }
 
-/** Record `batchCase` once per process when recording is on. */
+/**
+ * Record `batchCase` once per process when recording is on. The TypeScript answer is the one to the case as written, which
+ * Lean reads too: an infinite number, as `1e400` parses, is written as `null`.
+ */
 function record(batchCase: Json): void {
   if (sink === undefined) return;
   const text = JSON.stringify(batchCase);
   if (recorded.has(text)) return;
   recorded.add(text);
-  const line = { file: path.basename(process.argv[1] ?? "unknown"), test: currentTest, case: batchCase, expected: batchAnswer(batchCase) };
+  const line = { file: path.basename(process.argv[1] ?? "unknown"), test: currentTest, case: batchCase, expected: batchAnswer(JSON.parse(text) as Json) };
   appendFileSync(path.join(sink, `${String(process.pid)}.jsonl`), `${JSON.stringify(line)}\n`, "utf8");
 }
 
@@ -101,7 +113,7 @@ function wireOf<K extends object, V>(map: WeakMap<K, V>, key: K, what: string): 
 
 /** The run of `stimuli` over `program`; `ungated` steps it past an admission refusal, as `step` does. */
 const run = (program: Program, stimuli: readonly unknown[], ungated = false): Json =>
-  ({ entry: ungated && kernel.admit(program) !== null ? "ungated" : "hostView", program: wireOf(programJson, program, "program"), scenario: { stimuli } });
+  ({ entry: ungated && kernelAdmission.admit(program) !== null ? "ungated" : "hostView", program: wireOf(programJson, program, "program"), scenario: { stimuli } });
 
 /** The strict program codec over `json`; the decode is replayed from the JSON's text. */
 export function decodeProgram(json: unknown): Decoded<Program> {
@@ -126,19 +138,19 @@ export function encodeProgram(program: Program): JsonValue {
 /** The admission registry's verdict; the replay is a run of no input, which also reads the host requirements. */
 export function admit(program: Program): string | null {
   record(run(program, []));
-  return kernel.admit(program);
+  return kernelAdmission.admit(program);
 }
 
 /** The admission registry's every refusal, replayed as the `admitAll` fixture. */
-export function admitAll(program: Program): ReturnType<typeof kernel.admitAll> {
+export function admitAll(program: Program): ReturnType<typeof kernelAdmission.admitAll> {
   record({ entry: "fixture", fixture: { entry: "admitAll", programs: [wireOf(programJson, program, "program")], input: {} } });
-  return kernel.admitAll(program);
+  return kernelAdmission.admitAll(program);
 }
 
 /** The admission registry's located verdict, replayed as the `admitLocated` fixture. */
-export function admitLocated(program: Program): ReturnType<typeof kernel.admitLocated> {
+export function admitLocated(program: Program): ReturnType<typeof kernelAdmission.admitLocated> {
   record({ entry: "fixture", fixture: { entry: "admitLocated", programs: [wireOf(programJson, program, "program")], input: {} } });
-  return kernel.admitLocated(program);
+  return kernelAdmission.admitLocated(program);
 }
 
 /** The stimulus codec over `json`, remembering the stimulus and the Timer firing it states. */
@@ -151,16 +163,43 @@ export function stimulusFromJson(json: unknown): Decoded<readonly [string, Input
   return { ok: true, value: [commandId, input] };
 }
 
+/** Whether each program asked so far asks its host for timers. */
+const timersOf = new WeakMap<Program, boolean>();
+
+/**
+ * A backstop: a state that `step` below commits holds no job of a program that asks its host for no timers
+ * (`hostRequirements`), where the job would wait for a firing that never comes. It proves no position complete, since a
+ * Timer elsewhere in the program hides an undeclared job, and the other runners of this file do not ask; the declared
+ * positions are tested one at a time, each without a Timer beside it. The jobs of
+ * two positions stay undeclared while admission refuses them: a boundary's `asyncBefore` (`job.asynchronous.boundary`) and
+ * a Signal thrown with `camunda:async` (`throw.signal.asynchronous`).
+ */
+function requireDeclaredJobs(program: Program, state: State): void {
+  const timers = timersOf.get(program) ?? kernel.hostRequirements(program).timers;
+  timersOf.set(program, timers);
+  if (timers) return;
+  const undeclared = valuesOf(state.openItems).filter(({ element, kind }) => {
+    if (kind.tag !== kernel.OpenKindTag.Job) return false;
+    const exempt = (kind.detail.phase.tag as string) === "delivery" || kernel.programElement(program, element) === null;
+    return !exempt || kernelAdmission.admit(program) === null;
+  });
+  if (undeclared.length > 0) throw new Error(`a job waits at ${undeclared.map(({ element }) => element).join(", ")}, and the program asks for no timers`);
+}
+
 /**
  * One input through the runner's step (`runStep`, which refuses a Timer firing that is not on time) from `state`, or from
- * no instance; the replay runs every stimulus that committed `state`, then this one.
+ * no instance; the replay runs every stimulus that committed `state`, then this one. A failure is returned without the
+ * element it happened at (`HaltTag.Located`), which a job's failed run records and its wait shows (`lastFailure`).
  */
 export function step(program: Program, state: State | null, input: Input): Outcome {
   const [json, firing] = wireOf(stimulusJson, input, "input");
   const stimuli = [...(state === null ? [] : wireOf(pathOf, state, "state")), json];
   record(run(program, stimuli, true));
   const outcome = kernel.runStep(program, state, input, firing);
-  if (outcome.ok) pathOf.set(outcome.value, stimuli);
+  if (outcome.ok) {
+    pathOf.set(outcome.value, stimuli);
+    requireDeclaredJobs(program, outcome.value);
+  } else if (outcome.failure.tag === kernel.HaltTag.Located) return { ok: false, failure: outcome.failure.failure };
   return outcome;
 }
 
@@ -259,5 +298,25 @@ export function evaluate(expression: unknown, variables: readonly unknown[], now
   record(batchCase);
   return kernelTesting.runBatchCase(batchCase);
 }
+
+/** One rule of Java's `double` over text operands, as `kernelRun --batch` answers `double`: a `BigDecimal` as a pair. */
+export function double(operation: string, operands: readonly string[]): string | readonly string[] | null {
+  const batchCase = { entry: "double", operation, operands };
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase) as string | readonly string[] | null;
+}
+
+/** A name set as the IL's accounts give it: the names, or every name. */
+export type Reads = Readonly<{ names: readonly string[]; all: boolean }>;
+
+/** What the IL's accounts say each element of `program` reads, as `kernelRun --batch` answers `reads`. */
+export function elementReads(program: Json): readonly Readonly<{ run: Reads; held: Reads }>[] {
+  const batchCase = { entry: "reads", program };
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase) as readonly Readonly<{ run: Reads; held: Reads }>[];
+}
+
+/** The fields of an element as its codec reads them: a program's structure, no behavior Lean could answer. */
+export const elementFields = (): kernelTesting.Shape => kernelTesting.elementShape;
 
 export type { Json as PairedJson };

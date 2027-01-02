@@ -478,7 +478,8 @@ function rootText(root: UnitRoot): string {
  * own step (`null` at the root), the unit that queued it, its depth, its 64-bit fingerprint, bit for bit Lean's, a
  * skew-binary jump pointer to an ancestor (Myers 1983), so two keys meet in O(log depth). Built only by `unitRoot` and
  * `pushUnit`; compared only by `compareUnitKey`, `sameUnitKey` and `breadthUnitKey`, never by `===` on structure, since
- * two equal keys need not be one object. Never a wire value: a unit key never outlives its closure.
+ * two equal keys need not be one object. Never a wire value the host reads: a unit key never outlives its closure, and a
+ * listener request's key carries its opaque encoding (`listenerKey`), valid only with its input.
  */
 export interface UnitKey {
   readonly root: UnitRoot;
@@ -645,9 +646,10 @@ export function breadthUnitKey(left: UnitKey, right: UnitKey): number {
  * activity id of its own (`BpmnParse:185`). An asynchronous continuation's job is numbered on a third counter of its
  * element (`Job`): its anchor is a reservation that holds the job's item and owns no scope; its job's run completes it,
  * which journals facts the published journal drops (`publicJournal`), so a job never shares an identity with an
- * occurrence of its element.
+ * occurrence of its element. The trigger of a compensation run an Error exit starts is issued on a fourth counter
+(`ErrorExit`, R-22), a name no occurrence takes.
  */
-export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody", Job = "job" }
+export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody", Job = "job", ErrorExit = "errorExit" }
 
 /**
  * Lean's `ActivationRole.roleRank`: the roles' order, which an activation slot and an occurrence's name compare them in: the
@@ -661,6 +663,8 @@ export function roleRank(role: ActivationRole): number {
       return 1;
     case ActivationRole.Job:
       return 2;
+    case ActivationRole.ErrorExit:
+      return 3;
   }
   return assertNever(role);
 }
@@ -673,6 +677,7 @@ export function activationRoleIsBody(role: ActivationRole): boolean {
   switch (role) {
     case ActivationRole.Element:
     case ActivationRole.Job:
+    case ActivationRole.ErrorExit:
       return false;
     case ActivationRole.MultiInstanceBody:
       return true;
@@ -687,6 +692,7 @@ export function activationRoleIsElement(role: ActivationRole): boolean {
       return true;
     case ActivationRole.MultiInstanceBody:
     case ActivationRole.Job:
+    case ActivationRole.ErrorExit:
       return false;
   }
   return assertNever(role);
@@ -697,6 +703,7 @@ export function activationRoleIsJob(role: ActivationRole): boolean {
   switch (role) {
     case ActivationRole.Element:
     case ActivationRole.MultiInstanceBody:
+    case ActivationRole.ErrorExit:
       return false;
     case ActivationRole.Job:
       return true;
@@ -705,12 +712,29 @@ export function activationRoleIsJob(role: ActivationRole): boolean {
 }
 
 /**
- * Lean's `ActivationRole.published`: whether publication carries the facts of an occurrence numbered on the role: every
- * role's but a job's, whose anchor is the kernel's record of its job and never a flow-node occurrence (`publicFact` in
- * `host.ts`). The publication schema's role enum lists exactly these roles, which its contract test reads from here.
+ * Lean's `ActivationRole.isFlowNode`: whether the role numbers flow-node occurrences: the element's own counter and a
+ * body's, not a job's, whose anchor is the kernel's record of its job, nor an Error exit's, which numbers only a
+ * compensation run's trigger.
+ */
+export function activationRoleIsFlowNode(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+    case ActivationRole.MultiInstanceBody:
+      return true;
+    case ActivationRole.Job:
+    case ActivationRole.ErrorExit:
+      return false;
+  }
+  return assertNever(role);
+}
+
+/**
+ * Lean's `ActivationRole.published`: whether publication carries the facts of an occurrence numbered on the role: a flow
+ * node's (`publicFact` in `host.ts`). The publication schema's role enum lists exactly these roles, which its contract
+ * test reads from here.
  */
 export function activationRolePublished(role: ActivationRole): boolean {
-  return !activationRoleIsJob(role);
+  return activationRoleIsFlowNode(role);
 }
 
 /** Lean's `ActivationRole.sharesCounter`: whether two roles are one counter. */
@@ -743,6 +767,7 @@ export function roleMember(role: ActivationRole): { readonly role?: NamedRole } 
       return {};
     case ActivationRole.MultiInstanceBody:
     case ActivationRole.Job:
+    case ActivationRole.ErrorExit:
       return { role };
   }
   return assertNever(role);

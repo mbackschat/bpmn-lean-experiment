@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_MessageCatchPlain" targetNamespace="urn:bpmn-lean:scenarios:after-flow-order:MessageCatchPlain">
+  <message id="Message_Go" name="go" />
+  <process id="Process_MessageCatchPlain" name="A Message intermediate catch with asyncAfter and two outgoing flows, resumed by its Message" isExecutable="true">
+    <startEvent id="Started" />
+    <intermediateCatchEvent id="Split" name="Split" camunda:asyncAfter="true">
+      <messageEventDefinition id="Split_Med" messageRef="Message_Go" />
+    </intermediateCatchEvent>
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="TaskA" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="TaskB" />
+  </process>
+</definitions>

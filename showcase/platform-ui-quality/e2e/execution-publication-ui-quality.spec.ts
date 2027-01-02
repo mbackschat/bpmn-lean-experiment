@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
+import type { Route } from "@playwright/test";
 
 import {
   horizontalOverflowFindings,
@@ -38,6 +39,22 @@ test("exact Process-instance selection opens only fresh execution detail and ret
 
   await detail.getByRole("button", { name: "Back to Process instances" }).click();
   await expect(selection).toBeFocused();
+});
+
+test("a returned Process instance takes focus though its publication arrives before the next frame", async ({ page }) => {
+  const releaseFrame = await returnBeforeTheNextFrame(page);
+  await releaseFrame();
+  await expect(page.getByRole("heading", {
+    name: `Process instance ${executionPublicationLabels.processInstanceId}`,
+  })).toBeFocused();
+});
+
+test("a returned Process instance leaves focus where the reader put it before the next frame", async ({ page }) => {
+  const releaseFrame = await returnBeforeTheNextFrame(page);
+  const chosen = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Work", exact: true });
+  await chosen.focus();
+  await releaseFrame();
+  await expect(chosen).toBeFocused();
 });
 
 test("Alpha shows only committed sequential Multi-Instance progress @responsive", async ({ page }) => {
@@ -164,20 +181,74 @@ test("a gapped publication suppresses semantic detail while preserving Operator 
   await expect(page.locator('[data-ui="execution-diagram"]')).toHaveCount(0);
 });
 
-test("a malformed execution export preserves independent Operator history", async ({ page }) => {
-  await openExecutionDetail(page, ExecutionPublicationFixtureState.MalformedExport);
-  await page.getByRole("button", { name: "Download execution history" }).click();
-  const unavailable = page.getByRole("alert").filter({
-    hasText: "Committed execution publication unavailable.",
-  });
-  await expect(unavailable).toBeFocused();
-  await expect(unavailable).toContainText("Overview, History, Diagram, and execution export are suppressed. Operator history remains available.");
+test("a publication unavailable for a moment appears by itself and leaves the focus where the reader put it", async ({ page }) => {
+  await openProcessInstances(page);
+  // An instance that commits faster than the server reads it is told so once; the later route answers first, and only once.
+  await page.route("**/execution?**", (route) => route.fulfill({
+    status: 503,
+    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
+  }), { times: 1 });
+  await processSelection(page).click();
+  const unavailable = page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." });
+  await expect(unavailable).toContainText("This page reads it again by itself.");
+  const operatorTab = page.getByRole("tab", { name: "Operator history" });
+  await operatorTab.focus();
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
+  await expect(operatorTab).toBeFocused();
+});
+
+test("an instance of which only an old state is there is shown with its age at the top, until a fresh one comes @responsive", async ({ page }) => {
+  const { engine } = await openExecutionDetail(page, ExecutionPublicationFixtureState.Old);
+  const detail = page.locator('[data-ui="process-execution-detail"]');
+  const old = detail.locator('[data-ui="old-part"]');
+  await expect(old).toContainText(/This Process instance is shown as of .*, 6 minutes ago\. It may have gone on since\./u);
+  await expect(old.getByRole("status")).toContainText("the engine may not be answering or no longer know this instance, or the platform may be behind with its reading");
+  await expect(old.getByRole("status")).not.toContainText("ago");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const tabs = detail.getByRole("tablist", { name: "Process instance detail" });
+  await expect(tabs.getByRole("tab")).toHaveCount(4);
+  expect((await old.boundingBox())!.y).toBeLessThan((await tabs.boundingBox())!.y);
+  const overview = detail.locator('[data-ui="execution-overview"]');
+  await expect(overview).toContainText("Last known status");
+  await expect(overview).not.toContainText("Exact current fact");
+  await expect(detail.getByRole("button", { name: "Cancel Process" })).toBeEnabled();
+  await assertNoOverflow(detail, "execution detail");
+
+  engine.isSilent = false;
+  await expect(old).toHaveCount(0, { timeout: 15_000 });
+  await expect(overview).toContainText("Current status");
+});
+
+test("a page that reads by itself keeps what it shows, and the reader's control and tab, through a reading without an answer", async ({ page }) => {
+  await openExecutionDetail(page, ExecutionPublicationFixtureState.SequentialAlpha);
+  const notRead = page.locator('[data-ui="not-read-again"]');
+  const overview = page.getByRole("tab", { name: "Overview" });
+  await overview.click();
+  await expect(overview).toBeFocused();
+  await page.route("**/execution?**", (route) => route.abort(), { times: 3 });
+  await expect(notRead).toContainText(/This Process instance could not be read again since .* It is shown as it was then\./u);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(overview).toBeFocused();
+  await expect(notRead).toHaveCount(0, { timeout: 15_000 });
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator('[data-ui="process-execution-detail"] :focus')).toHaveCount(1);
+});
+
+test("an execution export that breaks off saves no file, is told at its button and takes nothing of the page away", async ({ page }) => {
+  await openExecutionDetail(page, ExecutionPublicationFixtureState.BrokenOffExport);
+  const saved: string[] = [];
+  page.on("download", (file) => { saved.push(file.suggestedFilename()); });
+  const download = page.getByRole("button", { name: "Download execution history" });
+  await download.click();
+  const overview = page.locator('[data-ui="execution-overview"]');
+  await expect(overview.getByRole("alert")).toContainText("The execution history was not downloaded. The file arrived incomplete, so it was not saved. The server's log may say why. What this page shows is not affected");
+  await expect(download).toBeEnabled();
+  expect(saved).toEqual([]);
   const tabs = page.getByRole("tablist", { name: "Process instance detail" });
-  await expect(tabs.getByRole("tab")).toHaveCount(1);
-  await expect(tabs.getByRole("tab", { name: "Operator history" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("button", { name: "Download execution history" })).toHaveCount(0);
-  await expect(page.locator('[data-ui="execution-history"]')).toHaveCount(0);
-  await expect(page.locator('[data-ui="execution-diagram"]')).toHaveCount(0);
+  await expect(tabs.getByRole("tab")).toHaveCount(4);
+  await tabs.getByRole("tab", { name: "History", exact: true }).click();
+  await expect(page.locator('[data-ui="execution-history"] [data-revision="1"]')).toBeVisible();
 });
 
 test("Operator history selected during execution loading survives publication arrival", async ({ page }) => {
@@ -222,6 +293,26 @@ test("tab return restores selected instance and Back invalidates delayed executi
   await expect(selection).toBeFocused();
 });
 
+test("a download given up by going to another tab costs nothing at the return", async ({ page }) => {
+  await openExecutionDetail(page);
+  const asked = Promise.withResolvers<Route>();
+  await page.route("**/execution/export", (route) => { asked.resolve(route); }, { times: 1 });
+  const download = page.getByRole("button", { name: "Download execution history" });
+  await download.click();
+  const late = await asked.promise;
+  // Going away ends the request itself, which the held answer then has nobody for.
+  const givenUp = page.waitForEvent("requestfailed", (request) => request === late.request());
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await givenUp;
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await waitForStableUi(page);
+  await expect(page.getByRole("alert").filter({ hasText: "The execution history was not downloaded." })).toHaveCount(0);
+  const saved = page.waitForEvent("download");
+  await download.click();
+  await saved;
+});
+
 test("Process execution Diagram visual @visual", async ({ page }) => {
   test.skip(process.platform !== "linux", "Shared visual baselines are Linux-only.");
   test.skip(test.info().project.name !== "chromium-1600", "Manual visual review uses one wide desktop viewport.");
@@ -262,6 +353,34 @@ async function openExecutionDetail(
   await processSelection(page).click();
   await expect(page.locator('[data-ui="process-execution-detail"]')).toBeVisible();
   return capture;
+}
+
+/**
+ * Leaves an open Process instance and returns to it, its publication being shown while the page still waits for its next
+ * frame, as with a server that answers within a few milliseconds. Answers how that frame is let through.
+ */
+async function returnBeforeTheNextFrame(page: import("@playwright/test").Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    const nextFrame = window.requestAnimationFrame.bind(window);
+    let held: FrameRequestCallback[] | null = null;
+    window.requestAnimationFrame = (callback) => held === null ? nextFrame(callback) : -held.push(callback);
+    Object.assign(window, {
+      holdFrame: () => { held = []; },
+      releaseFrame: () => {
+        const callbacks = held ?? [];
+        held = null;
+        for (const callback of callbacks) callback(performance.now());
+      },
+    });
+  });
+  await openExecutionDetail(page);
+  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  await primary.getByRole("link", { name: "About", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "About", level: 1 })).toBeFocused();
+  await page.evaluate("window.holdFrame()");
+  await primary.getByRole("link", { name: "Operations", exact: true }).click();
+  await expect(page.locator('[data-ui="process-execution-detail"]')).toContainText("Head revision");
+  return async () => { await page.evaluate("window.releaseFrame()"); };
 }
 
 function processSelection(page: import("@playwright/test").Page) {

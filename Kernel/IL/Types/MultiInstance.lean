@@ -62,7 +62,7 @@ structure MultiInstance where
   asyncAfter : Bool := false
   /-- The inner instances' job settings, as `Envelope.exclusive` and `Envelope.retryCycles` carry the body's. -/
   exclusive : Option Bool := none
-  retryCycles : List String := []
+  retryCycles : List ValueSource := []
   /-- The element `loopDataInputRef` names and the `inputDataItem`'s `name`, which `MultiInstanceBinding.loopReferences`
   binds instead of the Data Associations (CIB-INT-0014). -/
   loopDataInputRef : Option String := none

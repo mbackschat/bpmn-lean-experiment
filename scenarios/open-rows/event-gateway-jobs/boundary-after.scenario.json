@@ -1,0 +1,113 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-boundary-after",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "boundary-after",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/boundary-after.bpmn",
+    "sha256": "c4437b1197e589c93538eeddff8bd462b397e859b3ecaf5573e606781847305a",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-Tick-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Tick",
+        "activation": 1
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-Tick-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Tick",
+        "activation": 2
+      },
+      "logicalTimeMs": 20000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Tick-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Tick",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 10000,
+      "at": 20000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Tick-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Tick",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 20000
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Branch-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Branch",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Branch-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Branch",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Host-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Host",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a713.3.2",
+      "BPMN 2.0.2 \u00a713.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerExecuteNestedActivityJobHandler.java"
+    ]
+  }
+}

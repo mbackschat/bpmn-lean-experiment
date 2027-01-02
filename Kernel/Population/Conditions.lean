@@ -54,15 +54,27 @@ def evaluateStart (hooks : Hooks) (registry : List Deployment) (evaluation : Con
   -- An evaluation's fan-out names only Conditional starts itself, so an occurrence here is a harness defect.
   | .occurrence _ => throw "conditional-receiver-without-start"
 
+/-- A Conditional evaluation's form no stage admits yet, refused before its scope is read: a variable marked transient,
+until a profile selects the mark, then a tenant selector, while the population has one tenant. The Temporal host asks it
+too, so its evaluation path skips no form the kernel refuses. -/
+def evaluationFormRefusal (evaluation : ConditionEvaluation) : Option Failure :=
+  if !evaluation.transients.isEmpty then some (.rejected "transient-variables-not-admitted")
+  else if evaluation.tenant.isSome then
+    -- dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+    some (.unsupported "command-tenant-selector")
+  else none
+
 /-- Evaluate the Conditional root starts in scope at `atMs` (PC-CONDITION-02): each that holds starts one instance,
 each start its own unit of commitment, so a failing start leaves every other start's instance in place (CIB starts all
 or none, CIB-INT-0033). Every start takes one of the fan-out's receivers, held or not, and the intents a started
 instance's step left cascade before the next start. The answer is the fan-out of the starts that held or failed and of their cascades, in order,
 and `fanOut []` when none held. A selector naming no registered deployment is `rejected definition-not-deployed`, a
 scope without a Conditional start `rejected no-conditional-start` and an `order` naming other starts
-`rejected discovery-order-mismatch`. -/
+`rejected discovery-order-mismatch`; a variable marked transient is `rejected transient-variables-not-admitted` before
+any of it, as a tenant selector is `unsupported command-tenant-selector` (`evaluationFormRefusal`). -/
 def evaluateConditions (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat)
     (evaluation : ConditionEvaluation) : Except String (List Instance × Resolution) := do
+  if let some failure := evaluationFormRefusal evaluation then return (instances, ← refusalOf failure)
   let some scope := selected registry evaluation.definition | return (instances, .rejected "definition-not-deployed")
   let starts := conditionalStarts registry scope
   if starts.isEmpty then return (instances, .rejected "no-conditional-start")

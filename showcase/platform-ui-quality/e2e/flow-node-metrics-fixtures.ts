@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import { projectionAge } from "./execution-publication-fixtures.ts";
+import { noDefinitionCalls } from "./fixtures.ts";
+
 export enum FlowNodeMetricsFixtureFailure {
   NotFound = "notFound",
   Transport = "transport",
@@ -12,6 +15,12 @@ export type FlowNodeMetricsFixtureOptions = Readonly<{
   delayedVersionSeven?: boolean;
   failure?: FlowNodeMetricsFixtureFailure;
   failVersionSevenOnce?: boolean;
+  /** One of version 8's instances was ended before its steps were read. */
+  withoutSteps?: boolean;
+  /** Two of version 8's instances were started a moment ago, and their steps were not read yet. */
+  notYetCounted?: boolean;
+  /** One of version 8's instances was read last 6 minutes ago, until the metrics are asked for again. */
+  oldOnce?: boolean;
 }>;
 
 const processId = "Metrics_Process";
@@ -41,6 +50,9 @@ export async function installFlowNodeMetricsFixtures(
     if (path.endsWith("/presentation")) {
       return json(route, presentation(exactDefinition));
     }
+    if (path.endsWith("/decision-files")) return json(route, { processId, version, files: [] });
+    if (path.endsWith("/calls")) return json(route, noDefinitionCalls(processId, version));
+    if (path.endsWith("/notices")) return json(route, { processId, version, notices: [], historyDays: { kind: "none" } });
     if (path.endsWith("/flow-node-metrics")) {
       metricsRequests += 1;
       if (version === 7) {
@@ -53,7 +65,9 @@ export async function installFlowNodeMetricsFixtures(
           return failMetrics(route, FlowNodeMetricsFixtureFailure.Unavailable);
         }
       }
-      return json(route, metrics(exactDefinition));
+      const isOld = version === 8 && options.oldOnce === true && metricsRequests === 1;
+      return json(route, metrics(exactDefinition, version === 8 ? options : {}, isOld), 200,
+        options.oldOnce === true ? projectionAge(isOld ? 360_000 : 0) : {});
     }
     return notFound(route);
   });
@@ -78,14 +92,21 @@ function definition(version: number) {
   } as const;
 }
 
-function metrics(exactDefinition: ReturnType<typeof definition>) {
+function metrics(exactDefinition: ReturnType<typeof definition>, options: FlowNodeMetricsFixtureOptions, isOld: boolean) {
+  const withoutSteps = options.withoutSteps === true ? 1 : 0;
   return {
     kind: "available",
     snapshot: {
       definition: exactDefinition,
+      ...(isOld ? { aged: { processInstances: 1, ofProcessInstances: 3, oldestEpochMs: Date.UTC(2026, 11, 31, 14, 32), nothingReadSinceEpochMs: null } } : {}),
       population: {
         processInstances: exactDefinition.version,
         label: "allRetainedEvidence",
+        stopped: { stoppedByEngine: 0, endedOutsideEngine: withoutSteps, stoppedUnknown: 0 },
+        withoutSteps,
+        notYetCounted: options.notYetCounted === true ? 2 : 0,
+        withGap: 0,
+        released: 0,
       },
       flowNodes: [{
         elementId: "EndEvent_1",
@@ -93,6 +114,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 0,
@@ -105,6 +127,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 3,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 3,
           minimumMs: 0,
@@ -117,6 +140,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 1,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 10,
@@ -129,6 +153,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 1,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 1,
           minimumMs: 100,
@@ -141,6 +166,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 1,
         completed: 0,
         cancelled: 0,
+        stopped: 0,
         completedDuration: null,
       }],
     },
@@ -217,9 +243,10 @@ async function notFound(route: Route): Promise<void> {
   }, 404);
 }
 
-async function json(route: Route, body: unknown, status = 200): Promise<void> {
+async function json(route: Route, body: unknown, status = 200, headers: Readonly<Record<string, string>> = {}): Promise<void> {
   await route.fulfill({
     status,
+    headers,
     contentType: "application/json",
     body: JSON.stringify(body),
   });

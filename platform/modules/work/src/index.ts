@@ -1,5 +1,7 @@
 export * from "./work-contracts.js";
+export type { EngineInputVariable } from "./engine-form-value.js";
 export { SqliteWorkRepository } from "./sqlite-work-repository.js";
+export { workSqliteStore } from "./work-sqlite-schema.js";
 export { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 export {
   PostgresqlWorkRecoveryCandidateSource,
@@ -13,10 +15,8 @@ export type {
   PostgresqlWorkAuditRecoverySink,
   PostgresqlWorkAuditRecoverySource,
 } from "./postgresql-work-audit-recovery-step.js";
-export {
-  PostgresqlWorkSnapshotGeneration,
-  PostgresqlWorkSnapshotStoredValueError,
-} from "./postgresql-work-snapshot-generation.js";
+export { PostgresqlOpenTasks } from "./postgresql-open-tasks.js";
+export type { OpenWorkAnswer, PostgresqlOpenTasksOptions } from "./postgresql-open-tasks.js";
 export {
   PostgresqlWorkSnapshotReader,
 } from "./postgresql-work-snapshot-reader.js";
@@ -24,26 +24,20 @@ export type {
   PostgresqlWorkSnapshotReaderOptions,
 } from "./postgresql-work-snapshot-reader.js";
 export {
-  decodeWorkSnapshotCandidateKey,
-  PostgresqlWorkSnapshotFailureCode,
-  PostgresqlWorkSnapshotFailureEvidence,
-  PostgresqlWorkSnapshotRecoveryStep,
-  PostgresqlWorkSnapshotRetryReason,
-  PostgresqlWorkSnapshotStepKind,
-} from "./postgresql-work-snapshot-recovery-step.js";
-export type {
-  PostgresqlWorkSnapshotRecoveryStepOptions,
-  PostgresqlWorkSnapshotStepResult,
-} from "./postgresql-work-snapshot-recovery-step.js";
-export {
   PostgresqlWorkSnapshotService,
 } from "./postgresql-work-snapshot-service.js";
 export type {
   PostgresqlWorkSnapshotServiceOptions,
 } from "./postgresql-work-snapshot-service.js";
+export { ClaimsForbiddenError, WorkTaskList } from "./work-task-projection.js";
+export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNeedsNotKnownError,
+  WorkTaskNotFoundError,
+  WorkTaskNotRecordedYetError,
+  WorkTaskNotKnownError,
 } from "./work-service.js";
 export type {
   ActorVisibleSystemWorkTask,
@@ -53,6 +47,7 @@ export type {
   WorkStructuredTaskReader,
   WorkTaskAccess,
   WorkTaskCandidateReader,
+  WorkTaskReader,
   WorkVisibleTaskReader,
 } from "./work-service.js";
 export {
@@ -66,6 +61,7 @@ export type {
   BoundHumanTaskDefinitionV1,
   HumanTaskCatalogReader,
 } from "./human-task-catalog-reader.js";
+export { emptyCompletion } from "./empty-completion.js";
 export { WorkTaskDetailService } from "./work-task-detail-service.js";
 export type { ActorVisibleWorkTaskDetail } from "./work-task-detail-service.js";
 export {
@@ -79,10 +75,15 @@ export type {
   WorkCompletionServiceResult,
   WorkReleaseServiceResult,
 } from "./work-mutation-service.js";
-export {
-  WorkCompletionIntegrityError,
-  WorkCompletionService,
-} from "./work-completion-service.js";
+export { WorkCompletionService } from "./work-completion-service.js";
+export { PostgresqlWorkCompletionRecoveryStep, workCompletionIntegrityReason } from "./postgresql-work-completion-recovery-step.js";
+export type { PostgresqlWorkCompletionRecoveryStepOptions } from "./postgresql-work-completion-recovery-step.js";
+export { WorkCompletionReconciliationService } from "./work-completion-recovery.js";
+export type {
+  WorkCompletionReconciliationOptions,
+  WorkCompletionRecoveryRepository,
+} from "./work-completion-recovery.js";
+export { WorkCompletionIntegrityError } from "./work-completion-submission.js";
 export type {
   WorkCompletionServiceOptions,
 } from "./work-completion-service.js";
@@ -101,4 +102,9 @@ export {
   WorkAuditForbiddenError,
   WorkAuditService,
 } from "./work-audit-service.js";
+export { markWorkDeleted, settleWorkRecords, workObstacles } from "./postgresql-deletion-decision.js";
+export type { InstanceToDelete } from "./postgresql-deletion-decision.js";
+export { InstanceBusinessKeys } from "./instance-business-keys.js";
+export type { BusinessKeyReader, EntrySearch } from "./instance-business-keys.js";
+export { TaskBusinessKeys } from "./task-business-keys.js";
 export { WorkHttpRoutes } from "./work-http-routes.js";

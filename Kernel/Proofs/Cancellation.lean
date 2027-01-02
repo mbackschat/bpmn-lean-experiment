@@ -4,7 +4,8 @@ public import Kernel.Proofs.Frame
 public import Kernel.Laws.Step.Commits
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Scopes
-public import Kernel.Proofs.Cancellation.Compacts
+public import Kernel.Laws.Step.Covers
+public import Kernel.Laws.State.Committed
 
 /-! # Proofs: cancellation (P3)
 
@@ -25,6 +26,91 @@ executable imports this module.
 -/
 
 @[expose] public section
+
+/-! ## Cancellation's relation across compaction at commit (DC12)
+
+The fields `ScopesKept` reads across `Step.orderJournal`'s compaction.
+
+The before-state is committed (`Laws.State.Committed`), so every key it holds is committed throughout and the commit's
+renaming fixes it: a scope occurrence it held is issued after the commit, and one the committed state holds under its
+key is its record, renamed onto itself.
+-/
+
+namespace Kernel.Laws.State
+
+/-- **A committed state holds no pending activation** (KD5): the commit numbered every activation and resolved every
+called instance's name, so publication reads committed numbers only. Its issue table is empty, which a pending
+occurrence activation (`OccurrencesCounted`) or name (`IssuedBelow.names`) would have to be in. -/
+theorem Committed.resolved {program : Program} {s : State} (committed : Committed s) (formed : WellFormed program s) :
+    (∀ occurrence ∈ s.occurrences, occurrence.activation.isFresh = false) ∧
+      ∀ scope ∈ s.scopes, ∀ name, scope.calledInstance = some name → name.unresolved = false := by
+  refine ⟨fun occurrence member => ?_, fun scope member name called =>
+    (formed.issued.names scope member name called).resolved_of_empty committed.issued⟩
+  have counted := formed.occurrencesCounted occurrence member
+  unfold Counted at counted
+  split at counted
+  · rename_i activation; simp [key] at activation; rw [activation]; exact isFresh_committed _
+  · simp [committed.issued] at counted
+
+end Kernel.Laws.State
+
+namespace Kernel.Proofs.Cancellation
+
+variable {schedule : BranchSchedule}
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
+
+/-- **`ScopesKept before` across the commit** (discharges `scopesKept_stepAlongside`'s `runOrder`, both fields of
+`ScopesKept`, stated over them): what the settled state kept of a committed, well-formed before-state's scope
+occurrences, the committed state keeps. -/
+theorem orderJournal_scopesKept {programBefore program : Program} {before start state : State} {log : RunLog}
+    {after : State} (formedBefore : WellFormed programBefore before) (committed : Committed before)
+    (formed : WellFormed program state)
+    (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (kept : (∀ old ∈ before.scopes, ScopeIssued state old.id) ∧
+      ∀ entry ∈ state.scopes, entry.id ∈ scopeIds before → entry ∈ before.scopes)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    (∀ old ∈ before.scopes, ScopeIssued after old.id) ∧
+      ∀ entry ∈ after.scopes, entry.id ∈ scopeIds before → entry ∈ before.scopes := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have counted := facts.counted
+  have rooted := facts.rooted
+  have fixes : Fixes (commitRenaming schedule start log (ordered log state)) := renameBy_fixes _
+  have fixed : ∀ old ∈ before.scopes, renameScope (commitRenaming schedule start log (ordered log state)) old.id = old.id :=
+    fun old member => scope_fixed committed.issued (formedBefore.issued.scopes old member) fixes
+  refine ⟨fun old member => ?_, fun entry member standing => ?_⟩
+  · have issued := compact_scopeIssued ran counted rooted (kept.1 old member)
+    rwa [fixed old member] at issued
+  · obtain ⟨settled, inside, rfl⟩ := compact_scope_eq ran member
+    obtain ⟨old, oldIn, oldId⟩ := List.mem_map.mp standing
+    have same : old.id = settled.id := renameScope_apart counted rooted (kept.1 old oldIn) (List.mem_map_of_mem inside)
+      (by rw [fixed old oldIn]; exact oldId)
+    have held := kept.2 settled inside (by rw [← same]; exact List.mem_map_of_mem oldIn)
+    have owner : settled.occurrence.map (renameId (commitRenaming schedule start log (ordered log state))) = settled.occurrence := by
+      cases link : settled.occurrence with
+      | none => rfl
+      | some id =>
+        obtain ⟨occurrence, present, named, -⟩ := formedBefore.owned.scopeOwners settled held id link
+        rw [Option.map_some, id_fixed committed.issued (named ▸ formedBefore.issued.occurrences occurrence present) fixes]
+    have position : commitRenaming schedule start log (ordered log state) settled.position = settled.position := by
+      cases standing : settled.position with
+      | committed n => exact fixes n
+      | fresh unit index =>
+        have tabled := formedBefore.issued.positions settled held unit index standing
+        rw [committed.issued] at tabled
+        simp at tabled
+    have called : settled.calledInstance.map (·.rename (commitRenaming schedule start log (ordered log state))) =
+        settled.calledInstance := by
+      cases carried : settled.calledInstance with
+      | none => rfl
+      | some name =>
+        rw [Option.map_some, rename_resolved _ ((committed.resolved formedBefore).2 settled held name carried)]
+    rw [← same, fixed old oldIn, same, owner, position, called]
+    exact held
+
+end Kernel.Proofs.Cancellation
 
 namespace Kernel.Proofs.Cancellation
 
@@ -324,56 +410,42 @@ theorem ScopesKept.enter {before s t : State} (kept : ScopesKept before s) {x : 
     rw [same]
     exact fresh.1
 
-/-- The state operations the hooks apply keep the scope occurrences of any before-state. -/
-theorem scopesKept_alongside (before : State) (program : Program) : Alongside program (ScopesKept before) where
-  frame _ _ moved kept := kept.same moved.scopes moved.scopeOrdinals moved.table
-  emit s _ _ _ _ _ kept := by rw [Laws.State.emit_eq]; exact kept
-  complete s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
-  arm s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  armGateway s _ _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  raise s _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  enterScope s element parent locals owner formed stands _ kept := by
-    have fresh := Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner
-    rw [Laws.State.enterScope_eq] at fresh ⊢
-    exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by
-      rw [new]
-  reserve s element scope formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope
-    kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
-  leaveScope le s scope formed _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
-      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
-  clearInside le s scope keep formed _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep).1
-      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep).2.2
-  disarm s host _ kept := by
-    rw [Laws.State.disarm_def]
-    exact kept
-  setVariable s target name value _ kept :=
-    have same := Laws.State.setVariable_same s target name value
-    kept.same same.scopes same.scopeOrdinals (.of_eq same.issued)
-  removeVariable s target name _ kept :=
-    have same := Laws.State.removeVariable_same s target name
-    kept.same same.scopes same.scopeOrdinals (.of_eq same.issued)
-  instanceBegin s _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  defer s _ _ _ kept := by
-    rw [Laws.State.deferBegins_eq]
-    exact kept
-  leaveInstance le s _ scope formed _ _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
-      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
-  runs _ _ _ _ _ kept := kept.shrink (.refl _) (.refl _)
+/-- What `ScopesKept` reads: the scope occurrences, their counters and the issue table. -/
+def scopesKeptReads : List Clause := [.scopeMap, .scopeOrdinals, .table]
+
+theorem scopesKept_transfers (before : State) : Transfers scopesKeptReads (ScopesKept before) := fun _ _ agree kept =>
+  kept.same (Laws.State.scopes_congr (agree .scopeMap (by decide +kernel))) (agree .scopeOrdinals (by decide +kernel))
+    (agree .table (by decide +kernel))
+
+/-- The state operations the hooks apply keep the scope occurrences of any before-state: one enters a fresh one, two
+drop some. -/
+theorem scopesKept_frame (before : State) (program : Program) : FrameAlongside program (ScopesKept before) :=
+  .derive scopesKeptReads (scopesKept_transfers before)
+    (enterScope := .given fun {frame} s element parent locals owner formed stands _ kept => by
+      have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
+      rw [Laws.State.enterScope_eq] at fresh ⊢
+      exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by
+        rw [new])
+    (leaveScope := .given fun _ _ scope formed _ _ kept =>
+      have shrinks := (Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope
+      kept.shrink shrinks.1 shrinks.2.2)
+    (clearInside := .given fun _ _ scope keep formed _ _ kept =>
+      have shrinks := (Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep
+      kept.shrink shrinks.1 shrinks.2.2)
+
+theorem scopesKept_alongside (before : State) (program : Program) : Alongside program (ScopesKept before) :=
+  { scopesKept_frame before program with
+    instanceBegin := fun s _ _ _ _ kept => by rw [Laws.State.signal_eq]; exact kept
+    defer := fun s _ _ _ _ kept => by rw [Laws.State.deferBegins_eq]; exact kept
+    leaveInstance := fun _ _ _ scope formed _ _ _ kept =>
+      have shrinks := (Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope
+      kept.shrink shrinks.1 shrinks.2.2
+    runs := fun _ _ _ _ _ kept => kept.shrink (.refl _) (.refl _) }
 
 /-- Storing compensation runs keeps the scope occurrences of any before-state. -/
 theorem scopesKept_stores (before : State) (program : Program) : StoresAlongside program (ScopesKept before) :=
-  { (scopesKept_alongside before program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ kept _ _ => kept.shrink (.refl _) (.refl _) }
+  { scopesKept_frame before program with
+    storeRuns := fun _ _ _ _ _ kept _ _ => kept.shrink (.refl _) (.refl _) }
 
 /-- `Step`'s phases keep the scope occurrences of a committed, well-formed before-state: journalling moves no scope
 occurrence nor the counter, beginning issues at most one identity and enters no scope occurrence, cancelling drops some
@@ -406,8 +478,8 @@ keeps the scope occurrences, removing an occurrence drops some (`Laws.State.remo
 moves none. -/
 theorem keepsScopes_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed)
     (before : State) : Laws.Step.PipelinePhases (KeepsScopes before) where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     show ScopesKept before (s.startReserved occurrence sourceType).1
     cases begun : occurrence.begun
@@ -439,7 +511,7 @@ micro-steps (`Laws.Step.Between`, DC12). -/
 def MicroStepsKeepEnds (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (unit : UnitKey) (cause : Cause) (transition : State → Outcome) (b state after : State),
     Laws.Step.RunsTransition hooks ctx transition → Laws.Step.EndsInv b none ctx.program state →
-    Laws.Step.Between state → Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
+    Laws.Step.Between state → Laws.State.InputStart state → Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
     (Laws.Step.EndsInv b none ctx.program after ∧ Laws.Step.Between after) ∧ after.draft.ended = []) ∧
   ∀ (ctx : Ctx) (log : Step.RunLog) (unit : UnitKey) (b state after : State), Laws.Step.EndsInv b none ctx.program state →
     Laws.Step.Between state → Laws.Step.ClosureStep hooks ctx log unit state after →
@@ -450,7 +522,7 @@ every closure micro-step. -/
 def MicroStepsKeep (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
   (∀ (ctx : Ctx) (unit : UnitKey) (cause : Cause) (transition : State → Outcome) (state after : State),
     Laws.Step.RunsTransition hooks ctx transition → inv ctx.program state → Laws.Step.Between state →
-    Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
+    Laws.State.InputStart state → Step.microStep hooks ctx unit cause none State.root transition state = .ok after →
     inv ctx.program after ∧ Laws.Step.Between after) ∧
   ∀ (ctx : Ctx) (log : Step.RunLog) (unit : UnitKey) (state after : State), inv ctx.program state →
     Laws.Step.Between state → Laws.Step.ClosureStep hooks ctx log unit state after →
@@ -459,17 +531,17 @@ def MicroStepsKeep (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
 /-- The walk of `Laws.Step.Keeps` keeps a property beside `WellFormed` through each micro-step, with the completion
 pipeline as a premise: the closure's phases keep it by `ClosureAlongside` (`closurePhases_alongside`) when the issuer
 resets keep it (`reissue`), and each body runs beside the transitions and the issuer it starts from (`framing`). -/
-theorem microStepsKeep_alongside {hooks : Hooks} {rel : Program → State → Prop}
-    (contract : Laws.Step.HookContract hooks fun program s => WellFormed program s ∧ rel program s)
+theorem microStepsKeep_alongside {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {rel : Program → State → Prop}
+    (contract : Laws.Step.HookContract hooks hookWrites fun program s => WellFormed program s ∧ rel program s)
     (phases : Laws.Step.ClosurePhases WellFormed) (side : ∀ program, ClosureAlongside program (rel program))
     (reissue : ∀ program s unit, rel program s → rel program { s with issuing := unit, issueNext := 0 })
     (facts : Laws.Step.StateFacts)
     (pipeline : Laws.Step.PipelineKeeps hooks fun program s => WellFormed program s ∧ rel program s)
-    (framing : Laws.Step.Framing hooks WellFormed) :
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) :
     MicroStepsKeep hooks fun program s => WellFormed program s ∧ rel program s :=
-  ⟨fun _ _ _ _ _ _ runs holds between ran => Laws.Step.microStep_carries contract
+  ⟨fun _ _ _ _ _ _ runs holds between first ran => Laws.Step.microStep_carries contract
       (closurePhases_alongside phases side reissue) pipeline framing (fun _ _ holds => holds.1) holds between
-      (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept transitioned) ran,
+      (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned) ran,
     fun _ _ _ _ _ holds between step => Laws.Step.closureStep_carries contract (closurePhases_alongside phases side reissue)
       facts pipeline framing (fun _ _ holds => holds.1) holds between step⟩
 
@@ -493,9 +565,9 @@ theorem once_of_count {α β : Type} [BEq α] [LawfulBEq α] {facts : List (α �
 own end facts (`Laws.Step.EndsKept.start`); its micro-steps carry them to the settled closure, whose draft is empty, so
 the removed occurrence's key, among distinct end keys, ends once in the journal, which run order only permutes. The
 closure keeps the start's counters (`aux`, `counts`), so the commit is the specified one (`Laws.Step.orderJournal_spec`). -/
-theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Prop} {base : Program → State → Prop}
-    (kept : MicroStepsKeepEnds hooks) (relative : Laws.Step.StartKeeps hooks aux) (facts : Laws.Step.StateFacts)
-    (framing : Laws.Step.Framing hooks base) (auxBased : ∀ start program s, aux start program s → base program s)
+theorem removedEndOnce {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {aux : State → Program → State → Prop} {base : Program → State → Prop}
+    (kept : MicroStepsKeepEnds hooks) (relative : Laws.Step.StartKeeps hooks hookWrites aux) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks hookWrites base) (auxBased : ∀ start program s, aux start program s → base program s)
     (entry : ∀ program s, WellFormed program s → (∀ o ∈ s.occurrences, o.id.scope = o.scope) → aux s program s)
     (counts : ∀ start program s, aux start program s → Laws.State.CountersFrom start s)
     (settles : Laws.Step.SettlesFrom hooks WellFormed) (stable : Laws.Step.OfferStable hooks) : RemovedEndOnce hooks := by
@@ -507,10 +579,10 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
   obtain ⟨settled, present, running, rest⟩ := rest
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   obtain rfl := Option.some.inj present
-  have entered : WellFormed (Laws.Step.inputCtx hooks program input).program before := by
+  have entered : WellFormed (Laws.Step.inputCtx hooks program (some before) input).program before := by
     rw [Laws.Step.inputCtx_program]
     exact formed
-  have startFormed : WellFormed (Laws.Step.inputCtx hooks program input).program start := by
+  have startFormed : WellFormed (Laws.Step.inputCtx hooks program (some before) input).program start := by
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩
     · exact Laws.State.reset_wellFormed entered committed
     · exact Laws.State.clock_wellFormed (Laws.State.reset_wellFormed entered committed) _
@@ -520,25 +592,26 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact Laws.State.instanceOf_congr rfl rfl
   have startMember : occurrence ∈ start.occurrences := by
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact member
+  have first := Laws.Step.reset_inputStart committed rested clocked
   obtain ⟨movedHolds, movedDraft⟩ :=
     kept.1 _ _ _ _ start start moved runs ⟨startFormed, Laws.Step.EndsKept.start startFormed startEmpty⟩
-      (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped
+      (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) first stepped
   rw [settles _ _ _ _ _ _ _ _ runs startFormed (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked)
-    (Laws.Step.reset_unqueued committed clocked)
+    first (Laws.Step.reset_unqueued committed clocked)
     (Laws.Step.rested_seeded stable Laws.Step.inputCtx_program (Laws.Step.tagged_of_covers formed.parkedIndexed)
       committed.keyed running rested clocked) stepped] at settling
   obtain ⟨⟨⟨settledFormed, settledKept⟩, _⟩, settledDraft⟩ := Laws.Step.settle_induction
-    (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program input).program s ∧ Laws.Step.Between s) ∧
+    (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program (some before) input).program s ∧ Laws.Step.Between s) ∧
       s.draft.ended = [])
     (fun log unit s s' holds closure => kept.2 _ log unit start s s' holds.1.1 holds.1.2 closure)
     (fun s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], Laws.Step.EndsKept.unreport s holds.1.1.2⟩,
-      holds.1.2.untabled, holds.1.2.seed, holds.1.2.seeded⟩, holds.2⟩) _ _ _ moved settled
+      holds.1.2.untabled, holds.1.2.seed, holds.1.2.seeded⟩, holds.2⟩) _ _ _ _ moved settled
     ⟨movedHolds, movedDraft⟩ settling
   have keys : ∀ o ∈ start.occurrences, o.id.scope = o.scope := by
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed
   have done := Laws.Step.input_carries (relative.contract start) (relative.phases start) facts (relative.pipeline start)
     framing (auxBased start) runs (entry _ _ startFormed keys)
-    (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped settling
+    (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) first stepped settling
   have unbatched := Laws.Step.settle_unbatched framing.queueUnbatched
     (Laws.Step.microStep_unbatched framing.queueUnbatched stepped) settling
   have compacted := Laws.Step.orderJournal_spec settledFormed (counts _ _ _ done.1) unbatched made
@@ -573,7 +646,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
         rw [startCount]; exact Nat.le_trans bound up⟩
     · rw [committed.issued] at counted; simp at counted
   have onto : ∀ k ∈ Laws.Step.endKeys settled.1, renameKey
-      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program input).program.options.branchSchedule start settled.2
+      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program (some before) input).program.options.branchSchedule start settled.2
         (Laws.Step.ordered settled.2 settled.1)) k = before.keyOf occurrence → k = before.keyOf occurrence :=
     fun k inside same => Laws.Step.renameKey_onto_committed (s := Laws.Step.ordered settled.2 settled.1)
       settledFormed.activations rfl
@@ -581,7 +654,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
         (fun _ _ found => found) (settledFormed.issued.slots issue slot inside))
       (settledKept.counted k inside) fixedActivation resolvedName below same
   have fixed : renameKey
-      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program input).program.options.branchSchedule start settled.2
+      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program (some before) input).program.options.branchSchedule start settled.2
         (Laws.Step.ordered settled.2 settled.1)) (before.keyOf occurrence) = before.keyOf occurrence := by
     rw [Laws.State.renameKey_eq, Laws.State.rename_resolved _ resolvedName, fixedActivation]
     simp only [Laws.Step.commitRenaming, Laws.Step.renameBy_committed]

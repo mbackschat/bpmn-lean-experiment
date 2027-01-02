@@ -4,11 +4,9 @@ import {
   requireExactKeys,
   requireObject,
 } from "./decoder-primitives.js";
+import { engineListMaximumMembers, engineTextMaximumBytes, engineValueMaximumBytes, utf8ByteLength } from "./engine-value-bounds.js";
 import { VariableValueKind } from "./execution-publications.js";
-
-const maximumStringListLength = 32;
-const maximumStringListMemberBytes = 1024;
-const maximumStringListValueBytes = 16_384;
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Decodes the complete representation-neutral semantic publication value union. */
 export function requirePublicationVariableValue(
@@ -20,7 +18,7 @@ export function requirePublicationVariableValue(
     case VariableValueKind.Boolean:
       exact(value, label, ["kind", "value"]);
       if (typeof readOwn(value, "value") !== "boolean") {
-        throw new TypeError(`${label}.value must be Boolean`);
+        throw new UndecodableValueError(`${label}.value must be Boolean`);
       }
       return;
     case VariableValueKind.Integer:
@@ -39,7 +37,7 @@ export function requirePublicationVariableValue(
       exact(value, label, ["kind"]);
       return;
     default:
-      throw new TypeError(`${label}.kind is unknown`);
+      throw new UndecodableValueError(`${label}.kind is unknown`);
   }
 }
 
@@ -47,10 +45,9 @@ function requireInteger(value: unknown, label: string): void {
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||
-    value < 0 ||
     Object.is(value, -0)
   ) {
-    throw new TypeError(`${label} must be a nonnegative safe integer other than negative zero`);
+    throw new UndecodableValueError(`${label} must be a safe integer other than negative zero`);
   }
 }
 
@@ -59,23 +56,23 @@ function requireStringList(
   value: unknown,
   label: string,
 ): void {
-  if (!isDenseArray(value) || value.length > maximumStringListLength) {
-    throw new TypeError(`${label}.value must be a dense list of at most 32 strings`);
+  if (!isDenseArray(value) || value.length > engineListMaximumMembers) {
+    throw new UndecodableValueError(`${label}.value must be a dense list of at most ${engineListMaximumMembers} strings`);
   }
   value.forEach((member, index) => {
     const decoded = requireWireString(member, `${label}.value[${index}]`);
-    if (utf8ByteLength(decoded) > maximumStringListMemberBytes) {
-      throw new TypeError(`${label}.value[${index}] exceeds 1024 UTF-8 bytes`);
+    if (utf8ByteLength(decoded) > engineTextMaximumBytes) {
+      throw new UndecodableValueError(`${label}.value[${index}] exceeds ${engineTextMaximumBytes} UTF-8 bytes`);
     }
   });
-  if (serializeCanonicalJsonValue(taggedValue).byteLength > maximumStringListValueBytes) {
-    throw new TypeError(`${label} exceeds 16384 canonical UTF-8 bytes`);
+  if (serializeCanonicalJsonValue(taggedValue).byteLength > engineValueMaximumBytes) {
+    throw new UndecodableValueError(`${label} exceeds ${engineValueMaximumBytes} canonical UTF-8 bytes`);
   }
 }
 
 function requireWireString(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.isWellFormed()) {
-    throw new TypeError(`${label} must contain well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must contain well-formed Unicode`);
   }
   return value;
 }
@@ -87,18 +84,6 @@ function isDenseArray(value: unknown): value is unknown[] {
       key === "length" ||
       (typeof key === "string" && /^(?:0|[1-9][0-9]*)$/u.test(key) && Number(key) < value.length)
     );
-}
-
-function utf8ByteLength(value: string): number {
-  return [...value].reduce((total, scalar) => {
-    const codePoint = scalar.codePointAt(0);
-    if (codePoint === undefined) {
-      throw new TypeError("UTF-8 sizing requires Unicode scalar values");
-    }
-    if (codePoint <= 0x7f) return total + 1;
-    if (codePoint <= 0x7ff) return total + 2;
-    return total + (codePoint <= 0xffff ? 3 : 4);
-  }, 0);
 }
 
 function exact(value: object, label: string, keys: readonly string[]): void {

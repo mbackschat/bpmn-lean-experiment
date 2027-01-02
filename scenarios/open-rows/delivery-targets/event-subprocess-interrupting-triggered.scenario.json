@@ -1,0 +1,68 @@
+{
+  "kind": "scenario",
+  "id": "delivery-targets-event-subprocess-interrupting-triggered",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "delivery-targets-event-subprocess-triggered",
+    "relativePath": "scenarios/open-rows/delivery-targets/event-subprocess-triggered.bpmn",
+    "sha256": "57605da830f26cf2388c9058360353d7a4d364fe3f622edad0a6ace20a04ea70",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-halt",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StopStart",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Halt"
+        }
+      },
+      "triggeredScopeVariables": [
+        {
+          "name": "payload",
+          "value": {
+            "kind": "string",
+            "value": "p1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-inspect",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "InspectHalt",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCancelActivity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}

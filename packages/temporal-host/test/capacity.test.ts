@@ -1,6 +1,6 @@
 /**
  * The Workflow-chain capacity table's pure rules, each at its exact bound and one past it: the candidate bounds in their
- * refusal order, the rollover triggers, the Update fence, the Run count, the failure projection, Query paging, and the
+ * refusal order, the rollover triggers, the Update fence, the failure projection, Query paging, and the
  * population ingress's continuation bound. The hosts' own witnesses run real inputs through them
  * (`memory-host-capacity.test.ts`, `host-capacity.temporal-test.ts`).
  */
@@ -18,15 +18,7 @@ const { canonicalJson } = await import(new URL("../dist/canonical-json.js", impo
   typeof import("../src/canonical-json.ts");
 const { CapacityBound, chainCapacity } = capacity;
 
-const KiB = 1_024;
-
-test("the table holds the approved values with the two raises of 2026-11-13 and the element identifier row of 2026-12-09", () => {
-  assert.deepEqual(chainCapacity, {
-    historyEvents: 8_000, historyBytes: 8 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
-    updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, elementIdentifierBytes: 255, startBytes: 64 * KiB,
-    stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, queryBytes: 192 * KiB,
-    effectRequestBytes: 64 * KiB, effectResultBytes: 64 * KiB, effectFailureBytes: 16 * KiB, continuationBytes: 448 * KiB, runs: 128,
-  });
+test("a refusal code is the prefix and the bound's name", () => {
   assert.equal(capacity.capacityCode(CapacityBound.PublicationBatch), "host.capacity.publicationBatch");
 });
 
@@ -40,10 +32,27 @@ test("UTF-8 bytes are counted as an encoder writes them, and an object's bytes f
   assert.equal(capacity.objectBytes({ a: 1, absent: undefined }), capacity.canonicalBytes({ a: 1 }));
 });
 
+test("the canonical bytes are counted without sorting any object's names, which the length does not depend on", (context) => {
+  const names = { "10": 1, "9": 2, é: "ü", a: undefined, "a\"b": null };
+  for (const value of [{ b: [1, "ü", undefined, { z: 1, y: [{ x: "😀", w: "\ud800" }] }], a: null, [""]: names }, [names, []], "€", 0, false, null,
+    { toJSON: () => ({ b: 1, a: 2 }) }, JSON.parse('{"b":1,"__proto__":{"d":1,"c":2}}')]) {
+    assert.equal(capacity.canonicalBytes(value), Buffer.byteLength(canonicalJson(value)), canonicalJson(value));
+  }
+  // `canonicalJson` builds a sorted copy of every object by this function.
+  const copies = context.mock.method(Object, "fromEntries");
+  assert.equal(capacity.canonicalBytes({ b: { d: 1, c: 2 }, a: 3 }), 25);
+  assert.equal(copies.mock.callCount(), 0);
+});
+
 const fitting: import("../src/capacity.ts").ChainMeasures = {
   stateBytes: chainCapacity.stateBytes,
-  batchBytes: chainCapacity.publicationBatchBytes,
+  batchBytes: chainCapacity.inputPublicationBytes,
+  largestPairBytes: chainCapacity.publicationBatchBytes,
+  cancels: false,
   activityRequestBytes: Array.from({ length: chainCapacity.pendingActivities }, () => chainCapacity.effectRequestBytes),
+  scriptRequestBytes: [chainCapacity.effectRequestBytes],
+  unservableHandlers: 0,
+  handedOn: [{ delivery: chainCapacity.stimulusBytes, start: chainCapacity.startBytes }],
   timers: chainCapacity.pendingTimers,
   continuationBytes: chainCapacity.continuationBytes,
 };
@@ -52,9 +61,17 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
   assert.equal(capacity.chainRefusal(fitting), null);
   const over = (change: Partial<typeof fitting>) => capacity.chainRefusal({ ...fitting, ...change });
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1 }), CapacityBound.State);
-  assert.equal(over({ batchBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
-  assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), CapacityBound.PendingActivities);
+  assert.equal(over({ batchBytes: chainCapacity.inputPublicationBytes + 1 }), CapacityBound.PublicationBatch);
+  assert.equal(over({ largestPairBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
+  const cancelling = { cancels: true, batchBytes: chainCapacity.cancellationPublicationBytes, largestPairBytes: chainCapacity.cancellationPublicationBytes };
+  assert.equal(over(cancelling), null, "a cancellation has a bound of its own");
+  assert.equal(over({ ...cancelling, batchBytes: chainCapacity.cancellationPublicationBytes + 1 }), CapacityBound.PublicationBatch);
+  assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), null, "a further effect waits for a slot");
   assert.equal(over({ activityRequestBytes: [chainCapacity.effectRequestBytes + 1] }), CapacityBound.EffectRequest);
+  assert.equal(over({ scriptRequestBytes: [1, chainCapacity.effectRequestBytes + 1] }), CapacityBound.ScriptRequest);
+  assert.equal(over({ unservableHandlers: 1 }), CapacityBound.HandlerKey);
+  assert.equal(over({ handedOn: [...fitting.handedOn, { delivery: chainCapacity.stimulusBytes + 1, start: 0 }] }), CapacityBound.HandOff);
+  assert.equal(over({ handedOn: [...fitting.handedOn, { delivery: 0, start: chainCapacity.startBytes + 1 }] }), CapacityBound.HandOff);
   assert.equal(over({ timers: chainCapacity.pendingTimers + 1 }), CapacityBound.PendingTimers);
   assert.equal(over({ continuationBytes: chainCapacity.continuationBytes + 1 }), CapacityBound.Continuation);
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1, continuationBytes: chainCapacity.continuationBytes + 1 }),
@@ -62,7 +79,7 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
 });
 
 const quiet: import("../src/capacity.ts").RunUsage =
-  { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0 };
+  { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0, stepWeightBytes: 0 };
 
 test("each rollover trigger fires exactly at its bound, and a test's lower event budget wins over the table's", () => {
   const budget = capacity.eventBudget(10_000, null);
@@ -77,10 +94,20 @@ test("each rollover trigger fires exactly at its bound, and a test's lower event
   assert.equal(due({ historyBytes: chainCapacity.historyBytes }), true);
   assert.equal(due({ updates: chainCapacity.updatesPerRun - 1 }), false);
   assert.equal(due({ updates: chainCapacity.updatesPerRun }), true);
-  const room = chainCapacity.retainedPublicationBytes - chainCapacity.publicationBatchBytes;
-  assert.equal(due({ retainedPublicationBytes: room }), false, "a full batch still fits");
+  const room = chainCapacity.retainedPublicationBytes - chainCapacity.inputPublicationBytes;
+  assert.equal(due({ retainedPublicationBytes: room }), false, "the longest input still fits");
   assert.equal(due({ retainedPublicationBytes: room + 1 }), true);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 1 }), false);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes }), true);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 512 * 100, historyEvents: 99 }), false);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 512 * 100, historyEvents: 100 }), true, "an Event weighs half a KiB");
   assert.equal(due({ continueAsNewSuggested: true }), true);
+});
+
+test("a step weighs what it published and a sixteenth of the state", () => {
+  assert.equal(capacity.stepWeightBytes(0, 0), 0);
+  assert.equal(capacity.stepWeightBytes(256 * 1_024, 1_000), 16 * 1_024 + 1_000);
+  assert.equal(capacity.stepWeightBytes(17, 0), 2, "never less than its share");
 });
 
 test("a caller's Update is fenced at the Run's accepted count and at the in-flight count", () => {
@@ -89,16 +116,66 @@ test("a caller's Update is fenced at the Run's accepted count and at the in-flig
   assert.equal(capacity.updateFence(0, chainCapacity.updatesInFlight), CapacityBound.UpdatesInFlight);
 });
 
-test("the 128th Run is the last; a chain needing a 129th has none", () => {
-  assert.equal(capacity.successorRun(1), 2);
-  assert.equal(capacity.successorRun(chainCapacity.runs - 1), chainCapacity.runs);
-  assert.equal(capacity.successorRun(chainCapacity.runs), null);
+test("a delivery and a wake are fenced a hundred Updates before the server takes none", () => {
+  assert.equal(capacity.populationFence(chainCapacity.populationUpdatesPerRun - 1), null);
+  assert.equal(capacity.populationFence(chainCapacity.populationUpdatesPerRun), CapacityBound.Updates);
+  assert.equal(chainCapacity.populationUpdatesPerRun, 2_000 - 100, "history.maxTotalUpdates");
+  assert.ok(chainCapacity.updatesPerRun < chainCapacity.populationUpdatesPerRun, "callers are turned away first");
 });
 
-test("an Activity failure's message reaches the halt up to the projection bound, and its code beyond it", () => {
-  const exact = "é".repeat(chainCapacity.effectFailureBytes / 2);
-  assert.equal(capacity.failureProjection(exact), exact);
-  assert.equal(capacity.failureProjection(`${exact}x`), "host.capacity.effectFailure");
+test("a delivery is fenced at the population's Updates and, once the Run took something, at the bytes of its history, a wake at the Updates alone", () => {
+  const { populationHistoryBytes: bytes, populationUpdatesPerRun: updates } = chainCapacity;
+  assert.equal(capacity.deliveryFence(1, { ...quiet, updates: updates - 1, historyBytes: bytes - 1 }), null);
+  assert.equal(capacity.deliveryFence(1, { ...quiet, updates, historyBytes: bytes }), CapacityBound.Updates);
+  const spent = { ...quiet, historyBytes: bytes };
+  assert.equal(capacity.deliveryFence(1, spent), CapacityBound.History);
+  assert.equal(capacity.deliveryFence(0, spent), null, "a Run's first input is taken");
+  assert.equal(capacity.chainRolloverDue(1, spent, Number.MAX_SAFE_INTEGER), true, "such a Run is due to go on in the next one");
+  assert.ok(chainCapacity.callerHistoryBytes < bytes, "callers are turned away first");
+  assert.ok(bytes < 50 * 1_048_576, "limit.historySize.error");
+});
+
+test("a caller's input is fenced by the Run's history once the Run took something, and such a Run is due to continue as new", () => {
+  const { callerHistoryBytes: bytes, callerHistoryEvents: events } = chainCapacity;
+  const below = { ...quiet, historyBytes: bytes - 1, historyEvents: events - 1 };
+  assert.equal(capacity.historyFence(1, below), null);
+  for (const spent of [{ ...quiet, historyBytes: bytes }, { ...quiet, historyEvents: events }]) {
+    assert.equal(capacity.historyFence(1, spent), CapacityBound.History);
+    assert.equal(capacity.historyFence(0, spent), null, "a Run's first input is taken");
+    assert.equal(capacity.chainRolloverDue(1, spent, Number.MAX_SAFE_INTEGER), true, "whatever its event budget");
+  }
+});
+
+test("by its weight, that of its Events included, a Run turns callers and later Timers away first, then Messages and its earlier Timers", () => {
+  const { runWeightBytes: rolls, callerWeightBytes: first, populationWeightBytes: second } = chainCapacity;
+  assert.ok(rolls < first && first < second, "a Run that nothing holds goes on long before");
+  for (const [mark, fences] of [[first, [capacity.fullRun, (taken: number, usage: typeof quiet) => capacity.timerFence(taken, usage, true)]],
+    [second, [capacity.deliveryFence, (taken: number, usage: typeof quiet) => capacity.timerFence(taken, usage, false)]]] as const) {
+    for (const fence of fences) {
+      const spent = { ...quiet, historyEvents: 2_048, stepWeightBytes: mark - 1_048_576 };
+      assert.equal(fence(1, { ...spent, historyEvents: 2_047 }), null);
+      assert.equal(fence(1, spent), CapacityBound.History);
+      assert.equal(fence(0, spent), null, "a Run's first input is taken");
+    }
+  }
+});
+
+test("a Run is full for a caller's new input at its accepted count or at its history, not at the places its Updates take", () => {
+  const { callerHistoryEvents: events, updatesPerRun: updates } = chainCapacity;
+  assert.equal(capacity.fullRun(1, { ...quiet, updates: updates - 1, historyEvents: events - 1 }), null);
+  assert.equal(capacity.fullRun(1, { ...quiet, updates }), CapacityBound.Updates);
+  assert.equal(capacity.fullRun(1, { ...quiet, historyEvents: events }), CapacityBound.History);
+  assert.equal(capacity.fullRun(0, { ...quiet, historyEvents: events }), null, "a Run's first input is taken");
+  assert.equal(capacity.placeFence(chainCapacity.updatesInFlight - 1), null);
+  assert.equal(capacity.placeFence(chainCapacity.updatesInFlight), CapacityBound.UpdatesInFlight);
+});
+
+test("a text is cut to the bytes it takes in JSON, never inside a character", () => {
+  assert.equal(capacity.textWithin("ab\"é😀", 100), "ab\"é😀");
+  assert.equal(capacity.textWithin("ab\"é😀", 9), "ab\"é");
+  assert.equal(capacity.textWithin("ab\"é😀", 3), "ab");
+  assert.equal(capacity.textWithin("\u0001\u0001", 11), "\u0001");
+  assert.equal(capacity.textWithin("a", 0), "");
 });
 
 test("a large Query answer travels in pages within the Query bound that join to the same value", async () => {
@@ -147,7 +224,7 @@ test("a publication page holds the largest prefix of whole input batches within 
 /** A port no ingress rule here asks anything of: no fan-out is in flight. */
 const silent = new Proxy({}, { get: (_target, name: string) => { throw new TypeError(`unexpected kernel question ${name}`); } }) as
   PopulationPort<never, never, Wire>;
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 type IngressState = import("../src/population.ts").IngressState<Wire>;
@@ -193,8 +270,8 @@ test("a near-full ingress refuses a command at admission, keeping room for the a
   const refused = population.enqueueCommand(frame, state, "c", "broadcast", command, "d", []);
   assert.equal("refused" in refused ? refused.refused : "accepted", carry.ingressContinuationCode);
   // Healthy: nothing changed, and once the state shrinks, the same command is taken.
-  // Beside the readings the state at rest counts every registry shard's counts at their widest, about 16 KB at 256 shards.
-  const shrunk = { ...state, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes - 25_000) };
+  // Beside the readings the state at rest counts what it holds back at its widest, as the counts of every registry shard; 1,000 bytes are enough for the command's entry.
+  const shrunk = { ...state, readings: "x".repeat(chainCapacity.continuationBytes - carry.answerReserve(frame) - ingressBytes(population.emptyIngress) - 1_000) };
   assert.ok("ticket" in population.enqueueCommand(frame, shrunk, "c", "broadcast", command, "d", []));
 });
 
@@ -213,10 +290,10 @@ test("the answer reserve is the Query bound plus the ledger entry's fixed overhe
 });
 
 test("the ledger yields its oldest answers to the continuation bound, exactly as many as it must", () => {
-  const settled = (index: number): import("../src/population.ts").Settled => ({
+  const settled = (index: number) => ({
     kind: "command", commandId: `c${String(index)}`, digest: "d",
     answer: { commandId: `c${String(index)}`, ordinal: index, atMs: 0, resolution: "r".repeat(20_000) as JsonValue, chain: null },
-  });
+  }) as import("../src/population.ts").Settled;
   const ledger = Array.from({ length: 30 }, (_, index) => settled(index));
   const full: IngressState = { ...population.emptyIngress, ledger };
   assert.ok(ingressBytes(full) > chainCapacity.continuationBytes);
@@ -234,18 +311,19 @@ function settling(entries: JsonValue, ledger: IngressState["ledger"]): IngressSt
   return {
     ...population.emptyIngress, ledger, ordinal: 1,
     current: {
-      item: { kind: "emit", ticket: null, reference: { workflowId: "W", commandId: "i", count: 1, digest: "" } },
+      item: { kind: "emit", ticket: null, reference: { workflowId: "W", revision: 9, commandId: "i", count: 1, digest: "" } },
       ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0,
+      summaries: [], named: null, resumes: null,
     },
-  } as unknown as IngressState;
+  };
 }
 
 test("an item that settles past the continuation bound evicts the ledger, and fails the ingress closed when that cannot fit it", () => {
   const old = (index: number): IngressState["ledger"][number] =>
-    ({ kind: "emit", workflowId: "W", commandId: `old${String(index)}`, entries: "e".repeat(100_000) });
+    ({ kind: "emit", workflowId: "W", revision: index, entries: "e".repeat(100_000) });
   const answerSettled = (state: IngressState) => population.answer(silent, frame, state, { kind: "settled" }, 1_000);
   const fitted = answerSettled(settling("n".repeat(100_000), [0, 1, 2, 3].map(old)));
-  assert.deepEqual(fitted.ledger.map((entry) => entry.commandId), ["old1", "old2", "old3", "i"], "the oldest answer yields");
+  assert.deepEqual(fitted.ledger.map((entry) => entry.kind === "emit" ? entry.revision : null), [1, 2, 3, 9], "the oldest answer yields");
   assert.ok(ingressBytes(fitted) <= chainCapacity.continuationBytes);
   // Hand-built past anything admission lets settle (`handoff-capacity.test.ts`): the guard of a broken invariant.
   assert.throws(() => answerSettled(settling("n".repeat(chainCapacity.continuationBytes), [old(0)])),

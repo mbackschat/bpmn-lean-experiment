@@ -181,6 +181,23 @@ test("accepts leap-century dates and rejects negative zero and unsafe integers",
   }
 });
 
+test("an integer field's bounds and default are any safe integers but negative zero", () => {
+  const withAmount = (amount: object) => ({ ...form, fields: [...form.fields.slice(0, 2), { ...form.fields[2], ...amount }, ...form.fields.slice(3)] });
+  for (const amount of [
+    { minimum: -10, maximum: 100, defaultValue: -3 }, { minimum: -10, maximum: -1, defaultValue: null },
+    { minimum: -Number.MAX_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER, defaultValue: 0 },
+  ]) {
+    const { minimum, maximum, defaultValue } = decodeStructuredFormDefinitionV1(withAmount(amount)).fields[2] as unknown as typeof amount;
+    assert.deepEqual({ minimum, maximum, defaultValue }, amount);
+  }
+  for (const amount of [
+    { minimum: -0 }, { maximum: -0 }, { minimum: -Number.MAX_SAFE_INTEGER - 1 }, { minimum: -10, defaultValue: -11 }, { minimum: -1, maximum: -2, defaultValue: null },
+    { minimum: -10, defaultValue: -0 },
+  ]) {
+    assert.throws(() => decodeStructuredFormDefinitionV1(withAmount(amount)), JSON.stringify(amount));
+  }
+});
+
 test("enforces aggregate option and complete canonical catalog ceilings", () => {
   const tooManyOptions = {
     ...form,

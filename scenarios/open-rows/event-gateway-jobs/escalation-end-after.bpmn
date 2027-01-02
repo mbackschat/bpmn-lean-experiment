@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_EscalationEndAfter" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:EscalationEndAfter">
+  <escalation id="Escalation_Slip" name="SLIP" escalationCode="SLIP" />
+  <process id="Process_EscalationEndAfter" name="An Escalation End with asyncAfter inside a Sub-Process with an interrupting Escalation boundary" isExecutable="true">
+    <startEvent id="Started" />
+    <subProcess id="Scope" name="Scope">
+      <startEvent id="ScopeStarted" />
+      <userTask id="Inner" name="Inner" />
+      <endEvent id="Raise" name="Raise" camunda:asyncAfter="true">
+        <escalationEventDefinition id="Raise_Eed" escalationRef="Escalation_Slip" />
+      </endEvent>
+      <sequenceFlow id="SF1" sourceRef="ScopeStarted" targetRef="Inner" />
+      <sequenceFlow id="SF2" sourceRef="Inner" targetRef="Raise" />
+    </subProcess>
+    <boundaryEvent id="Slipped" attachedToRef="Scope" cancelActivity="true">
+      <escalationEventDefinition id="Slipped_Eed" escalationRef="Escalation_Slip" />
+    </boundaryEvent>
+    <userTask id="Handle" name="Handle" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Scope" />
+    <sequenceFlow id="F2" sourceRef="Slipped" targetRef="Handle" />
+    <sequenceFlow id="F3" sourceRef="Handle" targetRef="Done" />
+  </process>
+</definitions>

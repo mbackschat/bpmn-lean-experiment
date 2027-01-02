@@ -1,31 +1,17 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
-  IncidentAggregationService,
   IncidentMutationService,
-  PostgresqlExecutionPublicationRepository,
-  PostgresqlFlowNodeOccurrenceRepository,
   PostgresqlIncidentActionRepository,
+  PostgresqlIncidentMutationAggregation,
   PostgresqlProcessInstanceRepository,
   ProcessInstanceIdentityIntegrityError,
 } from "@bpmn-lean/platform-operate";
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import {
-  firstPage,
-  failedPage,
-  registration,
-} from "../execution-publication-fixture.ts";
-import {
-  registerExecutionPublicationRepositoryContract,
-} from "../support/execution-publication-repository-contract.ts";
-import {
-  registerFlowNodeOccurrenceRepositoryContract,
-} from "../support/flow-node-occurrence-repository-contract.ts";
 import {
   incidentAudit,
   incidentBinding,
@@ -76,83 +62,7 @@ if (baseUrl === undefined) {
       return {
         processes: new PostgresqlProcessInstanceRepository(runtime),
         incidents: new PostgresqlIncidentActionRepository(runtime),
-        damageReservedAudit: async (actionId, damage) => {
-          switch (damage) {
-            case "missing":
-              await runtime.query({
-                text: `
-                  DELETE FROM bpmn_platform.operate_incident_action_audit_outbox
-                  WHERE action_id = $1 AND action_outcome = 'reserved'
-                `,
-                values: [Buffer.from(actionId, "utf8")],
-              });
-              return;
-            case "corrupt":
-              await runtime.query({
-                text: `
-                  UPDATE bpmn_platform.operate_incident_action_audit_outbox
-                  SET event_json = ' ' || event_json
-                  WHERE action_id = $1 AND action_outcome = 'reserved'
-                `,
-                values: [Buffer.from(actionId, "utf8")],
-              });
-              return;
-          }
-        },
-        dispose: async () => undefined,
-      };
-    },
-  );
-
-  registerExecutionPublicationRepositoryContract(
-    "PostgreSQL committed execution",
-    async () => {
-      await resetOperateDatabase(runtime);
-      return {
-        processes: new PostgresqlProcessInstanceRepository(runtime),
-        executions: new PostgresqlExecutionPublicationRepository(runtime),
-        dispose: async () => undefined,
-      };
-    },
-  );
-
-  test("failed publication resumes after independent PostgreSQL runtime replacement and rebuilds exactly", async () => {
-    await resetOperateDatabase(runtime);
-    const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({
-      instance: registration.instance, locator: registration.locator,
-    });
-    const exact = { ...registration, ordinal };
-    const writer = createOperateTestRuntime(baseUrl, "failed-prefix-writer");
-    try {
-      await new PostgresqlExecutionPublicationRepository(writer).applyPage(exact, firstPage(3));
-    } finally {
-      await writer.close();
-    }
-    const replacement = createOperateTestRuntime(baseUrl, "failed-suffix-writer");
-    let bytes: Uint8Array;
-    try {
-      const repository = new PostgresqlExecutionPublicationRepository(replacement);
-      await repository.applyPage(exact, failedPage());
-      const exported = await repository.export("Instance_1");
-      assert.deepEqual(exported?.current, failedPage().current);
-      bytes = serializeCanonicalExecutionPublicationValue(exported);
-    } finally {
-      await replacement.close();
-    }
-    const reopened = new PostgresqlExecutionPublicationRepository(runtime);
-    assert.deepEqual(serializeCanonicalExecutionPublicationValue(await reopened.export("Instance_1")), bytes);
-    await reopened.replaceFromPages(exact, [firstPage(3), failedPage()]);
-    assert.deepEqual(serializeCanonicalExecutionPublicationValue(await reopened.export("Instance_1")), bytes);
-  });
-
-  registerFlowNodeOccurrenceRepositoryContract(
-    "PostgreSQL flow-node occurrences",
-    async () => {
-      await resetOperateDatabase(runtime);
-      return {
-        processes: new PostgresqlProcessInstanceRepository(runtime),
-        executions: new PostgresqlExecutionPublicationRepository(runtime),
-        occurrences: new PostgresqlFlowNodeOccurrenceRepository(runtime),
+        ask: async (statement) => (await runtime.query({ text: statement })).rows,
         dispose: async () => undefined,
       };
     },
@@ -259,7 +169,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("incident recovery mutates only inside the supplied completion session", async () => {
+  test("incident recovery mutates only inside the supplied completion session, also while the event of the request cannot be read", async () => {
     await resetOperateDatabase(runtime);
     const processes = new PostgresqlProcessInstanceRepository(runtime);
     const incidents = new PostgresqlIncidentActionRepository(runtime);
@@ -271,10 +181,12 @@ if (baseUrl === undefined) {
     const outbox = new IncidentActionAuditOutboxService(incidents, {
       record: async ({ ordinal }) => ordinal,
     });
-    await outbox.reconcileBatch(1);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = ' ' || event_json" });
     let gatewayCalls = 0;
     const gateway = {
-      observeIncidents: async () => ({ status: "observed", incidents: [] }),
+      observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
+      releaseHeldStep: async () => assert.fail("an incident is no held step"),
+      cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),
       submitIncidentOperation: async () => {
         gatewayCalls += 1;
         return {
@@ -286,7 +198,11 @@ if (baseUrl === undefined) {
       },
     };
     const mutations = new IncidentMutationService({
-      aggregation: new IncidentAggregationService({ repository: processes, gateway }),
+      inPersonsTime: withoutPerson,
+      reportFailure: () => undefined,
+      aggregation: new PostgresqlIncidentMutationAggregation({
+        lookup: { find: async () => null }, repository: processes, gateway, maxAgeMs: 1_000, callersOf: () => [], withoutRecord: async () => "none",
+      }),
       repository: incidents,
       recovery: incidents,
       gateway,
@@ -298,28 +214,26 @@ if (baseUrl === undefined) {
     const reconciliation = new IncidentActionReconciliationService(
       incidents,
       mutations,
-      outbox,
     );
 
-    const submission = await reconciliation.reconcileAction(binding.actionId);
-    assert.equal(submission.kind, "complete");
+    const submission = await reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: Date.now() + 10_000 });
     assert.equal((await incidents.get(binding.actionId))?.state, "reserved");
     assert.equal(gatewayCalls, 0);
-    if (submission.kind !== "complete") assert.fail("submission was not prepared");
+    if (submission.kind !== "submission") assert.fail("submission was not prepared");
     await runtime.transaction(submission.apply);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
 
-    const outcome = await reconciliation.reconcileAction(binding.actionId);
+    const outcome = await submission.continue();
     assert.equal(outcome.kind, "complete");
     assert.equal(gatewayCalls, 1);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
-    assert.deepEqual(await incidents.listUndeliveredAuditEvents(), []);
     if (outcome.kind !== "complete") assert.fail("outcome was not prepared");
     await runtime.transaction(outcome.apply);
     assert.equal((await incidents.get(binding.actionId))?.state, "committed");
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = ltrim(event_json)" });
     assert.deepEqual(
       (await incidents.listUndeliveredAuditEvents()).map(({ event }) => event.outcome),
-      ["committed"],
+      ["reserved", "committed"],
     );
   });
 
@@ -355,32 +269,5 @@ if (baseUrl === undefined) {
       `,
     });
     assert.equal(head.rows[0]?.head, "2");
-  });
-
-  test("execution get is one coherent query and caller runtime remains usable", async () => {
-    await resetOperateDatabase(runtime);
-    const processes = new PostgresqlProcessInstanceRepository(runtime);
-    const ordinal = await processes.recordConfirmed({
-      instance: registration.instance,
-      locator: registration.locator,
-    });
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
-    await repository.applyPage({ ...registration, ordinal }, firstPage());
-    let queryCount = 0;
-    const countedRuntime: PostgresqlRuntime = {
-      query: async (query: Parameters<typeof runtime.query>[0]) => {
-        queryCount += 1;
-        return await runtime.query(query);
-      },
-      transaction: async (run) => await runtime.transaction(run),
-      withDedicatedSession: async (run) => await runtime.withDedicatedSession(run),
-      databaseClockEpochMs: async () => await runtime.databaseClockEpochMs(),
-      close: async () => await runtime.close(),
-    };
-    const image = await new PostgresqlExecutionPublicationRepository(countedRuntime)
-      .get(registration.instance.processInstanceId);
-    assert.equal(image?.headRevision, 2);
-    assert.equal(queryCount, 1);
-    assert.equal((await runtime.query({ text: "SELECT 1 AS value" })).rows[0]?.value, 1);
   });
 }

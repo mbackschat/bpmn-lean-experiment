@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, end, errorTrigger, escalationTrigger, flow, gateway, literalValue, loop, mapping, qName, scope, start, userWork,
+  activity, base, boundary, computed, end, errorTrigger, escalationTrigger, externalWork, flow, gateway, literalValue, loop, mapping, qName, scope, serviceWork, start, userWork,
   variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -23,6 +23,8 @@ const writing = (id: string, handler: string, outputs: Json[], parent: string | 
 /** A User Task `id` compensable by `handler`, reading `name` into a local when it begins. */
 const reading = (id: string, handler: string, name: string): Json =>
   activity(id, userWork(), { compensationHandlers: [handler], inputs: [mapping("z", variable(name))] });
+
+const external = externalWork();
 
 /** Every name the programs read, bound at the start. */
 const bound = ["x", "y"].map((name) => ({ name, value: { kind: "string", value: name } }));
@@ -99,6 +101,51 @@ test("a later subject that reads no name an earlier one writes is compensated co
   );
   const started = driveFrom(program, bound, complete("A"), complete("B"), complete("X"));
   assert.deepEqual(waiting(started), ["HA", "HB"]);
+});
+
+// §13.5.5's data dependency is any reference of the later subject to data the earlier produced, not only a mapping's.
+test("a later subject whose field or boundary reads a name an earlier one writes is compensated first", () => {
+  const present = (name: string): Json => ({ condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name, value: "never" } } } },
+    variableName: null, variableEvents: [] } } });
+  const readers: Record<string, readonly [(name: string) => Json, Json]> = {
+    "an assignee": [(name) => activity("B", userWork({ assignee: computed(variable(name)) }), { compensationHandlers: ["HB"] }), { evaluator: "juel" }],
+    "a Conditional boundary": [(name) => activity("B", userWork(), { compensationHandlers: ["HB"], boundaries: [boundary("BB", present(name))] }), { branchSchedule: "orderInvariant" }],
+  };
+  for (const [label, [reader, options]] of Object.entries(readers)) {
+    const compensated = (name: string): string[] => waiting(driveFrom(withOptions(forked(
+      [writing("A", "HA", [mapping("x", text("a"))]), reader(name)],
+      [handlerTask("HA"), handlerTask("HB"), ...(label === "an assignee" ? [] : [end("EBB")])],
+      label === "an assignee" ? [] : [flow("bb", "BB", "EBB")],
+    ), options), bound, complete("A"), complete("B"), complete("X")));
+    assert.deepEqual(compensated("x"), ["HB"], label);
+    assert.deepEqual(compensated("y"), ["HA", "HB"], `${label} that reads another name`);
+  }
+});
+
+test("work whose result outlives it counts as writing every name: an external task's, and a delegate's that has no frame to keep it in", () => {
+  const locals = { localValues: "activityLocals", undeclaredWrite: "atInstanceRoot" };
+  const done: Json = {
+    kind: "effectResult", commandId: "worker", occurrence: { processInstanceId: "I", elementId: "A", activation: 1 },
+    outcome: { kind: "success", outputs: [{ name: "x", value: { kind: "string", value: "worker" } }] },
+  };
+  const compensated = (work: Json, options: Json, name: string): string[] => waiting(driveFrom(withOptions(forked(
+    [activity("A", work, { compensationHandlers: ["HA"] }), reading("B", "HB", name)], [handlerTask("HA"), handlerTask("HB")],
+  ), options), bound, work === external ? done : { ...done, outcome: { kind: "success", outputs: [] } }, complete("B"), complete("X")));
+  assert.deepEqual(compensated(external, locals, "x"), ["HB"]);
+  assert.deepEqual(compensated(external, locals, "y"), ["HB"]);
+  assert.deepEqual(compensated(serviceWork(), locals, "x"), ["HB"]);
+  assert.deepEqual(compensated(serviceWork(), {}, "x"), ["HA", "HB"]);
+});
+
+test("a later external task whose error definition reads a name an earlier subject writes is compensated first", () => {
+  const compensated = (name: string): string[] => waiting(driveFrom(withOptions(forked(
+    [writing("A", "HA", [mapping("x", text("a"))]),
+      activity("B", externalWork([{ errorRef: null, code: "E", expression: { simpleBoolean: { body: { stringEquals: { name, value: "never" } } } }, codeVariable: null, messageVariable: null }]), { compensationHandlers: ["HB"] })],
+    [handlerTask("HA"), handlerTask("HB")],
+  ), {}), bound, complete("A"),
+  { kind: "effectResult", commandId: "worker", occurrence: { processInstanceId: "I", elementId: "B", activation: 1 }, outcome: { kind: "success", outputs: [] } }, complete("X")));
+  assert.deepEqual(compensated("x"), ["HB"]);
+  assert.deepEqual(compensated("y"), ["HA", "HB"]);
 });
 
 /** `A`, a Sub-Process holding `inner` between `AS` and `AE` and `extra`, beside `B`, which reads `y`. */

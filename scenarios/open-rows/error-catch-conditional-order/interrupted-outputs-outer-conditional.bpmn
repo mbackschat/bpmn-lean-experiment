@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_interrupted_outputs_outer_conditional" targetNamespace="urn:bpmn-lean:scenario:raise-write-conditional-order:interrupted-outputs-outer-conditional">
+  <error id="Err_C" name="C" errorCode="C" />
+  <process id="Process_interrupted_outputs_outer_conditional" isExecutable="true">
+    <startEvent id="S" />
+    <subProcess id="O">
+      <startEvent id="OS" />
+      <subProcess id="T">
+        <extensionElements><camunda:inputOutput><camunda:outputParameter name="flag">${true}</camunda:outputParameter></camunda:inputOutput></extensionElements>
+        <startEvent id="TS" />
+        <endEvent id="ERR"><errorEventDefinition id="ERR_Def" errorRef="Err_C" /></endEvent>
+        <sequenceFlow id="t1" sourceRef="TS" targetRef="ERR" />
+      </subProcess>
+      <endEvent id="OE" />
+      <boundaryEvent id="EB" attachedToRef="T"><errorEventDefinition id="EB_Def" errorRef="Err_C" /></boundaryEvent>
+      <userTask id="Handle" />
+      <endEvent id="HE" />
+      <sequenceFlow id="o1" sourceRef="OS" targetRef="T" />
+      <sequenceFlow id="o2" sourceRef="T" targetRef="OE" />
+      <sequenceFlow id="o3" sourceRef="EB" targetRef="Handle" />
+      <sequenceFlow id="o4" sourceRef="Handle" targetRef="HE" />
+    </subProcess>
+    <boundaryEvent id="OB" attachedToRef="O"><conditionalEventDefinition id="OB_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="BE" />
+    <endEvent id="E" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="O" />
+    <sequenceFlow id="f2" sourceRef="O" targetRef="E" />
+    <sequenceFlow id="b1" sourceRef="OB" targetRef="BE" />
+  </process>
+</definitions>

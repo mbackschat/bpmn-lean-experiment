@@ -60,23 +60,21 @@ def intentEmission (emitter : String) (intent : BroadcastIntent) : Emission :=
   { address := intent.address, variables := intent.variables, businessKey := intent.businessKey
     origin := some intent.origin.toRef, emitter := some emitter, issuer := intent.issuer }
 
-/-- The open Signal items of `address` in one instance's `state` of `program`, by process instance identifier (a called
-instance's own), then arming order: none unless the instance is running, and none for the `emitter`'s own State. A
-host asks it of each instance a delivery may reach. -/
+/-- The open Signal items of `address` in one root instance's `state` of `program`, its called instances' among them, in
+the order of their committed positions (CIB-INT-0030): none unless the instance is running, and none for the `emitter`'s
+own State. A host asks it of each instance a delivery may reach. No instance's name takes part, since a called
+instance's holds the one the caller of the root chose, which would then decide which of two waits fires. -/
 def signalReceiversOf (program : Program) (state : State) (address : SignalAddress)
     (emitter : Option String) : List OccurrenceRef :=
-  if state.status != .running || emitter == some state.instanceId then [] else
-    let waiting := ((itemList state.openItems).filter fun item => item.kind.view.signal.any (address.matches ·.address)).map
-      fun item => ((state.instanceOf item.scope).text, item.position, occurrence program state item)
-    let ordered := waiting.mergeSort fun (leftInstance, leftItem, _) (rightInstance, rightItem, _) =>
-      -- A committed state holds committed positions only, which every unit order orders alike.
-      decide (leftInstance < rightInstance) || (leftInstance == rightInstance && Issue.notAfter UnitKey.breadth.val leftItem rightItem)
-    ordered.map (·.2.2)
+  if !state.status.isRunning || emitter == some state.instanceId then [] else
+    let waiting := (itemList state.openItems).filter fun item => item.kind.view.signal.any (address.matches ·.address)
+    -- A committed state holds committed positions only, which every unit order orders alike.
+    (inOpenOrder (Issue.notAfter UnitKey.breadth.val) waiting).map (occurrence program state)
 
 /-- Whether `target` is one of `signalReceiversOf program state address none`, read without linearizing them: a
 delivery asks after its one target, which the order of the others cannot change. -/
 def isSignalReceiver (program : Program) (state : State) (address : SignalAddress) (target : OccurrenceRef) : Bool :=
-  state.status == .running && (itemList state.openItems).any fun item =>
+  state.status.isRunning && (itemList state.openItems).any fun item =>
     item.kind.view.signal.any (address.matches ·.address) && occurrence program state item == target
 
 /-- The root Signal starts of `program`, deployed as `deploymentId`, that a delivery of `address` carrying `variables`
@@ -92,15 +90,14 @@ def signalStartReceivers (hooks : Hooks) (deploymentId : Nat) (program : Program
     | .ok [] => none
 
 /-- The defined linearization of a delivery's snapshot
-(docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts, CIB-INT-0030): the waiting receivers of every
-instance by their process instance identifier, each instance's own in the order its list gives, then the start receivers
-of each deployment in deploy order. No process instance identifier spans two instances' lists. -/
+(docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts, CIB-INT-0030): the list of each root instance's
+State whole, by the root's identifier, equal identifiers as `waiting` has them, then the start receivers of each
+deployment in deploy order. A receiver's own identifier takes no part: a called instance's differs from its root's. -/
 def linearizeReceivers (waiting : List (String × List OccurrenceRef)) (starts : List (Nat × List Receiver)) :
     List Receiver :=
-  let occurrences := (waiting.flatMap (·.2)).mergeSort fun left right =>
-    decide (left.processInstanceId < right.processInstanceId) || left.processInstanceId == right.processInstanceId
+  let roots := waiting.mergeSort fun left right => decide (left.1 ≤ right.1)
   let deployments := starts.mergeSort fun left right => decide (left.1 ≤ right.1)
-  occurrences.map .occurrence ++ deployments.flatMap (·.2)
+  (roots.flatMap (·.2)).map .occurrence ++ deployments.flatMap (·.2)
 
 /-- The receivers of `emission` when its delivery begins: `signalReceiversOf` each instance and `signalStartReceivers`
 each key's current deployment, linearized; and the programs of the instances and deployments it reaches. A receiver
@@ -343,13 +340,26 @@ def cascadeCommitted (hooks : Hooks) (registry : List Deployment) (commandId : S
   | .rejected code => pure (instances, .rejected code)
   | .unsupported code => pure (instances, .unsupported code)
 
+/-- A broadcast's form no stage admits yet, refused before any receiver is sought: a variable marked transient, until a
+profile selects the mark, then a tenant selector, while the population has one tenant. The Temporal host asks it too, so
+its broadcast path skips no form the kernel refuses. -/
+def broadcastFormRefusal (sent : Broadcast) : Option Failure :=
+  if !sent.transients.isEmpty then some (.rejected "transient-variables-not-admitted")
+  else if sent.tenant.isSome then
+    -- dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+    some (.unsupported "command-tenant-selector")
+  else none
+
 /-- Broadcast a Signal at `atMs` (PC-SIGNAL-04): every receiver of its address in the snapshot, in the command's
 `order` or the defined linearization, each its own unit of commitment, the instances it starts named after the command
 (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
 `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
-permutation of the snapshot `rejected discovery-order-mismatch`. -/
+permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
+`rejected transient-variables-not-admitted` and a tenant selector `unsupported command-tenant-selector` before anything
+else (`broadcastFormRefusal`). -/
 def broadcast (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat) (sent : Broadcast) :
     Except String (List Instance × Resolution) := do
+  if let some failure := broadcastFormRefusal sent then return (instances, ← refusalOf failure)
   let emission : Emission := { address := sent.address, variables := sent.variables, businessKey := none, issuer := sent.issuer }
   let (snapshot, programs) := receiversOf hooks registry instances emission
   if !sent.variables.isEmpty && programs.any (·.options.signalPayload == SignalPayload.none) then

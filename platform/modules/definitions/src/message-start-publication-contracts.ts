@@ -1,7 +1,9 @@
-import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionResourceSelection, DefinitionSourceOverlaySelection, HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
+import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
+  EngineRefusal,
 } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -10,13 +12,16 @@ import type {
   DefinitionRepository,
   DefinitionStartCapabilities,
   ExactArtifactStore,
+  HeldStartAddress,
 } from "./contracts.js";
 import type {
+  FoundStart,
   ProcessWorkLocatorFactory,
 } from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstancePublicationService,
 } from "./confirmed-process-instance-publication-service.js";
+import type { UnsentStarts } from "./unsent-starts.js";
 
 export const MessageStartPublicationState = {
   Reserved: "reserved",
@@ -24,6 +29,8 @@ export const MessageStartPublicationState = {
   Accepted: "accepted",
   Indeterminate: "indeterminate",
   IntegrityFailure: "integrityFailure",
+  /** The engine holds another start at the address. The row is no publication, and one proven to be that start takes its place. */
+  AddressTaken: "addressTaken",
 } as const;
 
 export type MessageStartPublicationState =
@@ -44,6 +51,9 @@ export type NewMessageStartPublicationRecord = Readonly<{
   publicationId: string;
   definition: DefinitionMetadata;
   messageStart: DefinitionMessageStartCapability;
+  businessKey?: string;
+  /** The name of the person or program that sent this start, which the engine is not told; none where it is not known. */
+  startedBy?: string;
   identity: MessageStartPublicationPrivateIdentity;
   intent: MessageStartPublicationIntent;
 }>;
@@ -64,11 +74,23 @@ export interface MessageStartPublicationRepository {
     record: NewMessageStartPublicationRecord,
   ): Promise<MessageStartPublicationReservation>;
   get(publicationId: string): Promise<MessageStartPublicationRecord | null>;
-  listForReconciliation(): Promise<ReadonlyArray<MessageStartPublicationRecord>>;
+  /**
+   * The publication IDs of the open rows, so that one that does not decode is found and reported by itself; an ID that
+   * itself cannot be read goes to `reportUnreadable`.
+   */
+  listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
+  /** Moves the row only while it is exactly `judged`, whose every field its caller may have relied on; `null` when it is another. */
   compareAndSet(
-    publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
+  ): Promise<MessageStartPublicationRecord | null>;
+  /**
+   * Puts `held`, a start the engine confirmed under its address, as `accepted` in the place of `judged`, which is not `accepted`,
+   * while the row is exactly that; `null` when it is another.
+   */
+  takeOver(
+    judged: MessageStartPublicationRecord,
+    held: NewMessageStartPublicationRecord,
   ): Promise<MessageStartPublicationRecord | null>;
 }
 
@@ -81,6 +103,7 @@ export type MessageStartPublicationIdentityPolicy = Readonly<{
 export type MessageStartPublicationHostRequest = Readonly<{
   bytes: Uint8Array;
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
+  resources: ReadonlyArray<DefinitionResourceSelection>;
   definition: Readonly<{
     processId: string;
     version: number;
@@ -93,6 +116,8 @@ export type MessageStartPublicationHostRequest = Readonly<{
     startCapabilities: DefinitionStartCapabilities;
   }>;
   messageStart: DefinitionMessageStartCapability;
+  businessKey?: string;
+  starter?: string;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
@@ -109,15 +134,36 @@ export type MessageStartPublicationPreparationResult =
     }>;
 
 export type MessageStartPublicationHostStartResult =
-  | Readonly<{ status: "started" }>
+  | (Readonly<{ status: "started" }> & FoundStart)
+  | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";
       evidence: string;
+      /** As of a direct start (`DirectProcessInstanceDispatchResult`). */
+      refusal?: EngineRefusal | null;
     }>;
 
-/** `matching` only once the retained start committed; before its verdict it is `pending`, and ended uncommitted `notCommitted`. */
+/**
+ * `send` does nothing but send the start. `undecided` names what the deployment, and not the publication, keeps back, so a
+ * stored row stays `reserved`; the other refusals are ones the engine would meet again.
+ */
+export type MessageStartPublicationReadiness =
+  | Readonly<{ status: "ready"; send: () => Promise<MessageStartPublicationHostStartResult> }>
+  | Readonly<{
+      status: "undecided" | "rejected" | "integrityFailure";
+      failure: Readonly<{ code: string; evidence: string }>;
+    }>;
+
+/**
+ * `matching` only once the retained start committed; before its verdict it is `pending`, and ended uncommitted `notCommitted`.
+ * It is `failing` while the engine fails again and again to carry the instance on, which says nothing of its verdict.
+ */
 export type MessageStartPublicationDescriptionResult = Readonly<{
-  status: "matching" | "pending" | "notCommitted" | "missing" | "divergent" | "unavailable";
+  status: "matching" | "pending" | "failing" | "notCommitted" | "missing" | "divergent" | "unavailable";
+  /** With `divergent` alone: the version the start at the address runs, where it retained one. */
+  held?: HeldDefinition;
+  /** With `notCommitted` alone: why the engine refused the start, `null` where its chain does not tell. */
+  refusal?: EngineRefusal | null;
 }>;
 
 /**
@@ -129,14 +175,17 @@ export interface MessageStartPublicationHost {
   readonly prepare: (
     request: MessageStartPublicationHostRequest,
   ) => Promise<MessageStartPublicationPreparationResult>;
-  readonly start: (
-    request: MessageStartPublicationHostRequest & Readonly<{
-      expectedIntent: MessageStartPublicationIntent;
-    }>,
-  ) => Promise<MessageStartPublicationHostStartResult>;
+  /**
+   * Compiles the start `expectedIntent` was prepared for, finds the registration it runs under and sends nothing. A
+   * stored publication is dispatched once only, so whatever can fail without having sent it fails here.
+   */
+  readonly ready: (
+    request: MessageStartPublicationHostRequest & Readonly<{ expectedIntent: MessageStartPublicationIntent }>,
+  ) => Promise<MessageStartPublicationReadiness>;
+  /** Without an intent it tells only whether the address is free: `missing` says so, and `divergent` is any start there. */
   readonly describe: (request: Readonly<{
     workflowId: string;
-    expectedIntent: MessageStartPublicationIntent;
+    expectedIntent: MessageStartPublicationIntent | null;
   }>) => Promise<MessageStartPublicationDescriptionResult>;
 }
 
@@ -148,6 +197,10 @@ export type MessageStartPublicationServiceDependencies = Readonly<{
   identities: MessageStartPublicationIdentityPolicy;
   confirmedInstances: ConfirmedProcessInstancePublicationService;
   locators: ProcessWorkLocatorFactory;
+  /** Told why a sent start had no answer, after which the engine is asked what became of it. */
+  reportFailure: FailureReport;
+  /** Told of each publication that stays stored and unsent, or may, where nothing else finds it by its row. */
+  unsent?: Pick<UnsentStarts, "add">;
 }>;
 
 export type PutMessageStartPublicationResult = Readonly<{
@@ -156,9 +209,25 @@ export type PutMessageStartPublicationResult = Readonly<{
 }>;
 
 export class MessageStartPublicationConflictError extends Error {
-  constructor(message: string) {
-    super(message);
+  readonly held: HeldStartAddress;
+
+  constructor(held: HeldStartAddress) {
+    super("publication identity is already bound to another immutable request");
     this.name = "MessageStartPublicationConflictError";
+    this.held = held;
+  }
+}
+
+/** The engine took the start of `record` and refused it, so that nothing runs; its row ends as `integrityFailure`. */
+export class MessageStartPublicationRefusedError extends Error {
+  readonly record: NewMessageStartPublicationRecord;
+  readonly refusal: EngineRefusal | null;
+
+  constructor(record: NewMessageStartPublicationRecord, refusal: EngineRefusal | null) {
+    super(`the engine refused the start of publication ${record.publicationId}: ${refusal === null ? "its reason is no longer known" : `${refusal.outcome} ${refusal.code ?? ""}`.trimEnd()}`);
+    this.name = "MessageStartPublicationRefusedError";
+    this.record = record;
+    this.refusal = refusal;
   }
 }
 
@@ -183,6 +252,36 @@ export class MessageStartPublicationValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "MessageStartPublicationValidationError";
+  }
+}
+
+/**
+ * The engine does not hold the version's registration, so nothing was reserved: the same publication succeeds once the
+ * version is registered, and never for a version the engine refused.
+ */
+export class MessageStartPublicationUnregisteredError extends Error {
+  constructor() {
+    super("The engine does not hold the definition version's registration.");
+    this.name = "MessageStartPublicationUnregisteredError";
+  }
+}
+
+/**
+ * The program sent for the version is not the registered one, so nothing was reserved: only a new version can start. The
+ * message is the engine's, which alone knows whether it compiles otherwise since or was sent other DMN files.
+ */
+export class MessageStartPublicationProgramChangedError extends Error {
+  constructor(evidence: string) {
+    super(evidence);
+    this.name = "MessageStartPublicationProgramChangedError";
+  }
+}
+
+/** A look at a publication that is not stored, while this process works on a request for it: no failure, and no proof that there is none. */
+export class MessageStartPublicationUnderWayError extends Error {
+  constructor() {
+    super("a request for this Message Start publication is still under way");
+    this.name = "MessageStartPublicationUnderWayError";
   }
 }
 

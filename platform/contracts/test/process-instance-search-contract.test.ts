@@ -68,7 +68,8 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   } as const satisfies PublicProcessInstanceIdentity;
   const input = {
     instances: [instance, instance, changedOperation],
-    nextCursor: "v1.NDE",
+    takenUp: [changedOperation.processInstanceId],
+    released: [{ processInstanceId: instance.processInstanceId, releasedAt: "2026-12-28T10:00:00.000Z", lastReadAt: null }], nextCursor: "v1.NDE",
   } as const satisfies ProcessInstanceSearchPage;
 
   const decoded = decodeProcessInstanceSearchPage(input);
@@ -78,22 +79,85 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   assert.notStrictEqual(decoded.instances, input.instances);
   assert.notStrictEqual(decoded.instances[0], input.instances[0]);
   assert.equal(decoded.instances.length, 3);
-  assert.equal(
-    decoded.instances[2]?.definition.startCapabilities.messageStarts[0]?.channel
-      .interfaceOperationId,
-    "cancelOrder",
-  );
+  assert.deepEqual(decoded.instances[2]?.definition.startCapabilities, input.instances[2].definition.startCapabilities);
+});
+
+test("a page counts the instances whose record is damaged only where there are any", () => {
+  const page = { instances: [], takenUp: [], released: [], nextCursor: "v1.NDE" };
+  assert.deepEqual(decodeProcessInstanceSearchPage({ ...page, unnamed: 2 }), { ...page, unnamed: 2 });
+  for (const unnamed of [0, -1, 1.5, "1", null]) assert.throws(() => decodeProcessInstanceSearchPage({ ...page, unnamed }), /unnamed/u);
+});
+
+test("a page names business keys only for whom it has the member, each instance once", () => {
+  const page = { instances: [instance], takenUp: [], released: [], nextCursor: null };
+  const { processInstanceId } = instance;
+  for (const businessKeys of [
+    [],
+    [{ processInstanceId, businessKey: "4711" }],
+    [{ processInstanceId, called: { processId: "Items", businessKey: "4711-2" } }],
+    [{ processInstanceId, businessKey: "4711", called: { processId: "Items", businessKey: "4711-2" } }],
+  ]) {
+    assert.deepEqual(decodeProcessInstanceSearchPage({ ...page, businessKeys }), { ...page, businessKeys });
+  }
+  assert.equal(Object.hasOwn(decodeProcessInstanceSearchPage(page), "businessKeys"), false);
+  for (const businessKeys of [
+    null,
+    [{ processInstanceId }],
+    [{ processInstanceId, businessKey: "" }],
+    [{ processInstanceId: "another", businessKey: "4711" }],
+    [{ processInstanceId, businessKey: "4711" }, { processInstanceId, businessKey: "4711" }],
+    [{ processInstanceId, businessKey: "4711", called: { processId: "Items", businessKey: "4711-2", processInstanceId: "called" } }],
+  ]) {
+    assert.throws(() => decodeProcessInstanceSearchPage({ ...page, businessKeys }), TypeError, JSON.stringify(businessKeys));
+  }
+});
+
+test("a page tells who started its instances only for whom it has the member, and a person, nobody and not known apart", () => {
+  const other = { ...instance, processInstanceId: "process-instance/41" };
+  const page = { instances: [instance, other], takenUp: [], released: [], nextCursor: null };
+  const { processInstanceId } = instance;
+  for (const startedBy of [
+    [],
+    [{ processInstanceId, person: "anna, clerk \u{1F680}" }],
+    [{ processInstanceId: other.processInstanceId, person: null }, { processInstanceId, person: "anna" }],
+  ]) {
+    assert.deepEqual(decodeProcessInstanceSearchPage({ ...page, startedBy }), { ...page, startedBy });
+  }
+  assert.equal(Object.hasOwn(decodeProcessInstanceSearchPage(page), "startedBy"), false);
+  for (const startedBy of [
+    null,
+    [{ processInstanceId }],
+    [{ processInstanceId, person: "" }],
+    [{ processInstanceId, person: undefined }],
+    [{ processInstanceId: "another", person: "anna" }],
+    [{ processInstanceId, person: "anna" }, { processInstanceId, person: null }],
+    [{ processInstanceId, person: "anna", groups: [] }],
+  ]) {
+    assert.throws(() => decodeProcessInstanceSearchPage({ ...page, startedBy }), TypeError, JSON.stringify(startedBy));
+  }
+});
+
+test("a filter for a business key travels exactly, and one longer than any key is refused in words", () => {
+  for (const businessKey of ["4711", " A&B=ü/\u{1F680}? ", "x".repeat(1_024), "\u{1F680}".repeat(256)]) {
+    const path = processInstancesPath({ businessKey });
+    assert.deepEqual(matchProcessInstancesPath(path), { businessKey, limit: 50 });
+  }
+  const refused = { name: "TypeError", message: "A business key has 1 to 1024 bytes in UTF-8, so no process instance has this one." };
+  for (const businessKey of ["", "x".repeat(1_025), `${"\u{1F680}".repeat(256)}x`, "\ud800", 4711]) {
+    assert.throws(() => decodeProcessInstanceSearchRequest({ businessKey }), refused);
+  }
+  assert.throws(() => matchProcessInstancesPath("/api/v1/process-instances?businessKey=A&businessKey=B"), /repeats businessKey/u);
 });
 
 test("rejects private fields recursively instead of stripping them", () => {
   const privatePages = [
-    { instances: [{ ...instance, workflowId: "private-workflow" }], nextCursor: null },
+    { instances: [{ ...instance, workflowId: "private-workflow" }], takenUp: [], released: [], nextCursor: null },
     {
       instances: [{
         ...instance,
         definition: { ...definition, firstExecutionRunId: "private-run" },
       }],
-      nextCursor: null,
+      takenUp: [], released: [], nextCursor: null,
     },
     {
       instances: [{
@@ -109,9 +173,9 @@ test("rejects private fields recursively instead of stripping them", () => {
           },
         },
       }],
-      nextCursor: null,
+      takenUp: [], released: [], nextCursor: null,
     },
-    { instances: [instance], nextCursor: null, ordinal: 42 },
+    { instances: [instance], takenUp: [], released: [], nextCursor: null, ordinal: 42 },
   ];
 
   for (const privatePage of privatePages) {
@@ -124,18 +188,28 @@ test("rejects private fields recursively instead of stripping them", () => {
 
 test("rejects missing, malformed, unsafe, and unknown page fields", () => {
   const malformedPages = [
-    { value: { nextCursor: null }, message: /search page must contain exactly/u },
-    { value: { instances: {}, nextCursor: null }, message: /instances must be an array/u },
+    { value: { takenUp: [], released: [], nextCursor: null }, message: /search page must contain exactly/u },
+    { value: { instances: {}, takenUp: [], released: [], nextCursor: null }, message: /instances must be an array/u },
+    ...[["another"], [instance.processInstanceId, instance.processInstanceId], [1], {}, null].map((takenUp) =>
+      ({ value: { instances: [instance], takenUp, released: [], nextCursor: null }, message: /takenUp must name instances of the page, each once/u })),
+    ...[["another"], [instance.processInstanceId, instance.processInstanceId]].map((ids) => ({
+      value: { instances: [instance], takenUp: [], released: ids.map((processInstanceId) => ({ processInstanceId, releasedAt: "2026-12-28T10:00:00.000Z", lastReadAt: null })), nextCursor: null },
+      message: /released must name instances of the page, each once/u,
+    })),
     {
-      value: { instances: [instance], nextCursor: "ordinal:42" },
+      value: { instances: [instance], takenUp: [], released: [{ processInstanceId: instance.processInstanceId, releasedAt: "2026-12-28T10:00:00.000Z", lastReadAt: null, actorId: "operator" }], nextCursor: null },
+      message: /released\[0\] must contain exactly/u,
+    },
+    {
+      value: { instances: [instance], takenUp: [], released: [], nextCursor: "ordinal:42" },
       message: /nextCursor must be an opaque versioned cursor/u,
     },
     {
-      value: { instances: [instance], nextCursor: "v1.padding=" },
+      value: { instances: [instance], takenUp: [], released: [], nextCursor: "v1.padding=" },
       message: /nextCursor must be an opaque versioned cursor/u,
     },
     {
-      value: { instances: new Array<unknown>(1), nextCursor: null },
+      value: { instances: new Array<unknown>(1), takenUp: [], released: [], nextCursor: null },
       message: /instances\[0\] must be an object/u,
     },
   ];

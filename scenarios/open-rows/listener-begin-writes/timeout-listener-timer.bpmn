@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TimeoutListenerTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-begin-writes:timeout-listener-timer">
+  <bpmn:process id="Process_TimeoutListenerTimer" name="A start listener writes the variable the timeout task listener of its Human Task reads" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Host_Work" name="Work against a reminder">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('limit', 'PT5S')}" />
+        <camunda:taskListener event="timeout" id="Timeout_Reminder" expression="${task.setVariable('reminded', 'yes')}">
+          <bpmn:timerEventDefinition>
+            <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">${limit}</bpmn:timeDuration>
+          </bpmn:timerEventDefinition>
+        </camunda:taskListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Host_Work" sourceRef="Start_Order" targetRef="Host_Work" />
+    <bpmn:sequenceFlow id="Flow_Host_Work_End_Work" sourceRef="Host_Work" targetRef="End_Work" />
+  </bpmn:process>
+</bpmn:definitions>

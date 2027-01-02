@@ -8,15 +8,15 @@
  * key order, which reads no log. Every choice picks the least entry under a strict total order that ends in the unit key
  * itself, so no choice reads the iteration order of a unit-keyed map (KD7).
  */
-import { assertNever, BranchSchedule, elementActivity, programElement } from "../il/types.js";
+import { assertNever, BranchSchedule } from "../il/types.js";
 import { type Ctx, unranked } from "../hooks.js";
 import {
-  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, type IssueTable, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
+  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, root, scopeList, freshIssue, type Issue, type IssueTable, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
   orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
-  activationRoleIsElement,
 } from "../state.js";
+import { oneAtATime, type SlotKey } from "./offer.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
 export type RunLog = Readonly<{ positions: OrderedMap<UnitKey, number> }>;
@@ -228,26 +228,38 @@ export function seededRuns(schedule: BranchSchedule, log: RunLog, state: State):
   return assertNever(schedule);
 }
 
+/** Lean's `scheduledRuns`: the settle record `runs` under `declarationDepthFirst`; none under `orderInvariant`, whose order reads no log (DC16). */
+export function scheduledRuns(schedule: BranchSchedule, runs: ParkedIndex): ParkedIndex {
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return null;
+    case BranchSchedule.DeclarationDepthFirst:
+      return runs;
+  }
+  return assertNever(schedule);
+}
+
 /**
  * Lean's `unitCtx`: `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it:
- * its unit order (`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
- * (Lean's `scheduledRuns`; none under
- * `orderInvariant`, whose order reads no log, DC16).
+ * its unit order (`issuerOrder`), its issues' places in it (`issueRanks`), under `declarationDepthFirst` the record
+ * (`scheduledRuns`), and whether a pending activation's number is already the commit's (`oneAtATime`).
  */
 export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
   const schedule = ctx.program.options.branchSchedule;
   return {
-    ...ctx, issuerOrder: issuerOrder(schedule, log), issueRank: issueRanks(schedule, log), parkedRuns: schedule === BranchSchedule.DeclarationDepthFirst ? runs : null,
+    ...ctx, issuerOrder: issuerOrder(schedule, log), issueRank: issueRanks(schedule, log), parkedRuns: scheduledRuns(schedule, runs),
+    numbersExact: oneAtATime(schedule),
   };
 }
 
 /**
  * Lean's `Schedule`: which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a
- * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, the one at
- * `pick(options, round)` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units
- * share. Tests sweep `choose`; the committed state is claimed the same under every choice (K5b's settle-agreement), and
- * `declarationDepthFirst` ignores it. A TypeScript `pick` may keep state across calls, which Lean's pure `pick` cannot,
- * so a sweep samples P6's relation (`Proofs.Concurrency.fire`), not Lean's `Schedule` values.
+ * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among
+ * the joins a round still has to fire (`drawnRound`), the one at `pick(options, round)` modulo `options`, where `round`
+ * is the closure's remaining fuel, which no two of its units share. Tests sweep `choose`; the committed state is
+ * claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it. A TypeScript
+ * `pick` may keep state across calls, which Lean's pure `pick` cannot, so a sweep samples P6's relation
+ * (`Proofs.Concurrency.fire`), not Lean's `Schedule` values.
  */
 export enum ScheduleTag { Default = "default", Choose = "choose" }
 export type Schedule =
@@ -296,26 +308,17 @@ export function enabledUnits(state: State, batch: UnitKey | null, idleScopes: re
   return [...tokens, ...idleScopes.map((scope): Enabled => ({ tag: EnabledTag.Idle, scope }))];
 }
 
-/** Lean's `activityLocal`: an Activity's local-variable scope occurrence, owned by an Activity that is no Multi-Instance body and calls no instance. */
-export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): boolean {
-  if (scope.calledInstance !== null || scope.occurrence === null) return false;
-  const occurrence = occurrenceOf(state, scope.occurrence);
-  if (occurrence === null) return false;
-  const element = programElement(ctx.program, occurrence.element);
-  return element !== null && elementActivity(element) !== null && activationRoleIsElement(occurrence.role);
-}
-
 /**
  * Lean's `idleChecks`: the scope occurrences an idle check may complete through their owners, idle by the busy index
- * (`idle`), other than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is
+ * (`idle`), other than the root and no frame (`ScopeOccurrence.frame`). Each check is enabled only once no signal is
  * queued (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one
  * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes
  * over every scope occurrence, which only a `choose` schedule reads (`chosenUnit` asks it lazily); the kernel's own order
  * reads the idle index (`idleIndexed`).
  */
-export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
+export function idleChecks(state: State): readonly ScopeOccurrence[] {
   return scopeList(state.scopes).filter((scope) =>
-    compareScopeOccurrenceId(scope.id, root) !== 0 && idle(state, scope.id) && !activityLocal(ctx, state, scope));
+    compareScopeOccurrenceId(scope.id, root) !== 0 && idle(state, scope.id) && !scope.frame);
 }
 
 /**
@@ -327,11 +330,27 @@ export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
 export function chosenUnit(
   branches: BranchSchedule, choice: Schedule, round: number, batch: UnitKey | null, state: State, idleScopes: () => readonly ScopeOccurrence[],
 ): Enabled | undefined {
-  if (choice.tag === ScheduleTag.Default || branches !== BranchSchedule.OrderInvariant) return undefined;
+  if (choice.tag === ScheduleTag.Default || oneAtATime(branches)) return undefined;
   const options = enabledUnits(state, batch, idleScopes());
-  if (options.length === 0) return undefined;
-  // Lean's `pick` returns a `Nat`; a TypeScript pick outside it would index no option and fall back unseen.
-  const picked = choice.pick(options.length, round);
+  return options.length === 0 ? undefined : options[pickedOf(choice.pick, options.length, round)];
+}
+
+/** The option `pick` picks; Lean's returns a `Nat`, and one outside it would index no option and fall back unseen. */
+function pickedOf(pick: (options: number, round: number) => number, options: number, round: number): number {
+  const picked = pick(options, round);
   if (!Number.isSafeInteger(picked) || picked < 0) throw new RangeError(`a closure schedule picked ${String(picked)}, no natural number`);
-  return options[picked % options.length];
+  return picked % options;
+}
+
+/**
+ * Lean's `drawnRound`: the joins a round still has to fire, the one a `choose` schedule draws first; `round` itself in
+ * the kernel's own order and where it is one join, as it is under `declarationDepthFirst` (`oneAtATime`). The closure
+ * relation fixes this order, since no unit runs between two firings (`Proofs.Concurrency.fire`), so drawing it adds no
+ * schedule P6 speaks of: a draw that changes a result shows two joins whose firings do not commute, a result that
+ * follows the joins' names. `fuel` is the closure's remaining fuel.
+ */
+export function drawnRound(choice: Schedule, fuel: number, round: readonly SlotKey[]): readonly SlotKey[] {
+  if (choice.tag === ScheduleTag.Default || round.length <= 1) return round;
+  const drawn = pickedOf(choice.pick, round.length, fuel);
+  return [round[drawn]!].concat(round.slice(0, drawn), round.slice(drawn + 1));
 }

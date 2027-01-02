@@ -1,4 +1,5 @@
 .panel {
+  position: relative;
   display: grid;
   min-width: 0;
   gap: var(--ui-space-4);

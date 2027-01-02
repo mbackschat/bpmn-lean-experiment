@@ -26,9 +26,11 @@ The current producer set is exactly:
 2. one-shot definition Schedule reaching `started`;
 3. Message Start publication reaching `accepted`.
 
+Later the [search of the engine](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) became a fourth producer: after a restored database it records the instances that the engine has and Product 2 lost.
+
 Pending, scheduled, missed, cancelled, rejected, indeterminate, integrity-failed, and host-only executions create no search item. Search absence is not proof that no Temporal Workflow exists. This M2 specification records the boundary implemented at its closure target: the then-current non-idempotent direct-start route could lose its response after host acceptance but before Product 2 recorded success. The later [M3 human-work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md#selected-account) supersedes that producer failure boundary with a reviewed durable direct-start reservation, private intent Memo, describe-only recovery, and one shared confirmed-start publication lifecycle. The M2 evidence claim remains historical to its immutable target.
 
-Instances started through the engine runner, a Temporal client, or another adopter outside the Product 2 public API are absent under the current producer set. Adding an engine publication feed is a separate public-observation change and requires its own reviewed contract; the identity-only search result does not prevent that later producer addition.
+Instances started through the engine runner, a Temporal client, or another adopter outside the Product 2 public API are absent under the first three producers; the search of the engine takes up one that names a version of this platform. Adding an engine publication feed is a separate public-observation change and requires its own reviewed contract; the identity-only search result does not prevent that later producer addition.
 
 ## Public contract
 
@@ -40,29 +42,83 @@ type ProcessInstanceSearchRequest = Readonly<{
   processId?: string;
   version?: number;
   sourceSha256?: string;
+  businessKey?: string;
   cursor?: string;
   limit?: number;
 }>;
 
 type ProcessInstanceSearchPage = Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
+  /** The IDs of those on this page that the platform found in the engine and did not start itself, each once. */
+  takenUp: ReadonlyArray<string>;
+  /** Those on this page that an operator released, each once; `lastReadAt` is `null` where that is not known. */
+  released: ReadonlyArray<Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>>;
+  /** Only for the operations group: the keys of those on this page that have one, each instance once. */
+  businessKeys?: ReadonlyArray<Readonly<{ processInstanceId: string; businessKey?: string; called?: PublicInstanceBusinessKey }>>;
+  /** Only for the operations group: who started those on this page of which that is known; `null` where nobody asked for the start. */
+  startedBy?: ReadonlyArray<Readonly<{ processInstanceId: string; person: string | null }>>;
+  /** How many instances belong on this page whose own record cannot be read; present exactly when there are any. */
+  unnamed?: number;
   nextCursor: string | null;
 }>;
 ```
 
-`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no origin, lifecycle status, or timestamp.
+`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status, of the origin only `takenUp` and, for the operations group, [who started it](#who-started-an-instance), and the times of a [release](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them).
 
 All nested fields are compile-time immutable. Strict unknown decoders reject missing, extra, empty, malformed, unsafe-number, wrong-union, and private host fields. The response decoder reuses the existing exact public Process-instance decoder, so source identity, semantic profile, Process ID, version, and both start-capability collections remain complete.
 
+### Instances whose record is damaged
+
+One instance whose stored record cannot be read keeps nobody from the others. Added on 2026-12-31. A sound record at which the program makes a mistake is counted in the same way, and the server's log [tells it apart](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read).
+
+- **The page counts it in `unnamed`**, as the [lists of tasks and incidents](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) do, and the browser says above the list how many are missing. Nobody can say which they are, since that is what the record tells; the server's log names each once by the key it is stored under.
+- **It counts this page alone.** A damaged record takes the place of an instance on the page it belongs to, by its insertion ordinal, and is counted there and on no other. So a page can hold fewer instances than `limit`, or none, and still have a `nextCursor`; the browser adds the numbers of the pages it has loaded.
+- **A filter counts it too,** by process, version or file, where any copy of the record matches or its identity cannot be read, since nobody can say then that it does not belong there. The browser says that it “may be missing here”. Shared mode counts it only where the columns that the filter asks are whole: to read the identity of every instance that ever ran for each search would take too long there. The search without a filter always counts it.
+- **A record that can be read but says something else than the confirmed start of its instance** is damaged as well. The local server compares the two when it starts (a shared one does not), and shows and uses such a record nowhere in the lists, the search and the commands until it is repaired and the server started again. That holds for the unknown, the released and the stopped instances and for the incomplete histories too, and a release that names the instance is refused with 409. The step metrics of each version that it may belong to, by its start or by one of its records, are unavailable instead of too low; only where all of them name the same version and it was counted before do they stay. Where the records for the operations and for the tasks agree with each other against the start, the start is the damaged one: the log reports it, and the instance stays shown and usable. Where the start itself cannot be read, the log tells that, as damage or as a mistake, and the two records are compared with each other: if they agree or only one can be read, the instance stays shown and usable, and if they differ, neither is used. Where a mistake in the program keeps one record from being compared, the start goes on: the log tells it as a mistake and not as damage, and the record stays out in the same way until a later start has compared it, since nobody knows whether it contradicts its start. A file that cannot be read at all, such as one that another program has locked, is no damage: the server then does not start and says why.
+- **A look for exactly this instance**, by `processInstanceId`, gets 500 `internalFailure` and not an empty page, which would say that there is none.
+
 ## Search and cursor semantics
 
-`GET /api/v1/process-instances` is the only new route. It accepts each of `processInstanceId`, `processId`, `version`, `sourceSha256`, `cursor`, and `limit` at most once and rejects every unknown query key.
+`GET /api/v1/process-instances` is the only new route. It accepts each of `processInstanceId`, `processId`, `version`, `sourceSha256`, `businessKey`, `cursor`, and `limit` at most once and rejects every unknown query key.
 
-The first four filters are optional exact matches. `sourceSha256` is exactly 64 lowercase hexadecimal characters. There is no substring, fuzzy, normalized, case-insensitive, variable, task, status, timestamp, payload, origin, or full-text search. `version` is a positive safe integer. `limit` defaults to 50 and is bounded to 1 through 100.
+The first five filters are optional exact matches; the one for the business key has [rules of its own](#searching-by-a-business-key). `sourceSha256` is exactly 64 lowercase hexadecimal characters. There is no substring, fuzzy, normalized, case-insensitive, variable, task, status, timestamp, payload, origin, or full-text search. `version` is a positive safe integer. `limit` defaults to 50 and is bounded to 1 through 100.
 
 Results use one private positive safe insertion ordinal, newest first. The public cursor is an opaque versioned encoding of the last returned ordinal. A later request returns only records with smaller ordinals. New insertions therefore do not duplicate or skip older rows already behind a cursor. Rows are append-only and never deleted by this increment. The response exposes neither the ordinal nor a total count.
 
 A cursor may be combined with any filter because it means one global insertion boundary, not a digest of the prior request. The client preserves filters while paging, but the server contract remains well-defined if an external client changes them.
+
+### Searching by a business key
+
+Added on 2026-12-31, after the closure target above. `businessKey` finds every started instance that has exactly this [business key](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) or holds a called instance that has it, at any depth. A task names the key of its own instance, so a person who searches by it finds the instance that the platform lists.
+
+- **Who may.** Everybody can search the instances, but the keys lie in the steps, which only the operations group sees. For that group every page has the member `businessKeys`, with or without a key in it: the instance's own key, and with the filter the `called` instance it was found by, the first of several. For everybody else the member is missing in every answer, and a request with the filter gets 403 `forbidden` before anything is read, the same for a key that exists and for one that does not.
+- **What is compared.** The key as it was sent, spaces and capital letters included. The page leaves out the spaces before and after what was typed, as the start form does, because one that came along with a copied text would find nothing. A key that a caller of the API or a Call Activity gave with such a space is therefore found through the API only.
+- **How long.** 1,024 bytes in UTF-8, the longest key an instance can have. A longer one is refused in words before anything is sent, and by the API with 400.
+- **Why an instance was found.** Where the key is that of a called instance, the row says "Matched in called process · CreditCheck · K-88", by the ID of that process.
+- **Nothing found.** The page says so and, where a Process ID is filled in, that this one is that of the started process. Below, under "Why a match might be missing", it says that the key of a called process is found once [the steps are read](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys), that instances started before the update have no key to be found by, and that the inbox cuts a long key and ends it with "…"; the answer holds only the cut key, so the list cannot offer the whole one. In local mode an instance that was open at the update may be found all the same, if the engine still keeps the steps that tell its keys.
+- **The field.** Only the platform knows who belongs to the group, so the page asks for one instance when it opens and shows the field once an answer has the member. Beside it stands that the full key is needed and that uppercase and lowercase letters matter. Where that request fails, the field comes with the next search.
+- **Logs.** The platform's own logs name the path of a request without its query, so no key gets into them. A proxy in front of it may log the whole address, as with every other filter.
+- **Keys that cannot be read.** The list goes on without them, and the server's log says so.
+
+PostgreSQL finds the instances by an index over the key's SHA-256 digest and then compares the key itself. A local database has no index for it.
+
+### Who started an instance
+
+Added on 2027-01-01, after the closure target above. The platform stores with each instance who started it, and the operations group reads it in the list and on the page of the instance. Three things are told apart:
+
+| It says | `startedBy` has | When |
+|---|---|---|
+| "Started by · anna" | an entry with the name | A person or a program asked for the start, by hand or by a [published Message start](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md) |
+| "Begun by a date, a Timer, a Signal or a Message" | an entry with `null` | Nobody asked for this very instance: a planned date, a Timer start, a Signal, or a Message sent by its name began it. The same stands for one that the engine began by itself and the platform took up |
+| "Who started it is not known" | no entry | It was started before migration 0058, or the platform found it in the engine after [its database was restored](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) |
+
+- **Who may.** Names of other people are for the operations group alone. For everybody else the member is missing in every answer, and the page shows no line, not even for an instance of one's own. The answer to a start never tells it either.
+- **An instance without a record is not one that nobody started.** Whoever repeats a start that the engine holds already is not stored as its starter, because the one who began it may be somebody else. Only where the model asks for the name itself, as below, does the engine tell that it was the same person, who is then stored.
+- **A model can ask for the name itself,** with [`camunda:initiator`](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0062--a-processs-camundainitiator-variable-holds-the-starting-user). Then it is a variable of the instance, and everybody who may read its variables reads it, in the operations group or not. Any later step can change it, so the record here is the one that counts.
+- **Called instances** are no entries of the list, so nothing is told of their start. The instance that called them tells its own.
+- **The other lists and exports tell no starter.** The lists of instances that were released, stopped or are failing name what happened to an instance and link its page. The [export of the action history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) holds what people did with tasks and incidents, and a start is neither. The exported steps of an instance come from the engine, which knows no person.
+- **Planned dates** do not say who planned them, since the platform does not keep that. Whoever last started a version by hand that a Timer begins also stands [on the tab Timers](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#starts-by-hand), from that start's own record.
+- **Names that cannot be read.** The list goes on without them, it then says that they are not known, and the server's log names the cause.
 
 ## Durable index and integrity
 
@@ -79,7 +135,7 @@ The repository enforces one Process-instance identity globally. Re-recording the
 
 The current [database test boundary](kernel/ENGINEERING-POLICY.md#verification) assigns sequential exact retries and changed-identity refusal to local SQLite, and same-identity races to shared PostgreSQL. Concurrent byte-equivalent PostgreSQL records resolve idempotently to one row and one ordinal. Concurrent conflicting PostgreSQL records against an initially absent identity produce one winner and one classified integrity failure, leaving the winner byte-identical and unchanged. The original M2 SQLite race evidence belongs to its historical closure target; it no longer selects a concurrent local deployment or test contract.
 
-The index is not an engine source of truth and is not a transition-record projection. It is an append-only Product 2 registry of confirmed starts. Deleting or corrupting its database loses or blocks search but does not alter an engine Process. Rebuild from engine Event History or Temporal Visibility is prohibited. Backfill of starts that predate this feature is excluded.
+The index is not an engine source of truth and is not a transition-record projection. It is an append-only Product 2 registry of confirmed starts. Deleting or corrupting its database loses or blocks search but does not alter an engine Process. It is not rebuilt from Temporal's Event History. Instances that it lacks are taken up through the engine's own answers about each start, never by what Temporal's list alone says.
 
 ## Producer integration and failure boundary
 
@@ -103,7 +159,7 @@ The `operate` module owns the search service, SQLite repository, and Fetch-compa
 
 The HTTP-only React client owns strict route construction, decoding, filter-to-response checks, duplicate Process-instance refusal across pages, and cursor-preserving pagination. The global Process-instance panel exposes exact Process-instance, Process ID, version, source ID and digest, and semantic profile. It labels the list as confirmed starts and does not display a running/completed badge or inferred time.
 
-The UI provides exact filters for Process-instance ID, Process ID, version, and source digest, plus search and load-more actions. Definition links may use existing public routes, but instance detail, diagram overlay, task state, and history remain absent.
+The UI provides exact filters for Process-instance ID, Process ID, version, source digest and, for the operations group, the business key, plus search and load-more actions. Definition links may use existing public routes, but instance detail, diagram overlay, task state, and history remain absent.
 
 ## Temporal hosting and refinement preflight
 

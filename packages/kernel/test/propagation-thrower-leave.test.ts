@@ -20,7 +20,7 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const cib = {
   errorCatchVariables: "eventScope", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot", branchSchedule: "declarationDepthFirst", undeclaredWrite: "atInstanceRoot",
-  outputContext: "activityScope", unhandledError: "endsThrowingPath", effectResultValues: "activityLocals",
+  outputContext: "activityScope", unhandledError: "endsThrowingPath", localValues: "activityLocals",
 };
 const text = (value: string): Json => literalValue({ kind: "string", value });
 const held = (value: string) => ({ tag: "string", value });
@@ -121,7 +121,7 @@ function calling(caught: boolean, busy: boolean, taskOutputs: Json[]): Json {
   const flows = busy
     ? [flow("cf1", "CS", "CG"), flow("cf2", "CG", "CA"), flow("cf3", "CG", "CW"), flow("cf4", "CA", "CE"), flow("cf5", "CW", "CE2")]
     : [flow("cf1", "CS", "CA"), flow("cf2", "CA", "CE")];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
     flow("fb", "B", "W"), flow("fw", "W", "E"), ...flows);
   return withOptions(program, cib);
 }
@@ -133,7 +133,8 @@ const toVerdict = [mapping("verdict", variable("result"))];
 test("an uncaught Error in a called instance passes the Call's outputs before the task's outputs run", () => {
   const state = failed(calling(false, true, toVerdict), "CA", "UNLISTED", called, seed);
   const scopes = variablesOf(state.variables).map(([, entries]) => Object.fromEntries(entries));
-  assert.deepEqual(scopes, [{ seed: held("pending"), checkVerdict: held("pending") }, { verdict: held("rejected") }]);
+  // the middle one is the Call's frame (R-49), which holds no local
+  assert.deepEqual(scopes, [{ seed: held("pending"), checkVerdict: held("pending") }, {}, { verdict: held("rejected") }]);
   assert.deepEqual(valuesOf(state.openItems).map((item) => item.element), ["CW"]);
 });
 
@@ -167,4 +168,21 @@ test("a Call's input parameter, which would hold a local named like its boundary
   };
   assert.equal(refusalOf(program), null);
   assert.equal(refusalOf(withLocal), "activity.inputMappings");
+});
+
+/** The elements each micro-step of the last command cancelled, for the micro-steps that cancelled any. */
+const cancelledTogether = (state: ReturnType<typeof failed>): string[][] => state.journal
+  .map((transition) => transition.ended.filter(([, terminal]) => terminal === "cancelled").map(([occurrence]) => occurrence.element).sort())
+  .filter((elements) => elements.length > 0);
+
+test("a raising task inside what its catcher interrupts is cancelled with it, with no leave of its own", () => {
+  assert.deepEqual(cancelledTogether(failed(nested({ taskOutputs: [mapping("label", text("mapped"))] }), "PT", "FAIL")), [["PT", "T"]]);
+});
+
+test("a raising task whose own boundary catches leaves by itself", () => {
+  const json = withFlows(append(task(activity("T", serviceWork(), {
+    outputs: [mapping("seen", variable("result"))], boundaries: [boundary("B", errorTrigger({ code: "FAIL" }))],
+  }))(base()),
+    activity("W", userWork())), flow("fb", "B", "W"), flow("fw", "W", "E"));
+  assert.deepEqual(cancelledTogether(failed(withOptions(json, cib), "T", "FAIL")), [["T"]]);
 });

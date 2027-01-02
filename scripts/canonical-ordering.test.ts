@@ -40,7 +40,7 @@ const localeSensitiveOrdering =
 function projectExecutableTypeScriptFiles(): ReadonlyArray<string> {
   const trackedAndPending = execFileSync(
     "git",
-    ["ls-files", "-co", "--exclude-standard", "-z", "--", "*.ts"],
+    ["ls-files", "-co", "--exclude-standard", "-z", "--", "*.ts", "*.tsx"],
     {
       cwd: projectRoot,
       encoding: "utf8",

@@ -7,6 +7,8 @@
  * through the enclosing namespaces and `open`s only. Every census count built on this model is a lower bound, as the
  * census states in [hub-census.ts](hub-census.ts).
  */
+import { emptyScope, includeNames, omitKeys, withIncluded, withOmitted, withVariables, type VariableScope } from "./hub-census-variables.ts";
+
 const wordChars = String.raw`\p{L}\p{N}_`;
 
 /**
@@ -98,6 +100,8 @@ export type Decl = Readonly<{
   text: string;
   ns: string;
   opens: ReadonlyArray<string>;
+  /** The section variables, `include`s and `omit`s in force where the declaration starts. */
+  scope: VariableScope;
 }>;
 
 function stripComments(src: string): string {
@@ -142,7 +146,8 @@ export const declRe = rx(
 const openInRe = rx(
   String.raw`^open\s+.*\bin\s+((?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|public|partial)\s+)*(?:theorem|lemma|def|structure|abbrev|instance|inductive)\b.*)$`,
 );
-const boundaryRe = rx(String.raw`^(namespace|end|section|public section|open|variable|universe|set_option|import|public import|module|mutual|attribute|export)\b`);
+const boundaryRe = rx(String.raw`^(namespace|end|section|public section|open|variable|include|omit|universe|set_option|import|public import|module|mutual|attribute|export)\b`);
+const commandRe = rx(String.raw`^(variable|include|omit)\b\s*(.*)$`);
 const namespaceRe = rx(String.raw`^namespace\s+(\S+)`);
 const sectionRe = rx(String.raw`^(?:public\s+)?section\b\s*(\S*)`);
 const endRe = rx(String.raw`^end\b\s*(\S*)`);
@@ -167,7 +172,9 @@ export function parseDecls(file: string, raw: string, nextId: () => number): Dec
   const decls: Decl[] = [];
   const stack: Array<{ kind: "ns" | "sec" | "mut"; name: string }> = [];
   const opensStack: string[][] = [[]];
+  const scopes: VariableScope[] = [emptyScope];
   let pending: string[] = [];
+  let pendingScope: VariableScope | undefined;
   let cur: DeclStart | undefined;
   const close = (endLine: number): void => {
     if (cur !== undefined) decls.push({ ...cur, id: nextId(), text: lines.slice(cur.start, endLine).join("\n") });
@@ -175,6 +182,22 @@ export function parseDecls(file: string, raw: string, nextId: () => number): Dec
   };
   const namespaceNow = (): string => stack.filter((entry) => entry.kind === "ns").map((entry) => entry.name).join(".");
   const allOpens = (extra: ReadonlyArray<string>): string[] => [...opensStack.flat(), ...extra];
+  const scopeNow = (): VariableScope => {
+    const scope = pendingScope ?? (scopes[scopes.length - 1] as VariableScope);
+    pendingScope = undefined;
+    return scope;
+  };
+  /** A `variable`, `include` or `omit` command with the indented lines that continue it, as the scope change it makes. */
+  const readCommand = (at: number): { change: (scope: VariableScope) => VariableScope; inline: boolean } => {
+    const parts = [lines[at] as string];
+    for (let j = at + 1; j < lines.length && /^\s+\S/u.test(lines[j] as string); j += 1) parts.push(lines[j] as string);
+    const match = commandRe.exec(parts.join(" ")) as RegExpExecArray;
+    const argument = (match[2] ?? "").replace(trailingInRe, "");
+    const change = match[1] === "variable" ? (scope: VariableScope) => withVariables(scope, argument)
+      : match[1] === "include" ? (scope: VariableScope) => withIncluded(scope, includeNames(argument))
+      : (scope: VariableScope) => withOmitted(scope, omitKeys(argument));
+    return { change, inline: trailingInRe.test(match[2] ?? "") };
+  };
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] as string;
     const m = declRe.exec(line);
@@ -183,7 +206,7 @@ export function parseDecls(file: string, raw: string, nextId: () => number): Dec
       const name = m[2] ?? "";
       const ns = namespaceNow();
       const full = name.startsWith("_root_.") ? name.slice(7) : name === "" ? "" : ns === "" ? name : `${ns}.${name}`;
-      cur = { file, kind: m[1] as string, name, full, start: i, ns, opens: allOpens(pending) };
+      cur = { file, kind: m[1] as string, name, full, start: i, ns, opens: allOpens(pending), scope: scopeNow() };
       pending = [];
       continue;
     }
@@ -194,7 +217,7 @@ export function parseDecls(file: string, raw: string, nextId: () => number): Dec
       const head = declRe.exec(inline[1] as string) as RegExpExecArray;
       const name = head[2] ?? "";
       const ns = namespaceNow();
-      cur = { file, kind: head[1] as string, name, full: ns !== "" && name !== "" ? `${ns}.${name}` : name, start: i, ns, opens: allOpens(names) };
+      cur = { file, kind: head[1] as string, name, full: ns !== "" && name !== "" ? `${ns}.${name}` : name, start: i, ns, opens: allOpens(names), scope: scopeNow() };
       continue;
     }
     if (!boundaryRe.test(line)) continue;
@@ -203,14 +226,24 @@ export function parseDecls(file: string, raw: string, nextId: () => number): Dec
     if (namespaceMatch !== null) {
       stack.push({ kind: "ns", name: namespaceMatch[1] as string });
       opensStack.push([]);
+      scopes.push(scopes[scopes.length - 1] as VariableScope);
+      pendingScope = undefined;
     } else if (sectionRe.test(line) && !line.startsWith("end") && !line.startsWith("export")) {
       stack.push({ kind: "sec", name: sectionRe.exec(line)?.[1] ?? "" });
       opensStack.push([]);
+      scopes.push(scopes[scopes.length - 1] as VariableScope);
+      pendingScope = undefined;
     } else if (line.startsWith("mutual")) {
       stack.push({ kind: "mut", name: "" });
       opensStack.push([]);
+      scopes.push(scopes[scopes.length - 1] as VariableScope);
     } else if (endRe.test(line)) {
-      if (stack.length > 0) { stack.pop(); opensStack.pop(); }
+      if (stack.length > 0) { stack.pop(); opensStack.pop(); scopes.pop(); }
+      pendingScope = undefined;
+    } else if (commandRe.test(line)) {
+      const { change, inline } = readCommand(i);
+      if (inline) pendingScope = change(pendingScope ?? (scopes[scopes.length - 1] as VariableScope));
+      else scopes[scopes.length - 1] = change(scopes[scopes.length - 1] as VariableScope);
     } else if (line.startsWith("open")) {
       const { names, inline: isInline } = parseOpens(line);
       if (isInline) pending = [...pending, ...names];
@@ -333,6 +366,26 @@ function fieldsOf(d: Decl): string[] {
   return fields;
 }
 
+const typedFieldRe = rx(String.raw`^\s*([A-Za-z_][\w']*)\s*:(?!:)\s*(.*)$`);
+
+/** A structure's fields with their types, a field's type continuing over the more indented lines under it. */
+export function fieldTypes(d: Decl): Array<[string, string]> {
+  const lines = d.text.split("\n");
+  const whereAt = lines.findIndex((line) => whereLineRe.test(line));
+  if (whereAt < 0) return [];
+  const out: Array<[string, string]> = [];
+  let indent: number | undefined;
+  for (const line of lines.slice(whereAt + 1)) {
+    if (line.trim() === "") continue;
+    indent ??= indentOf(line);
+    const field = indentOf(line) === indent ? typedFieldRe.exec(line) : null;
+    const last = out[out.length - 1];
+    if (field !== null) out.push([field[1] as string, field[2] as string]);
+    else if (last !== undefined && indentOf(line) > indent) last[1] += ` ${line.trim()}`;
+  }
+  return out;
+}
+
 export type TypeInfo = Readonly<{
   file: string;
   line: number;
@@ -450,6 +503,18 @@ export function buildModel(decls: ReadonlyArray<Decl>): Model {
     return result;
   };
   return { decls, typeList, types, known, declKind, declNames, ctorOwner, fieldOwner, resolve };
+}
+
+/** The first declared head of each declaration's result type, resolved over declarations and types only. */
+export function resultHeads(m: Model): Map<number, string | undefined> {
+  const heads = new Map<number, string | undefined>();
+  for (const d of m.decls) {
+    if (!["theorem", "lemma", "def", "instance", "abbrev", "example"].includes(d.kind)) continue;
+    const tail = resultTail(d);
+    const head = tail === undefined ? undefined : firstTokenRe.exec(tail)?.[0];
+    if (head !== undefined) heads.set(d.id, resolveWith((full) => m.declNames.has(full), head.split("."), d.ns, d.opens)?.full);
+  }
+  return heads;
 }
 
 export type Target = Readonly<{ type: string; how: "type" | "ctor" | "field" | "lemma" }>;

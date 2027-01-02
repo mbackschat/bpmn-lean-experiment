@@ -4,9 +4,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.bpmnlean.cibseven.ScenarioProtocol.CommandOutcome.COMMITTED;
 import static org.bpmnlean.cibseven.ScenarioProtocol.CommandOutcome.REJECTED;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -369,9 +372,34 @@ final class CibSevenPopulationCommands {
   /**
    * The identity of the instance a command starts at a deployment's start Event
    * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation, `startedInstanceId` in
-   * `packages/kernel/src/population/contract.ts`): each part prefixed by its UTF-8 byte length.
+   * `packages/kernel/src/population/contract.ts`).
    */
   static String startedInstanceId(String commandId, long deploymentId, String startEvent) {
+    return derivedInstanceId(startText(commandId, deploymentId, startEvent), deploymentId);
+  }
+
+  /**
+   * The name of the instance whose start is spelled out as `spelled`: that text up to 255 UTF-8 bytes, else its SHA-256
+   * (`derivedInstanceId` in `packages/kernel/src/population/instance-names.ts`).
+   */
+  static String derivedInstanceId(String spelled, long deploymentId) {
+    if (length(spelled) <= 255) {
+      return spelled;
+    }
+    var deployment = Long.toString(deploymentId);
+    return "start:sha256:" + sha256(spelled) + ":" + length(deployment) + ":" + deployment;
+  }
+
+  private static String sha256(String text) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(UTF_8)));
+    } catch (NoSuchAlgorithmException absent) {
+      throw new IllegalStateException(absent);
+    }
+  }
+
+  /** What started an instance, spelled out: each part prefixed by its UTF-8 byte length. */
+  static String startText(String commandId, long deploymentId, String startEvent) {
     var deployment = Long.toString(deploymentId);
     return "start:" + length(commandId) + ":" + commandId + ":" + length(deployment) + ":" + deployment + ":"
         + length(startEvent) + ":" + startEvent;

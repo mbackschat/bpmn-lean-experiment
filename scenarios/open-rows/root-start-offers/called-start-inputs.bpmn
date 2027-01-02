@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_CalledStartInputs"
+  targetNamespace="urn:bpmn-lean:scenarios:root-start-offers:called-start-inputs">
+  <bpmn:process id="Process_CalledStartInputsCaller" name="Take in an order and have it assessed" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:callActivity id="Check" name="Have the order assessed" calledElement="Process_CalledStartInputsCallee">
+      <bpmn:extensionElements>
+        <camunda:in source="overdue" target="overdue" />
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Received_Check" sourceRef="Start_Received" targetRef="Check" />
+    <bpmn:sequenceFlow id="Flow_Check_Register" sourceRef="Check" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Registered" sourceRef="Register" targetRef="End_Registered" />
+  </bpmn:process>
+  <bpmn:process id="Process_CalledStartInputsCallee" name="Assess an order that may already be overdue" isExecutable="true">
+    <bpmn:startEvent id="Start_Assessing" />
+    <bpmn:userTask id="Assess" name="Assess the order" />
+    <bpmn:endEvent id="End_Assessed" />
+    <bpmn:sequenceFlow id="Flow_Assessing_Assess" sourceRef="Start_Assessing" targetRef="Assess" />
+    <bpmn:sequenceFlow id="Flow_Assess_Assessed" sourceRef="Assess" targetRef="End_Assessed" />
+    <bpmn:subProcess id="Escalate" name="Escalate the overdue order" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_Overdue" isInterrupting="false">
+        <bpmn:conditionalEventDefinition id="CED_Start_Overdue" camunda:variableName="overdue">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">${overdue == true}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:userTask id="Chase" name="Chase the customer" />
+      <bpmn:endEvent id="End_Chase" />
+      <bpmn:sequenceFlow id="Flow_Start_Overdue_Chase" sourceRef="Start_Overdue" targetRef="Chase" />
+      <bpmn:sequenceFlow id="Flow_Chase_End" sourceRef="Chase" targetRef="End_Chase" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

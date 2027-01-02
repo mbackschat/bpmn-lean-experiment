@@ -27,7 +27,7 @@ const expenseProfile = "bpmn-2.0.2";
 const retryProfile = "cibseven-2.2.0";
 const cancellationProfile =
   "cibseven-2.2.0";
-const instanceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const instanceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 test("captures the ordered text-first platform walkthrough landmarks", async ({ page }) => {
   const captured: string[] = [];
@@ -112,7 +112,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
   const taskActions = page.getByRole("region", { name: "Your task actions", exact: true });
   await expect(taskActions.getByRole("table")).toContainText("Complete task");
-  await taskActions.getByRole("button", { name: "Show details", exact: true }).last().click();
+  await taskActions.getByRole("button", { name: "Show details", exact: true }).first().click();
   await capture(page, "10-task-action-history.png", taskActions, captured);
 
   await openCompletedProcess(page, expenseInstanceId, captured);
@@ -189,7 +189,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await openIncident(page, cancellationInstanceId);
   await page.getByRole("button", { name: "Cancel Process", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await expect(confirmation).toContainText("removes all remaining live work");
+  await expect(confirmation).toContainText("This ends the instance and every instance it called.");
   await expect(confirmation.getByRole("button", { name: "Keep Process running" })).toBeFocused();
   await capture(page, "16-cancel-process-confirmation.png", confirmation, captured);
   await confirmation.getByRole("button", { name: "Cancel root Process" }).click();
@@ -205,11 +205,11 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
   const auditHeading = page.getByRole("heading", { name: "Action history", level: 2 });
   await expect(auditHeading).toBeVisible();
-  const auditPanel = page.getByRole("region", { name: "Incident actions", exact: true });
-  const audit = auditPanel.getByRole("table", { name: "Incident actions" });
+  const auditPanel = page.getByRole("region", { name: "Operator actions", exact: true });
+  const audit = auditPanel.getByRole("table", { name: "Operator actions" });
   await refreshAuditUntilActionsCommitted(page, auditPanel, audit);
   await expect(audit).toContainText("demo-user");
-  await audit.getByRole("button", { name: "Show details", exact: true }).last().click();
+  await audit.getByRole("button", { name: "Show details", exact: true }).first().click();
   await capture(page, "17-incident-action-history.png", auditPanel, captured);
 
   expect(captured).toEqual(screenshotCatalog.map(({ filename }) => filename));
@@ -276,7 +276,7 @@ enum StartView {
 
 async function startSelectedDefinition(page: Page, version: number, view: StartView): Promise<string> {
   const [response] = await Promise.all([
-    page.waitForResponse((candidate) => candidate.request().method() === "POST" && candidate.url().endsWith("/start")),
+    page.waitForResponse((candidate) => candidate.request().method() === "PUT" && /\/starts\/[^/]+$/u.test(candidate.url())),
     page.getByRole("button", { name: `Start version ${version}`, exact: true }).click(),
   ]);
   expect(response.ok(), await response.text()).toBe(true);
@@ -325,7 +325,7 @@ async function refreshWorkUntilEmpty(tasks: Locator, page: Page): Promise<void> 
  */
 async function settleRetainedWorkCompletion(tasks: Locator, page: Page): Promise<void> {
   const collectionRefresh = tasks.getByRole("button", { name: "Refresh", exact: true });
-  const retry = tasks.getByRole("button", { name: "Retry completion", exact: true });
+  const retry = tasks.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u });
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (await collectionRefresh.isVisible().catch(() => false)) return;
     if (await retry.isVisible().catch(() => false)) await retry.click();
@@ -504,7 +504,7 @@ async function refreshAuditUntilActionsCommitted(
       text.includes("Cancel process") &&
       text.includes("Completed successfully")
     ) {
-      await expect(status).toContainText(/recorded incident actions shown/u);
+      await expect(status).toContainText(/recorded events? shown/u);
       return;
     }
     await page.waitForTimeout(200);

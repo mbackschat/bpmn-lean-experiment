@@ -44,7 +44,7 @@ const source = `<?xml version="1.0" encoding="UTF-8"?>
 </bpmn:definitions>`;
 
 test("resolves schema-defined child QName references by parser-graph identity", async () => {
-  const imported = await importCompiledBpmnGraph(source, 1_000);
+  const imported = await importCompiledBpmnGraph(source);
   assert.deepEqual(imported.warnings, []);
 
   const definitions = moddleElement(imported.rootElement, "definitions");

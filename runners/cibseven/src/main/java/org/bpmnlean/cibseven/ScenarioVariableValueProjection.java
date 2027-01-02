@@ -4,13 +4,16 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.bpmnlean.cibseven.CibStateQueryEvidence.ProcessVariableSnapshot;
 import org.bpmnlean.cibseven.ScenarioProtocol.BooleanValue;
+import org.bpmnlean.cibseven.ScenarioProtocol.DateValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.DecimalValue;
+import org.bpmnlean.cibseven.ScenarioProtocol.DoubleValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.IntegerCarrier;
 import org.bpmnlean.cibseven.ScenarioProtocol.IntegerValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.ListValue;
@@ -27,7 +30,8 @@ final class ScenarioVariableValueProjection {
 
   private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
   private static final int MAX_LIST_ITEMS = 32;
-  private static final int MAX_MEMBER_BYTES = 1_024;
+  private static final int MAX_TEXT_BYTES = 8_192;
+  private static final int MAX_NAME_BYTES = 1_024;
   private static final int MAX_VALUE_BYTES = 16_384;
   private static final int MAX_BINDING_BYTES = 20_480;
   private static final int MAX_PATCH_BYTES = 65_536;
@@ -37,11 +41,11 @@ final class ScenarioVariableValueProjection {
   private ScenarioVariableValueProjection() {}
 
   static void requireInteger(long value, IntegerCarrier carrier) {
-    if (value < 0 || value > MAX_SAFE_INTEGER) {
-      throw new IllegalArgumentException("integer must be a non-negative safe wire integer");
+    if (value < -MAX_SAFE_INTEGER || value > MAX_SAFE_INTEGER) {
+      throw new IllegalArgumentException("integer must be a safe wire integer");
     }
     // The kernel's `intClassInRange` and the scenario schema bound a classed Integer alike.
-    if (carrier != null && value > carrier.maximum()) {
+    if (carrier != null && !carrier.holds(value)) {
       throw new IllegalArgumentException("integer is outside the range of its carrier " + carrier.wireValue());
     }
   }
@@ -60,6 +64,41 @@ final class ScenarioVariableValueProjection {
     requireCanonicalDecimal(unscaled, scale);
   }
 
+  /** A Date's canonical millisecond text; the kernel's value domain, not the wire, bounds its years. */
+  static void requireDate(String epochMs) {
+    if (epochMs == null || !epochMs.equals(Long.toString(parseEpochMs(epochMs)))) {
+      throw new IllegalArgumentException("date milliseconds are not the canonical text of a Java long");
+    }
+  }
+
+  private static long parseEpochMs(String epochMs) {
+    try {
+      return Long.parseLong(epochMs);
+    } catch (NumberFormatException exception) {
+      throw new IllegalArgumentException("date milliseconds are not a signed 64-bit integer", exception);
+    }
+  }
+
+  /** A Double's canonical bit text, whatever the bits: the kernel's codec, not the wire, excludes negative zero. */
+  static void requireDouble(String bits) {
+    if (bits == null || !bits.equals(doubleBits(Double.longBitsToDouble(parseBits(bits))))) {
+      throw new IllegalArgumentException("double bits are not the canonical text of a Java double");
+    }
+  }
+
+  private static long parseBits(String bits) {
+    try {
+      return Long.parseUnsignedLong(bits);
+    } catch (NumberFormatException exception) {
+      throw new IllegalArgumentException("double bits are not an unsigned 64-bit integer", exception);
+    }
+  }
+
+  /** `doubleToLongBits` gives every NaN the one pattern the kernel's values hold. */
+  private static String doubleBits(double value) {
+    return Long.toUnsignedString(Double.doubleToLongBits(value));
+  }
+
   static List<String> requireStringList(List<String> value) {
     if (value == null || value.size() > MAX_LIST_ITEMS) {
       throw new IllegalArgumentException("stringList has at most 32 members");
@@ -67,8 +106,9 @@ final class ScenarioVariableValueProjection {
     var detached = List.copyOf(value);
     for (var member : detached) {
       requireScalar(member);
-      if (member.getBytes(StandardCharsets.UTF_8).length > MAX_MEMBER_BYTES) {
-        throw new IllegalArgumentException("stringList member exceeds 1024 UTF-8 bytes");
+      if (member.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+        throw new IllegalArgumentException(
+            "stringList member exceeds " + MAX_TEXT_BYTES + " UTF-8 bytes");
       }
     }
     return detached;
@@ -96,6 +136,8 @@ final class ScenarioVariableValueProjection {
       case ListValue ignored -> requireStructuredShape(value);
       case MapValue ignored -> requireStructuredShape(value);
       case DecimalValue ignored -> {}
+      case DoubleValue ignored -> {}
+      case DateValue ignored -> {}
       case StringValue ignored -> {}
       case BooleanValue ignored -> {}
       case NullValue ignored -> {}
@@ -132,6 +174,8 @@ final class ScenarioVariableValueProjection {
       // order, and every nested Integer as its named class through the IntegerValue arm.
       case DecimalValue decimalValue ->
           BigDecimal.valueOf(Long.parseLong(decimalValue.coefficient()), decimalValue.scale());
+      case DoubleValue doubleValue -> Double.valueOf(Double.longBitsToDouble(parseBits(doubleValue.bits())));
+      case DateValue dateValue -> new Date(parseEpochMs(dateValue.epochMs()));
       case ListValue listValue -> {
         var items = new ArrayList<Object>(listValue.value().size());
         listValue.value().forEach(item -> items.add(toEngineValue(item)));
@@ -181,6 +225,8 @@ final class ScenarioVariableValueProjection {
       case Integer integerValue -> new IntegerValue(integerValue.longValue());
       case Short shortValue -> new IntegerValue(shortValue.longValue());
       case BigDecimal decimalValue -> projectDecimal(decimalValue);
+      case Double doubleValue -> new DoubleValue(doubleBits(doubleValue));
+      case Date dateValue -> new DateValue(Long.toString(dateValue.getTime()));
       case List<?> list when root && list.stream().allMatch(String.class::isInstance) ->
           new StringListValue(requireHostStringList(list));
       case List<?> list -> new ListValue(list.stream().map(item -> projectHost(item, false)).toList());
@@ -236,7 +282,7 @@ final class ScenarioVariableValueProjection {
         requireMembers(mapValue.value().size());
         String previous = null;
         for (var entry : mapValue.value()) {
-          requireMember(entry.name());
+          requireMember(entry.name(), MAX_NAME_BYTES);
           if (previous != null && WireStrings.compare(previous, entry.name()) >= 0) {
             throw new IllegalArgumentException("Map keys must be unique and in Unicode scalar order");
           }
@@ -244,11 +290,13 @@ final class ScenarioVariableValueProjection {
           requireStructuredShape(entry.value());
         }
       }
-      case StringValue stringValue -> requireMember(stringValue.value());
+      case StringValue stringValue -> requireMember(stringValue.value(), MAX_TEXT_BYTES);
       case StringListValue ignored -> throw new IllegalArgumentException(
           "a legacy stringList is never nested in a structured value");
       case IntegerValue ignored -> {}
       case DecimalValue ignored -> {}
+      case DoubleValue ignored -> {}
+      case DateValue ignored -> {}
       case BooleanValue ignored -> {}
       case NullValue ignored -> {}
     }
@@ -260,10 +308,10 @@ final class ScenarioVariableValueProjection {
     }
   }
 
-  private static void requireMember(String value) {
+  private static void requireMember(String value, int maximumBytes) {
     requireScalar(value);
-    if (value.getBytes(StandardCharsets.UTF_8).length > MAX_MEMBER_BYTES) {
-      throw new IllegalArgumentException("structured String exceeds 1024 UTF-8 bytes");
+    if (value.getBytes(StandardCharsets.UTF_8).length > maximumBytes) {
+      throw new IllegalArgumentException("structured String exceeds " + maximumBytes + " UTF-8 bytes");
     }
   }
 
@@ -303,6 +351,8 @@ final class ScenarioVariableValueProjection {
       case NullValue ignored -> Map.of("kind", "null");
       case DecimalValue decimalValue -> Map.of(
           "kind", "decimal", "coefficient", decimalValue.coefficient(), "scale", decimalValue.scale());
+      case DoubleValue doubleValue -> Map.of("kind", "double", "bits", doubleValue.bits());
+      case DateValue dateValue -> Map.of("kind", "date", "epochMs", dateValue.epochMs());
       case ListValue listValue -> wireValueShape(
           "list", listValue.value().stream().map(ScenarioVariableValueProjection::wireValueShape).toList());
       case MapValue mapValue -> wireValueShape("map", mapValue.value().stream()

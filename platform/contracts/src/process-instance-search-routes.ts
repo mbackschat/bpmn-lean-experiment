@@ -21,6 +21,7 @@ export function processInstancesPath(
   path = appendOptionalString(path, "processId", decoded.processId);
   path = appendOptionalNumber(path, "version", decoded.version);
   path = appendOptionalString(path, "sourceSha256", decoded.sourceSha256);
+  path = appendOptionalString(path, "businessKey", decoded.businessKey);
   path = appendOptionalString(path, "cursor", decoded.cursor);
   return appendOptionalNumber(path, "limit", decoded.limit);
 }
@@ -64,6 +65,7 @@ export function matchProcessInstancesPath(
       case "processInstanceId":
       case "processId":
       case "sourceSha256":
+      case "businessKey":
         parsed[key] = value;
         break;
       case "cursor":

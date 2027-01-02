@@ -67,7 +67,7 @@ async function lower(row: string, entry: RowSource): Promise<KernelJson> {
       const bytes = readFileSync(path.join(projectRoot, relativePath));
       return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
     };
-    const decisions = (entry.decisions ?? []).map(bound);
+    const decisions = (entry.decisions ?? []).map((relativePath) => ({ name: relativePath, ...bound(relativePath) }));
     const read = await readCaseSource({ relativePath: entry.source, ...bound(entry.source), overlay: null, decisions }, entry.profile);
     if (read.kind === "refused") throw new Error(`${row}: the reader refuses ${entry.source}: ${read.code}`);
     return read.program;

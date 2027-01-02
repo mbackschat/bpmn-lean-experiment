@@ -1,9 +1,11 @@
+import { longestBackoffMs } from "./recovery-backoff.js";
 import {
   InvalidRecoveryInputError,
   recoveryBounds,
 } from "./recovery-contracts.js";
 import type {
-  ClaimCandidatesInput,
+  ClaimFirstInput,
+  EnqueueCandidatesInput,
   FailLeaseInput,
   RecoveryLease,
   RetryLeaseInput,
@@ -13,51 +15,59 @@ const canonicalUuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const textEncoder = new TextEncoder();
 
-export type ClaimCandidatesSnapshot = Readonly<{
-  family: string;
-  candidateKeys: readonly Uint8Array[];
-  batchSize: number;
-  leaseDurationMs: number;
-  workerId: Uint8Array;
-  createLeaseToken: () => string;
-}>;
-
-export function snapshotClaimCandidates(
-  input: ClaimCandidatesInput,
-): ClaimCandidatesSnapshot {
+export function snapshotCandidates(input: EnqueueCandidatesInput): Required<EnqueueCandidatesInput> {
   validateFamily(input.family);
-  validateBoundedInteger(input.batchSize, "batchSize", recoveryBounds.batchSize);
-  validateBoundedInteger(
-    input.leaseDurationMs,
-    "leaseDurationMs",
-    recoveryBounds.durationMs,
-  );
-  validateByteValue(input.workerId, "workerId", recoveryBounds.workerIdBytes);
   if (input.candidateKeys.length > recoveryBounds.candidateCount) {
     throw new InvalidRecoveryInputError(
       "candidateKeys",
       `must contain at most ${recoveryBounds.candidateCount}`,
     );
   }
-  const candidateKeys = input.candidateKeys.map((key, index) => {
-    validateByteValue(key, `candidateKeys[${index}]`, recoveryBounds.itemKeyBytes);
+  return {
+    family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys"), sparesAbandoned: input.sparesAbandoned === true, longestWaitMs: longestWaitOf(input),
+  };
+}
+
+export function snapshotClaim(input: ClaimFirstInput): Required<ClaimFirstInput> {
+  validateFamily(input.family);
+  validateBoundedInteger(input.itemKeys.length, "itemKeys", recoveryBounds.offeredKeys);
+  validateLeaseToken(input.leaseToken);
+  return {
+    ...input,
+    itemKeys: distinctKeys(input.itemKeys, "itemKeys"),
+    longestWaitMs: longestWaitOf(input),
+    ...snapshotLeaseTerms(input),
+  };
+}
+
+function longestWaitOf({ longestWaitMs = longestBackoffMs }: Readonly<{ longestWaitMs?: number }>): number {
+  validateBoundedInteger(longestWaitMs, "longestWaitMs", recoveryBounds.durationMs);
+  return longestWaitMs;
+}
+
+/** What every lease of one Worker has alike. */
+export function snapshotLeaseTerms(
+  { workerId, leaseDurationMs }: Readonly<{ workerId: Uint8Array; leaseDurationMs: number }>,
+): Readonly<{ workerId: Uint8Array; leaseDurationMs: number }> {
+  validateBoundedInteger(leaseDurationMs, "leaseDurationMs", recoveryBounds.durationMs);
+  validateByteValue(workerId, "workerId", recoveryBounds.workerIdBytes);
+  return { workerId: Uint8Array.from(workerId), leaseDurationMs };
+}
+
+/** A key as text, to compare it by. */
+export function keyText(key: Uint8Array): string {
+  return Buffer.from(key).toString("hex");
+}
+
+function distinctKeys(keys: readonly Uint8Array[], field: string): readonly Uint8Array[] {
+  const detached = keys.map((key, index) => {
+    validateByteValue(key, `${field}[${index}]`, recoveryBounds.itemKeyBytes);
     return Uint8Array.from(key);
   });
-  const identities = new Set(candidateKeys.map((key) => Buffer.from(key).toString("hex")));
-  if (identities.size !== candidateKeys.length) {
-    throw new InvalidRecoveryInputError("candidateKeys", "must not contain duplicates");
+  if (new Set(detached.map(keyText)).size !== detached.length) {
+    throw new InvalidRecoveryInputError(field, "must not contain duplicates");
   }
-  if (typeof input.createLeaseToken !== "function") {
-    throw new InvalidRecoveryInputError("createLeaseToken", "must be a function");
-  }
-  return {
-    family: input.family,
-    candidateKeys,
-    batchSize: input.batchSize,
-    leaseDurationMs: input.leaseDurationMs,
-    workerId: Uint8Array.from(input.workerId),
-    createLeaseToken: input.createLeaseToken,
-  };
+  return detached;
 }
 
 export function snapshotLease(lease: RecoveryLease): RecoveryLease {
@@ -80,7 +90,12 @@ export function snapshotRetry(input: RetryLeaseInput): RetryLeaseInput {
     "retryDelayMs",
     recoveryBounds.durationMs,
   );
-  return { retryDelayMs: input.retryDelayMs };
+  if (input.apply !== undefined && typeof input.apply !== "function") {
+    throw new TypeError("recovery retry apply must be a function");
+  }
+  return input.apply === undefined
+    ? { retryDelayMs: input.retryDelayMs }
+    : { retryDelayMs: input.retryDelayMs, apply: input.apply };
 }
 
 export function snapshotFailure(input: FailLeaseInput): FailLeaseInput {

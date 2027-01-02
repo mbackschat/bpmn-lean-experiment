@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_StartListenerWritesThenRaisesOwnConditional"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-raises:start-listener-writes-then-raises-own-conditional">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_StartListenerWritesThenRaisesOwnConditional" name="A start listener writes what its task's Conditional boundary reads and raises into the task's Error boundary" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Work" name="Do the work">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="javascript">execution.setVariable('flag', execution.getVariable('go')); throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised after the write');</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Caught" name="Raised error caught" attachedToRef="Work">
+      <bpmn:errorEventDefinition id="ED_Caught" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Ready" name="Ready" attachedToRef="Work">
+      <bpmn:conditionalEventDefinition id="Ready_Ced">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Handler_Caught" name="Handle the raised error" />
+    <bpmn:userTask id="Handler_Ready" name="Handle the readiness" />
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:endEvent id="End_Caught" />
+    <bpmn:endEvent id="End_Ready" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_End_Work" sourceRef="Work" targetRef="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Caught_Handler_Caught" sourceRef="Caught" targetRef="Handler_Caught" />
+    <bpmn:sequenceFlow id="Flow_Handler_Caught_End_Caught" sourceRef="Handler_Caught" targetRef="End_Caught" />
+    <bpmn:sequenceFlow id="Flow_Ready_Handler_Ready" sourceRef="Ready" targetRef="Handler_Ready" />
+    <bpmn:sequenceFlow id="Flow_Handler_Ready_End_Ready" sourceRef="Handler_Ready" targetRef="End_Ready" />
+  </bpmn:process>
+</bpmn:definitions>

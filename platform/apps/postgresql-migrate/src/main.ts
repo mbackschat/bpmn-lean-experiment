@@ -9,6 +9,9 @@ import {
 import {
   runPlatformPostgresqlMigrations,
 } from "./migration-composition.js";
+import {
+  reportPlatformPostgresqlMigrationFailure,
+} from "./migration-failure.js";
 
 export async function runPlatformPostgresqlMigrationCommand(
   environment: NodeJS.ProcessEnv = process.env,
@@ -26,8 +29,8 @@ function isEntryPoint(moduleUrl: string, argvEntry: string | undefined): boolean
 }
 
 if (isEntryPoint(import.meta.url, process.argv[1])) {
-  void runPlatformPostgresqlMigrationCommand().catch(() => {
-    process.stderr.write("PostgreSQL migration failed.\n");
+  void runPlatformPostgresqlMigrationCommand().catch((error: unknown) => {
+    reportPlatformPostgresqlMigrationFailure(error);
     process.exitCode = 1;
   });
 }

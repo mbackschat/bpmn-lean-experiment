@@ -1,0 +1,69 @@
+{
+  "kind": "scenario",
+  "id": "compensation-esp-async-before-job-interrupted",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-esp-async-before-handler-job-interrupted",
+    "relativePath": "scenarios/open-rows/compensation-event-subprocess-async-before/handler-job-interrupted.bpmn",
+    "sha256": "cf533e6bfcad1bebad03ea4856f68d589ba604293ffb802f4b69b1a2654bf6a1",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-UserTask_Task-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Task",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-fire-Timer_Outer-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Timer_Outer",
+        "activation": 1
+      },
+      "logicalTimeMs": 3600000
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-UserTask_Interrupted-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Interrupted",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.7",
+      "BPMN 2.0.2 §10.7.2",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/CompensationEventHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStartCreateScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/CompensationUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

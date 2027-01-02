@@ -37,7 +37,7 @@ const unwalked: ReadonlySet<string> = new Set(["bpmn:ExtensionElements", "bpmn:R
 export interface Classified {
   readonly definitions: ElementRecord;
   readonly consumedBy: (element: ElementRecord) => ReadonlySet<string>;
-  /** The standard properties of each element a reading carried (`ReadContext.readStandard`), which are not retained. */
+  /** The standard properties of each element a reading carried (`ReadContext.readStandard`), which are neither retained nor refused. */
   readonly standardReadBy: (element: ElementRecord) => ReadonlySet<string>;
   readonly inertAttributes: ReadonlySet<string>;
   /** The namespaces read as CIB's (`extensionNamespacesOf`). */
@@ -45,6 +45,15 @@ export interface Classified {
 }
 
 const descriptorOf = (element: ElementRecord): ElementDescriptor => element.$descriptor as ElementDescriptor;
+/** The elements a property's value holds, one or several. */
+const elementsOf = (value: unknown): ReadonlyArray<ElementRecord> => {
+  const single = asElement(value);
+  return asElementArray(value) ?? (single === undefined ? [] : [single]);
+};
+const walked = (child: ElementRecord): boolean => {
+  const type = String(child.$type);
+  return type.startsWith(bpmnPrefix) && !unwalked.has(type);
+};
 
 /** The row of the most specific type in `element`'s type chain that classifies `property`; none is refused. */
 export function propertyClass(element: ElementRecord, property: string): PropertyClass | undefined {
@@ -72,6 +81,34 @@ const present = (element: ElementRecord, property: string): boolean => {
   return lexeme === undefined || typeof value === "object" || String(value) !== lexeme;
 };
 
+const isNamespaceDeclaration = (name: string): boolean => name === "xmlns" || name.startsWith("xmlns:");
+
+/**
+ * Whether `element` carries nothing but the standard properties `allowed`: no other standard property and no attribute of
+ * any other namespace, whatever its prefix. A namespace declaration carries nothing.
+ */
+export const carriesOnly = (element: ElementRecord, allowed: ReadonlySet<string>): boolean =>
+  Object.keys(asElement(element.$attrs) ?? {}).every(isNamespaceDeclaration) &&
+  Object.getOwnPropertyNames(element).every((property) => parserKeys.has(property) || allowed.has(property) || !present(element, property));
+
+/** The elements the walk below visits that name each element by a reference, once per reference. */
+export function referrersOf(definitions: ElementRecord): ReadonlyMap<ElementRecord, readonly ElementRecord[]> {
+  const found = new Map<ElementRecord, ElementRecord[]>();
+  const visit = (element: ElementRecord): void => {
+    const descriptor = descriptorOf(element);
+    for (const property of Object.getOwnPropertyNames(element)) {
+      const declared = descriptor.propertiesByName[property];
+      if (parserKeys.has(property) || declared?.isVirtual === true) continue;
+      for (const value of elementsOf(element[property])) {
+        if (declared?.isReference === true) found.set(value, [...(found.get(value) ?? []), element]);
+        else if (walked(value)) visit(value);
+      }
+    }
+  };
+  visit(definitions);
+  return found;
+}
+
 /**
  * Refuses the first element, in document order, carrying a property the classification refuses or a check rejects; the
  * extensions no reading consumed, in document order, for admission.
@@ -92,11 +129,7 @@ function walk(classified: Classified, element: ElementRecord, retained: Retained
     if (declared?.isVirtual === true || !present(element, property)) continue;
     applyClass(classified, element, property, propertyClass(element, property), retained);
     if (declared?.isReference === true) continue;
-    const value = element[property];
-    for (const child of asElementArray(value) ?? (asElement(value) === undefined ? [] : [asElement(value) as ElementRecord])) {
-      const type = String(child.$type);
-      if (type.startsWith(bpmnPrefix) && !unwalked.has(type)) walk(classified, child, retained);
-    }
+    for (const child of elementsOf(element[property])) if (walked(child)) walk(classified, child, retained);
   }
 }
 
@@ -110,6 +143,9 @@ function applyClass(
     case PropertyClassTag.Inert:
     case PropertyClassTag.Typing:
       return;
+    case PropertyClassTag.Carried:
+      if (classified.standardReadBy(element).has(property)) return;
+      throw new ReadRefusal(ReadRefusalCode.UnknownProperty, optionalId(element), where);
     case PropertyClassTag.Refused:
       throw new ReadRefusal(ReadRefusalCode.UnknownProperty, optionalId(element), where);
     case PropertyClassTag.Checked:

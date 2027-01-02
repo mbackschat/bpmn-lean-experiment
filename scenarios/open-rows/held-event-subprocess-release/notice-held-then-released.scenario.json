@@ -1,0 +1,90 @@
+{
+  "kind": "scenario",
+  "id": "held-event-subprocess-release-notice-held-then-released",
+  "profile": "bpmn-2.0.2",
+  "bpmn": {
+    "id": "held-event-subprocess-release-held-notice",
+    "relativePath": "scenarios/open-rows/held-event-subprocess-release/held-notice.bpmn",
+    "sha256": "065085ae3c0d514af0be740e0ff68ed24ad90046adcac1b9510205251040c55a",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_notice_held_then_released",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-NoticeStart",
+      "occurrence": {
+        "processInstanceId": "Instance_notice_held_then_released",
+        "elementId": "NoticeStart",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Notice"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Prepare",
+      "occurrence": {
+        "processInstanceId": "Instance_notice_held_then_released",
+        "elementId": "Prepare",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "DataOutput_Context",
+            "value": {
+              "kind": "string",
+              "value": "ready"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-NoticeTask",
+      "occurrence": {
+        "processInstanceId": "Instance_notice_held_then_released",
+        "elementId": "NoticeTask",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_notice_held_then_released",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 Clause 13.5.4"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

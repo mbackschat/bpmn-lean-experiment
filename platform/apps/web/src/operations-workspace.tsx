@@ -6,6 +6,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { WorkspaceTabs } from "@bpmn-lean/platform-ui-kit";
 
 import { ActionHistoryPanel } from "./action-history-panel.tsx";
+import { ClaimedTasksPanel } from "./claimed-tasks-panel.tsx";
 import type { WorkApiClient } from "./work-tasks-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { IncidentsPanel } from "./incidents-panel.tsx";
@@ -13,19 +14,33 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
+import type { OpenRequests } from "./open-requests.ts";
 import { ProcessInstanceSearchPanel } from "./process-instance-search-panel.tsx";
-import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { TimerStartsPanel } from "./timer-starts-panel.tsx";
+import type { TimerStartsApi } from "./timer-starts-api.ts";
+import { SendingWorkspace } from "./sending-workspace.tsx";
+import type { SentMessagesApi } from "./sent-messages-api.ts";
+import type { SentSignalsApi } from "./sent-signals-api.ts";
+import type { OperatorRight } from "./signed-in-person.ts";
+import { isOperationsTab, type OperationsSearch, type WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./operations-workspace.module.css";
 
 export type OperationsWorkspaceProps = Readonly<{
-  definitionApi: Pick<DefinitionApiClient, "getPresentation" | "listDefinitions" | "listVersions">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation" | "listDefinitions" | "listVersions">;
   metricsApi: FlowNodeMetricsApi;
   incidentApi: IncidentOperationsApi;
-  workAuditApi: Pick<WorkApiClient, "readAudit">;
+  workApi: Pick<WorkApiClient, "freeTask" | "listClaimedTasks" | "readAudit">;
   operatorAuditApi: OperatorAuditApi;
   processExecutionApi: ProcessExecutionApi;
   processInstanceSearchApi: ProcessInstanceSearchApi;
+  timerStartsApi: TimerStartsApi;
+  sentMessagesApi: SentMessagesApi;
+  sentSignalsApi: SentSignalsApi;
+  /** The Messages and Signals that this tab sent and has no answer for. */
+  openMessages: OpenRequests;
+  operator: OperatorRight;
   initialInstance?: PublicProcessInstanceIdentity;
+  initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
 }>;
 
@@ -34,14 +49,21 @@ export function OperationsWorkspace({
   definitionApi,
   metricsApi,
   incidentApi,
-  workAuditApi,
+  workApi,
   operatorAuditApi,
   processExecutionApi,
   processInstanceSearchApi,
+  timerStartsApi,
+  sentMessagesApi,
+  sentSignalsApi,
+  openMessages,
+  operator,
   initialInstance,
+  initialFound = false,
   navigation,
 }: OperationsWorkspaceProps) {
   const [localTab, setTab] = useState("process-instances");
+  const [localFindClaimed, setFindClaimed] = useState<string>();
   const tab = navigation?.search.tab ?? (navigation === undefined ? localTab : "process-instances");
   useEffect(() => {
     if (initialInstance !== undefined) setTab("process-instances");
@@ -53,7 +75,7 @@ export function OperationsWorkspace({
         selectedKey={tab}
         onSelectionChange={(next) => {
           if (navigation === undefined) setTab(next);
-          else if (next === "process-instances" || next === "incidents" || next === "audit" || next === "metrics") {
+          else if (isOperationsTab(next)) {
             navigation.navigate({ ...navigation.search, tab: next });
           }
         }}
@@ -66,10 +88,13 @@ export function OperationsWorkspace({
               api={processInstanceSearchApi}
               definitionApi={definitionApi}
               executionApi={processExecutionApi}
+              incidentApi={incidentApi}
               operatorAuditApi={operatorAuditApi}
               isActive={tab === "process-instances"}
+              {...(navigation === undefined || operator.isOperator !== true ? {}
+                : { onSendMessage: (instance: string) => { navigation.navigate({ ...navigation.search, tab: "messages", sendTo: instance }); } })}
               {...(navigation === undefined ? {} : { navigation })}
-              {...(initialInstance === undefined ? {} : { initialInstance })}
+              {...(initialInstance === undefined ? {} : { initialInstance, initialFound })}
             />
           ),
         }, {
@@ -85,13 +110,56 @@ export function OperationsWorkspace({
             />
           ),
         }, {
+          id: "timers",
+          label: "Timers",
+          content: (
+            <TimerStartsPanel
+              api={timerStartsApi}
+              {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
+            />
+          ),
+        }, {
+          id: "messages",
+          label: "Messages and Signals",
+          keepMounted: true,
+          content: (
+            <SendingWorkspace
+              messagesApi={sentMessagesApi}
+              signalsApi={sentSignalsApi}
+              requests={openMessages}
+              operator={operator}
+              isActive={tab === "messages"}
+              {...(navigation === undefined ? {} : {
+                sendTo: tab === "messages" ? navigation.search.sendTo : undefined,
+                onSendToTaken: () => {
+                  const { sendTo, ...search } = navigation.search;
+                  navigation.navigate(search, true);
+                },
+                onOpenInstance: (instance: string) => { navigation.navigate({ instance }); },
+              })}
+            />
+          ),
+        }, {
+          id: "claimed-tasks",
+          label: "Claimed tasks",
+          content: (
+            <ClaimedTasksPanel
+              api={workApi}
+              find={navigation === undefined ? localFindClaimed : navigation.search.findClaimed}
+              onFind={(find) => {
+                if (navigation === undefined) setFindClaimed(find);
+                else navigation.navigate({ tab: "claimed-tasks", ...(find === undefined ? {} : { findClaimed: find }) });
+              }}
+            />
+          ),
+        }, {
           id: "metrics",
           label: "Process metrics",
           content: <ProcessMetricsWorkspace definitionApi={definitionApi} metricsApi={metricsApi} {...(navigation === undefined ? {} : { navigation })} />,
         }, {
           id: "audit",
           label: "Action history",
-          content: <ActionHistoryPanel workApi={workAuditApi} incidentApi={incidentApi} {...(navigation === undefined ? {} : { navigation })} />,
+          content: <ActionHistoryPanel workApi={workApi} incidentApi={incidentApi} {...(navigation === undefined ? {} : { navigation })} />,
         }]}
       />
     </div>

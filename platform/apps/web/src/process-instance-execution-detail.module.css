@@ -77,7 +77,14 @@
   gap: var(--ui-space-3);
 }
 
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
 .status,
+.success,
 .error {
   margin: 0;
   border-radius: var(--ui-radius-control);
@@ -86,6 +93,11 @@
 
 .status {
   background: var(--ui-color-inset);
+}
+
+.success {
+  background: var(--ui-color-success-surface);
+  color: var(--ui-color-success);
 }
 
 .error {

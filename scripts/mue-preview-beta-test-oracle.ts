@@ -45,7 +45,7 @@ export const muePreviewBetaTestOracle = [
     evidenceKind: "reviewedCheckpointOnly",
     evidenceLabel: "Reviewed checkpoint only",
     productSurface: "None",
-    productSurfaceLabel: "No Product 2 executable surface",
+    productSurfaceLabel: "No executable surface in the platform",
     boundary: "Approved first green final-implementation semantic checkpoint",
     remainingLimit: "scheduled-mode admission, region footprints, and arbitrary-batch theorem remain open.",
   },
@@ -57,7 +57,7 @@ export const muePreviewBetaTestOracle = [
     productSurface: "About",
     productSurfaceLabel: "About",
     boundary: "Closure-reviewed bounded parallel User Task capability",
-    remainingLimit: "no dedicated Product 2 journey is claimed.",
+    remainingLimit: "no dedicated journey in the platform is claimed.",
   },
   {
     id: "MECHANISM-MATURITY-EVIDENCE",
@@ -95,8 +95,8 @@ export const muePreviewBetaTestOracle = [
     evidenceKind: "reviewedCheckpointOnly",
     evidenceLabel: "Reviewed checkpoint only",
     productSurface: "None",
-    productSurfaceLabel: "No Product 2 executable surface",
+    productSurfaceLabel: "No executable surface in the platform",
     boundary: "First reviewed end-to-end private Compensation checkpoint",
-    remainingLimit: "profile registration, public commands, corpus, and Product 2 capability remain absent.",
+    remainingLimit: "profile registration, public commands, corpus, and platform capability remain absent.",
   },
 ] as const satisfies ReadonlyArray<MuePreviewBetaTestOracleRow>;

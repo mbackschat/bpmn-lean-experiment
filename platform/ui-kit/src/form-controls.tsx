@@ -68,10 +68,12 @@ export type BooleanChoiceProps = Readonly<{
   onChange?: (value: boolean) => void;
   isDisabled?: boolean;
   isInvalid?: boolean;
+  /** Whether it must be answered, by default yes. */
+  isRequired?: boolean;
   errorMessage?: ReactNode;
 }>;
 
-/** Required Boolean choice that preserves the distinction between no value and false. */
+/** Boolean choice that preserves the distinction between no value and false. */
 export function BooleanChoice({
   label,
   name,
@@ -80,13 +82,14 @@ export function BooleanChoice({
   onChange,
   isDisabled,
   isInvalid,
+  isRequired = true,
   errorMessage,
 }: BooleanChoiceProps) {
   return (
     <RadioGroup
       className={styles.booleanChoice!}
       name={name}
-      isRequired
+      isRequired={isRequired}
       {...(isDisabled === undefined ? {} : { isDisabled })}
       {...(isInvalid === undefined ? {} : { isInvalid })}
       {...(value === undefined ? {} : { value: value === null ? "" : String(value) })}

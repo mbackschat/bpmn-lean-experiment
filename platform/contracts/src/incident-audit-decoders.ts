@@ -5,7 +5,10 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodeMarkedHistory } from "./history-marks.js";
+import { decodeAuditOrder } from "./audit-cursor.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
+import { decodePublicHeldStepId } from "./held-steps.js";
 import {
   IncidentAuditApiErrorCodes,
 } from "./incident-errors.js";
@@ -33,6 +36,7 @@ const requestFields = new Set([
   "incidentGeneration",
   "incidentProcessInstanceId",
   "limit",
+  "order",
 ]);
 const opaqueCursor = /^v1\.[A-Za-z0-9_-]+$/u;
 const canonicalUtcInstant =
@@ -44,13 +48,14 @@ export function decodeIncidentAuditEvent(
   label = "incident audit event",
 ): IncidentAuditEvent {
   requireObject(value, label);
+  const actionKind = decodeIncidentAuditActionKind(readOwn(value, "actionKind"), `${label}.actionKind`);
   requireExactKeys(value, label, [
     "actionId",
     "actionKind",
     "actorId",
     "eventId",
     "hostingProcessInstanceId",
-    "incidentId",
+    ...incidentAuditSubjectKeys(actionKind),
     "outcome",
     "recordedAt",
   ]);
@@ -58,14 +63,9 @@ export function decodeIncidentAuditEvent(
     readOwn(value, "hostingProcessInstanceId"),
     `${label}.hostingProcessInstanceId`,
   );
-  const incidentId = decodePublicEffectIncidentId(
-    readOwn(value, "incidentId"),
-    `${label}.incidentId`,
-  );
-  if (hostingProcessInstanceId !== incidentId.effectId.processInstanceId) {
-    throw new TypeError(`${label}.hosting identity must equal incident identity`);
-  }
-  return {
+  const actionId = requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`);
+  const outcome = decodeIncidentAuditOutcome(readOwn(value, "outcome"), `${label}.outcome`);
+  const recorded = {
     eventId: requireNonemptyString(readOwn(value, "eventId"), `${label}.eventId`),
     actorId: requireNonemptyString(readOwn(value, "actorId"), `${label}.actorId`),
     recordedAt: decodeCanonicalIncidentAuditTimestamp(
@@ -73,23 +73,32 @@ export function decodeIncidentAuditEvent(
       `${label}.recordedAt`,
     ),
     hostingProcessInstanceId,
-    incidentId,
-    actionId: requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`),
-    actionKind: decodeIncidentAuditActionKind(
-      readOwn(value, "actionKind"),
-      `${label}.actionKind`,
-    ),
-    outcome: decodeIncidentAuditOutcome(
-      readOwn(value, "outcome"),
-      `${label}.outcome`,
-    ),
   };
+  if (actionKind === "cancelInstance") return { ...recorded, actionId, actionKind, outcome };
+  if (actionKind === "releaseHeldStep") {
+    return { ...recorded, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`), actionId, actionKind, outcome };
+  }
+  const incidentId = decodePublicEffectIncidentId(readOwn(value, "incidentId"), `${label}.incidentId`);
+  return { ...recorded, incidentId, actionId, actionKind, outcome };
+}
+
+/** The member by which an event of `actionKind` names its subject. A cancelled instance is the hosting one, which every event names. */
+export function incidentAuditSubjectKeys(actionKind: IncidentAuditActionKind): readonly string[] {
+  switch (actionKind) {
+    case "retryIncident":
+    case "cancelIncidentProcess":
+      return ["incidentId"];
+    case "releaseHeldStep":
+      return ["heldStepId"];
+    case "cancelInstance":
+      return [];
+  }
 }
 
 /** Decodes one public audit page while keeping insertion ordinals private. */
 export function decodeIncidentAuditPage(value: unknown): IncidentAuditPage {
   requireObject(value, "incident audit page");
-  requireExactKeys(value, "incident audit page", ["events", "nextCursor"]);
+  requireExactKeys(value, "incident audit page", ["completeness", "events", "marks", "nextCursor"]);
   const eventsValue = readOwn(value, "events");
   if (!Array.isArray(eventsValue)) {
     throw new TypeError("incident audit page.events must be an array");
@@ -109,6 +118,7 @@ export function decodeIncidentAuditPage(value: unknown): IncidentAuditPage {
           nextCursor,
           "incident audit page.nextCursor",
         ),
+    ...decodeMarkedHistory(value, "incident audit page", events.length, decodeIncidentAuditEvent),
   };
 }
 
@@ -164,6 +174,9 @@ export function decodeIncidentAuditRequest(
           ),
         }
       : {}),
+    ...(Object.hasOwn(value, "order")
+      ? { order: decodeAuditOrder(readOwn(value, "order"), "incident audit request.order") }
+      : {}),
     ...(Object.hasOwn(value, "cursor")
       ? {
           cursor: decodeOpaqueIncidentAuditCursor(
@@ -218,6 +231,8 @@ export function decodeIncidentAuditActionKind(
   switch (value) {
     case "retryIncident":
     case "cancelIncidentProcess":
+    case "cancelInstance":
+    case "releaseHeldStep":
       return value;
     default:
       throw new TypeError(`${label} is not public`);
@@ -233,6 +248,7 @@ function decodeIncidentAuditOutcome(
     case "committed":
     case "rejected":
     case "indeterminate":
+    case "outcomeUnknown":
       return value;
     default:
       throw new TypeError(`${label} is not public`);

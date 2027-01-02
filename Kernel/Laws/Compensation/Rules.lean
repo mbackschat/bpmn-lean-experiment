@@ -24,8 +24,8 @@ finds (`Keyed`, `Holds`, `FirstOf`) and of the handlers an advance begins (`Begi
 
 The laws take the program's relations as parameters, `flowFrom` for "a Sequence Flow path leads from one of these
 elements to that one" (`flowReaches` in `Kernel.IL.Paths`), `boundaries` for a subject's boundary Events and `reads` and
-`writes` for the names an element reads and can write, since reading them is the IL's; the proof wave relates them to
-the program. Each law has its non-vacuity witness in `Kernel.Laws.Compensation.Witnesses`: values that satisfy it and,
+`writes` for the names an element reads and can write, since reading them is the IL's, and `earlier` for a subject that had read
+all it read before another wrote; the proof wave relates them to the program. Each law has its non-vacuity witness in `Kernel.Laws.Compensation.Witnesses`: values that satisfy it and,
 where the law could otherwise hold of everything, values that violate it. Nothing executable imports this module.
 -/
 
@@ -44,6 +44,15 @@ def Retains (completed : Bool) (handler : Option ElementId) (implicitGroup : Boo
   match record with
   | some kept => completed = true ∧ (handler.isSome = true ∨ implicitGroup = true) ∧ kept.handler = handler
   | none => completed = false ∨ (handler = none ∧ implicitGroup = false)
+
+/-- The kept records `children` hold what each group among them keeps: one of them is keyed by the group's own key and
+its completion position (`Feature.Compensation.keptRecords`), so the group does not begin empty. -/
+def GroupsFilled (children : List CompensableChild) : Prop :=
+  ∀ child ∈ children, child.handler = none → ∃ inner ∈ children, inner.group = child.group ++ [child.completion]
+
+/-- A record without a handler, a group, keeps a record of its own, and so does every group it keeps. -/
+def Filled (record : Compensable) : Prop :=
+  (record.handler = none → ∃ child ∈ record.children.values, child.group = []) ∧ GroupsFilled record.children.values
 
 /-- A scope occurrence left without completing (`completed = false`) drops every record retained in it and keeps every
 other one. -/
@@ -107,14 +116,15 @@ theorem ReleasesOwn.othersKept {context : ScopeOccurrenceId} {before after : Lis
 /-- §13.5.5's dependency between two records of one trigger (I1): `record`'s handler waits until `other`'s completed when
 a Sequence Flow path leads from a boundary Event of `record`'s subject to `other`'s, a different one, or `record`
 completed first (`before`) and a Sequence Flow path leads from its subject to `other`'s, `other`'s subject reads a name
-`record`'s can write, or both are records of one subject. -/
+`record`'s can write, unless `other`'s had read all it read before `record`'s wrote (`earlier`), or both are records of one subject. -/
 def Precedes (flowFrom : List ElementId → ElementId → Bool) (boundaries : ElementId → List ElementId)
-    (before : Compensable → Compensable → Prop) (reads writes : ElementId → List String) (record other : Compensable) :
-    Prop :=
+    (before : Compensable → Compensable → Prop) (reads writes : ElementId → List String)
+    (earlier : ElementId → ElementId → Prop) (record other : Compensable) : Prop :=
   (record.subject ≠ other.subject ∧ flowFrom (boundaries record.subject) other.subject = true) ∨
     (before record other ∧
       (record.subject = other.subject ∨ flowFrom [record.subject] other.subject = true ∨
-        ∃ name ∈ reads other.subject, name ∈ writes record.subject))
+        (¬ earlier other.subject record.subject ∧
+          ∃ name ∈ reads other.subject, name ∈ writes record.subject)))
 
 /-- A pending handler may start when no pending or running handler must complete before it, unless it is a join whose
 readiness is queued (`CompensationRun.readied`), which only its own readiness unit starts (DC30). -/
@@ -138,8 +148,9 @@ theorem Advances.respectsOrder {precedes : Compensable → Compensable → Prop}
 
 /-- In particular a Sequence Flow from an earlier record's subject keeps its handler waiting for the later one's. -/
 theorem Advances.flowOrder {flowFrom : List ElementId → ElementId → Bool} {boundaries : ElementId → List ElementId}
-    {before : Compensable → Compensable → Prop} {reads writes : ElementId → List String} {run after : CompensationRun}
-    {started : List Compensable} (law : Advances (Precedes flowFrom boundaries before reads writes) run after started)
+    {before : Compensable → Compensable → Prop} {reads writes : ElementId → List String}
+    {unread : ElementId → ElementId → Prop} {run after : CompensationRun} {started : List Compensable}
+    (law : Advances (Precedes flowFrom boundaries before reads writes unread) run after started)
     {record other : Compensable} (earlier : before record other) (flow : flowFrom [record.subject] other.subject = true)
     (waiting : other ∈ run.pending.values ++ run.running.values) : record ∉ started := fun begun =>
   law.respectsOrder begun waiting (.inr ⟨earlier, .inr (.inl flow)⟩)
@@ -274,6 +285,29 @@ theorem BeginsEach.of_fold {β : Type} {begin : State → Compensable → Except
       obtain ⟨entered, begins, rfl⟩ := stepped _ _ _ began
       obtain ⟨started, carried, mapped, rest⟩ := BeginsEach.of_fold stepped records _ _ _ folded
       exact ⟨(entered.2, record) :: started, carried, by simp [mapped], .cons begins rest⟩
+
+/-- A fold over records whose every `step` fails only where `begin` does fails at a record `begin` refuses, after it
+began the records before it as `BeginsEach` says. -/
+theorem BeginsEach.of_failure {β : Type} {begin : State → Compensable → Except Failure (State × ScopeOccurrenceId)}
+    {add : β → ScopeOccurrenceId → Compensable → β} {step : State × β → Compensable → Except Failure (State × β)}
+    (stepped : ∀ now record result, step now record = .ok result →
+      ∃ entered, begin now.1 record = .ok entered ∧ result = (entered.1, add now.2 entered.2 record))
+    {failure : Failure} (refused : ∀ now record, step now record = .error failure → begin now.1 record = .error failure) :
+    ∀ (records : List Compensable) (state : State) (begun : β), records.foldlM step (state, begun) = .error failure →
+      ∃ (started : List (ScopeOccurrenceId × Compensable)) (record : Compensable) (later : List Compensable) (after : State),
+        started.map (·.2) ++ record :: later = records ∧ BeginsEach begin state started after ∧
+          begin after record = .error failure
+  | [], _, _, folded => by cases folded
+  | record :: records, state, begun, folded => by
+    simp only [List.foldlM_cons, bind, Except.bind] at folded
+    split at folded
+    · rename_i failed
+      cases folded
+      exact ⟨[], record, records, state, rfl, .nil _, refused _ _ failed⟩
+    · rename_i next began
+      obtain ⟨entered, begins, rfl⟩ := stepped _ _ _ began
+      obtain ⟨started, last, later, ⟨after, shape, rest, failed⟩⟩ := BeginsEach.of_failure stepped refused records _ _ folded
+      exact ⟨(entered.2, record) :: started, last, later, after, by simp [shape], .cons begins rest, failed⟩
 
 /-- `running` with the handlers `started` began, each under its context, as an advance holds them. -/
 def withStarted (running : TreeMap ScopeOccurrenceId Compensable compare)
@@ -469,12 +503,11 @@ def RecordFrom (program : Program) (state : State) (record : Compensable) (scope
 
 /-- Where a compensation stored in place of `state`'s comes from (the storage provenance): every record it retains and
 every record a run of it holds pending, at the scope occurrence holding it (`RecordFrom`), and every run's resume: a
-resume of a run of `state`, a group's, or one `resumed` admits. -/
+resume of a run of `state`, or one `resumed` admits. -/
 def StoredFrom (program : Program) (state : State) (resumed : Resume → Prop) (compensation : Compensations) : Prop :=
   (∀ record ∈ compensation.retained.values, RecordFrom program state record record.scope) ∧
     ∀ run ∈ compensation.runs, (∀ record ∈ run.pending.values, RecordFrom program state record run.scope) ∧
-      ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨
-        (∃ context, resume = .group context) ∨ resumed resume
+      ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨ resumed resume
 
 /-! ## What the hooks need -/
 

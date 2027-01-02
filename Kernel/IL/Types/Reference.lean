@@ -50,7 +50,9 @@ structure DefinitionRef where
 /-- `namespace` is the root process's Definitions' `targetNamespace`, so that a Call resolved by QName can tell the root
 process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. `version` is the
 version a host's deployment gives the root's process definition and `versionTag` its `camunda:versionTag`, as
-`DefinitionRef` carries a called process's; the kernel reads neither. -/
+`DefinitionRef` carries a called process's; the kernel reads neither. `tenant` is the root process's tenant, which a
+population's deployment gives it, `none` for none; admission refuses one until multi-tenancy's behaviour lands (R-N2,
+`program.tenant`). -/
 structure ProgramIdentity where
   processId : String
   «namespace» : Option String := none
@@ -59,6 +61,19 @@ structure ProgramIdentity where
   deployment : Option Nat := none
   version : Option Nat := none
   versionTag : Option String := none
+  tenant : Option String := none
+
+/-- The definition a Call or a Business Rule Task binds for: the deployment and tenant of the process whose element
+selects (`Program.caller`). CIB binds a callee or a decision by key within the caller definition's tenant unless the
+element names another (`CallableElementUtil.java:46-50`, `BaseCallableElement.java:154-159`). -/
+structure CallerRef where
+  deployment : Option Nat := none
+  tenant : Option String := none
+
+/-- Whether `definition` is of the caller's tenant: a definition no population stamped is the caller's own deployment's,
+so of its tenant. A deployment binding reads no tenant (`CallableElementUtil.java:88-90`). -/
+def DefinitionRef.ofTenant (caller : CallerRef) (definition : DefinitionRef) : Bool :=
+  definition.deployment.isNone || definition.tenant == caller.tenant
 
 /-- Whether `definition` belongs to a deployment no later than the caller's: every carried definition when the caller
 has no deploy ordinal, and an unstamped definition always (PC-SCOPE-03: a Call binds among callees deployed at or
@@ -78,29 +93,36 @@ def CallWork.namesDefinition (resolution : CalledElementResolution) (work : Call
     | .literal key => key == definition.key
     | .expression _ => false
 
-/-- The definitions among `carried` a Call's selector admits for a caller deployed at `callerDeployment`: the eligible
-ones it targets, narrowed by its binding. `latest` keeps the highest version; `deployment` the caller's own deployment;
-a literal `version` or `versionTag` the definitions carrying it; an expression admits none. A definition no population
-stamped is version 1, as every process of a single-instance program is its one deployment's first
+/-- The definitions among `carried` a selector admits under `binding` for `caller`: the eligible ones it `names`,
+narrowed by the binding, one rule for a Call's callee and a Business Rule Task's decision (R-38). `latest` keeps the
+highest version of the caller's tenant; `deployment` the caller's own deployment; a literal `version` or `versionTag`
+the definitions of the caller's tenant carrying it; an expression admits none. A definition no population stamped is version 1,
+as every process of a single-instance program is its one deployment's first
 (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#deployments). More than one result is an ambiguous selector, none a missing one. -/
-def CallWork.selects (resolution : CalledElementResolution) (callerDeployment : Option Nat) (work : CallWork)
+def CallBinding.selects (binding : CallBinding) (caller : CallerRef) (names : DefinitionRef → Bool)
     (carried : List DefinitionRef) : List DefinitionRef :=
-  let targets := carried.filter fun definition =>
-    definition.eligibleFor callerDeployment && work.namesDefinition resolution definition
+  let targets := carried.filter fun definition => definition.eligibleFor caller.deployment && names definition
+  let tenanted := targets.filter (·.ofTenant caller)
   let literal (value : ValueSource) (keep : String → DefinitionRef → Bool) : List DefinitionRef :=
     match value with
-    | .literal text => targets.filter (keep text)
+    | .literal text => tenanted.filter (keep text)
     | .expression _ => []
-  match work.binding with
+  match binding with
   | .latest =>
-    let highest := targets.foldl (fun top definition => max top (definition.version.getD 1)) 1
-    targets.filter (·.version.getD 1 == highest)
-  | .deployment => targets.filter (·.deployment == callerDeployment)
+    let highest := tenanted.foldl (fun top definition => max top (definition.version.getD 1)) 1
+    tenanted.filter (·.version.getD 1 == highest)
+  | .deployment => targets.filter (·.deployment == caller.deployment)
   -- CIB reads a literal version with `Integer.valueOf`, `parseInt`'s decimal reading (`BaseCallableElement.java:95-100`).
   | .version value => literal value fun text definition =>
     match parseJavaInt? text with
     | some number => decide (0 ≤ number) && definition.version.getD 1 == number.toNat
     | none => false
   | .versionTag value => literal value fun text definition => definition.versionTag == some text
+
+/-- The carried definitions a Call's selector admits for `caller` (`CallBinding.selects` over the definitions its target
+names). -/
+def CallWork.selects (resolution : CalledElementResolution) (caller : CallerRef) (work : CallWork)
+    (carried : List DefinitionRef) : List DefinitionRef :=
+  work.binding.selects caller (work.namesDefinition resolution) carried
 
 end Kernel

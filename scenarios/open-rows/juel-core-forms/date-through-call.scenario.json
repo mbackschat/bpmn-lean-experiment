@@ -1,0 +1,43 @@
+{
+  "kind": "scenario",
+  "id": "juel-core-forms-date-through-call",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "juel-core-forms-date-through-call-process",
+    "relativePath": "scenarios/open-rows/juel-core-forms/date-through-call.bpmn",
+    "sha256": "bea97cef9e4f7ede563dd6307757b64cc5b0395a4e090f9ae3fae810e2983208",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-UserTask_Called",
+      "occurrence": {
+        "processInstanceId": "call:5:Run_1:11:Call_Review:1",
+        "elementId": "UserTask_Called",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/model/CallableElementParameter.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/variable/serializer/DateValueSerializer.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java"
+    ]
+  }
+}

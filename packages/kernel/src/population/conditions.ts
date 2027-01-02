@@ -6,7 +6,7 @@
  */
 import { assertNever, elementStart, programChildren, programPublicId, triggerCondition, type Header, type Program } from "../il/types.js";
 import type { Hooks } from "../hooks.js";
-import { StartTriggerTag, recorded, type Result, type StartInput } from "../state.js";
+import { FailureTag, StartTriggerTag, recorded, type Failure, type Result, type StartInput } from "../state.js";
 import { admittedStartsFired } from "../step.js";
 import { issuerContext } from "../step/context.js";
 import {
@@ -16,6 +16,7 @@ import {
   ResolutionTag,
   cascadeBound,
   currentDeployments,
+  refusalOf,
   fanOut,
   fanOutBegin,
   fanningEntries,
@@ -110,13 +111,26 @@ export function evaluateStart(
 }
 
 /**
+ * Lean's `evaluationFormRefusal`: a Conditional evaluation's form no stage admits yet, refused before its scope is read, a
+ * variable marked transient, until a profile selects the mark, then a tenant selector, while the population has one
+ * tenant. The Temporal host asks it too, so its evaluation path skips no form the kernel refuses.
+ */
+export function evaluationFormRefusal(evaluation: ConditionEvaluation): Failure | null {
+  if ((evaluation.transients ?? []).length > 0) return { tag: FailureTag.Rejected, code: "transient-variables-not-admitted" };
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (evaluation.tenant !== undefined) return { tag: FailureTag.Unsupported, code: "command-tenant-selector" };
+  return null;
+}
+
+/**
  * Evaluate the Conditional root starts in scope at `atMs` (PC-CONDITION-02): each that holds starts one instance, each
  * start its own unit of commitment, so a failing start leaves every other start's instance in place (CIB starts all or
  * none, CIB-INT-0033). Every start takes one of the fan-out's receivers, held or not, and the intents a started
  * instance's step left cascade before the next start. The answer is the fan-out of the starts that held or failed and of their cascades, in order, and
  * `fanOut []` when none held. A selector naming no registered deployment is `rejected definition-not-deployed`, a scope
  * without a Conditional start `rejected no-conditional-start` and an `order` naming other starts
- * `rejected discovery-order-mismatch`.
+ * `rejected discovery-order-mismatch`; a variable marked transient is `rejected transient-variables-not-admitted` before
+ * any of it, as a tenant selector is `unsupported command-tenant-selector` (`evaluationFormRefusal`).
  */
 export function evaluateConditions(
   hooks: Hooks,
@@ -127,6 +141,11 @@ export function evaluateConditions(
 ): Refusable<readonly [readonly Instance[], Resolution]> {
   const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
     ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
+  const form = evaluationFormRefusal(evaluation);
+  if (form !== null) {
+    const resolution = refusalOf(form);
+    return resolution.ok ? { ok: true, value: [instances, resolution.value] } : resolution;
+  }
   const scope = selected(registry, evaluation.definition);
   if (scope === undefined) return rejected("definition-not-deployed");
   const starts = conditionalStarts(registry, scope);

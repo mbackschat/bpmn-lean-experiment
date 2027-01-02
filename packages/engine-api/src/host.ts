@@ -3,14 +3,16 @@
  * locators; Workflow and Schedule IDs, Task Queues and Run IDs stay inside Product 1.
  */
 import {
-  Scheduling,
   canonicalJson,
   createHostClientRuntime,
+  engineConfig,
   processInstanceWorkflowId,
   type HostConfig,
   type PopulationHost,
   type ProcessHost,
   type ScheduleHost,
+  type TimerHost,
+  type TemporalTls,
 } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, sha256Hex, type EngineDefinitionIdentity } from "./common.js";
@@ -19,22 +21,31 @@ import type { EngineServedRequirements } from "./definition.js";
 export type EngineHost = Readonly<{
   processes: ProcessHost;
   schedules: ScheduleHost;
+  timers: TimerHost;
   /**
    * The deployment's population ingress, which every definition version registers with and every engine start runs
-   * under: one engine deployment, one population, named by its Task Queue.
+   * under: one engine deployment, one population, named by its Task Queue. Whoever sets the deployment up creates it once
+   * (`setUpEnginePopulation`), and until then every call that needs it fails.
    */
   population: PopulationHost;
   /** The Task Queue the deployment's Workers poll; retained by Temporal and compared on recovery. */
   taskQueue: string;
   served: EngineServedRequirements;
-  /** Activity start-to-close bound, a transport limit that never reaches the kernel. */
-  effectStartToCloseMs: number;
+  /** Told each error that an operation answers with a value naming no cause, and each check of a model that V8 broke off and a repeat answered (`AdmissionRepeated`); what it throws changes no answer. */
+  reportFailure: (error: unknown) => void;
 }>;
 
-/** Every process an engine operation starts runs under durable scheduling: the host owns timers, effects and time. */
-export function engineHostConfig(host: Pick<EngineHost, "effectStartToCloseMs">): HostConfig {
-  return { scheduling: Scheduling.Durable, effectStartToCloseMs: host.effectStartToCloseMs, historyEventBudget: null };
+/** Tells `host`'s owner why an operation answers without what it was asked for. */
+export function reportUnanswered(host: EngineHost, error: unknown): void {
+  try {
+    host.reportFailure(error);
+  } catch {
+    // The answer must not depend on whether its report succeeds.
+  }
 }
+
+/** Every process an engine operation starts runs under durable scheduling: the host owns timers, effects and time. */
+export const engineHostConfig: HostConfig = engineConfig;
 
 /**
  * The population registration request of a definition version: a digest of its identity, so a version, source, profile
@@ -70,11 +81,18 @@ export function engineDefinitionScheduleId(reference: EngineScheduleReference): 
 
 export type EngineHostRuntimeOptions = Readonly<{
   address: string;
+  /** `null` for a connection in the clear. */
+  tls: TemporalTls | null;
   namespace: string;
   taskQueue: string;
   connectTimeoutMs: number;
+  /**
+   * How long an observation of a publication waits while the engine reads an earlier part of it back, before it answers
+   * `unavailable`; 0 without it. A caller that asks again by itself needs none.
+   */
+  earlierPublicationWaitMs?: number;
   served: EngineServedRequirements;
-  effectStartToCloseMs: number;
+  reportFailure: EngineHost["reportFailure"];
 }>;
 
 /** One deployment's host over a lazily opened Temporal connection. */
@@ -87,19 +105,21 @@ export type EngineHostRuntime = Readonly<{
 export function createEngineHostRuntime(options: EngineHostRuntimeOptions): EngineHostRuntime {
   const runtime = createHostClientRuntime({
     address: options.address,
+    tls: options.tls,
     namespace: options.namespace,
     taskQueue: requireWireString(options.taskQueue, "taskQueue"),
     connectTimeoutMs: options.connectTimeoutMs,
+    ...(options.earlierPublicationWaitMs === undefined ? {} : { earlierRunWaitMs: options.earlierPublicationWaitMs }),
   });
-  const config = engineHostConfig(options);
   return {
     host: {
       processes: runtime.processes,
       schedules: runtime.schedules,
-      population: runtime.population(options.taskQueue, config),
+      timers: runtime.timers(engineHostConfig),
+      population: runtime.population(options.taskQueue, engineHostConfig),
       taskQueue: options.taskQueue,
       served: { ...options.served },
-      effectStartToCloseMs: options.effectStartToCloseMs,
+      reportFailure: options.reportFailure,
     },
     ensureConnected: () => runtime.ensureConnected(),
     close: () => runtime.close(),

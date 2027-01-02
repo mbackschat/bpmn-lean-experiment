@@ -1,0 +1,214 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "message-start-population-process-criterion-inside-one-instance",
+    "sha256": "223678371f62ba5fe32c5738ca472143a39765447f148f17455c75e6bb1ca0f5"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "invoice-collection",
+        "versions": [
+          {
+            "key": "Process_InvoiceCollection",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 2,
+        "definitionRef": "payment-arrival",
+        "versions": [
+          {
+            "key": "Process_PaymentArrival",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s04-publish-invoice-of-two-orders",
+        "ordinal": 1,
+        "at": 30,
+        "outcome": "rolledBack",
+        "resolution": {
+          "kind": "ambiguous"
+        }
+      },
+      {
+        "commandId": "s05-publish-invoice-inside-one-order",
+        "ordinal": 2,
+        "at": 40,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_3",
+            "elementId": "AwaitPayment",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s06-publish-invoice-any",
+        "ordinal": 3,
+        "at": 50,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_1",
+            "elementId": "AwaitPayment",
+            "activation": 1
+          }
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 50,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "WrapUp",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Wrap up",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_2",
+        "status": "running",
+        "logicalTimeMs": 50,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "B-2"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_2",
+              "elementId": "AwaitPayment",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Payment"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_3",
+        "status": "running",
+        "logicalTimeMs": 50,
+        "variables": [
+          {
+            "name": "invoice",
+            "value": {
+              "kind": "string",
+              "value": "B-2"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "C-3"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_3",
+              "elementId": "WrapUp",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Wrap up",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

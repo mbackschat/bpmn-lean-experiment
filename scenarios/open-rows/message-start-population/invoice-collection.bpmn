@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_InvoiceCollection" targetNamespace="urn:bpmn-lean:scenarios:message-start-population:invoice-collection">
+  <message id="Message_Payment" name="paymentReceived" />
+  <process id="Process_InvoiceCollection" name="Collect the payment of an order's invoice" isExecutable="true">
+    <startEvent id="OrderPlaced" name="Order placed" />
+    <subProcess id="Collection" name="Collection">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="invoice">${orderId}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="CollectionOpened" />
+      <receiveTask id="AwaitPayment" name="Await payment" messageRef="Message_Payment" />
+      <endEvent id="CollectionClosed" />
+      <sequenceFlow id="Flow_CollectionOpened" sourceRef="CollectionOpened" targetRef="AwaitPayment" />
+      <sequenceFlow id="Flow_PaymentReceived" sourceRef="AwaitPayment" targetRef="CollectionClosed" />
+    </subProcess>
+    <userTask id="WrapUp" name="Wrap up" />
+    <endEvent id="OrderPaid" name="Order paid" />
+    <sequenceFlow id="Flow_Placed" sourceRef="OrderPlaced" targetRef="Collection" />
+    <sequenceFlow id="Flow_Collected" sourceRef="Collection" targetRef="WrapUp" />
+    <sequenceFlow id="Flow_WrappedUp" sourceRef="WrapUp" targetRef="OrderPaid" />
+  </process>
+</definitions>

@@ -90,7 +90,7 @@ test("no composition lists an invalid multi-package subset", () => {
   }
 });
 
-test("the readiness epoch a worker demands matches the catalog it will find", () => {
+test("the readiness epoch that the server and the worker demand matches the catalog it will find", () => {
   const owners = migrationOwners();
   const ordinals = [...owners.values()].flat();
   const finalOrdinal = Math.max(...ordinals);
@@ -100,7 +100,7 @@ test("the readiness epoch a worker demands matches the catalog it will find", ()
   assert.ok(finalMigration !== undefined);
 
   // Each migration advances the singleton epoch by one and pins it with a CHECK, so the epoch a
-  // correctly migrated database reports is the final ordinal. A worker that demands a stale epoch
+  // correctly migrated database reports is the final ordinal. A process that demands a stale epoch
   // refuses to start against exactly the schema it was migrated to, which is a production refusal
   // and not merely a failing test.
   const finalSql = workingTreeFiles().filter((file) =>
@@ -113,14 +113,14 @@ test("the readiness epoch a worker demands matches the catalog it will find", ()
   );
   assert.equal(Number(pinned?.[1]), finalOrdinal, `${finalSql} must pin the epoch it advances to`);
 
-  const readiness = readFileSync(
-    path.join(projectRoot, "platform/apps/recovery-worker/src/readiness.ts"),
+  const constant = readFileSync(
+    path.join(projectRoot, "platform/foundation/postgresql-runtime/src/schema-epoch.ts"),
     "utf8",
   );
-  const demanded = /RECOVERY_WORKER_SCHEMA_EPOCH = (\d+)/u.exec(readiness);
+  const demanded = /platformSchemaEpoch = (\d+)/u.exec(constant);
   assert.equal(
     Number(demanded?.[1]),
     finalOrdinal,
-    "the recovery worker's required schema epoch must equal the catalog's final epoch",
+    "the schema epoch that the server and the recovery Worker require must equal the catalog's final epoch",
   );
 });

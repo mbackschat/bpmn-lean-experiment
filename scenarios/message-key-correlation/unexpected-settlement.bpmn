@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  id="Definitions_UnexpectedSettlement"
+  targetNamespace="https://bpmn-lean.org/scenarios/message-key-correlation/unexpected-settlement">
+  <bpmn:itemDefinition id="ItemDefinition_SettlementReference" />
+  <bpmn:message
+    id="Message_SettlementConfirmed"
+    name="Settlement confirmed"
+    itemRef="ItemDefinition_SettlementReference" />
+  <bpmn:interface id="Interface_ClearingHouse" name="Clearing house">
+    <bpmn:operation id="Operation_ConfirmSettlement" name="Confirm settlement">
+      <bpmn:inMessageRef>Message_SettlementConfirmed</bpmn:inMessageRef>
+    </bpmn:operation>
+  </bpmn:interface>
+  <bpmn:process
+    id="Process_UnexpectedSettlement"
+    isExecutable="true">
+    <bpmn:startEvent id="StartEvent_UnexpectedSettlement">
+      <bpmn:outgoing>Flow_Unexpected_Review</bpmn:outgoing>
+      <bpmn:messageEventDefinition
+        id="MessageEventDefinition_UnexpectedSettlement"
+        messageRef="Message_SettlementConfirmed">
+        <bpmn:operationRef>Operation_ConfirmSettlement</bpmn:operationRef>
+      </bpmn:messageEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow
+      id="Flow_Unexpected_Review"
+      sourceRef="StartEvent_UnexpectedSettlement"
+      targetRef="UserTask_ReviewUnexpectedSettlement" />
+    <bpmn:userTask id="UserTask_ReviewUnexpectedSettlement" name="Review unexpected settlement">
+      <bpmn:incoming>Flow_Unexpected_Review</bpmn:incoming>
+      <bpmn:outgoing>Flow_Review_Reviewed</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow
+      id="Flow_Review_Reviewed"
+      sourceRef="UserTask_ReviewUnexpectedSettlement"
+      targetRef="EndEvent_UnexpectedSettlementReviewed" />
+    <bpmn:endEvent id="EndEvent_UnexpectedSettlementReviewed">
+      <bpmn:incoming>Flow_Review_Reviewed</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+</bpmn:definitions>

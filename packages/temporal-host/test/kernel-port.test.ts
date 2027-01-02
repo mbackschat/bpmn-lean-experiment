@@ -9,8 +9,10 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
-const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
+const { hostRecorded, kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
   typeof import("../src/kernel-port.ts");
+const { admittingPort } = await import(new URL("../dist/admitting-port.js", import.meta.url).href) as
+  typeof import("../src/admitting-port.ts");
 
 const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta.url).href) as
   typeof import("../src/port.ts");
@@ -46,10 +48,14 @@ test("a stimulus's stated time reaches the kernel as its atMs", () => {
   assert.equal(decoded.input.firing, null, "a stimulus that states no firing carries none");
 });
 
-test("a stimulus that brings its own script answers is refused, since only the host's loop authors them", () => {
-  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value no host
-  // evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
-  for (const answers of [[], [{ request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } }]]) {
+test("a stimulus that brings its own answers is refused, since only the host's loop authors them", () => {
+  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value or a
+  // listener's effect no host evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
+  const script = { kind: "script", request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } };
+  const listener = {
+    kind: "listener", request: { key: "k", holder: "T", event: "end", position: 0, bindings: [] }, answer: { kind: "ran", operations: [] },
+  };
+  for (const answers of [[], [script], [listener]]) {
     assert.throws(
       () => kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0, answers } as never),
       /host-authored/u,
@@ -66,6 +72,25 @@ test("a timer firing carries its deadline and the host's time; an effect result 
   assert.equal(effect.input.payload.atMs, 1500);
 });
 
+test("only a Script's answer names how a Script failed, by the host's own code alone, which is the failure's message then", () => {
+  const messageOf = (result: Parameters<typeof kernelPort.effectInput>[1]) =>
+    (kernelPort.effectInput(occurrence, result, 1).input.payload as unknown as { outcome: { message: string | null } }).outcome.message;
+  const failed = { kind: "technicalFailure" };
+  const read = kernelPort.readEffectResult({ ...failed, scriptFailure: "script-time-exceeded" }, true);
+  assert.ok("result" in read);
+  assert.equal(messageOf(read.result), "script-time-exceeded");
+  for (const ofScript of [true, false]) {
+    const plain = kernelPort.readEffectResult({ ...failed, message: "a handler's text" }, ofScript);
+    assert.ok("result" in plain);
+    assert.equal(messageOf(plain.result), null);
+  }
+  const refusal = { refusal: "it names no known failure of a Script" };
+  for (const [answer, ofScript] of [[{ ...failed, scriptFailure: "script-time-exceeded" }, false], [{ ...failed, scriptFailure: "any text" }, true], [{ ...failed, scriptFailure: "Script-Time-Exceeded" }, true],
+    [{ ...failed, scriptFailure: "script-host-object" }, true], [{ ...failed, scriptFailure: null }, true], [{ kind: "success", outputs: [], scriptFailure: "script-time-exceeded" }, true]] as const) {
+    assert.deepEqual(kernelPort.readEffectResult(answer, ofScript), refusal, JSON.stringify([answer, ofScript]));
+  }
+});
+
 const projectRoot = new URL("../../../", import.meta.url);
 
 // PC-TERMINATE-02 (TEND-REFUSE-01, docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md): a command or result addressed to
@@ -78,7 +103,7 @@ async function inlineProgramWire(
   xml: string, profile: string, options: Parameters<typeof readKernelProgram>[1],
 ): Promise<Parameters<typeof kernelPort.decodeProgram>[0]> {
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile, limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile, limits: { maxBytes: 1024 * 1024 },
   }, options);
   assert.equal(read.kind, "read", JSON.stringify(read));
   if (read.kind !== "read") throw new Error("the inline program is not read");
@@ -97,7 +122,7 @@ async function scenarioProgram(scenarioPath: string) {
     expectedSha256: scenario.bpmn.sha256,
     overlay: null,
     profile: scenario.profile,
-    limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    limits: { maxBytes: 1024 * 1024 },
   }, kernelProfileOptions(profile.bpmn?.relationships ?? []));
   assert.equal(read.kind, "read");
   if (read.kind !== "read") throw new Error(`${scenarioPath} is not read`);
@@ -222,6 +247,46 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
 // raises stays `unsupported`; not `rejected`, it halts a durable chain as any unsupported arrival does
 // (`workflow-host.ts`, the arrival loop). The timer's firing arms two interrupting boundaries that are both true.
+// The Error an interrupting Event Sub-Process of the process handles ends the instance only once the handler completes
+// (`State.handledError`, CIB-INT-0007), which may be after a Continue-As-New, so the codec carries it. No admitted program
+// reaches it (`profile.interruptedScopeEnd.terminated`), so this one is stepped without admission.
+test("a handled Error and the mark of the scope it interrupted cross the continuation codec, and the instance fails once its handler completes", async () => {
+  const error = `<bpmn:errorEventDefinition errorRef="Boom"/>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:error id="Boom" errorCode="BOOM"/>
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="T"/><bpmn:userTask id="T"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="T" targetRef="E"/><bpmn:endEvent id="E">${error}</bpmn:endEvent>
+    <bpmn:subProcess id="H" triggeredByEvent="true">
+      <bpmn:startEvent id="HS">${error}</bpmn:startEvent><bpmn:sequenceFlow id="h1" sourceRef="HS" targetRef="HU"/>
+      <bpmn:userTask id="HU"/><bpmn:sequenceFlow id="h2" sourceRef="HU" targetRef="HE"/><bpmn:endEvent id="HE"/>
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
+  let state = null as Parameters<typeof kernelPort.encodeState>[0] | null;
+  const commit = (raw: object): void => {
+    const result = kernelPort.step(program, state, kernelPort.decodeStimulus(raw as never).input);
+    assert.ok(result.committed, JSON.stringify(result));
+    state = result.state;
+  };
+  const complete = (elementId: string) => ({
+    kind: "command", commandId: elementId, occurrence: { ...occurrence, elementId }, action: { kind: "completeUserTask", values: [] },
+  });
+  commit({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 });
+  commit(complete("T"));
+  assert.equal(state!.handledError?.code, "BOOM");
+  const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(kernelPort.encodeState(state!))));
+  assert.deepEqual(carried.handledError, state!.handledError);
+  assert.notEqual(state!.interrupted, null);
+  assert.deepEqual(carried.interrupted, state!.interrupted);
+  state = carried;
+  commit(complete("HU"));
+  assert.equal(state.status, "failed");
+  assert.deepEqual(state.failure, carried.handledError);
+});
+
 // The closure's marks are not on the wire (`encodeState`): a committed state holds none, and the encoder refuses one that
 // does rather than drop it, so a mark the commit failed to clear cannot vanish across a host replacement.
 test("a state still holding a closure's compensation or Multi-Instance mark is refused at encode", async () => {
@@ -255,43 +320,12 @@ test("a durable timer arrival that raises a Conditional contest is unsupported, 
   </bpmn:process>
 </bpmn:definitions>`;
   const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
-  assert.equal(kernelPort.admit(program), null);
+  assert.equal(admittingPort.admit(program), null);
   const started = kernelPort.step(program, null,
     kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
   assert.ok(started.committed);
   const fired = kernelPort.step(program, started.state, kernelPort.timerInput({ processInstanceId: "I", elementId: "Wait", activation: 1 }, 1000, 1000));
-  assert.deepEqual(fired, { committed: false, rejected: false, outcome: "unsupported", code: "conditions-simultaneous" });
-});
-
-// A program carries every bound version of a called definition, so one author's identifier can name two Script Tasks;
-// the wait's definition tells them apart (SCRIPT-SEMANTICS-SPEC item 3).
-test("a wait's Script Task is the one of the called definition the wait runs in", async () => {
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
-  <bpmn:process id="A" isExecutable="true">
-    <bpmn:startEvent id="S"><bpmn:outgoing>f1</bpmn:outgoing></bpmn:startEvent>
-    <bpmn:scriptTask id="Compute" scriptFormat="javascript" camunda:resultVariable="r"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing><bpmn:script>0</bpmn:script></bpmn:scriptTask>
-    <bpmn:endEvent id="E"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
-    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Compute"/><bpmn:sequenceFlow id="f2" sourceRef="Compute" targetRef="E"/>
-  </bpmn:process>
-</bpmn:definitions>`;
-  const wire = await inlineProgramWire(xml, "cibseven-2.2.0", { ...kernelProfileOptions([]), scriptTask: "javascript" }) as { elements: Array<Record<string, { header: { id: string; origin: { sourceId: string } } }>> };
-  const version = (deployment: number) =>
-    ({ key: "A", namespace: "urn:t", version: deployment, versionTag: null, deployment, tenant: null, sourceSha256: null });
-  const scripts = wire.elements.flatMap((element) => {
-    const { header } = Object.values(element)[0]!;
-    if (header.origin.sourceId !== "Compute") return [];
-    return [1, 2].map((deployment) => JSON.parse(JSON.stringify(element)
-      .replaceAll(`"id":"${header.id}"`, `"id":"Compute@${deployment}"`)
-      .replace('"definition":null', `"definition":${JSON.stringify(version(deployment))}`)
-      .replace('"source":"0"', `"source":"${deployment}"`)) as typeof element);
-  });
-  assert.equal(scripts.length, 2);
-  const carried = kernelPort.decodeProgram({ ...wire, elements: [...wire.elements, ...scripts] } as never);
-  const wait = (definition: unknown) => ({ id: { processInstanceId: "I", elementId: "Compute", activation: 1 }, ...definition === null ? {} : { definition } }) as never;
-  assert.equal(kernelPort.scriptOf(carried, wait(version(2)))?.source, "2");
-  assert.equal(kernelPort.scriptOf(carried, wait(version(1)))?.source, "1");
-  assert.equal(kernelPort.scriptOf(carried, wait(null))?.source, "0");
+  assert.deepEqual(fired, { committed: false, rejected: false, outcome: "unsupported", code: "conditions-simultaneous", capacity: false });
 });
 
 // The reference marker `{"$": i}` must be unreachable from business data: a state names object members only from its
@@ -325,4 +359,42 @@ test("a business Map keyed `$` round-trips through the interned continuation cod
     assert.throws(() => kernelPort.encodeState({ ...started.state, batchSignals: [{}] } as never), /running batch/u);
     assert.ok((encoded as { strings: string[] }).strings.includes("repeated-business-text"), "the text is interned");
   }
+});
+
+test("a listener request is a host failure, never a recorded outcome, so its opaque key never reaches the history", () => {
+  // The key is valid only with its input (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 4): a request that reached a
+  // recorder would carry it into the history and on to the platform.
+  const payload = { key: "on1:I1:Tc3;0;e0;", holder: "T", event: "end", position: 0, bindings: [] };
+  assert.throws(() => hostRecorded({ tag: "request", request: { tag: "listener", payload } } as never), /host-request-unanswered/u);
+});
+
+// The host takes a view after every committed step, and again for each step of a replay. While each wait climbed to its
+// instance's root twice and looked its occurrence up twice, views took a quarter of the steps' time beside 200 open waits
+// (2026-12-31).
+test("a view climbs to a scope's instance once, however many waits stand in it, and finds each occurrence once", async () => {
+  const waits = Array.from({ length: 12 }, (_, index) => String(index));
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="D"
+  targetNamespace="urn:t" expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1">
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Inner"/>
+    <bpmn:subProcess id="Inner"><bpmn:startEvent id="S1"/><bpmn:parallelGateway id="Split"/><bpmn:sequenceFlow id="f2" sourceRef="S1" targetRef="Split"/>
+      ${waits.map((n) => `<bpmn:intermediateCatchEvent id="W${n}"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+      <bpmn:sequenceFlow id="g${n}" sourceRef="Split" targetRef="W${n}"/><bpmn:endEvent id="E${n}"/><bpmn:sequenceFlow id="h${n}" sourceRef="W${n}" targetRef="E${n}"/>`).join("\n")}
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="f3" sourceRef="Inner" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
+  const started = kernelPort.step(program, null,
+    kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
+  assert.ok(started.committed);
+  const state = started.state;
+  const reads = { scopes: 0, occurrences: 0 };
+  const watched = { ...state, get scopes() { reads.scopes += 1; return state.scopes; }, get occurrences() { reads.occurrences += 1; return state.occurrences; } };
+  const view = kernelPort.hostView(program, watched);
+  assert.deepEqual(view, kernelPort.hostView(program, state));
+  assert.equal(view.openWaits.length, waits.length);
+  assert.ok(reads.scopes < waits.length, `the scopes were read ${String(reads.scopes)} times`);
+  assert.equal(reads.occurrences, waits.length);
 });

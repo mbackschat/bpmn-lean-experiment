@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -23,16 +24,30 @@ import type {
 } from "@bpmn-lean/platform-work";
 
 import {
+  ActionHistoryCheck,
+  AuditEventFactory,
   PostgresqlAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import {
+  PostgresqlRecoveryLeaseStore,
+  RecoveryCandidatePager,
+  RecoveryLoop,
+} from "@bpmn-lean/platform-recovery-runtime";
+import {
   PostgresqlWorkAuditRecoveryStep,
+  PostgresqlWorkCompletionRecoveryStep,
 } from "@bpmn-lean/platform-work";
 import {
   claimInput,
+  completionAudit,
+  completionBinding,
   publication,
+  releaseInput,
   task,
 } from "../../../../modules/work/test/support/work-repository-contract.ts";
+
+const { handleActionHistoryCheck, RecoveryWorkerFamily } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
+  typeof import("../../src/family-loops.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -155,6 +170,214 @@ if (baseUrl === undefined) {
       { name: "WorkRepositoryStoredValueError" },
     );
   });
+
+  test("of two Workers at one daily check only the holder of the lease stores what it found", async () => {
+    await resetDatabase(runtime);
+    const ask = async (text: string) => (await runtime.query({ text })).rows;
+    await ask("DELETE FROM bpmn_platform.action_history_checks");
+    await ask("DELETE FROM bpmn_platform.action_history_damage");
+    const source = new PostgresqlWorkRepository(runtime);
+    await source.recordConfirmedProcessInstance(publication);
+    for (let ordinal = 1; ordinal <= 3; ordinal += 1) assert.equal((await source.claimTask(workClaim(ordinal))).kind, "claimed");
+    const { apply } = await new PostgresqlWorkAuditRecoveryStep({ source, sink: new PostgresqlAuditRepository(runtime) }).prepare(streamKey, 3);
+    await runtime.transaction(apply);
+    await ask("CREATE TABLE lost_entry AS SELECT * FROM bpmn_platform.work_audit_outbox WHERE ordinal = 2");
+    await ask("DELETE FROM bpmn_platform.work_audit_outbox WHERE ordinal = 2");
+
+    const check = new ActionHistoryCheck(runtime);
+    /** A Worker that does `meanwhile` between its reading and its writing. */
+    const worker = (name: string, meanwhile: () => Promise<void> = async () => undefined) => new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
+      family: RecoveryWorkerFamily.ActionsHistoryCheck, workerId: new TextEncoder().encode(name), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000,
+      concurrency: 1, pollingDelayMs: 100, createLeaseToken: randomUUID, listCandidateKeys: async () => await new RecoveryCandidatePager().singleton(runtime, new TextEncoder().encode("work"), "SELECT 1"), reportFailure: () => undefined,
+      handle: async ({ itemKey }, context) => {
+        const outcome = await handleActionHistoryCheck(check, itemKey, context);
+        await meanwhile();
+        return outcome;
+      },
+    });
+    const nothing = { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
+    try {
+      const first = worker("first", async () => {
+        assert.deepEqual(await worker("second").runOnce(), nothing, "a check that somebody holds is not taken");
+        // What the first has read is no longer so, and its lease runs out.
+        await ask("INSERT INTO bpmn_platform.work_audit_outbox SELECT * FROM lost_entry");
+        await ask(`UPDATE bpmn_platform.recovery_leases SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE family = '${RecoveryWorkerFamily.ActionsHistoryCheck}'`);
+        assert.deepEqual(await worker("second").runOnce(), { ...nothing, claimed: 1, completed: 1 });
+      });
+      assert.deepEqual(await first.runOnce(), { ...nothing, claimed: 1, leaseLost: 1 });
+      assert.deepEqual(await ask("SELECT result_entries::integer AS entries, result_damaged::integer AS damaged FROM bpmn_platform.action_history_checks"), [{ entries: 3, damaged: 0 }]);
+      assert.deepEqual(await ask("SELECT ordinal FROM bpmn_platform.action_history_damage"), []);
+    } finally {
+      await ask("DROP TABLE lost_entry");
+      await ask("DELETE FROM bpmn_platform.action_history_checks");
+    }
+  });
+
+  test("the user's request, a second server and the worker give one completion one outcome", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    const binding = await reserveCompletion(work, "complete-1");
+    assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    const answer = async (): Promise<string> => (await work.recordCompletionOutcome({
+      binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed"),
+    })).kind;
+    const recorded: Promise<string>[] = [];
+    await agePastGrace(runtime);
+    const loop = completionLoop(runtime, async (commandId) => {
+      assert.equal((await work.resumeCompletionSubmission("complete-1", binding)).kind, "acquired");
+      recorded.push(answer(), answer());
+      return { kind: "semantic", commandId, outcome: "committed" };
+    });
+    assert.deepEqual(await loop.runOnce(), {
+      claimed: 1, completed: 1, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0,
+    });
+    assert.ok((await Promise.all(recorded)).every((kind) => kind === "recorded" || kind === "retained"));
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "committed");
+    assert.deepEqual(await work.getClaim(task), { claimGeneration: 2, claim: null });
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "committed"]);
+    assert.equal((await loop.runOnce()).claimed, 0);
+  });
+
+  test("recovery leaves every submission a minute to the process that began it, however old the action is", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    const binding = await reserveCompletion(work, "complete-1");
+    const loop = completionLoop(runtime, async () => assert.fail("the submission belongs to another process"));
+    assert.equal((await loop.runOnce()).claimed, 0);
+    await agePastGrace(runtime);
+    assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    assert.equal((await loop.runOnce()).claimed, 0);
+    await agePastGrace(runtime);
+    assert.equal((await work.resumeCompletionSubmission("complete-1", binding)).kind, "acquired");
+    assert.equal((await loop.runOnce()).claimed, 0);
+  });
+
+  test("recovery leaves an action alone that its user sent again after the page was read", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    const binding = await reserveCompletion(work, "complete-1");
+    assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    await work.recordCompletionOutcome({ binding, outcome: { kind: "indeterminate" }, audit: completionAudit(binding, "indeterminate") });
+    const loop = completionLoop(runtime, async () => assert.fail("the submission belongs to the user's request"), async () => {
+      assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    });
+    assert.deepEqual(await loop.runOnce(), {
+      claimed: 1, completed: 0, retried: 1, permanentlyFailed: 0, leaseLost: 0, errors: 0,
+    });
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "submitting");
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "indeterminate"]);
+  });
+
+  test("while the worker's request is on its way nobody else gets the claim, and its commit ends the right one", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    await reserveCompletion(work, "complete-1");
+    await agePastGrace(runtime);
+    const loop = completionLoop(runtime, async (commandId) => {
+      assert.deepEqual(await work.releaseTask(releaseInput("release", "actor\u0000a", 1, "release")), { kind: "completionUnderway" });
+      assert.deepEqual(await work.claimTask(claimInput("claim-b", "actor-b", 1, "claim-b")), { kind: "conflict" });
+      return { kind: "semantic", commandId, outcome: "committed" };
+    });
+    assert.equal((await loop.runOnce()).completed, 1);
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "committed");
+    assert.deepEqual(await work.getClaim(task), { claimGeneration: 2, claim: null });
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "conflict", "conflict", "committed"]);
+  });
+
+  test("a worker that lost its lease while the engine answered writes nothing", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    await reserveCompletion(work, "complete-1");
+    await agePastGrace(runtime);
+    const loop = completionLoop(runtime, async (commandId) => {
+      await runtime.query({
+        text: "UPDATE bpmn_platform.recovery_leases SET lease_token = gen_random_uuid() WHERE family = $1",
+        values: [WorkPostgresqlRecoveryFamily.WorkCompletion],
+      });
+      return { kind: "semantic", commandId, outcome: "committed" };
+    });
+    assert.deepEqual(await loop.runOnce(), {
+      claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 1, errors: 0,
+    });
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "submitting");
+    assert.equal((await work.getClaim(task)).claim?.generation, 1);
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved"]);
+  });
+
+  test("a completion of an instance nobody knows waits for its next turn and keeps its claim", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    await reserveCompletion(work, "complete-1");
+    await agePastGrace(runtime);
+    let asked = 0;
+    const loop = completionLoop(runtime, async (commandId) => {
+      asked += 1;
+      return { kind: "processUnknown", commandId, processInstanceId: task.hostingProcessInstanceId };
+    });
+    assert.equal((await loop.runOnce()).retried, 1);
+    assert.equal((await loop.runOnce()).claimed, 0);
+    assert.equal(asked, 1);
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "indeterminate");
+    assert.equal((await work.getClaim(task)).claim?.generation, 1);
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "indeterminate"]);
+  });
+}
+
+/** Lets the minute pass that a submission's own process has for itself. */
+async function agePastGrace(runtime: PostgresqlRuntime): Promise<void> {
+  await runtime.query({
+    text: "UPDATE bpmn_platform.work_completions SET submission_started_at = submission_started_at - interval '61 seconds'",
+  });
+}
+
+type CompletionGateway = ConstructorParameters<typeof PostgresqlWorkCompletionRecoveryStep>[0]["gateway"];
+type CompletionAnswer = Awaited<ReturnType<CompletionGateway["completeWork"]>>;
+
+/** One worker's loop over the Work completion family, with the leases and the fence of the running worker. */
+function completionLoop(
+  runtime: PostgresqlRuntime,
+  engine: (commandId: string) => Promise<CompletionAnswer>,
+  pageRead: () => Promise<void> = async () => undefined,
+): RecoveryLoop {
+  const candidates = new PostgresqlWorkRecoveryCandidateSource(runtime);
+  const step = new PostgresqlWorkCompletionRecoveryStep({
+    runtime,
+    gateway: {
+      completeWork: async ({ stimulus }) => await engine(stimulus.commandId),
+      readWorkDetail: async () => ({ status: "notFound" }),
+    },
+    auditEvents: new AuditEventFactory({ generateId: randomUUID, now: () => new Date() }),
+  });
+  return new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
+    family: WorkPostgresqlRecoveryFamily.WorkCompletion,
+    workerId: new TextEncoder().encode("completion-worker"),
+    batchSize: 10,
+    leaseDurationMs: 30_000,
+    itemDeadlineMs: 10_000,
+    retryDelayMs: 60_000,
+    concurrency: 2,
+    pollingDelayMs: 100,
+    createLeaseToken: randomUUID,
+    listCandidateKeys: async () => {
+      const page = await candidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10);
+      await pageRead();
+      return page;
+    },
+    handle: step.handle.bind(step),
+    reportFailure: () => undefined,
+  });
+}
+
+async function reserveCompletion(work: PostgresqlWorkRepository, actionId: string) {
+  await work.recordConfirmedProcessInstance(publication);
+  assert.equal((await work.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"))).kind, "claimed");
+  const binding = completionBinding(actionId);
+  assert.equal((await work.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+  return binding;
+}
+
+async function outcomesOf(work: PostgresqlWorkRepository): Promise<readonly string[]> {
+  return (await work.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome);
 }
 
 const streamKey = new TextEncoder().encode("stream");
@@ -223,26 +446,22 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
   await runtime.query({
     text: `
       TRUNCATE
+        bpmn_platform.recovery_leases,
         bpmn_platform.audit_work_events,
-        bpmn_platform.work_snapshot_control,
-        bpmn_platform.work_snapshot_tasks,
-        bpmn_platform.work_snapshot_generation_items,
+        bpmn_platform.work_open_tasks,
+        bpmn_platform.work_instance_readings,
         bpmn_platform.work_audit_outbox,
         bpmn_platform.work_completions,
         bpmn_platform.work_actions,
         bpmn_platform.work_claims,
-        bpmn_platform.work_processes,
-        bpmn_platform.work_snapshot_generations
+        bpmn_platform.work_processes
     `,
   });
   await runtime.query({
     text: `
       UPDATE bpmn_platform.audit_work_sink_head SET head = 0 WHERE singleton = true;
       UPDATE bpmn_platform.work_audit_source_head SET head = 0 WHERE singleton = true;
-      INSERT INTO bpmn_platform.work_snapshot_control (
-        singleton, population_head, next_generation,
-        building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL)
+      UPDATE bpmn_platform.work_snapshot_control SET population_head = 0 WHERE singleton = true
     `,
   });
 }

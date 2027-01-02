@@ -500,7 +500,7 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
   rcases foldl_from (g := fun (x : ItemKey × OpenItem) =>
       { x.2 with id := renameItemKey (commitRenaming schedule start log s) x.2.id, position := commitRenaming schedule start log s x.2.position,
                  scope := renameScope (commitRenaming schedule start log s) x.2.scope
-                 attachedTo := x.2.attachedTo.map (renameId (commitRenaming schedule start log s)) })
+                 site := x.2.site.mapHost (renameId (commitRenaming schedule start log s)) })
       (fun m x k v found => by
         simp only [Std.ExtTreeMap.getElem?_insert] at found
         split at found
@@ -529,6 +529,18 @@ slots'. -/
 theorem compact_compensation {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     ((∀ issue, commitRenaming schedule start log s issue = issue) ∧ t = s) ∨
       t.slots.compensation = (renameSlots (commitRenaming schedule start log s) s.slots).compensation := by
+  rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
+  · exact .inl ⟨commitRenaming_empty empty, rfl⟩
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  exact .inr rfl
+
+/-- The instance slots a commit leaves: the settled state's under a renaming that fixes every issue, else moved with
+their roots at the scope occurrences the closure issued (`State.renameInstances`). -/
+theorem compact_instances {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
+    ((∀ issue, commitRenaming schedule start log s issue = issue) ∧ t = s) ∨
+      t.slots.instances = renameInstances (commitRenaming schedule start log s) (touchedScopes s.issued) s.slots.instances := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · exact .inl ⟨commitRenaming_empty empty, rfl⟩
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)

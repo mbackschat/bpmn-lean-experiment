@@ -1,12 +1,20 @@
 import {
+  AuditDeliveryStandsStillMessage,
+  CallerIdentifierTooLongError,
+  FindTextError,
   IncidentMutationBodyByteLimit,
   IncidentSnapshotUnavailableMessage,
+  InstanceDeletedError,
+  InvalidAuditCursorError,
   PublicApiErrorCode,
   decodeIncidentActionRequest,
   decodeIncidentActionResult,
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  deletedInstanceWords,
+  historyRefusalMessage,
+  isUnreadableAuditEvent,
   matchIncidentActionPath,
   matchIncidentAuditPath,
   matchIncidentDetailPath,
@@ -25,6 +33,7 @@ import type {
   PublicApiErrorResponse,
   PublicEffectIncidentId,
   ProjectionRead,
+  PublicIncident,
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -36,7 +45,10 @@ import type {
   OperationsAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
+import { readBoundedBody } from "./bounded-body.js";
 import {
+  IncidentEntryNotFoundError,
+  IncidentEntryNotRecordedYetError,
   IncidentSnapshotUnavailableError,
 } from "./incident-contracts.js";
 import type {
@@ -45,7 +57,10 @@ import type {
 import type { IncidentMutationService } from "./incident-mutation-service.js";
 
 type IncidentAggregationOperations = Readonly<{
-  currentSnapshot(): Promise<ProjectionRead<PublicIncidentSnapshot>>;
+  /** The list, or with `find` its matching incidents and held steps. */
+  currentSnapshot(find?: string): Promise<ProjectionRead<PublicIncidentSnapshot>>;
+  /** One incident by its own identity, `null` only where it is certain that it stands no more. */
+  findIncident(incidentId: PublicEffectIncidentId): Promise<ProjectionRead<PublicIncident> | null>;
 }>;
 
 type IncidentMutationOperations = Pick<
@@ -54,7 +69,7 @@ type IncidentMutationOperations = Pick<
 >;
 
 type IncidentAuditOperations = Readonly<{
-  search(request: NormalizedIncidentAuditRequest): Promise<IncidentAuditPage>;
+  search(request: NormalizedIncidentAuditRequest, signal?: AbortSignal): Promise<IncidentAuditPage>;
 }>;
 
 type IncidentHttpRoutesOptions = Readonly<{
@@ -63,6 +78,7 @@ type IncidentHttpRoutesOptions = Readonly<{
   aggregation: IncidentAggregationOperations;
   mutations: IncidentMutationOperations;
   audit: IncidentAuditOperations;
+  /** Delivers what was done before, ahead of the action history. It tells itself of an event that cannot be read. */
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   reportInternalFailure: InternalFailureReporter;
 }>;
@@ -75,7 +91,7 @@ const RouteKind = {
 } as const;
 
 type MatchedRoute =
-  | Readonly<{ kind: typeof RouteKind.List }>
+  | Readonly<{ kind: typeof RouteKind.List; find?: string }>
   | Readonly<{
       kind: typeof RouteKind.Detail;
       incidentId: PublicEffectIncidentId;
@@ -96,7 +112,7 @@ export class IncidentHttpRoutes {
       route = matchRoute(request.url);
     } catch (error: unknown) {
       return error instanceof TypeError
-        ? invalidRequest()
+        ? invalidRequest(error)
         : this.#internalFailure(request, error);
     }
     if (route === null) return null;
@@ -122,52 +138,76 @@ export class IncidentHttpRoutes {
       const actionRequest = route.kind === RouteKind.Action
         ? await readActionRequest(request)
         : await requireEmptyGet(request);
-      await this.options.outbox.reconcileAll();
-      return await this.#dispatch(route, actorId, actionRequest);
+      return await this.#dispatch(route, actorId, actionRequest, request.signal);
     } catch (error: unknown) {
       if (error instanceof IncidentHttpRequestError) {
         return errorResponse(error.status, error.code, error.message);
       }
+      if (error instanceof InvalidAuditCursorError) return invalidRequest();
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("The Process instance", error));
       if (error instanceof IncidentSnapshotUnavailableError) {
-        return snapshotUnavailable();
+        if (error.cause !== undefined) this.#report(request, error);
+        return snapshotUnavailable(route.kind === RouteKind.Detail || route.kind === RouteKind.Action
+          ? error instanceof IncidentEntryNotRecordedYetError
+            ? "The Process instance of this incident or held step runs, but the platform has not taken it up yet. Try again in a few minutes."
+            : error instanceof IncidentEntryNotFoundError
+            ? error.isTooEarly
+              ? "This incident or held step was not found, and the engine knows no such Process instance. Check the address. The platform found its engine less than an hour ago, so it cannot say for certain yet that there is none: once the hour is over, it can."
+              : "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later."
+            : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
+          : IncidentSnapshotUnavailableMessage);
       }
-      return this.#internalFailure(request, error);
+      const historyRefusal = historyRefusalMessage(error);
+      if (historyRefusal !== null) {
+        this.#report(request, error);
+        return errorResponse(503, PublicApiErrorCode.OperatorNeeded, historyRefusal);
+      }
+      return isUnreadableAuditEvent(error)
+        ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, AuditDeliveryStandsStillMessage)
+        : this.#internalFailure(request, error);
     }
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "IncidentHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 
   async #dispatch(
     route: MatchedRoute,
     actorId: string,
     actionRequest: IncidentActionRequest | null,
+    signal: AbortSignal,
   ): Promise<Response> {
     switch (route.kind) {
       case RouteKind.List:
-        return await this.#list();
+        return await this.#list(route.find);
       case RouteKind.Detail:
         return await this.#detail(route.incidentId);
       case RouteKind.Action:
         if (actionRequest === null) throw new TypeError("action request is missing");
         return await this.#action(route.actionId, actorId, actionRequest);
       case RouteKind.Audit:
+        // The history is shown whole or not at all.
+        await this.options.outbox.reconcileAll();
         return jsonResponse(
           200,
-          decodeIncidentAuditPage(await this.options.audit.search(route.request)),
+          decodeIncidentAuditPage(await this.options.audit.search(route.request, signal)),
         );
     }
   }
 
-  async #list(): Promise<Response> {
-    const read = await this.options.aggregation.currentSnapshot();
+  async #list(find: string | undefined): Promise<Response> {
+    const read = await this.options.aggregation.currentSnapshot(find);
     const snapshot = decodePublicIncidentSnapshot(
       read.value,
     );
@@ -175,14 +215,8 @@ export class IncidentHttpRoutes {
   }
 
   async #detail(incidentId: PublicEffectIncidentId): Promise<Response> {
-    const read = await this.options.aggregation.currentSnapshot();
-    const snapshot = decodePublicIncidentSnapshot(read.value);
-    const incident = snapshot.incidents.find((candidate) =>
-      incidentIdsEqual(candidate.incident.id, incidentId)
-    );
-    return incident === undefined
-      ? notFound()
-      : projectionResponse(decodePublicIncident(incident), read);
+    const read = await this.options.aggregation.findIncident(incidentId);
+    return read === null ? notFound() : projectionResponse(decodePublicIncident(read.value), read);
   }
 
   async #action(
@@ -208,7 +242,8 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
   if (audit !== null) return { kind: RouteKind.Audit, request: audit };
   const incidentId = matchIncidentDetailPath(target);
   if (incidentId !== null) return { kind: RouteKind.Detail, incidentId };
-  return matchIncidentsPath(target) ? { kind: RouteKind.List } : null;
+  const list = matchIncidentsPath(target);
+  return list === null ? null : { kind: RouteKind.List, ...list };
 }
 
 function authorizationSurface(
@@ -255,35 +290,8 @@ async function requireEmptyGet(request: Request): Promise<null> {
   return null;
 }
 
-async function readBody(request: Request): Promise<Uint8Array> {
-  const claimed = request.headers.get("content-length");
-  if (claimed !== null) {
-    if (!/^[0-9]+$/u.test(claimed)) throw invalidTransport();
-    const length = Number(claimed);
-    if (!Number.isSafeInteger(length)) throw invalidTransport();
-    if (length > IncidentMutationBodyByteLimit) throw payloadTooLarge();
-  }
-  if (request.body === null) return new Uint8Array();
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    if (next.value.byteLength > IncidentMutationBodyByteLimit - length) {
-      await reader.cancel().catch(() => undefined);
-      throw payloadTooLarge();
-    }
-    chunks.push(next.value);
-    length += next.value.byteLength;
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+function readBody(request: Request): Promise<Uint8Array> {
+  return readBoundedBody(request, IncidentMutationBodyByteLimit, { invalid: invalidTransport, tooLarge: payloadTooLarge });
 }
 
 function incidentMutationResponse(result: IncidentMutationResult): Response {
@@ -292,21 +300,15 @@ function incidentMutationResponse(result: IncidentMutationResult): Response {
       return forbidden();
     case "conflict":
       return conflict();
+    case "cancelUnderway":
+      return errorResponse(409, PublicApiErrorCode.CancelUnderway, "A cancellation of this Process instance has no final result yet, so nothing was stored or sent. Give the action again in a moment if the instance still runs.");
+    case "notFound":
+      return errorResponse(404, PublicApiErrorCode.NotFound, "The platform knows no such Process instance.");
     case "result": {
       const decoded = decodeIncidentActionResult(result.result);
       return jsonResponse(decoded.state === "indeterminate" ? 202 : 200, decoded);
     }
   }
-}
-
-function incidentIdsEqual(
-  left: PublicEffectIncidentId,
-  right: PublicEffectIncidentId,
-): boolean {
-  return left.generation === right.generation &&
-    left.effectId.processInstanceId === right.effectId.processInstanceId &&
-    left.effectId.elementId === right.effectId.elementId &&
-    left.effectId.activation === right.effectId.activation;
 }
 
 function jsonResponse(status: number, value: unknown): Response {
@@ -331,11 +333,11 @@ function projectionResponse(
   return response;
 }
 
-function invalidRequest(): Response {
+function invalidRequest(cause?: TypeError): Response {
   return errorResponse(
     400,
     PublicApiErrorCode.InvalidRequest,
-    "The incident request is invalid.",
+    cause instanceof CallerIdentifierTooLongError || cause instanceof FindTextError ? cause.message : "The incident request is invalid.",
   );
 }
 
@@ -373,11 +375,11 @@ function conflict(): Response {
   );
 }
 
-function snapshotUnavailable(): Response {
+function snapshotUnavailable(message: string): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.IncidentSnapshotUnavailable,
-    IncidentSnapshotUnavailableMessage,
+    message,
   );
 }
 

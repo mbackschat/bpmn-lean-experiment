@@ -1,0 +1,10 @@
+.failing {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.failing h3,
+.failing p {
+  margin: 0;
+}

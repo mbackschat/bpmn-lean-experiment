@@ -1,0 +1,91 @@
+{
+  "kind": "scenario",
+  "id": "take-listeners-take-fork-three-pass-through",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "take-listeners-take-fork-three-pass-through",
+    "relativePath": "scenarios/open-rows/take-listeners/take-fork-three-pass-through.bpmn",
+    "sha256": "3ca7bb43bff1b76dc26e7921ba2b3981aa7c8ad6e19f8bdbb8922ea1fcf1695a",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "trace",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Task_A",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Task_A",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Task_B",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Task_B",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Task_C",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Task_C",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.1",
+      "BPMN 2.0.2 §8.4.13"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java"
+    ]
+  }
+}

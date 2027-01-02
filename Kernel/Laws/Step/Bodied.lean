@@ -41,23 +41,23 @@ theorem waiting_unkeyed {waits : Work → Bool} {program : Program} {s : State} 
 operation keeps the form by its `Laws.State` law, a begin by `BodyPhases.unrun`. -/
 theorem bodyPhases_bodied (phases : BodyPhases WellFormed) : BodyPhases BodiedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same rfl rfl⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same rfl rfl⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same rfl rfl⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same rfl rfl⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [takeToken_eq]; exact holds.2.same rfl rfl⟩
-  queueWrite _ _ scope writes rule holds :=
-    ⟨phases.queueWrite _ _ scope writes rule holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
-  queueRemove _ _ scope names holds :=
-    ⟨phases.queueRemove _ _ scope names holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
+  queueWrite _ _ scope writes writer holds :=
+    ⟨phases.queueWrite _ _ scope writes writer holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
+  queueRemove _ _ scope names source holds :=
+    ⟨phases.queueRemove _ _ scope names source holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   queueRelease _ _ occurrence holds :=
     ⟨phases.queueRelease _ _ occurrence holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   takeHeld _ s id holds := ⟨phases.takeHeld _ _ id holds.1, takeHeld_runsBodied holds.2 id⟩
+  holdWrites _ _ id writes holds := ⟨phases.holdWrites _ _ id writes holds.1, holdWrites_runsBodied holds.2 id writes⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl⟩
-  armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
-  armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
   ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
-  armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
   admittedToken _ _ request popped holds := phases.admittedToken _ _ request popped holds.1
@@ -86,7 +86,7 @@ theorem bodyPhases_bodied (phases : BodyPhases WellFormed) : BodyPhases BodiedIn
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, reserve_runsBodied holds.1 holds.2 element stands.mem⟩, reserved.2⟩
   cancel _ _ _ id holds _ := ⟨cancel_wellFormed holds.1 id, cancelOccurrence_runsBodied holds.1 holds.2 id⟩
 
@@ -139,8 +139,8 @@ theorem phases_bodied (phases : Phases WellFormed) : Phases BodiedInv :=
 /-- The completion pipeline's own phases keep the pair: starting a reservation keeps its role, and removing a record
 and journalling an end keep the form. -/
 theorem pipelinePhases_bodied (pipeline : PipelinePhases WellFormed) : PipelinePhases BodiedInv where
-  startReserved _ state occurrence sourceType holds member free :=
-    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free,
+  startReserved _ state occurrence sourceType holds member free origin :=
+    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free (origin.mono fun _ held => held.1),
       closeOwnItems_runsBodied (startReserved_runsBodied holds.2 member sourceType) _⟩
   removeOccurrence _ le state occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le state occurrence holds.1 member free
@@ -149,14 +149,14 @@ theorem pipelinePhases_bodied (pipeline : PipelinePhases WellFormed) : PipelineP
 
 /-- **A closure keeps the pair** (`Step.settle`): from the hook contract of the pair and the phases of `WellFormed`,
 by the walk of `settle_carries`. -/
-theorem settle_bodied {hooks : Hooks} (contract : HookContract hooks BodiedInv) (phases : Phases WellFormed)
-    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks WellFormed) {ctx : Ctx}
-    {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (holds : BodiedInv ctx.program state)
-    (between : Between state) (ran : settle hooks ctx fuel work log state = .ok after) :
+theorem settle_bodied {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : HookContract hooks hookWrites BodiedInv) (phases : Phases WellFormed)
+    (pipeline : PipelinePhases WellFormed) (facts : StateFacts) (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx}
+    {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State} {after : State × RunLog} (holds : BodiedInv ctx.program state)
+    (between : Between state) (ran : settle hooks ctx fuel work log round state = .ok after) :
     BodiedInv ctx.program after.1 ∧ Between after.1 :=
   settle_carries contract (phases_bodied phases).toClosurePhases facts
     (complete_keeps contract (bodyPhases_bodied phases.toBodyPhases) (pipelinePhases_bodied pipeline) facts) framing
-    (fun _ _ held => held.1) fuel work log state after holds between ran
+    (fun _ _ held => held.1) fuel work log round state after holds between ran
 
 /-- A start's fresh instance keeps the pair. -/
 theorem initial_bodied (program : Program) (instanceId : String) (variables : List (String × Value))

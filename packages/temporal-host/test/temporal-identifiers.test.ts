@@ -14,6 +14,8 @@ import { ServiceError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
+import { openShards } from "./fixtures/population-requests.ts";
+import { overQueryService } from "./fixtures/query-service.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
@@ -32,15 +34,15 @@ const longest = "x".repeat(chainCapacity.stimulusBytes);
 
 /** The service refusal the Worker's native connection raises, wrapped as the client wraps it. */
 function refusal(code: number): ServiceError {
-  const cause = Object.assign(new Error("UpdateId length exceeds limit."), { code, details: "UpdateId length exceeds limit.", metadata: {} });
+  const cause = Object.assign(new Error("UpdateId length exceeds limit."), { code, details: "UpdateId length exceeds limit.", metadata: { get: () => [] } });
   return new ServiceError("Workflow Update failed", { cause });
 }
 
 /**
  * A Temporal client that records every identifier a call names (a handle's Workflow ID, an Update ID, a started
- * Workflow's ID) and answers every service call with `failure`.
+ * Workflow's ID) and answers every service call with `failure`, the service itself with the failure the client wraps.
  */
-function recordingClient(failure: Error): { readonly client: Client; readonly identifiers: string[] } {
+function recordingClient(failure: ServiceError): { readonly client: Client; readonly identifiers: string[] } {
   const identifiers: string[] = [];
   const named = (value: unknown): void => {
     if (typeof value === "string") identifiers.push(value);
@@ -49,10 +51,12 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
     named(workflowId);
     return {
       executeUpdate: async (_update: unknown, options?: { readonly updateId?: string }) => { named(options?.updateId); throw failure; },
+      signal: async () => { throw failure; },
       query: async () => { throw failure; },
+      describe: async () => { throw failure; },
     };
   };
-  const workflow = {
+  const workflow = overQueryService({
     getHandle: handle,
     start: async (_type: unknown, options: { readonly workflowId: string }) => { named(options.workflowId); throw failure; },
     executeUpdateWithStart: async (_update: unknown, options: { readonly updateId?: string; readonly startWorkflowOperation: { readonly options: { readonly workflowId: string } } }) => {
@@ -60,32 +64,58 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
       named(options.startWorkflowOperation.options.workflowId);
       throw failure;
     },
+  }, async ({ workflowId }) => { named(workflowId); throw failure; });
+  const workflowService = {
+    getWorkflowExecutionHistory: async ({ execution }: { readonly execution: { readonly workflowId: string } }) => { named(execution.workflowId); throw failure.cause; },
   };
-  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client, identifiers };
+  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    withDeadline: <R>(_until: number, fn: () => Promise<R>): Promise<R> => fn(), workflow, workflowService, options: { namespace: "default" } } as unknown as Client, identifiers };
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanPopulation: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null } as never,
-  scanSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
-    variables: [], emitter: null, reach: 0 }, from: null, want: 1 } as never,
-  deliverPopulation: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
+  judgeProgram: { program: {} },
+  askReceivers: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null, openShards, silent: [] } as never,
+  readSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
+    variables: [], emitter: null, reach: 0 }, from: null, want: 1, openShards } as never,
+  findFirstReceiver: { population: longest, deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }], openShards } as never,
+  deliverInOrder: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
   startPopulation: { population: longest, config: {}, deploymentId: 1, instanceId: longest, request: {} } as never,
-  readPopulationIntents: { workflowId: "chain", commandId: longest },
-  settlePopulationEmit: { workflowId: "chain", commandId: longest },
+  readPopulationIntents: { workflowId: "chain", revision: 1 },
+  settlePopulationEmit: { workflowId: "chain", revision: 1 },
   registerPopulation: { population: longest, registration: { workflowId: "chain", processInstanceId: longest, deploymentId: 1, revision: 1,
-    addresses: { strings: [], body: [] } } },
-  emitPopulation: { population: longest, reference: { workflowId: "chain", commandId: longest, count: 1, digest: "" }, handedBack: null } as never,
-  wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
-  startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
+    addresses: { strings: [], body: [] } }, reach: longest, populationStart: null },
+  refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
+  offerEmit: { population: longest, reference: { workflowId: "chain", revision: 1, commandId: longest, count: 1, digest: "" }, behind: null, handedBack: null, told: null } as never,
+  wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
+  startDeployment: { population: longest, deploymentId: 1, label: null, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
-  registerInShard: { population: longest, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
-  readDeploymentRequest: { population: longest, deploymentRequestId: longest },
+  readCommandRecord: { population: longest, commandId: longest },
+  writeCommandRecord: { population: longest, record: { digest: "d", answer: { commandId: longest, ordinal: 1, atMs: 0, resolution: null, chain: null } } },
+  readTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest, reads: 1 } as never,
+  lookForTimerDate: { population: longest, deploymentId: 1, startEvent: longest, look: { afterMs: null, leftOut: [] } },
+  askForTimerDate: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
+  readTimerDate: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest, reads: 1 } as never,
+  startShard: { population: longest, kind: "keys", shard: 1_023 },
+  openShard: { population: longest, kind: "keys", shard: 1_023, firstRunId: "first" },
+  findShard: { population: longest, kind: "keys", shard: 1_023 },
+  registerAtShard: { population: longest, shard: 255, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
+  findDeploymentRequest: { population: longest, deploymentRequestId: longest },
   readDeployment: { population: longest, deploymentId: 1 },
-  readKeyShard: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
-  keyShardRoom: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
-  writeKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
+  readShardRecords: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
+  readNewestVersions: { population: longest, keys: [longest] },
+  measureKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
+  writeShardRecords: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
     requests: [{ deploymentRequestId: longest, digest: longest, answer: { refused: "x" } }] } },
 };
+
+/** The Activities whose first call is a Query of the SDK's own client, for a shard that runs. */
+const asksOpenShard: ReadonlySet<string> = new Set(["askReceivers", "readSnapshot", "findFirstReceiver", "findShard", "findDeploymentRequest", "readShardRecords", "readNewestVersions", "measureKeyShard"]);
+
+/** The name of the client's own failure, which an Activity that names the silent Workflow repeats as the cause of its own; Temporal repeats either. */
+function asTheClientSays(failure: unknown): string {
+  const own = failure instanceof ApplicationFailure && failure.type === "NoAnswer" && !failure.nonRetryable ? failure.cause : failure;
+  return own instanceof Error ? own.name : String(own);
+}
 
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {
   const environment = new MockActivityEnvironment(undefined, { client });
@@ -102,10 +132,15 @@ for (const name of Object.keys(requests) as (keyof PopulationActivities)[]) {
     }
   });
 
-  test(`${name} fails for good on INVALID_ARGUMENT, and leaves any other service failure to its transport retry`, async () => {
+  // It asks no service.
+  if (name === "judgeProgram") continue;
+  test(`${name} tells an INVALID_ARGUMENT apart for the options of its Workflow, and leaves any other service failure to its transport retry`, async () => {
     const permanent = await outcome(name, recordingClient(refusal(invalidArgument)).client);
-    assert.ok(permanent instanceof ApplicationFailure && permanent.nonRetryable, `${name} answered ${String(permanent)}`);
+    // The SDK's client calls it a failed Query, which says nothing of the request, so Temporal repeats it.
+    if (asksOpenShard.has(name)) return assert.equal(asTheClientSays(permanent), "QueryNotRegisteredError", `${name} answered ${String(permanent)}`);
+    assert.ok(permanent instanceof ApplicationFailure, `${name} answered ${String(permanent)}`);
+    assert.deepEqual([permanent.type, permanent.nonRetryable], ["TemporalInvalidArgument", false]);
     const transient = await outcome(name, recordingClient(refusal(unavailable)).client);
-    assert.ok(transient instanceof ServiceError, `${name} answered ${String(transient)}`);
+    assert.equal(asTheClientSays(transient), "ServiceError", `${name} answered ${String(transient)}`);
   });
 }

@@ -19,6 +19,10 @@ open Kernel
 on `Work`, reads `Work.call?` by these. -/
 theorem call?_call (work : CallWork) : (Work.call work).call? = some work := by simp only [Work.call?]
 
+theorem user?_user (work : UserWork) : (Work.user work).user? = some work := by simp only [Work.user?]
+
+theorem user?_call (work : CallWork) : (Work.call work).user? = none := by simp only [Work.user?]
+
 theorem call?_none : Work.none.call? = none := by simp only [Work.call?]
 
 theorem call?_manual : Work.manual.call? = none := by simp only [Work.call?]

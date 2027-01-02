@@ -11,33 +11,37 @@ import {
   DataTableResponsiveMode,
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
+  PublicTaskDetail,
   PublicWorkTask,
+  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
-import { WorkApiError } from "./work-tasks-api";
 import type { WorkApiClient } from "./work-tasks-api";
 import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
-import {
-  createRetainedCompletionOperation,
-  resolveCompletionResult,
-  submitRetainedCompletionOperation,
-  WorkCompletionViewKind,
-} from "./work-completion-operation";
-import type {
-  RetainedCompletionOperation,
-  WorkCompletionView,
-} from "./work-completion-operation";
+import { laterFile, LaterPart, laterPart } from "./later-part.ts";
+import { WorkTaskFrame } from "./work-task-frame.tsx";
+import { candidateGroupText, isClaimedAs, workTaskRowId } from "./work-task-row.ts";
+import { TaskInstance } from "./listed-step.tsx";
 import styles from "./work-inbox.module.css";
+import { EntryMark } from "./entry-mark.tsx";
+import { FindEntries } from "./find-entries.tsx";
+import { taskSearchResult } from "./list-search.ts";
+import { useOldSince } from "./answer-age.ts";
+import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { UnsupportedTasks } from "./unsupported-entries.tsx";
+import { WhyMissing } from "./why-missing.ts";
 
 const tasksQueryKey = ["work", "tasks"] as const;
-const WorkTaskDetailWorkspace = lazy(async () => {
-  const module = await import("./work-task-detail-workspace");
-  return { default: module.WorkTaskDetailWorkspace };
-});
+// Each brings the calls of `WorkApiClient` along that it makes, which so never wait for a file of their own.
+const OpenWorkTask = laterPart(async () => (await Promise.all([import("./open-work-task.tsx"), import("./work-task-calls.ts")]))[0].OpenWorkTask);
+// Few releases ask, and the dialog brings 40 kB along that the list would wait for (2 January 2027).
+const ReleaseTaskQuestion = laterPart(async () => (await import("./release-task-question.tsx")).ReleaseTaskQuestion);
+const claimOfTask = laterFile(async () => (await Promise.all([import("./work-task-without-form.tsx"), import("./work-task-calls.ts")]))[0]);
 
 export type WorkInboxPanelProps = Readonly<{
   api: Pick<
@@ -56,42 +60,41 @@ export function WorkInboxPanel({
   navigation,
 }: WorkInboxPanelProps) {
   const queryClient = useQueryClient();
+  const [localFind, setLocalFind] = useState<string>();
+  const find = navigation === undefined ? localFind : navigation.search.find;
+  const searched = useMemo<WorkSearch>(() => find === undefined ? {} : { find }, [find]);
+  const listKey = find === undefined ? tasksQueryKey : [...tasksQueryKey, find] as const;
+  /** The task that is open where the page has no address. */
   const [localSelected, setSelected] = useState<PublicWorkTask | null>(null);
   const collectionHeadingRef = useRef<HTMLHeadingElement>(null);
   const taskButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const lastSelectedTaskIdRef = useRef<string | null>(null);
   const returnFocusRef = useRef<"collection" | "task" | null>(null);
-  const [completionOperation, setCompletionOperation] =
-    useState<RetainedCompletionOperation | null>(null);
-  const completionOperationRef = useRef<RetainedCompletionOperation | null>(
-    null,
-  );
-  const [completionView, setCompletionView] = useState<WorkCompletionView>({
-    kind: WorkCompletionViewKind.Idle,
-  });
+  // The task that a released submission may still complete, for as long as this page can show it.
+  const [uncertainTaskId, setUncertainTaskId] = useState<string | null>(null);
   const tasks = useQuery({
-    queryKey: tasksQueryKey,
-    queryFn: () => api.listTasks(),
-    refetchInterval: 5_000,
-    retry: false,
+    queryKey: listKey,
+    queryFn: () => api.listTasks(find),
+    refetchOnWindowFocus: false,
   });
+  const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
+    isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
+  });
+  // The page's own first reading is not one of the clock, which so does not count its failure.
+  const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));
+  const oldSinceEpochMs = useOldSince(tasks.data?.age);
   const routeTask = navigation?.search.task;
-  const selected = navigation === undefined ? localSelected
+  const listed = navigation === undefined ? localSelected
     : routeTask === undefined ? null
-    : localSelected !== null && workTaskRowId(localSelected) === routeTask ? localSelected
-    : tasks.data?.tasks.find((task) => task.claim !== null && workTaskRowId(task) === routeTask) ?? null;
+    : tasks.data?.tasks.find((task) => isClaimedAs(task, routeTask)) ?? null;
+  const openRow = routeTask ?? (localSelected === null ? undefined : workTaskRowId(localSelected));
   useEffect(() => {
-    if (selected === localSelected) return;
-    if (selected === null) {
-      returnFocusRef.current ??= "task";
-    } else {
-      lastSelectedTaskIdRef.current = workTaskRowId(selected);
+    if (openRow !== undefined) {
+      lastSelectedTaskIdRef.current = openRow;
+      returnFocusRef.current = "task";
+      return;
     }
-    setSelected(selected);
-    setCompletionView({ kind: WorkCompletionViewKind.Idle });
-  }, [selected, localSelected]);
-  useEffect(() => {
-    if (selected !== null) return;
     switch (returnFocusRef.current) {
       case "collection":
         collectionHeadingRef.current?.focus();
@@ -108,96 +111,61 @@ export function WorkInboxPanel({
         return;
     }
     returnFocusRef.current = null;
-  }, [selected]);
-  const detail = useQuery({
-    queryKey: ["work", "task", selected === null ? "none" : workTaskRowId(selected), selected?.claimGeneration ?? null],
-    queryFn: () => api.getTask(selected!.task.id),
-    enabled: selected !== null,
-  });
-  const refresh = async (): Promise<void> => {
-    await queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-    if (selected !== null) {
-      await queryClient.invalidateQueries({
-        queryKey: ["work", "task", workTaskRowId(selected)],
-      });
-    }
+  }, [openRow]);
+  const refresh = (): Promise<void> => queryClient.invalidateQueries({ queryKey: ["work"] });
+  const toldRef = useRef(new Set<string>());
+  const [askedRelease, setAskedRelease] = useState<PublicWorkTask | null>(null);
+  /** Shows what a claim or a release answered at once, also where the list cannot be read again, which stays as old as it was. */
+  const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
+    const rowId = workTaskRowId(task);
+    const isGone = claim === null && task.lostByRelease === true;
+    const claimed = (shown: PublicWorkTask): PublicWorkTask => workTaskRowId(shown) === rowId ? { ...shown, claim, claimGeneration } : shown;
+    queryClient.setQueryData<WorkTaskSnapshot>(listKey, (snapshot) => snapshot && { ...snapshot, tasks: isGone ? snapshot.tasks.filter((shown) => workTaskRowId(shown) !== rowId) : snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
+    queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
   };
   const claim = useMutation({
-    mutationFn: (task: PublicWorkTask) => api.claim(task.task.id, {
-      actionId: createActionId(),
-      expectedGeneration: task.claimGeneration,
-    }),
-    onSuccess: refresh,
+    mutationFn: async (task: PublicWorkTask) => {
+      const actionId = createActionId();
+      // A page older than the server's files cannot load this one, which is no reason to keep anybody from the claim.
+      const withoutForm = await claimOfTask().catch(() => null);
+      return await (withoutForm?.claimUnlessHopeless(api, task, actionId, toldRef.current) ??
+        api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration }));
+    },
+    onMutate: () => { release.reset(); },
+    onSuccess: async ({ claim: held }, task) => {
+      showClaim(task, held, held.generation);
+      await refresh();
+    },
   });
   const release = useMutation({
     mutationFn: (task: PublicWorkTask) => api.release(task.task.id, {
       actionId: createActionId(),
       generation: task.claim?.generation ?? task.claimGeneration,
     }),
-    onSuccess: refresh,
-  });
-  const complete = useMutation({
-    mutationFn: (operation: RetainedCompletionOperation) =>
-      submitRetainedCompletionOperation(api, operation),
-    onMutate: (operation) => {
-      completionOperationRef.current = operation;
-      setCompletionOperation(operation);
-      setCompletionView({ kind: WorkCompletionViewKind.Submitting });
-    },
-    onError: (error, operation) => {
-      if (isFormValidationFailure(error)) {
-        completionOperationRef.current = null;
-        navigation?.retainSelection(null);
-        setCompletionOperation(null);
-        setCompletionView({
-          kind: WorkCompletionViewKind.ValidationFailed,
-          issues: error.issues,
-        });
-        return;
-      }
-      if (isDefiniteCompletionRefusal(error)) {
-        completionOperationRef.current = null;
-        navigation?.retainSelection(null);
-        setCompletionOperation(null);
-        setCompletionView({
-          kind: WorkCompletionViewKind.NotAccepted,
-          message: completionRefusalMessage(error),
-        });
-        void refresh();
-        return;
-      }
-      completionOperationRef.current = operation;
-      setCompletionOperation(operation);
-      setCompletionView({ kind: WorkCompletionViewKind.TransportFailed });
-    },
-    onSuccess: async (result, operation) => {
-      const resolution = resolveCompletionResult(operation, result);
-      completionOperationRef.current = resolution.operation;
-      if (resolution.operation === null) navigation?.retainSelection(null);
-      setCompletionOperation(resolution.operation);
-      setCompletionView(resolution.view);
-      if (resolution.closeDetail) {
-        returnFocusRef.current = "collection";
-        if (navigation === undefined) setSelected(null);
-        else navigation.navigate({}, true);
-        await queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-      } else if (result.state === "rejected") {
-        await refresh();
-      }
+    onMutate: () => { claim.reset(); },
+    onSuccess: async ({ claimGeneration }, task) => {
+      showClaim(task, null, claimGeneration);
+      await refresh();
     },
   });
-  const columns = useMemo<readonly DataTableColumn<PublicWorkTask>[]>(() => [{
+  const columns = useMemo<readonly DataTableColumn<WorkTaskSnapshot["tasks"][number]>[]>(() => [{
     cardWidth: DataTableCardWidth.Full,
     id: "task",
     header: "Task",
     responsiveLabel: "Task",
-    cell: (row) => <span>{row.task.name ?? row.task.id.elementId}</span>,
+    cell: (row) => <span>{row.task.name ?? row.task.id.elementId}<EntryMark mayBeOver={row.mayBeOver}>{`This task may no longer be open. The platform checks that when you select ${row.claim === null ? "Claim" : "Edit task"}.`}</EntryMark></span>,
   }, {
     cardWidth: DataTableCardWidth.Full,
     id: "process",
     header: "Process",
     responsiveLabel: "Process",
     cell: (row) => row.hostingInstance.definition.processId,
+  }, {
+    cardWidth: DataTableCardWidth.Full,
+    id: "instance",
+    header: "Process instance",
+    responsiveLabel: "Process instance",
+    cell: (row) => <TaskInstance entry={row} />,
   }, {
     id: "priority",
     header: "Priority",
@@ -207,7 +175,7 @@ export function WorkInboxPanel({
     id: "candidate",
     header: "Candidate group",
     responsiveLabel: "Candidate group",
-    cell: (row) => row.task.metadata?.assignment.candidates[0].id ?? "Unavailable",
+    cell: candidateGroupText,
   }, {
     id: "claim",
     header: "Claim",
@@ -221,7 +189,7 @@ export function WorkInboxPanel({
     cell: (row) => row.claim === null ? (
       <Button
         isPending={claim.isPending}
-        onPress={() => claim.mutate(row)}
+        onPress={() => { claim.mutate(row); }}
       >
         Claim
       </Button>
@@ -234,13 +202,8 @@ export function WorkInboxPanel({
             else taskButtonRefs.current.set(taskId, element);
           }}
           onPress={() => {
-            if (completionOperation !== null) return;
-            lastSelectedTaskIdRef.current = workTaskRowId(row);
-            completionOperationRef.current = null;
             if (navigation === undefined) setSelected(row);
-            else navigation.navigate({ task: workTaskRowId(row), view: "form" });
-            setCompletionView({ kind: WorkCompletionViewKind.Idle });
-            complete.reset();
+            else navigation.navigate({ ...searched, task: workTaskRowId(row), view: "form" });
           }}
           aria-label={`Edit task: ${row.task.name ?? row.task.id.elementId}`}
         >
@@ -249,92 +212,105 @@ export function WorkInboxPanel({
         <Button
           variant={ButtonVariant.Secondary}
           isPending={release.isPending}
-          onPress={() => release.mutate(row)}
+          onPress={() => {
+            if (row.lostByRelease === true) setAskedRelease(row);
+            else release.mutate(row);
+          }}
         >
           Release
         </Button>
       </div>
     ),
-  }], [claim, release, complete, completionOperation, navigation]);
-  const error = tasks.error ?? detail.error ?? claim.error ?? release.error;
-  const detailMismatch = selected !== null && detail.data !== undefined &&
-    workTaskRowId(detail.data.workTask) !== workTaskRowId(selected);
-  const backToTasks = () => {
-    if (completionOperationRef.current !== null) return;
-    returnFocusRef.current = "task";
-    if (navigation === undefined) setSelected(null);
-    else navigation.navigate({});
-    setCompletionView({ kind: WorkCompletionViewKind.Idle });
-    complete.reset();
-  };
-  if (routeTask !== undefined && selected === null) {
+  }], [claim, release, navigation, searched]);
+  // What the person did comes first. Of a list that is shown, the line above it says since when it could not be read again.
+  const error = claim.error ?? release.error ?? (tasks.data === undefined ? tasks.error : null);
+  if (openRow !== undefined) {
+    const leave = (): void => {
+      if (navigation === undefined) setSelected(null);
+      else navigation.navigate(searched);
+    };
     return (
-      <section className={styles.panel} aria-label="Tasks">
-        <Button variant={ButtonVariant.Plain} onPress={backToTasks}>← Back to tasks</Button>
-        <p role="status">{tasks.isPending ? "Loading current tasks…" : "This task is unavailable. Return to tasks to see current claimed work."}</p>
-        {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
-      </section>
+      <LaterPart key={openRow} loading={<p role="status">Loading this task…</p>} around={(state) => <WorkTaskFrame onBack={leave}>{state}</WorkTaskFrame>}>
+        <OpenWorkTask
+          api={api}
+          createActionId={createActionId}
+          {...(definitionApi === undefined ? {} : { definitionApi })}
+          {...(navigation === undefined ? {} : { navigation })}
+          rowId={openRow}
+          listed={listed}
+          claimError={claim.variables !== undefined && workTaskRowId(claim.variables) === openRow ? claim.error : null}
+          isClaiming={claim.isPending}
+          earlierMayComplete={openRow === uncertainTaskId}
+          onEarlierMayComplete={() => { setUncertainTaskId(openRow); }}
+          onClaim={(task) => { claim.mutate(task); }}
+          onBack={leave}
+          onCompleted={() => {
+            returnFocusRef.current = "collection";
+            if (navigation === undefined) setSelected(null);
+            else navigation.navigate(searched, true);
+            void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+          }}
+        />
+      </LaterPart>
     );
   }
-  if (selected !== null) {
-    return (
-      <section className={styles.panel} aria-label="Tasks">
-        {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
-        {detail.isPending ? <p role="status">Loading task detail…</p> : null}
-        {detail.isError || detailMismatch ? <Button variant={ButtonVariant.Plain} isDisabled={completionOperation !== null} onPress={backToTasks}>← Back to tasks</Button> : null}
-        {detailMismatch ? <p role="status">This task detail is unavailable because its published identity changed.</p> : null}
-        {detail.data === undefined || detailMismatch ? null : (
-          <Suspense fallback={<p role="status">Loading task detail…</p>}>
-            <WorkTaskDetailWorkspace
-              key={workTaskRowId(selected)}
-              task={detail.data.workTask}
-              detail={detail.data}
-              completionView={completionView}
-              {...(definitionApi === undefined ? {} : { definitionApi })}
-              {...(navigation === undefined ? {} : { navigation })}
-              onBack={backToTasks}
-              onComplete={(value) => {
-                const operation = completionOperationRef.current ??
-                  createRetainedCompletionOperation(
-                    detail.data,
-                    value,
-                    createActionId,
-                  );
-                completionOperationRef.current = operation;
-                navigation?.retainSelection(workTaskRowId(selected));
-                complete.mutate(operation);
-              }}
-              onRetry={() => {
-                const operation = completionOperationRef.current;
-                if (operation === null) {
-                  throw new Error("No retained completion operation is available.");
-                }
-                complete.mutate(operation);
-              }}
-            />
-          </Suspense>
-        )}
-      </section>
-    );
-  }
+  const result = find === undefined || tasks.data === undefined ? null : taskSearchResult(find, tasks.data);
   return (
     <section className={styles.panel} aria-labelledby="human-work-heading">
       <div className={styles.heading}>
         <div>
           <h2 id="human-work-heading" ref={collectionHeadingRef} tabIndex={-1}>Tasks</h2>
-          <p>Claim a task, then choose Edit task to open its form. Nothing is submitted until you complete the form.</p>
+          <p>Claim a task, then choose Edit task to open it. Nothing is submitted until you complete the task.</p>
         </div>
-        <Button onPress={() => { void tasks.refetch(); }} isPending={tasks.isFetching}>
+        <Button everyPress onPress={readNow} isPending={tasks.isFetching}>
           Refresh
         </Button>
       </div>
+      <FindEntries
+        label="Find a task"
+        help="Enter words from the task, its process, instance ID, group or business key. A part of a word is enough, and all words must match."
+        find={find}
+        onFind={(next) => {
+          if (next === find) readNow();
+          else if (navigation === undefined) setLocalFind(next);
+          else navigation.navigate(next === undefined ? {} : { find: next });
+        }}
+      />
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
-      {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
-      {tasks.data?.tasks.length === 0 ? <p>No current tasks.</p> : null}
+      {askedRelease === null ? null : (
+        <LaterPart key={workTaskRowId(askedRelease)} loading={<p role="status">Loading the question about this release…</p>}>
+          <ReleaseTaskQuestion
+            task={askedRelease}
+            onCancel={() => { setAskedRelease(null); }}
+            onConfirm={() => {
+              setAskedRelease(null);
+              release.mutate(askedRelease);
+            }}
+          />
+        </LaterPart>
+      )}
+      {find === undefined
+        ? tasks.isPending ? <p role="status">Loading current tasks…</p> : null
+        : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}
+      {result === null ? null : <WhyMissing reasons={result.reasons} />}
+      <OldReading sinceMs={isReadingOld && !isTold ? tasks.dataUpdatedAt : null} />
+      <NotReadAgain sinceMs={isTold ? tasks.dataUpdatedAt : null} />
+      <AgedReadings aged={tasks.data?.aged} oldSinceEpochMs={isTold || isReadingOld ? null : oldSinceEpochMs} />
+      <OmittedEntries entries={[{ name: find === undefined ? "tasks" : "matching tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
+        Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. {find === undefined
+          ? "The others appear as those before them are done. The search above finds them too."
+          : "Add a word to see fewer."}
+      </OmittedEntries>
+      {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
+      {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
+      <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">Operators find on the Incidents page what can be done.</LostRecords>
+      {find === undefined && tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
+        ? <p>{tasks.data.aged === undefined && oldSinceEpochMs === null ? "No current tasks." : "There were no open tasks then."}</p>
+        : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
         <div className={styles.taskTable}>
           <DataTable
-            aria-label="Current tasks"
+            aria-label={find === undefined ? "Current tasks" : "Matching tasks"}
             columns={columns}
             rows={tasks.data.tasks}
             rowId={workTaskRowId}
@@ -342,55 +318,13 @@ export function WorkInboxPanel({
           />
         </div>
       )}
+      <NewInstances unread={tasks.data?.unread} entries="new tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
+      {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
+      <CheckedInstances sinceEpochMs={tasks.data?.everyInstanceAskedSinceEpochMs} />
     </section>
   );
-}
-
-export function workTaskRowId(task: PublicWorkTask): string {
-  const id = task.task.id;
-  return JSON.stringify([
-    task.hostingInstance.processInstanceId,
-    id.processInstanceId,
-    id.elementId,
-    id.activation,
-  ]);
 }
 
 function errorMessage(value: unknown): string {
   return value instanceof Error ? value.message : "Human work request failed.";
 }
-
-function isDefiniteCompletionRefusal(error: unknown): error is WorkApiError {
-  return error instanceof WorkApiError && error.status >= 400 && error.status < 500;
-}
-
-function isFormValidationFailure(error: unknown): error is WorkApiError {
-  return error instanceof WorkApiError &&
-    error.code === "formValidationFailed" &&
-    error.issues.length > 0;
-}
-
-function completionRefusalMessage(error: WorkApiError): string {
-  switch (error.status) {
-    case 404:
-    case 409:
-      return "Completion was not accepted because the task claim is no longer current.";
-    case 422:
-      return "Completion was not accepted because the form value is no longer compatible.";
-    default:
-      return "Completion was not accepted by the Work API.";
-  }
-}
-
-export {
-  WorkCompletionViewKind,
-} from "./work-completion-operation";
-export type {
-  RetainedCompletionOperation,
-  WorkCompletionView,
-} from "./work-completion-operation";
-export {
-  createRetainedCompletionOperation,
-  resolveCompletionResult,
-  submitRetainedCompletionOperation,
-} from "./work-completion-operation";

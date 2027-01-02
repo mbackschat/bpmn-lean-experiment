@@ -1,0 +1,15 @@
+.untaken {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.untaken h3,
+.untaken p,
+.untaken ul {
+  margin: 0;
+}
+
+.untaken ul {
+  padding-inline-start: var(--ui-space-4);
+}

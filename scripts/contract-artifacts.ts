@@ -24,6 +24,7 @@ import type {
 export type { CibSevenEvidence } from "./contract-cib-evidence.ts";
 
 import {
+  parseSchemaBytes,
   parseWireJsonBytes,
 } from "./strict-json.ts";
 
@@ -149,10 +150,8 @@ async function createValidator(projectRoot: string): Promise<Ajv2020> {
   ];
   const schemas = await Promise.all(
     schemaNames.map(async (name) => {
-      const document = await readJsonDocument<AnySchema>(
-        path.join(schemaDirectory, name),
-      );
-      return document.value;
+      const filePath = path.join(schemaDirectory, name);
+      return parseSchemaBytes<AnySchema>(await readFile(filePath), filePath);
     }),
   );
   const validator = new Ajv2020({

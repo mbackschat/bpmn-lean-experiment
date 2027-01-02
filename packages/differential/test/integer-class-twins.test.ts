@@ -13,7 +13,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { ComparisonKind, DifferentialTarget, compareTargetResults } from "@bpmn-lean/differential";
-import { runScenario } from "@bpmn-lean/kernel";
+import { runScenario } from "../../kernel/test/lean-paired.ts";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { scenarioKernelInput } from "./scenario-discovery.ts";

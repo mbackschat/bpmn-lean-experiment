@@ -1,23 +1,27 @@
-import { definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
+import { definitionSchedulesIndexesSql, definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { exactRows, readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 
+import { DamagedEntryKind, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type {
   DefinitionMetadata,
-  DefinitionReference,
+    DefinitionReference,
 } from "./contracts.js";
 import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
 import {
-  DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt } from "./definition-schedule-values.js";
+import { dateHeld, isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
+import { immediately } from "./sqlite-immediate-transaction.js";
 import type {
   DefinitionScheduleCancellationOrigin,
   DefinitionScheduleRecord,
@@ -62,15 +66,10 @@ implements DefinitionScheduleRepository {
         this.#database.exec("COMMIT");
         return { inserted: false, record: existing };
       }
-      if (
-        this.#database.prepare(
-          "SELECT 1 FROM definition_schedules WHERE process_instance_id = ?",
-        ).get(record.identity.processInstanceId) !== undefined
-      ) {
-        throw new DefinitionScheduleConflictError(
-          "the occurrence's process instance already belongs to another schedule",
-        );
-      }
+      const holder = this.#database.prepare(
+        "SELECT process_id, version, schedule_id, state FROM definition_schedules WHERE process_instance_id = ? AND state <> 'cancelled'",
+      ).get(record.identity.processInstanceId);
+      if (holder !== undefined) throw dateHeld(record.reference, decodeReference(holder), holder.state);
       this.#insert(record);
       const inserted = this.#require(record.reference);
       this.#database.exec("COMMIT");
@@ -96,53 +95,60 @@ implements DefinitionScheduleRepository {
 
   async listForDefinition(
     reference: DefinitionReference,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
-    return this.#database.prepare(`
+    return readableEntries(DamagedEntryKind.PlannedStart, exactRows(this.#database.prepare(`
       ${selectColumns}
       WHERE process_id = ? AND version = ?
       ORDER BY schedule_id COLLATE BINARY ASC
-    `).all(reference.processId, reference.version).map(decodeRecord);
+    `), reference.processId, reference.version), (row) => {
+      const record = decodeRecord(row);
+      return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
+    }, passOver);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
-    return this.#database.prepare(`
-      ${selectColumns}
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
+    const open = this.#database.prepare(`
+      SELECT CAST(process_id AS BLOB) AS process_id, version, CAST(schedule_id AS BLOB) AS schedule_id
+      FROM definition_schedules
       WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
          OR cleanup_complete = 0
       ORDER BY process_id COLLATE BINARY ASC, version ASC,
         schedule_id COLLATE BINARY ASC
-    `).all().map(decodeRecord);
+    `);
+    // As a number, one integer beyond 2^53 would fail the read of every row.
+    open.setReadBigInts(true);
+    return readableItems(open.all(), (row) =>
+      decodeReference({ ...withExactTexts(row, "process_id", "schedule_id"), version: Number(row.version) }), reportUnreadable);
   }
 
   async compareAndSet(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleRecord["state"],
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
-    const current = this.#get(reference);
-    if (current === null || current.state !== expected) {
-      return null;
-    }
-    const next = applyTransition(current, transition);
-    requireLegalTransition(current, next);
-    const row = this.#database.prepare(`
-      UPDATE definition_schedules
-      SET state = ?, cleanup_complete = ?, cancellation_origin = ?,
-        process_locator = ?, refusal_code = ?
-      WHERE process_id = ? AND version = ? AND schedule_id = ? AND state = ?
-      RETURNING *
-    `).get(
-      next.state,
-      next.cleanupComplete ? 1 : 0,
-      next.cancellationOrigin,
-      next.processLocator,
-      next.refusalCode,
-      reference.processId,
-      reference.version,
-      reference.scheduleId,
-      expected,
-    );
-    return row === undefined ? null : decodeRecord(row);
+    const { reference } = judged;
+    const next = applyTransition(judged, transition);
+    requireLegalTransition(judged, next);
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(reference), judged)) return null;
+      const row = this.#database.prepare(`
+        UPDATE definition_schedules
+        SET state = ?, cleanup_complete = ?, cancellation_origin = ?,
+          process_locator = ?, refusal_code = ?
+        WHERE process_id = ? AND version = ? AND schedule_id = ?
+        RETURNING *
+      `).get(
+        next.state,
+        next.cleanupComplete ? 1 : 0,
+        next.cancellationOrigin,
+        next.processLocator,
+        next.refusalCode,
+        reference.processId,
+        reference.version,
+        reference.scheduleId,
+      );
+      return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
+    });
   }
 
   async requestCancellation(
@@ -208,20 +214,14 @@ implements DefinitionScheduleRepository {
     }
   }
 
-  async markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleRecord["state"],
-  ): Promise<DefinitionScheduleRecord | null> {
-    const current = this.#get(reference);
-    if (current === null || current.state !== expected) {
-      return null;
-    }
-    if (current.cleanupComplete) {
-      return current;
-    }
-    return await this.compareAndSet(reference, expected, {
-      state: expected,
-      cleanupComplete: true,
+  async remove(judged: DefinitionScheduleRecord): Promise<boolean> {
+    requireRemovableSchedule(judged);
+    const { reference } = judged;
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(reference), judged)) return false;
+      this.#database.prepare("DELETE FROM definition_schedules WHERE process_id = ? AND version = ? AND schedule_id = ?")
+        .run(reference.processId, reference.version, reference.scheduleId);
+      return true;
     });
   }
 
@@ -236,7 +236,7 @@ implements DefinitionScheduleRepository {
       ${selectColumns}
       WHERE process_id = ? AND version = ? AND schedule_id = ?
     `).get(reference.processId, reference.version, reference.scheduleId);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   #require(reference: DefinitionScheduleReference): DefinitionScheduleRecord {
@@ -291,13 +291,22 @@ FROM definition_schedules`;
 
 function initializeSchema(database: DatabaseSync): void {
   database.exec(definitionSchedulesTableSql);
+  database.exec(definitionSchedulesIndexesSql);
+}
+
+function decodeReference(row: Record<string, SQLOutputValue>): DefinitionScheduleReference {
+  return {
+    processId: requireNonemptyString(row, "process_id"),
+    version: requirePositiveSafeInteger(row, "version"),
+    scheduleId: requireNonemptyString(row, "schedule_id"),
+  };
 }
 
 function decodeRecord(row: Record<string, SQLOutputValue>): DefinitionScheduleRecord {
   const sourceKind = requireString(row, "source_kind");
   const decodedAs = requireNullableString(row, "source_decoded_as");
   if (sourceKind !== "bpmnSource" || (decodedAs !== null && decodedAs !== "UTF-8")) {
-    throw new TypeError("SQLite schedule row has invalid source identity");
+    throw new UndecodableValueError("SQLite schedule row has invalid source identity");
   }
   const state = decodeState(requireString(row, "state"));
   const cancellationOrigin = decodeCancellationOrigin(
@@ -319,19 +328,15 @@ function decodeRecord(row: Record<string, SQLOutputValue>): DefinitionScheduleRe
       timerStart.startEventId ||
     definition.startCapabilities.timerStarts[0]?.durationMs !== timerStart.durationMs
   ) {
-    throw new TypeError("SQLite schedule row has divergent Timer Start capability");
+    throw new UndecodableValueError("SQLite schedule row has divergent Timer Start capability");
   }
-  const dueAt = requireCanonicalDueAt(requireNonemptyString(row, "due_at"));
+  const dueAt = storedDueAt(requireNonemptyString(row, "due_at"));
   const cleanupComplete = requireBoolean(row, "cleanup_complete");
-  if (!isTerminal(state) && cleanupComplete) {
-    throw new TypeError("SQLite schedule row cleaned a nonterminal Schedule");
+  if (!isTerminalSchedule(state) && cleanupComplete) {
+    throw new UndecodableValueError("SQLite schedule row cleaned a nonterminal Schedule");
   }
   return {
-    reference: {
-      processId: requireNonemptyString(row, "process_id"),
-      version: requirePositiveSafeInteger(row, "version"),
-      scheduleId: requireNonemptyString(row, "schedule_id"),
-    },
+    reference: decodeReference(row),
     definition,
     timerStart,
     dueAt,
@@ -398,7 +403,7 @@ function requireLegalTransition(
   next: DefinitionScheduleRecord,
 ): void {
   const legal = current.state === next.state
-    ? isTerminal(current.state) && !current.cleanupComplete && next.cleanupComplete
+    ? isTerminalSchedule(current.state) && !current.cleanupComplete && next.cleanupComplete
     : legalNextStates(current.state).includes(next.state);
   if (!legal) {
     throw new DefinitionScheduleIntegrityError(
@@ -456,25 +461,25 @@ function requireStateFields(
   refusalCode: string | null,
 ): void {
   if ((state === DefinitionScheduleState.Cancelling) !== (origin !== null)) {
-    throw new TypeError("SQLite schedule row has invalid cancellation origin");
+    throw new UndecodableValueError("SQLite schedule row has invalid cancellation origin");
   }
   if (
     (state === DefinitionScheduleState.Started) !==
       (processLocator !== null)
   ) {
-    throw new TypeError("SQLite schedule row has invalid Process locator");
+    throw new UndecodableValueError("SQLite schedule row has invalid Process locator");
   }
   if (
     processLocator !== null &&
     (processLocator.length === 0 || !processLocator.isWellFormed())
   ) {
-    throw new TypeError("SQLite schedule row has malformed Process locator");
+    throw new UndecodableValueError("SQLite schedule row has malformed Process locator");
   }
   if ((state === DefinitionScheduleState.Refused) !== (refusalCode !== null)) {
-    throw new TypeError("SQLite schedule row has invalid refusal code");
+    throw new UndecodableValueError("SQLite schedule row has invalid refusal code");
   }
   if (refusalCode !== null && (refusalCode.length === 0 || !refusalCode.isWellFormed())) {
-    throw new TypeError("SQLite schedule row has malformed refusal code");
+    throw new UndecodableValueError("SQLite schedule row has malformed refusal code");
   }
 }
 
@@ -482,7 +487,7 @@ function decodeState(value: string): DefinitionScheduleRecord["state"] {
   if (Object.values(DefinitionScheduleState).some((state) => state === value)) {
     return value as DefinitionScheduleRecord["state"];
   }
-  throw new TypeError("SQLite schedule row has invalid state");
+  throw new UndecodableValueError("SQLite schedule row has invalid state");
 }
 
 function decodeCancellationOrigin(
@@ -495,20 +500,13 @@ function decodeCancellationOrigin(
   ) {
     return value;
   }
-  throw new TypeError("SQLite schedule row has invalid cancellation_origin");
-}
-
-function isTerminal(state: DefinitionScheduleRecord["state"]): boolean {
-  return state === DefinitionScheduleState.Started ||
-    state === DefinitionScheduleState.Refused ||
-    state === DefinitionScheduleState.Missed ||
-    state === DefinitionScheduleState.Cancelled;
+  throw new UndecodableValueError("SQLite schedule row has invalid cancellation_origin");
 }
 
 function requireString(row: Record<string, SQLOutputValue>, field: string): string {
   const value = row[field];
   if (typeof value !== "string") {
-    throw new TypeError(`SQLite schedule row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite schedule row has invalid ${field}`);
   }
   return value;
 }
@@ -519,7 +517,7 @@ function requireNonemptyString(
 ): string {
   const value = requireString(row, field);
   if (value.length === 0 || !value.isWellFormed()) {
-    throw new TypeError(`SQLite schedule row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite schedule row has invalid ${field}`);
   }
   return value;
 }
@@ -530,7 +528,7 @@ function requireNullableString(
 ): string | null {
   const value = row[field];
   if (value !== null && typeof value !== "string") {
-    throw new TypeError(`SQLite schedule row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite schedule row has invalid ${field}`);
   }
   return value;
 }
@@ -541,7 +539,7 @@ function requirePositiveSafeInteger(
 ): number {
   const value = typeof rowOrValue === "number" ? rowOrValue : rowOrValue[field];
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`SQLite schedule row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite schedule row has invalid ${field}`);
   }
   return value;
 }
@@ -552,7 +550,7 @@ function requireNonnegativeSafeInteger(
 ): number {
   const value = row[field];
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`SQLite schedule row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite schedule row has invalid ${field}`);
   }
   return value;
 }
@@ -560,7 +558,7 @@ function requireNonnegativeSafeInteger(
 function requireBoolean(row: Record<string, SQLOutputValue>, field: string): boolean {
   const value = row[field];
   if (value !== 0 && value !== 1) {
-    throw new TypeError(`SQLite schedule row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite schedule row has invalid ${field}`);
   }
   return value === 1;
 }

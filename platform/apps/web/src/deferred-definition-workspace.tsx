@@ -1,13 +1,8 @@
-import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { Activity, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
-import { DefinitionDeployStatus } from "@bpmn-lean/platform-contracts";
-import type {
-  DefinitionDeployResult,
-  DeployedDefinitionVersion,
-  PublicProcessInstanceIdentity,
-} from "@bpmn-lean/platform-contracts";
+import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiClient } from "./definitions-api.ts";
 import type { DefinitionDeploymentInput } from "./definitions-api.ts";
@@ -18,19 +13,23 @@ import {
 } from "./definition-workspace.tsx";
 import { MessageStartPublicationApiClient } from "./message-start-publication-api.ts";
 import { ProcessShowcasePanel } from "./process-showcase-panel.tsx";
-import { LatestRequest } from "./latest-request.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./definition-workspace.module.css";
+import type { OperatorRight } from "./signed-in-person.ts";
+import { useListedDefinitions } from "./use-listed-definitions.ts";
 
 export type DeferredDefinitionWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   origin: string;
-  onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
+  operator: OperatorRight;
+  /** `found` tells that the start was answered from an instance that the platform found in the engine. */
+  onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
 export function DeferredDefinitionWorkspace({
   origin,
   navigation,
+  operator,
   onOpenInstance,
 }: DeferredDefinitionWorkspaceProps) {
   const api = useMemo(() => new DefinitionApiClient(origin), [origin]);
@@ -43,14 +42,9 @@ export function DeferredDefinitionWorkspace({
     [origin],
   );
   const scheduleApi = useMemo(() => new DefinitionScheduleApiClient(origin), [origin]);
-  const [definitions, setDefinitions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
-  const [versions, setVersions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
-  const [selected, setSelected] = useState<DeployedDefinitionVersion | null>(null);
-  const [deployment, setDeployment] = useState<DefinitionDeployResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [localCatalog, setLocalCatalog] = useState(false);
   const showCatalog = navigation === undefined ? localCatalog : navigation.search.view === "showcases";
+  const listed = useListedDefinitions(api, navigation, !showCatalog, operator.askAgain);
   const navigationRef = useRef(navigation);
   navigationRef.current = navigation;
   const setShowCatalog = (show: boolean) => {
@@ -60,89 +54,10 @@ export function DeferredDefinitionWorkspace({
       navigation.navigate(show ? { ...search, view: "showcases" } : search);
     }
   };
-  const routeProcess = navigation?.search.process;
-  const routeVersion = navigation?.search.version;
-  const requests = useRef(new LatestRequest());
-  const selectedDefinition = useRef<DeployedDefinitionVersion | null>(null);
   const exploreButton = useRef<HTMLButtonElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<"explore" | "start" | null>(null);
 
-  const selectDefinition = useCallback((definition: DeployedDefinitionVersion | null) => {
-    selectedDefinition.current = definition;
-    setSelected(definition);
-  }, []);
-
-  const openDefinition = useCallback(async (definition: DeployedDefinitionVersion) => {
-    if (navigationRef.current !== undefined) {
-      const { process, version } = navigationRef.current.search;
-      // The refresh effect observes these keys; unchanged keys retain their current loader.
-      if (process !== definition.processId || version !== definition.version) {
-        requests.current.invalidate();
-        selectDefinition(null);
-        setVersions([]);
-      }
-      navigationRef.current.navigate({ process: definition.processId, version: definition.version });
-      return;
-    }
-    const generation = requests.current.begin();
-    setError(null);
-    setLoading(true);
-    selectDefinition(definition);
-    setVersions([definition]);
-    try {
-      const response = await api.listVersions(definition.processId);
-      if (!requests.current.isCurrent(generation)) return;
-      setVersions(response.versions);
-      selectDefinition(response.versions.at(-1) ?? definition);
-    } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) setError(errorMessage(cause));
-    } finally {
-      if (requests.current.isCurrent(generation)) setLoading(false);
-    }
-  }, [api, selectDefinition]);
-
-  const refresh = useCallback(async (preferred?: DeployedDefinitionVersion) => {
-    const generation = requests.current.begin();
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await api.listDefinitions();
-      if (!requests.current.isCurrent(generation)) return false;
-      setDefinitions(response.definitions);
-      const route = navigationRef.current;
-      const exact = preferred ?? (route === undefined ? selectedDefinition.current : null);
-      const requested = route?.search.process;
-      const next = exact ?? (requested === undefined ? response.definitions[0] : response.definitions.find((entry) => entry.processId === requested));
-      if (requested !== undefined && next === undefined) throw new Error("Definition unavailable. This process is not in the published definition list.");
-      if (next === undefined) {
-        setVersions([]);
-        selectDefinition(null);
-      } else {
-        const response = await api.listVersions(next.processId);
-        if (!requests.current.isCurrent(generation)) return false;
-        setVersions(response.versions);
-        const version = preferred?.version ?? route?.search.version;
-        const resolved = version === undefined ? exact ?? response.versions.at(-1) ?? next : response.versions.find((entry) => entry.version === version);
-        if (resolved === undefined) throw new Error("Definition version unavailable. Choose a retained version.");
-        selectDefinition(resolved);
-        if (route !== undefined && (route.search.process !== resolved.processId || route.search.version !== resolved.version)) {
-          route.navigate({ ...route.search, process: resolved.processId, version: resolved.version }, true);
-        }
-      }
-      return true;
-    } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) { selectDefinition(null); setVersions([]); setError(errorMessage(cause)); }
-      return false;
-    } finally {
-      if (requests.current.isCurrent(generation)) setLoading(false);
-    }
-  }, [api, selectDefinition]);
-
-  useEffect(() => {
-    void refresh();
-    return () => requests.current.invalidate();
-  }, [refresh, routeProcess, routeVersion]);
   useEffect(() => {
     if (showCatalog || returnFocus.current === null) return;
     const target = returnFocus.current === "explore" ? exploreButton.current
@@ -150,43 +65,18 @@ export function DeferredDefinitionWorkspace({
     if (target === null || target === undefined) return;
     returnFocus.current = null;
     target.focus();
-  }, [showCatalog, selected, loading]);
+  }, [showCatalog, listed.selected, listed.loading]);
 
-  async function deploy(event: FormEvent<HTMLFormElement>): Promise<boolean> {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const generation = requests.current.begin();
-    setLoading(true);
-    setError(null);
-    setDeployment(null);
-    try {
-      const result = await api.deploy(await readDefinitionDeploymentInput(form));
-      if (!requests.current.isCurrent(generation)) return false;
-      setDeployment(result);
-      switch (result.status) {
-        case DefinitionDeployStatus.Deployed:
-          return await refresh(result.definition);
-        case DefinitionDeployStatus.Rejected:
-          return false;
-        default:
-          return assertNever(result);
-      }
-    } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) setError(errorMessage(cause));
-      return false;
-    } finally {
-      if (requests.current.isCurrent(generation)) setLoading(false);
-    }
-  }
   return <>
     {showCatalog ? (
     <ProcessShowcasePanel
       api={api}
-      definitions={definitions}
+      operator={operator}
+      definitions={listed.definitions}
       {...(navigation === undefined ? {} : { navigation })}
-      onBack={() => { returnFocus.current = "explore"; setShowCatalog(false); void refresh(); }}
+      onBack={() => { returnFocus.current = "explore"; setShowCatalog(false); void listed.refresh(); }}
       onPrepared={async (definition) => {
-        if (!await refresh(definition)) throw new Error("The prepared definition could not be loaded. Return to Definitions and refresh.");
+        if (!await listed.refresh(definition)) throw new Error("The prepared definition could not be loaded. Return to Definitions and refresh.");
         returnFocus.current = "start";
         if (navigationRef.current === undefined) setLocalCatalog(false);
         else navigationRef.current.navigate({ process: definition.processId, version: definition.version, tab: "start" });
@@ -195,33 +85,34 @@ export function DeferredDefinitionWorkspace({
     ) : null}
     <Activity mode={showCatalog ? "hidden" : "visible"}>
     <div ref={workspace} className={styles.catalogWorkspace}>
-    <Button ref={exploreButton} onPress={() => { requests.current.invalidate(); setLoading(false); setShowCatalog(true); }}>Explore process showcases</Button>
+    <Button everyPress ref={exploreButton} onPress={() => { listed.stopReading(); setShowCatalog(true); }}>Explore process showcases</Button>
     <DefinitionWorkspace
       api={api}
+      operator={operator}
       {...(navigation === undefined ? {} : { navigation })}
       correlatedMessageApi={correlatedMessageApi}
-      definitions={definitions}
-      deployment={deployment}
-      error={error}
-      loading={loading}
+      definitions={listed.definitions}
+      deployment={listed.deployment}
+      timerChoice={listed.timerChoice}
+      error={listed.error}
+      loading={listed.loading}
+      notReadSinceMs={listed.notReadSinceMs}
+      oldSinceMs={listed.oldSinceMs}
       messageStartPublicationApi={messageStartPublicationApi}
-      onDeploy={deploy}
-      onOpenDefinition={openDefinition}
-      {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
-      onSelectVersion={(definition) => {
-        if (navigation !== undefined) navigation.navigate({ ...navigation.search, process: definition.processId, version: definition.version });
-        else {
-          requests.current.invalidate();
-          setLoading(false);
-          selectDefinition(definition);
-        }
+      onDeploy={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        return listed.deploy(() => readDefinitionDeploymentInput(form));
       }}
+      onOpenDefinition={listed.openDefinition}
+      {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
+      onSelectVersion={listed.selectVersion}
       scheduleApi={scheduleApi}
-      selected={navigation !== undefined && selected !== null && (
-        (routeProcess !== undefined && selected.processId !== routeProcess) ||
-        (routeVersion !== undefined && selected.version !== routeVersion)
-      ) ? null : selected}
-      versions={versions}
+      selected={listed.selected}
+      versions={listed.versions}
+      pendingVersions={listed.pendingVersions}
+      unnamedDefinitions={listed.unnamedDefinitions}
+      unnamedVersions={listed.unnamedVersions}
     />
     </div>
     </Activity>
@@ -238,9 +129,16 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   if (!(source instanceof File) || source.size === 0) throw new TypeError("Choose a nonempty BPMN XML file.");
   if (typeof semanticProfile !== "string" || semanticProfile.length === 0) throw new TypeError("Enter the exact semantic profile ID.");
   const sourceId = source.name;
+  const restored = form.get("asVersion");
+  const asVersion = typeof restored === "string" && restored !== "" ? { asVersion: Number(restored) } : {};
+  const wish = form.get("timerStart");
+  const timerStart = wish === null || wish === "" ? {} : { timerStart: decodeTimerStartWish(wish, "The choice for the timer") };
+  // A file field without a choice submits one file without a name.
+  const chosen = form.getAll("decisionFiles").filter((file) => file instanceof File && (file.name.length > 0 || file.size > 0)) as File[];
+  if (chosen.some(({ size }) => size === 0)) throw new TypeError("Choose nonempty DMN files.");
   const hasOverlay = overlay instanceof File && (overlay.name.length > 0 || overlay.size > 0);
   if (!hasOverlay && (id === null || id === "") && (sha256 === null || sha256 === "")) {
-    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile };
+    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile, ...asVersion, ...timerStart, ...await decisionFilesOf(chosen) };
   }
   if (!hasOverlay || !(overlay instanceof File) || typeof id !== "string" || id.length === 0 || typeof sha256 !== "string" || sha256.length === 0) {
     throw new TypeError("Supply the source overlay file, ID and SHA-256 together.");
@@ -250,15 +148,13 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new TypeError("Source overlay SHA-256 must contain exactly 64 lowercase hexadecimal characters.");
   const [bytes, overlayBytes] = await Promise.all([source.arrayBuffer(), overlay.arrayBuffer()]);
   return {
-    bytes: new Uint8Array(bytes), sourceId, semanticProfile,
+    bytes: new Uint8Array(bytes), sourceId, semanticProfile, ...asVersion, ...timerStart,
     sourceOverlay: { id, sha256, bytes: new Uint8Array(overlayBytes) },
+    ...await decisionFilesOf(chosen),
   };
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown platform failure";
-}
-
-function assertNever(value: never): never {
-  throw new Error(`unexpected definition result: ${String(value)}`);
+async function decisionFilesOf(chosen: readonly File[]): Promise<Pick<DefinitionDeploymentInput, "decisionFiles">> {
+  if (chosen.length === 0) return {};
+  return { decisionFiles: await Promise.all(chosen.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }))) };
 }

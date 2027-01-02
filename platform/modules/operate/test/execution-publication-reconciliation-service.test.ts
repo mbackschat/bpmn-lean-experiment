@@ -5,25 +5,47 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  applyExecutionPublicationPage,
+  createEmptyExecutionPublicationProjection,
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationReconciliationKind,
   ExecutionPublicationReconciliationService,
   SqliteExecutionPublicationRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationReconciliationServiceOptions } from "@bpmn-lean/platform-operate";
 import type {
   ExecutionPublicationPage,
 } from "@bpmn-lean/platform-contracts";
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import {
+  DiagnosedFailure,
+  FailureDiagnosis,
+  serializeCanonicalExecutionPublicationValue,
+} from "@bpmn-lean/platform-contracts";
 
 import {
   current,
   firstPage,
   headOnlyPage,
   headPageWithoutCurrent,
+  identity,
   registration,
   secondPage,
 } from "./execution-publication-fixture.ts";
+
+test("a request reads no further page once its time is over, and the next one goes on from the retained head", async () => {
+  let now = 0;
+  await withService([{ kind: "available", page: firstPage(3) }, { kind: "available", page: secondPage() }], async ({ service, publications, calls, setBeforeObserve }) => {
+    setBeforeObserve(async () => { now += 20_000; });
+    assert.deepEqual(await service.reconcile("Instance_1"), { kind: ExecutionPublicationReconciliationKind.Unavailable });
+    assert.equal(calls.length, 1);
+    assert.equal((await publications.get("Instance_1"))?.headRevision, 2);
+    // A reconciliation that begins late in its request reads one page all the same.
+    const next = await service.reconcile("Instance_1", now - 60_000);
+    assert.equal(next.kind, ExecutionPublicationReconciliationKind.Available);
+    assert.deepEqual(calls.map((call) => (call as { afterRevision: number }).afterRevision), [0, 2]);
+  }, { reconciliationMs: 20_000, now: () => now });
+});
 
 test("re-reads a head without committed state to its bound, then classifies unavailable", async () => {
   await withService(
@@ -69,11 +91,7 @@ test("classifies an engine integrity failure as a gap", async () => {
     await withService(
       [{ kind: "integrityFailure" }],
       async ({ service, publications }) => {
-        assert.deepEqual(
-          await service[method]("Instance_1"),
-          { kind: ExecutionPublicationReconciliationKind.Gap },
-          method,
-        );
+        assert.equal((await service[method]("Instance_1")).kind, ExecutionPublicationReconciliationKind.Gap, method);
         assert.equal(
           (await publications.get("Instance_1"))?.status,
           ExecutionPublicationProjectionStatus.Gap,
@@ -81,6 +99,30 @@ test("classifies an engine integrity failure as a gap", async () => {
         );
       },
     );
+  }
+});
+
+test("keeps why nobody expected a result, and no cause for an engine that has no answer yet", async () => {
+  const lost = new Error("engine connection lost");
+  const refused = ExecutionPublicationReconciliationKind.Gap;
+  const unavailable = ExecutionPublicationReconciliationKind.Unavailable;
+  const cases: ReadonlyArray<readonly [result: unknown, kind: ExecutionPublicationReconciliationKind, expected: (cause: unknown) => boolean]> = [
+    [lost, unavailable, (cause) => cause === lost],
+    [{ kind: "available", page: { ...firstPage(), requestedAfterRevision: 1 } }, refused, (cause) => cause instanceof TypeError],
+    [{ kind: "integrityFailure" }, refused, (cause) =>
+      cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.ExecutionHistoryRefused &&
+      cause.processInstanceId === "Instance_1"],
+    [{ kind: "notFound" }, unavailable, (cause) => cause === undefined],
+    [{ kind: "unavailable" }, unavailable, (cause) => cause === undefined],
+  ];
+  for (const method of ["reconcile", "rebuild"] as const) {
+    for (const [answer, kind, expected] of cases) {
+      await withService([answer], async ({ service }) => {
+        const result = await service[method]("Instance_1");
+        assert.equal(result.kind, kind);
+        assert.ok(expected("cause" in result ? result.cause : undefined), `${method} ${JSON.stringify(answer)}`);
+      });
+    }
   }
 });
 
@@ -123,10 +165,7 @@ test("classifies a malformed suffix as gap and keeps its page atomic", async () 
       { kind: "available", page: forged },
     ],
     async ({ service, publications, calls }) => {
-      assert.deepEqual(
-        await service.reconcile("Instance_1"),
-        { kind: ExecutionPublicationReconciliationKind.Gap },
-      );
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Gap);
       assert.equal(calls.length, 2);
       const retained = await publications.get("Instance_1");
       assert.equal(retained?.headRevision, 2);
@@ -212,7 +251,7 @@ test("late rebuild failures classify the stale image without retaining partial p
   const cases = [
     {
       name: "producer gap",
-      result: { kind: "gap" },
+      result: { kind: "gap", retainedAfterRevision: 3, early: false },
       status: ExecutionPublicationProjectionStatus.Gap,
       reconciliation: ExecutionPublicationReconciliationKind.Gap,
     },
@@ -257,11 +296,7 @@ test("late rebuild failures classify the stale image without retaining partial p
           assert.deepEqual(await retainedSemanticBytes(publications), staleBytes, scenario.name);
         });
 
-        assert.deepEqual(
-          await service.rebuild("Instance_1"),
-          { kind: scenario.reconciliation },
-          scenario.name,
-        );
+        assert.equal((await service.rebuild("Instance_1")).kind, scenario.reconciliation, scenario.name);
         assert.equal((await publications.get("Instance_1"))?.status, scenario.status);
         assert.deepEqual(await retainedSemanticBytes(publications), staleBytes, scenario.name);
         assert.deepEqual(replaceCalls, [], scenario.name);
@@ -323,6 +358,228 @@ test("rebuild bounds a head without committed state and keeps retained state", a
   );
 });
 
+const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+
+test("keeps the last state of an instance that was ended outside and can be read no more, until a page is answered", async () => {
+  await withService(
+    [
+      { kind: "available", page: firstPage() },
+      ended, { kind: "unavailable" }, { kind: "notFound" }, new Error("engine connection lost"),
+      { kind: "available", page: headOnlyPage(2, true) },
+    ],
+    async ({ service, publications, calls }) => {
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available);
+      for (const answer of ["it was ended", "no answer", "deleted by Temporal", "a lost connection"]) {
+        const result = await service.reconcile("Instance_1");
+        if (result.kind !== ExecutionPublicationReconciliationKind.EndedOutside) return assert.fail(`${answer}: ${result.kind}`);
+        assert.deepEqual([result.projection.headRevision, result.projection.current], [2, current(2)], answer);
+        assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.EndedOutside, answer);
+        assert.equal(await publications.page("Instance_1", { afterRevision: 0 }), null, answer);
+      }
+      assert.equal(calls.length, 5, "it is asked for every time");
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available);
+      assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.Healthy);
+    },
+  );
+});
+
+test("an instance that ended unread retains no state, and one that contradicted its history stays a gap", async () => {
+  for (const method of ["reconcile", "rebuild"] as const) {
+    await withService([ended, { kind: "integrityFailure" }, ended], async ({ service, publications }) => {
+      const result = await service[method]("Instance_1");
+      if (result.kind !== ExecutionPublicationReconciliationKind.EndedOutside) return assert.fail(result.kind);
+      assert.deepEqual([result.projection.headRevision, result.projection.current], [0, null]);
+      assert.equal((await service[method]("Instance_1")).kind, ExecutionPublicationReconciliationKind.Gap);
+      assert.equal((await service[method]("Instance_1")).kind, ExecutionPublicationReconciliationKind.Unavailable);
+      assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.Gap);
+    });
+  }
+});
+
+test("an instance retained to its end stays so when it can be read no more", async () => {
+  const stopped = { ...firstPage(), current: { ...current(2), stopped: "stoppedByEngine" as const } };
+  await withService([{ kind: "available", page: stopped }, ended], async ({ service, publications }) => {
+    await service.reconcile("Instance_1");
+    await service.rebuild("Instance_1");
+    const retained = await publications.get("Instance_1");
+    assert.deepEqual([retained?.status, retained?.current?.stopped], [ExecutionPublicationProjectionStatus.Healthy, "stoppedByEngine"]);
+  });
+});
+
+/** Runs one reading of the instance while the engine still works on the answer to an earlier one. */
+function meanwhileOnce(
+  { service, setBeforeObserve }: Readonly<{
+    service: ExecutionPublicationReconciliationService;
+    setBeforeObserve: (callback: () => Promise<void>) => void;
+  }>,
+): void {
+  let first = true;
+  setBeforeObserve(async () => {
+    if (!first) return;
+    first = false;
+    assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available);
+  });
+}
+
+function askedFrom(calls: readonly unknown[]): readonly number[] {
+  return calls.map((call) => (call as { afterRevision: number }).afterRevision);
+}
+
+const wholePage: ExecutionPublicationPage = {
+  ...secondPage(), requestedAfterRevision: 0, batches: [...firstPage().batches, ...secondPage().batches],
+};
+const endedPage: ExecutionPublicationPage = {
+  ...wholePage,
+  current: { revision: 3, state: { ...current(3).state, status: "completed", openWaits: [] } } as ExecutionPublicationPage["current"],
+};
+const answersWithoutPage: ReadonlyArray<readonly [name: string, answer: unknown]> = [
+  ["a lost connection", new Error("engine connection lost")],
+  ["no instance", { kind: "notFound" }],
+  ["no answer", { kind: "unavailable" }],
+  ["ended outside", ended],
+  ["a gap", { kind: "gap", retainedAfterRevision: 5, early: false }],
+  ["another instance", { kind: "integrityFailure" }],
+  ["a malformed page", { kind: "available", page: { ...firstPage(), requestedAfterRevision: 1 } }],
+];
+
+test("a late answer takes nothing from an instance that another reading has stored to its end", async () => {
+  for (const [name, late] of [["an earlier page", { kind: "available", page: firstPage() }] as const, ...answersWithoutPage]) {
+    await withService([{ kind: "available", page: endedPage }, late], async (context) => {
+      const { service, publications, calls } = context;
+      meanwhileOnce(context);
+      const result = await service.reconcile("Instance_1");
+      const retained = await publications.get("Instance_1");
+      assert.deepEqual([result.kind, retained?.status, retained?.headRevision, retained?.current?.state.status],
+        [ExecutionPublicationReconciliationKind.Available, ExecutionPublicationProjectionStatus.Healthy, 3, "completed"], name);
+      assert.notEqual(await publications.export("Instance_1"), null, name);
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available, name);
+      assert.deepEqual(askedFrom(calls), [0, 0], `${name}: an engine that has deleted the instance is not needed`);
+    });
+  }
+});
+
+test("a late answer takes nothing from an instance that stopped at the revision it was asked from", async () => {
+  const stopped = { ...headOnlyPage(2, true), current: { ...current(2), stopped: "stoppedByEngine" as const } };
+  for (const [name, late] of answersWithoutPage) {
+    await withService([{ kind: "available", page: stopped }, late], async (context) => {
+      const { service, publications, registered, calls } = context;
+      await publications.applyPage(registered, firstPage());
+      meanwhileOnce(context);
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available, name);
+      const retained = await publications.get("Instance_1");
+      assert.deepEqual([retained?.status, retained?.current?.stopped],
+        [ExecutionPublicationProjectionStatus.Healthy, "stoppedByEngine"], name);
+      assert.deepEqual(askedFrom(calls), [2, 2], name);
+    });
+  }
+});
+
+test("a late page of an instance that goes on is no contradiction", async () => {
+  await withService([{ kind: "available", page: wholePage }, { kind: "available", page: firstPage() }], async (context) => {
+    const { service, publications, calls } = context;
+    meanwhileOnce(context);
+    const result = await service.reconcile("Instance_1");
+    if (result.kind !== ExecutionPublicationReconciliationKind.Available) return assert.fail(result.kind);
+    assert.deepEqual([result.projection.headRevision, result.projection.current], [3, current(3)]);
+    assert.deepEqual(await publications.get("Instance_1"), result.projection);
+    assert.deepEqual(askedFrom(calls), [0, 0]);
+  });
+});
+
+test("after a late answer without a page an instance that goes on is asked for again, from the head it has reached", async () => {
+  for (const [name, late] of answersWithoutPage) {
+    await withService(
+      [{ kind: "available", page: wholePage }, late, { kind: "available", page: headOnlyPage(3, true) }],
+      async (context) => {
+        const { service, publications, calls } = context;
+        meanwhileOnce(context);
+        assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available, name);
+        assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.Healthy, name);
+        assert.deepEqual(askedFrom(calls), [0, 0, 3], name);
+      },
+    );
+  }
+});
+
+test("after a late page that adds nothing to a marked history the engine is asked again from the retained head", async () => {
+  const { Gap: gapMark, EndedOutside: endedMark, Healthy } = ExecutionPublicationProjectionStatus;
+  const { Available, EndedOutside, Gap } = ExecutionPublicationReconciliationKind;
+  for (const [mark, answer, kind, status] of [
+    [gapMark, { kind: "integrityFailure" }, Gap, gapMark],
+    [gapMark, { kind: "available", page: headOnlyPage(3, true) }, Available, Healthy],
+    [endedMark, { kind: "notFound" }, EndedOutside, endedMark],
+  ] as const) {
+    await withService([{ kind: "available", page: firstPage() }, answer], async ({ service, publications, registered, calls, setBeforeObserve }) => {
+      setBeforeObserve(async () => {
+        if (calls.length > 1) return;
+        await publications.applyPage(registered, wholePage);
+        await publications.mark(registered, mark);
+      });
+      assert.equal((await service.reconcile("Instance_1")).kind, kind);
+      assert.equal((await publications.get("Instance_1"))?.status, status);
+      assert.deepEqual(askedFrom(calls), [0, 3]);
+    });
+  }
+});
+
+test("a late page that contradicts what is stored is refused, and marks a history that is not over", async () => {
+  const { Gap, Healthy } = ExecutionPublicationProjectionStatus;
+  for (const [stored, status] of [[wholePage, Gap], [endedPage, Healthy]] as const) {
+    await withService(
+      [{ kind: "available", page: stored }, { kind: "available", page: changedFirstPage("another-command") }],
+      async (context) => {
+        const { service, publications } = context;
+        meanwhileOnce(context);
+        const result = await service.reconcile("Instance_1");
+        if (result.kind !== ExecutionPublicationReconciliationKind.Gap) return assert.fail(result.kind);
+        assert.ok(result.cause instanceof Error);
+        const retained = await publications.get("Instance_1");
+        assert.deepEqual([retained?.status, retained?.batches], [status, wholePage.batches]);
+      },
+    );
+  }
+});
+
+test("a finished history stored before its registration was closed closes it without asking", async () => {
+  const { EndedOutside, Healthy } = ExecutionPublicationProjectionStatus;
+  for (const [status, observations] of [[Healthy, ["closed"]], [EndedOutside, []]] as const) {
+    const recorded: string[] = [];
+    let asked = 0;
+    const image = { ...[firstPage(3), endedPage].reduce(applyExecutionPublicationPage, createEmptyExecutionPublicationProjection(identity)), status };
+    const service = new ExecutionPublicationReconciliationService({
+      registrations: {
+        getRegistration: async () => registration,
+        recordObservation: async (_id: string, observation: string) => { recorded.push(observation); },
+      } as never,
+      publications: { get: async () => image, mark: async () => true, noteUnknown: async () => {} } as never,
+      gateway: { observe: async () => { asked += 1; return { kind: "notFound" }; } },
+    });
+    await service.reconcile("Instance_1");
+    assert.deepEqual([recorded, asked], [observations, observations.length === 0 ? 1 : 0], status);
+  }
+});
+
+test("ends though another call moves the stored head before each of its answers", async () => {
+  let headRevision = 0;
+  const publications = {
+    get: async () => ({ headRevision, producerHeadRevision: headRevision, status: "healthy", current: null }),
+    mark: async (_registration: unknown, _status: string, from: number) => from === headRevision,
+  };
+  const cursors: number[] = [];
+  const service = new ExecutionPublicationReconciliationService({
+    registrations: { getRegistration: async () => registration } as never,
+    publications: publications as never,
+    gateway: { observe: async ({ afterRevision }) => {
+      cursors.push(afterRevision);
+      headRevision += 1;
+      return [{ kind: "gap", retainedAfterRevision: 9, early: false }, { kind: "unavailable" }, { kind: "nonsense" }][afterRevision];
+    } },
+    maxPagesPerReconciliation: 3,
+  });
+  assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Unavailable);
+  assert.deepEqual(cursors, [0, 1, 2]);
+});
+
 async function withService(
   results: readonly unknown[],
   run: (context: Readonly<{
@@ -335,6 +592,7 @@ async function withService(
     retryAttempts: number[];
     setBeforeObserve: (callback: () => Promise<void>) => void;
   }>) => Promise<void>,
+  times: Pick<ExecutionPublicationReconciliationServiceOptions, "reconciliationMs" | "now"> = {},
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-execution-reconcile-"));
   const databaseFile = join(root, "operate.sqlite");
@@ -357,6 +615,7 @@ async function withService(
       registrations: instances,
       publications: {
         get: (processInstanceId) => publications.get(processInstanceId),
+        noteUnknown: (processInstanceId) => publications.noteUnknown(processInstanceId),
         applyPage: (value, page) => {
           applyCalls.push(structuredClone(page));
           return publications.applyPage(value, page);
@@ -365,9 +624,10 @@ async function withService(
           replaceCalls.push([...structuredClone(pages)]);
           return publications.replaceFromPages(value, pages);
         },
-        mark: (value, status) => publications.mark(value, status),
+        mark: (value, status, askedFrom) => publications.mark(value, status, askedFrom),
         page: (processInstanceId, request) => publications.page(processInstanceId, request),
         export: (processInstanceId) => publications.export(processInstanceId),
+        headRevision: (processInstanceId) => publications.headRevision(processInstanceId),
       },
       gateway: {
         async observe(request) {
@@ -376,10 +636,12 @@ async function withService(
           const result = results[index];
           index += 1;
           if (result === undefined) throw new Error("unexpected gateway call");
+          if (result instanceof Error) throw result;
           return structuredClone(result);
         },
       },
       currentReadAttempts: 3,
+      ...times,
       beforeCurrentReread: async (attempt) => {
         retryAttempts.push(attempt);
       },

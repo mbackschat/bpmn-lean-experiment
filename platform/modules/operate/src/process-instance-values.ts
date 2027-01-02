@@ -1,10 +1,34 @@
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
+  UndecodableValueError,
   decodePublicProcessInstanceIdentity,
+  parseStoredJson,
 } from "@bpmn-lean/platform-contracts";
-import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+import { ProcessInstanceStoredValueError } from "./contracts.js";
+
+/** What `decode` makes of a stored value. Only a value that cannot be read is told as one: a mistake in a decoder stays the failure it is. */
+export function storedValue<Value>(decode: () => Value): Value {
+  try {
+    return decode();
+  } catch (error: unknown) {
+    throw error instanceof UndecodableValueError ? new ProcessInstanceStoredValueError(error) : error;
+  }
+}
+
+/** Whether `error` tells of damage in what is stored of an instance, and of no mistake in the program. */
+export function isStoredInstanceDamage(error: unknown): boolean {
+  return error instanceof ProcessInstanceStoredValueError || error instanceof UndecodableValueError;
+}
+
+/** What the log tells of an instance that a list goes on without: `damage` where its record is known to be damaged, and otherwise a mistake in the program. */
+export function leftOutInstance(damage: FailureDiagnosis, processInstanceId: string, cause: unknown): DiagnosedFailure {
+  return new DiagnosedFailure(isStoredInstanceDamage(cause) ? damage : FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause });
+}
 
 /** Produces the closed defensive public value used at every Operate boundary. */
 export function snapshotProcessInstanceIdentity(
@@ -24,10 +48,10 @@ export function encodeProcessInstanceIdentity(
 export function decodeStoredProcessInstanceIdentity(
   encoded: string,
 ): PublicProcessInstanceIdentity {
-  const parsed: unknown = JSON.parse(encoded);
+  const parsed = parseStoredJson(encoded, "stored Process-instance identity");
   const decoded = snapshotProcessInstanceIdentity(parsed);
   if (JSON.stringify(decoded) !== encoded) {
-    throw new TypeError("stored Process-instance identity is not canonical JSON");
+    throw new UndecodableValueError("stored Process-instance identity is not canonical JSON");
   }
   return decoded;
 }
@@ -48,18 +72,18 @@ export function requirePostgresqlByteText(
 ): string {
   const value = row[field];
   if (!(value instanceof Uint8Array)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   let decoded: string;
   try {
-    decoded = utf8Decoder.decode(value);
+    decoded = decodeExactText(value);
   } catch (error: unknown) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`, {
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`, {
       cause: error,
     });
   }
   if (!decoded.isWellFormed() || (nonempty && decoded.length === 0)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return decoded;
 }
@@ -79,7 +103,7 @@ export function requirePostgresqlSafeInteger(
     !Number.isSafeInteger(decoded) ||
     decoded < minimum
   ) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return decoded;
 }
@@ -96,7 +120,22 @@ export function requirePostgresqlString(
     !value.isWellFormed() ||
     (nonempty && value.length === 0)
   ) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
+}
+
+/** The instances that the start of the local server holds back, and why: nobody can say that their record is the one of their confirmed start, although it can be read. */
+export type InstancesHeldBack = Readonly<{
+  refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined;
+  /** All of them, with the versions that the confirmed start and the records of each name. */
+  all(): Iterable<Readonly<{ processInstanceId: string; cause: unknown; versions: readonly DeployedDefinitionVersion[] }>>;
+}>;
+
+/** Shared mode holds none back: its records are written with the start. */
+export const nobodyHeldBack: InstancesHeldBack = { refusal: () => undefined, all: () => [] };
+
+export function requireNotHeldBack(heldBack: InstancesHeldBack, processInstanceId: string): void {
+  const refusal = heldBack.refusal(processInstanceId);
+  if (refusal !== undefined) throw refusal.cause;
 }

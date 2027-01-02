@@ -3,8 +3,10 @@
  * invocations) that turns one text into the kernel IL's flat node table, children before parents and the root last
  * ([expression semantics](../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#grammar-at-core)). The parse is
  * meaning-preserving; the source bytes stay in the preserved source. A text outside the pinned grammar, or with a
- * non-ASCII character outside a string literal, has no parse (`null`), and the caller keeps it `foreign`.
+ * non-ASCII character outside a string literal, has no parse (`null`), and the caller keeps it `foreign`; one that nests
+ * too deep is refused (`nestingLimit`).
  */
+import { ReadRefusal, ReadRefusalCode } from "./model.js";
 import { ctor, isDigit } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
@@ -172,10 +174,18 @@ class Scanner {
 
 const fixedToken = (symbol: Symbol): Token => ({ symbol, image: symbol, size: symbol === Symbol.Eof ? 0 : symbol.length });
 
+/**
+ * The most levels a JUEL text nests (CIB-LIM-0210): the eval's body is one, and each parenthesis, argument, bracket, branch
+ * of a choice and unary sign inside another one more. The parser recurses once per level and a parenthesis leaves no node,
+ * so admission, which bounds the table's own depth (`juelDepthLimit`), cannot see it.
+ */
+const nestingLimit = 200;
+
 /** `Parser`: recursive descent emitting the node table in post-order. */
 class Parser {
   readonly nodes: KernelJson[] = [];
   private token: Token;
+  private levels = 0;
   private readonly lookahead: Token[] = [];
 
   constructor(private readonly scanner: Scanner) {
@@ -238,26 +248,41 @@ class Parser {
     return body;
   }
 
-  private expr(): number {
-    const condition = this.binaryLevel(0);
-    if (!this.at(Symbol.Question)) return condition;
-    this.advance();
-    const whenTrue = this.expr();
-    this.expect(Symbol.Colon);
-    const whenFalse = this.expr();
-    return this.emit(ctor("choice", { payload: { condition, whenTrue, whenFalse } }));
+  /** Enters one level more. A failed parse leaves the parser for good, so only a parsed level is left again. */
+  private enter(): void {
+    this.levels += 1;
+    if (this.levels > nestingLimit) {
+      throw new ReadRefusal(ReadRefusalCode.SourceExpressionDepth, null, `an expression nests more than ${nestingLimit} levels`);
+    }
   }
 
-  /** `or`, `and`, `eq`, `cmp`, `add`, `mul`: left-associative levels, loosest first. */
-  private binaryLevel(level: number): number {
-    const operators = binaryLevels[level];
-    if (operators === undefined) return this.unary();
-    let left = this.binaryLevel(level + 1);
-    for (;;) {
-      const op = operators[this.token.symbol];
-      if (op === undefined) return left;
+  private expr(): number {
+    this.enter();
+    const condition = this.binary(0);
+    let parsed = condition;
+    if (this.at(Symbol.Question)) {
       this.advance();
-      const right = this.binaryLevel(level + 1);
+      const whenTrue = this.expr();
+      this.expect(Symbol.Colon);
+      const whenFalse = this.expr();
+      parsed = this.emit(ctor("choice", { payload: { condition, whenTrue, whenFalse } }));
+    }
+    this.levels -= 1;
+    return parsed;
+  }
+
+  /**
+   * `or`, `and`, `eq`, `cmp`, `add`, `mul`: left-associative levels, loosest first; every operator from `loosest` on. One
+   * loop climbs them all, where a method per level would take six frames of the stack for each parenthesis.
+   */
+  private binary(loosest: number): number {
+    let left = this.unary();
+    for (;;) {
+      const level = binaryLevels.findIndex((operators) => operators[this.token.symbol] !== undefined);
+      const op = binaryLevels[level]?.[this.token.symbol];
+      if (op === undefined || level < loosest) return left;
+      this.advance();
+      const right = this.binary(level + 1);
       left = this.emit(ctor("binary", { payload: { op, left, right } }));
     }
   }
@@ -265,8 +290,10 @@ class Parser {
   private unary(): number {
     const op = unaryOperators[this.token.symbol];
     if (op === undefined) return this.value();
+    this.enter();
     this.advance();
     const operand = this.unary();
+    this.levels -= 1;
     return this.emit(ctor("unary", { op, operand }));
   }
 

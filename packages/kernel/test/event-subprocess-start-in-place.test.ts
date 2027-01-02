@@ -23,7 +23,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const options = { abnormalScopeEnd: "completesNormally" };
+const options = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
 const cancel = message({ messageRef: "M", name: text("cancelOrder") });
 const handler = (parent: string | null): Json[] => [
   scope("H", eventSubProcess(cancel, true), {}, {}, parent), start("HS", cancel, [], "H"), activity("HU", userWork(), {}, "H"), end("HE", "none", "H"),
@@ -45,7 +45,7 @@ const inMultiInstanceBody = admitted(withFlows(
 const inCalledInstance = admitted({
   ...withFlows(append(replace(base(), "T", activity("T", callWork())), start("CS"), activity("CU", userWork()), end("CE"), ...handler(null)),
     flow("cf1", "CS", "CU"), flow("cf2", "CU", "CE"), ...handlerFlows),
-  processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 const begin: Json = { kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] };

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_TriggerValuesListeners" targetNamespace="urn:bpmn-lean:scenarios:process-listeners:trigger-values-listeners">
+  <bpmn:message id="Message_Catch" name="Catch" />
+  <bpmn:message id="Message_Ping" name="Ping" />
+  <bpmn:process id="Process_TriggerValuesListeners" name="Listeners of a Message catch and boundary read the delivered variables" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:intermediateCatchEvent id="Catch">
+      <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('seenCatch', '' + execution.getVariable('refCatch'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+      <bpmn:messageEventDefinition id="MED_Catch" messageRef="Message_Catch" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="End_Catch" />
+    <bpmn:userTask id="Host" name="Host">
+      <bpmn:extensionElements><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('hostSaw', '' + execution.getVariable('refPing') + (execution.isCanceled() ? 'c' : 'n'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Ping" attachedToRef="Host">
+      <bpmn:extensionElements><camunda:executionListener event="start"><camunda:script scriptFormat="javascript">execution.setVariable('seenPingStart', '' + execution.getVariable('refPing'));</camunda:script></camunda:executionListener><camunda:executionListener event="end"><camunda:script scriptFormat="javascript">execution.setVariable('seenPingEnd', '' + execution.getVariable('refPing'));</camunda:script></camunda:executionListener></bpmn:extensionElements>
+      <bpmn:messageEventDefinition id="MED_Ping" messageRef="Message_Ping" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Handler" name="Handler" />
+    <bpmn:endEvent id="End_Host" />
+    <bpmn:endEvent id="End_Handler" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Catch" sourceRef="Fork" targetRef="Catch" />
+    <bpmn:sequenceFlow id="Flow_Catch_End_Catch" sourceRef="Catch" targetRef="End_Catch" />
+    <bpmn:sequenceFlow id="Flow_Fork_Host" sourceRef="Fork" targetRef="Host" />
+    <bpmn:sequenceFlow id="Flow_Host_End_Host" sourceRef="Host" targetRef="End_Host" />
+    <bpmn:sequenceFlow id="Flow_Ping_Handler" sourceRef="Ping" targetRef="Handler" />
+    <bpmn:sequenceFlow id="Flow_Handler_End_Handler" sourceRef="Handler" targetRef="End_Handler" />
+  </bpmn:process>
+</bpmn:definitions>

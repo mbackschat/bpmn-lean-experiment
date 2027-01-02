@@ -10,14 +10,18 @@ import {
   DeploymentErrors, Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, MappingSourceTag, ParameterNodeTag, StructuredParameters,
   assertNever,
   elementEnvelope, elementScope, firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf,
-  utf8ByteSize, type Bounds, type Envelope, type Expression, type Flow, type Header, type ItemDecl, type ItemRef, type Mapping,
-  type MultiInstance, type ParameterNode, type ProfileOptions, type Program, type Value, ValueTag, mappingExpression,
+  utf8ByteSize, withinJavaInt, type Bounds, type Envelope, type Expression, type Flow, type Header, type ItemDecl, type ItemRef, type Mapping,
+  type MappingSource, type MultiInstance, type ParameterNode, type ProfileOptions, type Program, type Value, ValueTag, mappingExpression,
   unreadExpressionRefusal,
   scriptSourceRefusal,
 } from "../il/types.js";
 import {
-  JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
+  JuelBinary, JuelCallTag, JuelClock, JuelDateMethod, JuelNodeTag, juelClock, juelDateArguments, juelMethodCounts,
+  type JuelBinaryNode, type JuelCallNode, type JuelNode,
 } from "../il/types/juel.js";
+import { expressionReads } from "../il/reads.js";
+import { decimalBound, digitCount, doubleNumeral } from "../il/double.js";
+import { inValueDomain } from "../il/values.js";
 
 /**
  * Which Scope items a Data Association at a site may name. `declared`: every item a Scope of the program declares
@@ -48,7 +52,17 @@ export interface Site {
    * (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node.
    */
   readonly cardinality?: boolean;
+  /**
+   * A due date, a follow-up date, a Timer's value or the source of a mapping, which writes a variable, where `now()` and
+   * `dateTime()` are read (CIB-EXT-0078).
+   */
+  readonly dates?: boolean;
   readonly hidden: readonly string[];
+  /**
+   * Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
+   * (`admission/multi-instance.ts` `instanceNames`).
+   */
+  readonly instances?: readonly string[];
   readonly items: ItemAccess;
   readonly typing?: readonly ItemDecl[];
   readonly outputs?: readonly ItemDecl[];
@@ -148,6 +162,62 @@ function sourceNames(entry: Mapping): readonly string[] {
   return body === null ? [] : variableName(body);
 }
 
+/**
+ * What the text of a mapping's source tells people: `plain`, the name whose value it passes on unchanged, `null` where it computes or is
+ * fixed, and the `names` in it, of which `any` says that they are not all. Without a value for each of the `needed` no evaluation succeeds,
+ * while another name can stand in a branch not taken. `sourceReads` counts a JUEL text as reading every name; an admitted one reads only
+ * the names in it, because the objects that find a variable by another way, such as `execution`, are refused (`juelName`). Lean has no
+ * counterpart, since nothing is admitted or run by it.
+ */
+export type NamesInSource = Readonly<{ plain: string | null; names: readonly string[]; any: boolean; needed: readonly string[] }>;
+
+export function namesInSource(source: MappingSource): NamesInSource {
+  switch (source.tag) {
+    case MappingSourceTag.Expression:
+      return namesInExpression(source.body);
+    case MappingSourceTag.Structured: {
+      const parts = source.nodes.flatMap((node): readonly NamesInSource[] => {
+        switch (node.tag) {
+          case ParameterNodeTag.Value:
+            return [namesInExpression(node.body)];
+          case ParameterNodeTag.List:
+          case ParameterNodeTag.Several:
+            return [];
+          case ParameterNodeTag.Map:
+            return node.entries.map((entry) => namesInExpression(entry.keyValue));
+          case ParameterNodeTag.Script:
+            return [{ plain: null, names: [], any: true, needed: [] }];
+        }
+        return assertNever(node);
+      });
+      return { plain: null, names: parts.flatMap(({ names }) => names), any: parts.some(({ any }) => any), needed: parts.flatMap(({ needed }) => needed) };
+    }
+  }
+  return assertNever(source);
+}
+
+export function namesInExpression(expression: Expression): NamesInSource {
+  switch (expression.tag) {
+    case ExpressionTag.Variable:
+      return { plain: expression.name, names: [expression.name], any: false, needed: [expression.name] };
+    case ExpressionTag.Juel: {
+      const stated = expression.nodes.map((node) => juelNode(outsideInstances, node));
+      const visited = alwaysVisited(stated);
+      const named = (among: readonly NodeReading[]): readonly string[] => among.flatMap(({ name }) => name ?? []);
+      return { plain: null, names: named(stated), any: false, needed: named(stated.filter((_node, position) => visited.has(position))) };
+    }
+    case ExpressionTag.Literal:
+    case ExpressionTag.SimpleBoolean:
+    case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
+    case ExpressionTag.Script: {
+      const { names, all } = expressionReads(expression);
+      return { plain: null, names, any: all, needed: names };
+    }
+  }
+  return assertNever(expression);
+}
+
 /** Whether the profile builds a structured source at all (`StructuredParameters`, CIB-EXT-0063). */
 function structuredSelection(selected: StructuredParameters): string | null {
   switch (selected) {
@@ -192,10 +262,12 @@ function foldedAssociation(entry: Mapping): string | null {
  * A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
  * collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
  * §10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it. Its
- * folded Data Associations come first (`foldedAssociation`).
+ * folded Data Associations come first (`foldedAssociation`). Without a `loopDataInputRef` the collection is
+ * `camunda:collection`'s, which names a variable, not an item.
  */
 function loopItems(site: Site, loop: MultiInstance): string | null {
   const counted = ((): string[] => {
+    if (loop.loopDataInputRef === null) return [];
     const count = loop.count;
     switch (count.tag) {
       case InstanceCountTag.Collection:
@@ -232,37 +304,102 @@ export function juelName(site: Site, name: string): string | null {
   // CIB binds it only as a transient local of a decision task's execution (`DecisionEvaluationUtil.java:82`), which
   // the kernel does not carry; admission sees no expression's site owner, so the read is refused wherever it stands.
   if (name === "decisionResult") return "expression.juel.decisionResult";
+  if (site.instances?.includes(name) === true) return "multiInstance.outflowReadsInstance";
   return null;
 }
 
-/** The first node a Core JUEL table refuses at `site`, in node order; a child must be an earlier node. */
+/**
+ * An instance name a Simple Boolean, literal or variable source reads (`expressionReads`) where its site may not, as
+ * `juelName` refuses it under JUEL: the restriction is the binding's (`loopReferences`), not the evaluator's.
+ */
+export function instanceRead(site: Site, body: Expression): string | null {
+  return firstOf(expressionReads(body).names, (name) => {
+    if (site.hidden.includes(name)) return "multiInstance.ownInputReadsInstance";
+    return site.instances?.includes(name) === true ? "multiInstance.outflowReadsInstance" : null;
+  });
+}
+
+/** The greatest of `sizes`, 0 of none; `Math.max(...sizes)` would put each of them on the stack. */
+const greatest = (sizes: readonly number[]): number => sizes.reduce((most, size) => Math.max(most, size), 0);
+
+/**
+ * The most levels a node table nests, a leaf one (CIB-LIM-0210). The evaluator recurses over the table, and what a host's
+ * stack holds is no answer a model may reach: on the smallest one, Node's 984 KB main thread, it holds 1,200 levels of a
+ * sum (Node 26.14.0, 2026-12-27). The deepest expression of this repository's models, CIB Seven's, Camunda's and MIWG's
+ * has 6.
+ */
+const juelDepthLimit = 200;
+
+/**
+ * The most nodes one evaluation of a table visits, a shared child as often as it is reached (CIB-LIM-0209), so that a
+ * table of few nodes cannot state more work than one that writes each of them. The largest of 2,931 expressions in this
+ * repository's models has 12 (2026-12-28).
+ */
+const juelVisitLimit = 1000;
+
+type JuelMeasure = Readonly<{ levels: number; visits: number }>;
+
+/**
+ * A node's levels and visits from those of its children, by position in the table; every count past `juelVisitLimit` is
+ * the next number, so the measure never computes with a larger one.
+ */
+function juelMeasure(measured: readonly JuelMeasure[], children: readonly number[]): JuelMeasure {
+  let [levels, visits] = [0, 1];
+  for (const index of children) {
+    const child = measured[index] ?? { levels: 0, visits: 0 };
+    levels = Math.max(levels, child.levels);
+    visits = Math.min(juelVisitLimit + 1, visits + child.visits);
+  }
+  return { levels: levels + 1, visits };
+}
+
+/**
+ * The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's own
+ * refusal (`juelNode`, `chainRefusal`). A table every node of which is admitted is refused where it uses a Date as only
+ * Java's own answers (`dateUse`), then where it nests deeper than `juelDepthLimit`, then where an evaluation
+ * may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table through this one check.
+ */
 export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstances): string | null {
   if (nodes.length === 0) return "expression.juel.malformed";
+  const measured: JuelMeasure[] = [];
+  const stated: NodeReading[] = [];
   for (const [at, node] of nodes.entries()) {
-    const refused = juelNode(site, at, node);
+    const reading = juelNode(site, node);
+    if (!reading.children.every((index) => Number.isInteger(index) && index >= 0 && index < at)) return "expression.juel.malformed";
+    const refused = reading.refused ?? chainRefusal(stated, reading);
     if (refused !== null) return refused;
+    stated.push(reading);
+    measured.push(juelMeasure(measured, reading.children));
   }
-  return null;
+  if (stated.at(-1)?.chain === true) return "expression.juel.dateTime";
+  const used = dateUse(stated);
+  if (used !== null) return used;
+  if (measured.some(({ levels }) => levels > juelDepthLimit)) return "expression.juel.depth";
+  return measured.some(({ visits }) => visits > juelVisitLimit) ? "expression.juel.visits" : null;
 }
 
 /** The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). */
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
-/** A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning. */
-function literal(value: Value): string | null {
+/**
+ * The kinds no literal has: a Date at any depth, which no text of a model spells, as CIB reads each as a String, and an
+ * opaque value at any depth, whose content only its host holds (CIB-LIM-0196).
+ */
+function literalKind(value: Value): string | null {
   switch (value.tag) {
-    case ValueTag.Double:
-      return "value.double";
     case ValueTag.Date:
       return "value.date";
+    case ValueTag.Opaque:
+      return "value.opaque";
     case ValueTag.List:
-      return firstOf(value.items, literal);
+      return firstOf(value.items, literalKind);
     case ValueTag.Map:
-      return firstOf(value.entries, ([, item]) => literal(item));
+      return firstOf(value.entries, ([, item]) => literalKind(item));
     case ValueTag.Null:
     case ValueTag.Bool:
     case ValueTag.Int:
     case ValueTag.Decimal:
+    case ValueTag.Double:
     case ValueTag.String:
     case ValueTag.StringList:
       return null;
@@ -271,19 +408,34 @@ function literal(value: Value): string | null {
 }
 
 /**
+ * The one check of a literal value, wherever a model states one: its kinds (`literalKind`), then the value domain under
+ * `bounds` (`value.outsideDomain`, CIB-LIM-0198). A literal is static, so it is refused here; a Multi-Instance
+ * collection's items reach their variables without another check (`feature/multi-instance.ts` `entryInput`).
+ */
+export function literal(bounds: Bounds, value: Value): string | null {
+  return literalKind(value) ?? (inValueDomain(bounds, value) ? null : "value.outsideDomain");
+}
+
+/**
+ * The bounds a literal that is a name, a business key, is held to: a String of at most `Bounds.keyBytes`. A computed one
+ * is held to them where it is evaluated (`ctxIdentifier` in `hooks.ts`).
+ */
+export const nameBounds = (bounds: Bounds): Bounds => ({ ...bounds, textBytes: Math.min(bounds.textBytes, bounds.keyBytes) });
+
+/**
  * A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text (the
  * Multi-Instance and Task fields levels). CIB reads no declared language at either (`BpmnParse.java:1824-1838`,
  * `:2829-2990`), so a declared one is refused; `counters` admits the counter names, which a completion condition and a
  * field inside a Multi-Instance instance read.
  */
-export function loopAt(site: Site, expression: Expression): string | null {
+export function loopAt(bounds: Bounds, site: Site, expression: Expression): string | null {
   switch (expression.tag) {
     case ExpressionTag.Juel:
       return juelNodes(expression.nodes, site);
     case ExpressionTag.Variable:
       return juelName(site, expression.name);
     case ExpressionTag.Literal:
-      return literal(expression.value);
+      return literal(bounds, expression.value);
     case ExpressionTag.SimpleBoolean:
       return "expression.outsideJuel";
     case ExpressionTag.Foreign:
@@ -297,98 +449,173 @@ export function loopAt(site: Site, expression: Expression): string | null {
 }
 
 /** A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). */
-export function loopExpression(counters: boolean, expression: Expression): string | null {
-  return loopAt({ ...outsideInstances, counters }, expression);
+export function loopExpression(bounds: Bounds, counters: boolean, expression: Expression): string | null {
+  return loopAt(bounds, { ...outsideInstances, counters }, expression);
 }
 
 /** A Multi-Instance cardinality under `Evaluator.juel` (`loopAt`), whose empty text is refused. */
-export function loopCardinality(count: Expression): string | null {
-  return loopAt({ ...outsideInstances, cardinality: true }, count);
+export function loopCardinality(bounds: Bounds, count: Expression): string | null {
+  return loopAt(bounds, { ...outsideInstances, cardinality: true }, count);
 }
 
-function juelNode(site: Site, at: number, node: JuelNode): string | null {
-  const earlier = (...children: readonly number[]): string | null =>
-    children.every((index) => Number.isInteger(index) && index >= 0 && index < at) ? null : "expression.juel.malformed";
+/**
+ * All a node states of itself: every child, which `juelNodes` checks and measures the depth over, the refusal that holds
+ * once the children are earlier nodes, its part in a `dateTime()` chain and what it does with a Date.
+ */
+type NodeReading = Readonly<{
+  children: readonly number[];
+  refused: string | null;
+  /** A Joda `DateTime`, which only the next call of its chain may read. */
+  chain: boolean;
+  /** The child that has to be such a `chain`: the receiver of a chain's method. */
+  chained: number | null;
+  /** A literal that counts no steps of a chain: no whole number, or one beyond `int`. */
+  countless: boolean;
+  /** A Date whatever the data: `now()`, or a chain `toDate()` ends. */
+  date: boolean;
+  /** A text literal. */
+  literalText: boolean;
+  /** The children this node reads as text or asks for a property, which a Date does not answer (CIB-LIM-0211). */
+  undated: readonly number[];
+  /** Pairs of children of which the first is read so only where the second is a text. */
+  undatedByText: ReadonlyArray<readonly [moment: number, text: number]>;
+  /** How many of the last children some evaluation of this node leaves out. */
+  skipped: number;
+  /** The variable this node reads itself, which only `namesInSource` asks for, so Lean states none. */
+  name: string | null;
+}>;
+
+const nodeReading = (children: readonly number[], refused: string | null = null, over: Partial<NodeReading> = {}): NodeReading =>
+  ({ children, refused, chain: false, chained: null, countless: false, date: false, literalText: false, undated: [], undatedByText: [], skipped: 0, name: null, ...over });
+
+/** A new node form answers for all of `NodeReading` here. */
+function juelNode(site: Site, node: JuelNode): NodeReading {
   switch (node.tag) {
     case JuelNodeTag.Text:
-      return site.cardinality === true && node.value === "" ? "multiInstance.emptyCardinality" : null;
+      return nodeReading([], site.cardinality === true && node.value === "" ? "multiInstance.emptyCardinality" : null, { countless: true });
     case JuelNodeTag.Null:
     case JuelNodeTag.Bool:
+      return nodeReading([], null, { countless: true });
     case JuelNodeTag.StringLiteral:
-      return null;
+      return nodeReading([], null, { countless: true, literalText: true });
     case JuelNodeTag.Identifier:
-      return juelName(site, node.name);
-    case JuelNodeTag.Integer:
-      return integerLexeme(node.digits) === null ? "expression.juel.malformed" : null;
+      return nodeReading([], juelName(site, node.name), { name: node.name });
+    case JuelNodeTag.Integer: {
+      const value = integerLexeme(node.digits);
+      return value === null ? nodeReading([], "expression.juel.malformed") : nodeReading([], null, { countless: !withinJavaInt(value) });
+    }
     case JuelNodeTag.Float:
-      return "expression.juel.floatLiteral";
-    case JuelNodeTag.Function:
-      return juelFunction(earlier, node.payload);
+      return nodeReading([], floatLexeme(node.lexeme), { countless: true });
+    case JuelNodeTag.Function: {
+      const clock = juelClock(node.payload);
+      return nodeReading(node.payload.args, site.dates === true && clock !== null ? null : "expression.juel.function",
+        { chain: clock === JuelClock.DateTime, date: clock === JuelClock.Now });
+    }
     case JuelNodeTag.Composite:
-      return earlier(...node.parts);
+      return nodeReading(node.parts, null, { undated: node.parts });
     case JuelNodeTag.Dot:
-      return earlier(node.base);
+      return nodeReading([node.base], null, { undated: [node.base] });
     case JuelNodeTag.Bracket:
-      return earlier(node.base, node.property);
+      // A null base answers before its property is read.
+      return nodeReading([node.base, node.property], null, { undatedByText: [[node.base, node.property]], skipped: 1 });
     case JuelNodeTag.Call:
-      return earlier(node.payload.receiver, ...node.payload.args) ?? juelCall(node.payload.target, node.payload.args.length);
-    case JuelNodeTag.ComputedCall: {
-      const { receiver, name, args } = node.payload;
-      return earlier(receiver, name, ...args) ?? "expression.juel.computedMethod";
-    }
+      return juelCall(node.payload);
+    case JuelNodeTag.ComputedCall:
+      return nodeReading([node.payload.receiver, node.payload.name].concat(node.payload.args), "expression.juel.computedMethod");
     case JuelNodeTag.Unary:
-      return earlier(node.operand);
-    case JuelNodeTag.Binary: {
-      const { op, left, right } = node.payload;
-      return earlier(left, right) ?? juelOperator(op);
-    }
-    case JuelNodeTag.Choice: {
-      const { condition, whenTrue, whenFalse } = node.payload;
-      return earlier(condition, whenTrue, whenFalse);
-    }
+      return nodeReading([node.operand]);
+    case JuelNodeTag.Binary:
+      return juelBinary(node.payload);
+    case JuelNodeTag.Choice:
+      return nodeReading([node.payload.condition, node.payload.whenTrue, node.payload.whenFalse], null, { skipped: 2 });
   }
   return assertNever(node);
 }
 
 /**
- * A function call is refused whole once its arguments are well formed at every JUEL level, so a date-valued Timer
- * expression (`now()`, `dateTime()`) is refused (CIB-INT-0023's boundary).
+ * A `dateTime()` chain is read by its own methods alone, each counting by a whole number, and ends in `toDate()`: CIB
+ * deploys a chain without it, and every task or Timer that takes its value then throws.
  */
-function juelFunction(earlier: (...children: readonly number[]) => string | null, call: JuelFunctionNode): string | null {
-  return earlier(...call.args) ?? "expression.juel.function";
+function chainRefusal(stated: readonly NodeReading[], node: NodeReading): string | null {
+  const chain = (child: number): boolean => stated[child]?.chain === true;
+  if (node.chained === null) return node.children.some(chain) ? "expression.juel.dateTime" : null;
+  const counts = node.children.slice(1);
+  if (!chain(node.chained)) return "expression.juel.method";
+  if (counts.some(chain)) return "expression.juel.dateTime";
+  return counts.some((child) => stated[child]?.countless === true) ? "expression.juel.dateCount" : null;
 }
 
-/** Division yields a Double over Integers (EL §1.7.2), outside the portable domain; every other operator is admitted. */
-function juelOperator(op: JuelBinary): string | null {
+/**
+ * The nodes every evaluation of the table visits, or fails before: the root, and of a visited node the children it does
+ * not skip. A parent is a later node, so the table is read from its end.
+ */
+function alwaysVisited(stated: readonly NodeReading[]): ReadonlySet<number> {
+  const visited = new Set([stated.length - 1]);
+  for (let position = stated.length - 1; position >= 0; position -= 1) {
+    if (!visited.has(position)) continue;
+    const { children, skipped } = stated[position]!;
+    for (const child of children.slice(0, children.length - skipped)) visited.add(child);
+  }
+  return visited;
+}
+
+/**
+ * A Date used as only Java's own Date answers, wherever the formula runs (CIB-LIM-0211): joined to a text, compared with a
+ * text literal or asked for a property. What a variable or a skipped branch decides is the evaluation's (`juel.dateText`,
+ * `juel.beanProperty`), so no formula some run answers is refused.
+ */
+function dateUse(stated: readonly NodeReading[]): string | null {
+  const date = (child: number): boolean => stated[child]?.date === true;
+  const visited = alwaysVisited(stated);
+  const used = stated.some(({ undated, undatedByText }, position) => visited.has(position) &&
+    (undated.some(date) || undatedByText.some(([moment, text]) => date(moment) && stated[text]?.literalText === true)));
+  return used ? "expression.juel.dateUse" : null;
+}
+
+/** A floating literal of more digits than a text converted while the instance runs may have (CIB-LIM-0209). */
+function floatLexeme(lexeme: string): string | null {
+  const numeral = doubleNumeral(lexeme);
+  if (numeral === null) return "expression.juel.malformed";
+  return digitCount(numeral) > decimalBound ? "expression.juel.floatLiteral" : null;
+}
+
+/** A method call, refused outside the closed list, by name or by argument count. */
+function juelCall({ target, receiver, args }: JuelCallNode): NodeReading {
+  const children = [receiver].concat(args);
+  const listed = (admits: boolean): string | null => (admits ? null : "expression.juel.method");
+  switch (target.tag) {
+    case JuelCallTag.Listed:
+      return nodeReading(children, listed(juelMethodCounts[target.method].includes(args.length)));
+    case JuelCallTag.Date:
+      return nodeReading(children, listed(juelDateArguments(target.method) === args.length),
+        { chain: target.method !== JuelDateMethod.ToDate, chained: receiver, date: target.method === JuelDateMethod.ToDate });
+    case JuelCallTag.Other:
+      return nodeReading(children, listed(false));
+  }
+  return assertNever(target);
+}
+
+function juelBinary({ op, left, right }: JuelBinaryNode): NodeReading {
+  const children = [left, right];
   switch (op) {
-    case JuelBinary.Div:
-      return "expression.juel.division";
-    case JuelBinary.Or:
     case JuelBinary.And:
+    case JuelBinary.Or:
+      return nodeReading(children, null, { skipped: 1 });
     case JuelBinary.Eq:
     case JuelBinary.Ne:
     case JuelBinary.Lt:
     case JuelBinary.Gt:
     case JuelBinary.Le:
     case JuelBinary.Ge:
+      return nodeReading(children, null, { undatedByText: [[left, right], [right, left]] });
     case JuelBinary.Add:
     case JuelBinary.Sub:
     case JuelBinary.Mul:
+    case JuelBinary.Div:
     case JuelBinary.Mod:
-      return null;
+      return nodeReading(children);
   }
   return assertNever(op);
-}
-
-/** A method call outside the closed list, by name or by argument count. */
-function juelCall(target: JuelCall, count: number): string | null {
-  switch (target.tag) {
-    case JuelCallTag.Listed:
-      return juelMethodCounts[target.method].includes(count) ? null : "expression.juel.method";
-    case JuelCallTag.Other:
-      return "expression.juel.method";
-  }
-  return assertNever(target);
 }
 
 /**
@@ -397,7 +624,7 @@ function juelCall(target: JuelCall, count: number): string | null {
  * incomparable key, which CIB's `TreeMap` throws on and the value domain cannot hold; a text outside the grammar or an
  * unread one is refused as a scalar source's is.
  */
-function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string | null {
+function parameterKey(options: ProfileOptions, site: Site, key: Expression): string | null {
   switch (key.tag) {
     case ExpressionTag.Literal:
       switch (key.value.tag) {
@@ -412,35 +639,36 @@ function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return "mapping.structuredParameter.keyExpression";
       }
       return assertNever(key.value);
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
-      return valueSource(evaluator, site, true, key);
+      return valueSource(options, site, true, key);
     case ExpressionTag.Variable:
     case ExpressionTag.Juel:
     case ExpressionTag.SimpleBoolean:
       return "mapping.structuredParameter.keyExpression";
     case ExpressionTag.Script:
-      return valueSource(evaluator, site, true, key);
+      return valueSource(options, site, true, key);
   }
   return assertNever(key);
 }
 
 /** Node `position`'s refusal at `site`; a child must be an earlier node. */
-function parameterNode(evaluator: Evaluator, site: Site, position: number, node: ParameterNode): string | null {
+function parameterNode(options: ProfileOptions, site: Site, position: number, node: ParameterNode): string | null {
   const earlier = (children: readonly number[]): string | null =>
     children.every((child) => child < position) ? null : "mapping.structuredParameter.malformed";
   switch (node.tag) {
     case ParameterNodeTag.Value:
-      return valueSource(evaluator, site, true, node.body);
+      return valueSource(options, site, true, node.body);
     case ParameterNodeTag.List:
       return earlier(node.items);
     case ParameterNodeTag.Map:
       return earlier(node.entries.map((entry) => entry.value)) ??
         (node.entries.some((entry) => entry.key.length === 0) ? "mapping.structuredParameter.entryKey" : null) ??
-        firstOf(node.entries, (entry) => parameterKey(evaluator, site, entry.keyValue));
+        firstOf(node.entries, (entry) => parameterKey(options, site, entry.keyValue));
     case ParameterNodeTag.Script:
       return "mapping.parameter.script";
     case ParameterNodeTag.Several:
@@ -469,7 +697,7 @@ function structured(options: ProfileOptions, site: Site, entry: Mapping, nodes: 
   if (dialect !== null) return dialect;
   if (nodes.length === 0) return "mapping.structuredParameter.malformed";
   return firstOf(nodes.map((node, position) => [node, position] as const),
-    ([node, position]) => parameterNode(options.evaluator, site, position, node));
+    ([node, position]) => parameterNode(options, site, position, node));
 }
 
 /**
@@ -505,7 +733,7 @@ function parameterDeployment(errors: DeploymentErrors, entry: Mapping): string |
 /** The containers nested in each node of a table, its own included; a malformed child counts as none. */
 function containerDepths(nodes: readonly ParameterNode[]): readonly number[] {
   const depths: number[] = [];
-  const deepest = (children: readonly number[]): number => Math.max(0, ...children.map((child) => depths[child] ?? 0));
+  const deepest = (children: readonly number[]): number => greatest(children.map((child) => depths[child] ?? 0));
   const depth = (node: ParameterNode): number => {
     switch (node.tag) {
       case ParameterNodeTag.Value:
@@ -527,7 +755,7 @@ function containerDepths(nodes: readonly ParameterNode[]): readonly number[] {
 /**
  * A structured value whose static shape leaves the value domain under `bounds` (DATA-SEMANTICS-SPEC "Values"):
  * containers nested deeper than `containerLevels`, a List with more than `containerMembers` items, a Map with more
- * than `containerMembers` distinct key texts, or a key text over `textBytes` (`mapping.structuredParameter.bounds`).
+ * than `containerMembers` distinct key texts, or a key text over `keyBytes` (`mapping.structuredParameter.bounds`).
  * What a leaf evaluates to is the run's data, so the built value is checked again (`feature/data.ts` `construct`).
  */
 function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
@@ -562,7 +790,7 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
         return assertNever(node);
       };
       const within = (containerDepths(nodes).at(-1) ?? 0) <= bounds.containerLevels &&
-        nodes.every((node) => members(node) <= bounds.containerMembers && keys(node).every((key) => utf8ByteSize(key) <= bounds.textBytes));
+        nodes.every((node) => members(node) <= bounds.containerMembers && keys(node).every((key) => utf8ByteSize(key) <= bounds.keyBytes));
       return within ? null : "mapping.structuredParameter.bounds";
     }
   }
@@ -577,13 +805,14 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
  * every profile. A structured source is read by `structured`.
  */
 function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | null {
+  const written: Site = { ...site, dates: true };
   switch (entry.source.tag) {
     case MappingSourceTag.Structured:
-      return structured(options, site, entry, entry.source.nodes);
+      return structured(options, written, entry, entry.source.nodes);
     case MappingSourceTag.Expression:
       if (entry.scopeLocal) return "mapping.local";
       return scopedReference(site, entry) ?? associationItem(site, entry) ??
-        valueSource(options.evaluator, site, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
+        valueSource(options, written, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
   }
   return assertNever(entry.source);
 }
@@ -592,21 +821,21 @@ function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | 
  * A value source at `site`, a CIB one (`cib`) or a Data Association's; `mapping` and a Call's business key read their
  * source by it.
  */
-export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, source: Expression): string | null {
+export function valueSource(options: ProfileOptions, site: Site, cib: boolean, source: Expression): string | null {
   switch (source.tag) {
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(source.form);
     case ExpressionTag.Foreign:
-      return evaluator === Evaluator.Juel && cib ? "expression.juel.syntax" : "mapping.expression";
+      return options.evaluator === Evaluator.Juel && cib ? "expression.juel.syntax" : "mapping.expression";
     case ExpressionTag.Juel:
-      if (evaluator === Evaluator.SimpleBoolean) return "mapping.expression";
+      if (options.evaluator === Evaluator.SimpleBoolean) return "mapping.expression";
       return cib ? juelNodes(source.nodes, site) : "expression.juel.site";
     case ExpressionTag.SimpleBoolean:
-      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : null;
+      return options.evaluator === Evaluator.Juel ? "expression.outsideJuel" : instanceRead(site, source);
     case ExpressionTag.Literal:
-      return literal(source.value);
+      return literal(options.bounds, source.value);
     case ExpressionTag.Variable:
-      return evaluator === Evaluator.Juel ? juelName(site, source.name) : null;
+      return options.evaluator === Evaluator.Juel ? juelName(site, source.name) : instanceRead(site, source);
     case ExpressionTag.Script:
       return scriptSourceRefusal("mapping.parameter.script", source.source);
   }
@@ -616,8 +845,7 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
 /**
  * Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
  * before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
- * structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
- * an Event's structured output passes the same rules as an Activity's.
+ * structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's.
  */
 export function mappings(options: ProfileOptions, lists: ReadonlyArray<readonly [Site, readonly Mapping[]]>): string | null {
   const parameters = lists.flatMap(([, list]) => list);
@@ -642,6 +870,7 @@ function emptyText(expression: Expression): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(expression.value);
@@ -719,7 +948,7 @@ export function flowCondition(evaluator: Evaluator, site: Site, flow: Flow): str
   if (condition === null) return null;
   switch (condition.tag) {
     case ExpressionTag.SimpleBoolean:
-      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : null;
+      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : instanceRead(site, condition);
     case ExpressionTag.Juel:
       return evaluator === Evaluator.Juel ? juelNodes(condition.nodes, site) : "flow.condition.foreign";
     case ExpressionTag.Variable:

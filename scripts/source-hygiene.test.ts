@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { sqlParts, textOrders } from "./sql-text-orders.ts";
 import { readWorktreeSource, readWorktreeSources } from "./worktree-source-read.ts";
 import test from "node:test";
 
@@ -38,13 +39,16 @@ test("the source-size ceiling matches the owner-approved limit", () => {
   assert.equal(hardCeiling, 1_200);
 });
 
-function worktreeSourceFiles(worktree = "."): string[] {
-  const paths = execFileSync(
+function worktreeFiles(worktree = "."): string[] {
+  return execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard"],
     { cwd: worktree, encoding: "utf8" },
   ).split("\n");
-  return presentSourceFiles(paths, worktree);
+}
+
+function worktreeSourceFiles(worktree = "."): string[] {
+  return presentSourceFiles(worktreeFiles(worktree), worktree);
 }
 
 function presentSourceFiles(
@@ -366,6 +370,29 @@ test("no shipped composite value is built with an unescaped separator", () => {
     [],
     "build a composite identity structurally (for example the JSON encoding of a tuple); no separator character is reserved in the shared wire domain",
   );
+});
+
+test("the order policy meets each way to sort by the text of a number, and no right statement", () => {
+  const faults = [
+    "SELECT sent_at::text FROM sent ORDER BY sent_at DESC LIMIT 1", "select x.ordinal::text as ordinal from x order by id, ordinal", "SELECT count(*)::text AS n FROM x GROUP BY id ORDER BY n DESC",
+    "SELECT max(at)::text AS at FROM x ORDER BY at", "SELECT CAST(at AS text) AS at FROM x ORDER BY at", "SELECT CAST(at AS text) FROM x ORDER BY at", "SELECT at::varchar AS at FROM x ORDER BY at",
+    "SELECT at::character varying(20) AS at FROM x ORDER BY at NULLS LAST", "SELECT id, at::text AS at FROM x ORDER BY lower(id), at", "SELECT id, at::text FROM x ORDER BY 2", "SELECT ${columns}, id FROM x ORDER BY at",
+    "SELECT ${taken} FROM x ORDER BY at", "SELECT y.* FROM (SELECT at::text FROM x ORDER BY at LIMIT 1) AS y ORDER BY y.id",
+  ];
+  const right = [
+    "SELECT sent_at::text FROM sent ORDER BY sent.sent_at DESC", "SELECT head::text AS newest FROM x ORDER BY head", "SELECT at::text AS at FROM x ORDER BY at + 0", "SELECT at FROM x ORDER BY at; SELECT at::text FROM y",
+    "SELECT y.at::text FROM (SELECT at FROM x ORDER BY at LIMIT 1) AS y", "SELECT at::text, (SELECT at FROM x ORDER BY at LIMIT 1) AS first FROM y", "SELECT at::text, row_number() OVER (ORDER BY at) FROM x", "SELECT id, at::text FROM x ORDER BY 1",
+  ];
+  const found = (statement: string) => textOrders("probe.ts", ["const columns = `id,", "  at::text`;", `const sql = \`${statement}\`;`].join("\n"), new Map([["taken", "at::text"]]));
+  assert.deepEqual(faults.filter((each) => found(each).join() !== "probe.ts:3"), []);
+  assert.deepEqual(right.filter((each) => found(each).length > 0), []);
+});
+
+test("no shipped statement sorts a number by its text", () => {
+  const sources = [...shippedTypeScriptFiles(), ...worktreeFiles().filter((path) => /\/migrations\/[^/]+\.sql$/u.test(path))].map((path) => ({ path, source: readFileSync(path, "utf8") }));
+  const parts = sources.flatMap(({ source }) => [...sqlParts(source)].filter(([name]) => source.includes(`export const ${name} `)));
+  assert.deepEqual(sources.flatMap(({ path, source }) => textOrders(path, source, new Map(parts.filter(([name]) => new RegExp(`import [^;]*\\b${name}\\b`, "u").test(source))))), [],
+    "name the column with its table: ORDER BY sent.sent_at");
 });
 
 test("hand-written source stays within the module-size ceiling", () => {

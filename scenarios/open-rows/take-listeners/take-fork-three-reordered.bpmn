@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TakeForkThreeReordered"
+  targetNamespace="urn:bpmn-lean:scenarios:take-listeners:take-fork-three-reordered">
+  <bpmn:process id="Process_TakeForkThreeReordered" name="Take listeners on three flows declared in another order than the Human Task lists them" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Work" name="Do the work">
+      <bpmn:outgoing>Flow_Work_Task_C</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Work_Task_B</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Work_Task_A</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_A" name="Do step A">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('trace', trace.concat('a'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_A" />
+    <bpmn:userTask id="Task_B" name="Do step B">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('trace', trace.concat('b'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_B" />
+    <bpmn:userTask id="Task_C" name="Do step C">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('trace', trace.concat('c'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_C" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_Task_A" sourceRef="Work" targetRef="Task_A">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take" expression="${execution.setVariable('trace', trace.concat('1'))}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Work_Task_B" sourceRef="Work" targetRef="Task_B">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take" expression="${execution.setVariable('trace', trace.concat('2'))}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Work_Task_C" sourceRef="Work" targetRef="Task_C">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take" expression="${execution.setVariable('trace', trace.concat('3'))}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Task_A_End_A" sourceRef="Task_A" targetRef="End_A" />
+    <bpmn:sequenceFlow id="Flow_Task_B_End_B" sourceRef="Task_B" targetRef="End_B" />
+    <bpmn:sequenceFlow id="Flow_Task_C_End_C" sourceRef="Task_C" targetRef="End_C" />
+  </bpmn:process>
+</bpmn:definitions>

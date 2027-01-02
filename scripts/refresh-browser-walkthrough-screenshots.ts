@@ -30,6 +30,7 @@ export async function refreshBrowserWalkthroughScreenshots(
   const run = options.run ?? runCommand;
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    BPMN_EVALUATION_ADDRESS: "127.0.0.1",
     BPMN_EVALUATION_ORIGIN: `http://127.0.0.1:${port}`,
     BPMN_EVALUATION_PORT: String(port),
     BPMN_EVALUATION_NAMESPACE: "bpmn-evaluation",
@@ -43,7 +44,7 @@ export async function refreshBrowserWalkthroughScreenshots(
   try {
     await run("docker", [...composePrefix, "build"], environment);
     await run("docker", [...composePrefix, "up", "--no-build", "--wait", "temporal"], environment);
-    await run("docker", [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400"], environment);
+    await run("docker", [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "604800"], environment);
     await run("docker", [...composePrefix, "up", "--no-build", "--wait"], environment);
     await run("./scripts/pnpm.sh", [
       "--filter",

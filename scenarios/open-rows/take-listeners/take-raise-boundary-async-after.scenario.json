@@ -1,0 +1,65 @@
+{
+  "kind": "scenario",
+  "id": "take-listeners-take-raise-boundary-async-after",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "take-listeners-take-raise-boundary-async-after",
+    "relativePath": "scenarios/open-rows/take-listeners/take-raise-boundary-async-after.bpmn",
+    "sha256": "918dd8a2de0bb68268a9c698d3aae60cdf0d5fc1f2cebc8ffa3ff032c534b06f",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-fire-Late",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Late",
+        "activation": 1
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-Late-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Late",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Handler_Region",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Region",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.1",
+      "BPMN 2.0.2 \u00a78.4.13"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/tree/ActivityExecutionHierarchyWalker.java"
+    ]
+  }
+}

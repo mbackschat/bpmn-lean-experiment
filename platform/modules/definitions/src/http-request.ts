@@ -1,12 +1,19 @@
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { CallerIdentifierTooLongError, PublicApiErrorCode, withinIdentifierLimit } from "@bpmn-lean/platform-contracts";
 import type { PublicApiErrorCode as PublicApiErrorCodeValue } from "@bpmn-lean/platform-contracts";
 
 export const deploymentMediaType = /^(?:application\/xml|text\/xml|application\/bpmn\+xml)(?:[ \t]*;[ \t]*[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]*=[ \t]*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\\r\n]|\\[\t -~])*"))*[ \t]*$/iu;
 const contentLength = /^[0-9]+$/u;
 
+/**
+ * Who sends the request at hand, `null` where that person may not do what the route guards. Asked anew for each request and before anything
+ * of it is read, so a person who has left the group since an earlier sending gets no further with a repeat.
+ */
+export type RequestOperator = () => Readonly<{ actorId: string }> | null;
+
 export type DeploymentQuery = Readonly<{
   sourceId: string;
   semanticProfile: string;
+  asVersion: number | null;
 }>;
 
 export class HttpRequestFailure extends Error {
@@ -50,7 +57,7 @@ export function parseDeploymentQuery(url: URL): DeploymentQuery {
     const key = decodeQueryComponent(rawField.slice(0, separator));
     const value = decodeQueryComponent(rawField.slice(separator + 1));
     if (
-      (key !== "sourceId" && key !== "semanticProfile") ||
+      (key !== "sourceId" && key !== "semanticProfile" && key !== "asVersion") ||
       fields.has(key)
     ) {
       throw invalidRequest("The deployment query has unknown or duplicate fields.");
@@ -63,7 +70,8 @@ export function parseDeploymentQuery(url: URL): DeploymentQuery {
   if (sourceId === undefined || semanticProfile === undefined) {
     throw invalidRequest("sourceId and semanticProfile are required.");
   }
-  return { sourceId, semanticProfile };
+  const asVersion = fields.get("asVersion");
+  return { sourceId, semanticProfile, asVersion: asVersion === undefined ? null : parsePositiveVersion(asVersion) };
 }
 
 export function decodeProcessId(rawSegment: string): string {
@@ -75,6 +83,29 @@ export function decodeProcessId(rawSegment: string): string {
   }
   requireWellFormedNonempty(processId, "processId");
   return processId;
+}
+
+export function decodeStartId(rawSegment: string): string {
+  let startId: string;
+  try {
+    startId = decodeURIComponent(rawSegment);
+  } catch {
+    throw invalidRequest("The start identity is malformed.");
+  }
+  requireWellFormedNonempty(startId, "startId");
+  requireCallerIdentifier(startId, "startId");
+  return startId;
+}
+
+export function decodeDecisionFileName(rawSegment: string): string {
+  let name: string;
+  try {
+    name = decodeURIComponent(rawSegment);
+  } catch {
+    throw invalidRequest("The DMN file name is malformed.");
+  }
+  requireWellFormedNonempty(name, "The DMN file name");
+  return name;
 }
 
 export function parsePositiveVersion(rawVersion: string): number {
@@ -186,6 +217,15 @@ function decodeQueryComponent(value: string): string {
     return decodeURIComponent(value.replaceAll("+", " "));
   } catch {
     throw invalidRequest("The deployment query is malformed.");
+  }
+}
+
+/** Refuses an identifier of the caller's that is over the limit, with the limit named. */
+export function requireCallerIdentifier(value: string, name: string): void {
+  try {
+    withinIdentifierLimit(value, name);
+  } catch (error: unknown) {
+    throw error instanceof CallerIdentifierTooLongError ? invalidRequest(error.message) : error;
   }
 }
 

@@ -24,7 +24,7 @@ function program(exit: "EY" | "Z"): Json {
   const elements = [
     start("S"), gateway("X", { exclusive: { candidates: ["x2"], default: "x1" } }), activity("Z", userWork()),
     gateway("P", "parallel"), activity("Y", userWork()), gateway("M", { exclusive: { candidates: [], default: null } }),
-    gateway("K", { exclusive: { candidates: ["k1"], default: "k2" } }), end("EY"),
+    gateway("K", { exclusive: { candidates: ["k1"], default: "k2" } }), ...(exit === "EY" ? [end("EY")] : []),
     gateway("J", { inclusive: { candidates: [], default: null } }), activity("Done", userWork()), end("E"),
   ];
   const flows = [

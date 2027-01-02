@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DiscountTable" name="Discount" namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="discount" name="Discount">
+    <decisionTable id="DiscountTable" hitPolicy="FIRST">
+      <input id="CustomerClass" label="Customer class">
+        <inputExpression id="CustomerClassExpression" typeRef="string"><text>customerClass</text></inputExpression>
+      </input>
+      <output id="Discount" label="Discount" name="discount" typeRef="string" />
+      <rule id="GoldCustomers">
+        <inputEntry id="GoldCustomersClass"><text>"gold"</text></inputEntry>
+        <outputEntry id="GoldCustomersDiscount"><text>"5 percent"</text></outputEntry>
+      </rule>
+      <rule id="OtherCustomers">
+        <inputEntry id="OtherCustomersClass"><text>-</text></inputEntry>
+        <outputEntry id="OtherCustomersDiscount"><text>"none"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

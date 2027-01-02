@@ -1,9 +1,31 @@
-import { definitionSourceOverlaySqliteColumns, definitionSqliteTables, priorDefinitionSqliteTableSql } from "./definition-sqlite-tables.js";
-import { decodePublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { definitionTimerStartsTableSql, holdStoredTimerStartsSql } from "./definition-timer-start-sqlite-table.js";
+import {
+  definitionEngineRegistrationsTableSql, definitionSchedulesIndexesSql, definitionSchedulesTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, instanceStarterSqliteCheckSql, instanceStarterSqliteColumnsSql, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+} from "./definition-sqlite-tables.js";
+import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
 
 const legacyDefinitionDatabaseSchemaEpoch = 3;
-const currentDefinitionDatabaseSchemaEpoch = 6;
+const addressTakenFreeDefinitionDatabaseSchemaEpoch = 6;
+const commandBoundIntentDefinitionDatabaseSchemaEpoch = 7;
+/** Before versions had DMN files; its tables are the current ones without `definition_decision_files`, which the repository creates. */
+const decisionFileFreeDefinitionDatabaseSchemaEpoch = 8;
+/** Before timers started instances by themselves; its tables are the current ones without `definition_timer_starts`. */
+const timerFreeDefinitionDatabaseSchemaEpoch = 9;
+/** Before a Message start had a business key; its tables are the current ones without that column. */
+const keylessDefinitionDatabaseSchemaEpoch = 10;
+/** Before a version told what it calls; its tables are the current ones without `definition_processes` and the two that follow from it. */
+const callFreeDefinitionDatabaseSchemaEpoch = 11;
+/** Before the date of a cancelled planned start was free again; its tables are the current ones, but for `definition_schedules`, where an instance belonged to its first entry for good. */
+const dateKeepingDefinitionDatabaseSchemaEpoch = 12;
+/** Before a Message start could name its Message without an Operation; its tables are the current ones, but for `message_start_publications`, which required one. */
+const operationOnlyDefinitionDatabaseSchemaEpoch = 13;
+/** Before a start told who began it; its tables are the current ones, but for `confirmed_process_instances` and `message_start_publications`, which had no column for that. */
+const starterFreeDefinitionDatabaseSchemaEpoch = 14;
+/** Before a start of a process that asks for its starter held the name; its tables are the current ones, and a version of then would end such a start for good. */
+const namelessStartDefinitionDatabaseSchemaEpoch = 15;
+const currentDefinitionDatabaseSchemaEpoch = 16;
+const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
 const legacyConfirmedProcessInstancesTableSql = `
@@ -23,6 +45,8 @@ const legacyConfirmedProcessInstancesTableSql = `
   ) STRICT
 `;
 
+const confirmedWithoutCommandSql = "(direct_start_command IS NULL AND state = 'confirmed')";
+
 export const confirmedProcessInstancesTableSql = `
   CREATE TABLE confirmed_process_instances (
     process_instance_id TEXT PRIMARY KEY NOT NULL,
@@ -31,41 +55,62 @@ export const confirmedProcessInstancesTableSql = `
     direct_intent_json TEXT,
     direct_start_command BLOB,
     state TEXT NOT NULL CHECK (
-      state IN ('reserved', 'starting', 'indeterminate', 'confirmed', 'integrityFailure')
+      state IN ('reserved', 'starting', 'indeterminate', 'confirmed', 'integrityFailure', 'addressTaken')
     ),
     operate_pending INTEGER NOT NULL CHECK (operate_pending IN (0, 1)),
     work_pending INTEGER NOT NULL CHECK (work_pending IN (0, 1)),
+    ${instanceStarterSqliteColumnsSql}
     CHECK (
       (state = 'confirmed') OR (operate_pending = 0 AND work_pending = 0)
     ),
     CHECK (
-      (
-        direct_intent_json IS NULL
-        AND direct_start_command IS NULL
-        AND state = 'confirmed'
-      )
+      ${confirmedWithoutCommandSql}
       OR (
         direct_intent_json IS NOT NULL
         AND direct_start_command IS NOT NULL
         AND length(direct_start_command) > 0
       )
-    )
+    ),
+    ${instanceStarterSqliteCheckSql}
   ) STRICT
 `;
 
+/** The table before a start could end as `addressTaken`, before one without a command could tell its intent and before any told who began it. */
+const priorConfirmedProcessInstancesTableSql = withoutAddressTaken(confirmedProcessInstancesTableSql)
+  .replace(confirmedWithoutCommandSql, "(direct_intent_json IS NULL AND direct_start_command IS NULL AND state = 'confirmed')")
+  .replace(`    ${instanceStarterSqliteColumnsSql}\n`, "").replace(`,\n    ${instanceStarterSqliteCheckSql}`, "");
+
 /** Raised before table access when durable Product 2 data predates the current pre-release schema. */
-export class DefinitionSchemaResetRequiredError extends Error {
+export class DefinitionSchemaResetRequiredError extends DiagnosedFailure {
   constructor() {
-    super(
-      "definition SQLite schema is from an incompatible pre-release; reset the platform database before restarting",
-    );
+    super(FailureDiagnosis.LocalDefinitionsSchema);
     this.name = "DefinitionSchemaResetRequiredError";
   }
 }
 
+/** What this release can open of an earlier Definitions store, and how it refuses another. */
+export const definitionSqliteStore = Object.freeze({
+  readableEpochs: Object.freeze([
+    legacyDefinitionDatabaseSchemaEpoch,
+    overlayFreeDefinitionDatabaseSchemaEpoch,
+    addressTakenFreeDefinitionDatabaseSchemaEpoch,
+    commandBoundIntentDefinitionDatabaseSchemaEpoch,
+    decisionFileFreeDefinitionDatabaseSchemaEpoch,
+    timerFreeDefinitionDatabaseSchemaEpoch,
+    keylessDefinitionDatabaseSchemaEpoch,
+    callFreeDefinitionDatabaseSchemaEpoch,
+    dateKeepingDefinitionDatabaseSchemaEpoch,
+    operationOnlyDefinitionDatabaseSchemaEpoch,
+    starterFreeDefinitionDatabaseSchemaEpoch,
+    namelessStartDefinitionDatabaseSchemaEpoch,
+    currentDefinitionDatabaseSchemaEpoch,
+  ]),
+  resetRequired: () => new DefinitionSchemaResetRequiredError(),
+});
+
 /**
  * Establishes the current epoch on an empty database or transactionally advances
- * the one exact supported prior Definitions schema. Every Product 2 repository
+ * an exact supported prior Definitions schema. Every Product 2 repository
  * calls this before creating or reading its own table.
  */
 export function requireDefinitionDatabaseSchemaEpoch(
@@ -79,9 +124,13 @@ export function requireDefinitionDatabaseSchemaEpoch(
       database.exec("COMMIT");
       return;
     }
-    if (epoch === legacyDefinitionDatabaseSchemaEpoch || epoch === 4) {
+    if (typeof epoch === "number" && epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
-      migrateSourceOverlayIdentity(database);
+      if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
+      rebuildTable(database, "confirmed_process_instances", confirmedProcessInstancesTableSql);
+      rebuildTable(database, "message_start_publications", messageStartPublicationsTableSql);
+      if (epoch < keylessDefinitionDatabaseSchemaEpoch) holdStoredTimers(database);
+      if (rebuildTable(database, "definition_schedules", definitionSchedulesTableSql)) database.exec(definitionSchedulesIndexesSql);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );
@@ -122,7 +171,7 @@ function migrateLegacyConfirmedProcessInstances(database: DatabaseSync): void {
   database.exec(`
     ALTER TABLE confirmed_process_instances
       RENAME TO confirmed_process_instances_epoch_3;
-    ${confirmedProcessInstancesTableSql};
+    ${priorConfirmedProcessInstancesTableSql};
     INSERT INTO confirmed_process_instances (
       process_instance_id,
       public_instance_json,
@@ -174,7 +223,7 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
     return true;
   });
   const confirmed = database.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'confirmed_process_instances'").get();
-  if (confirmed !== undefined && (typeof confirmed.sql !== "string" || normalizeTableSql(confirmed.sql) !== normalizeTableSql(confirmedProcessInstancesTableSql))) {
+  if (confirmed !== undefined && (typeof confirmed.sql !== "string" || normalizeTableSql(confirmed.sql) !== normalizeTableSql(priorConfirmedProcessInstancesTableSql))) {
     throw new DefinitionSchemaResetRequiredError();
   }
   for (const table of retainedTables) {
@@ -187,6 +236,27 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
     const instance = decodePublicProcessInstanceIdentity(JSON.parse(row.migrated));
     database.prepare("UPDATE confirmed_process_instances SET public_instance_json = ? WHERE process_instance_id = ?").run(JSON.stringify(instance), row.process_instance_id);
   }
+}
+
+/** Gives the table called `name` the definition `sql` with every row it has, because SQLite cannot widen what a constraint admits; `false` where the store has none of that name. */
+function rebuildTable(database: DatabaseSync, name: string, sql: string): boolean {
+  if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) === undefined) return false;
+  const columns = database.prepare(`PRAGMA table_info(${name})`).all().map((column) => `"${String(column.name)}"`).toString();
+  database.exec(`
+    ALTER TABLE ${name} RENAME TO ${name}_before;
+    ${sql};
+    INSERT INTO ${name} (${columns}) SELECT ${columns} FROM ${name}_before;
+    DROP TABLE ${name}_before;
+  `);
+  return true;
+}
+
+/** For a store from before timers started instances. */
+function holdStoredTimers(database: DatabaseSync): void {
+  if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'definition_versions'").get() === undefined) return;
+  database.exec(definitionEngineRegistrationsTableSql);
+  database.exec(definitionTimerStartsTableSql);
+  database.exec(holdStoredTimerStartsSql);
 }
 
 function normalizeTableSql(sql: string): string {

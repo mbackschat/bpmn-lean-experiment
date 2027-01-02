@@ -3,7 +3,7 @@
  * (`node --import`), it puts `checked-cache-registry.ts` in place of the built kernel's `registry.js`,
  * `checked-cache-step.ts` in place of its `step.js` and `checked-cache-offers.ts` in place of its `step/offer-queue.js`:
  * the registered hooks with a `written` hook that checks every index's change at each micro-step, `step` checking every
- * index whole at an input's start and commit, and the offer queue's read checked against `reoffer` at each quiescent
+ * index whole at an input's start and commit, and the offer queue's read checked against `readyJoins` at each quiescent
  * point. No kernel source changes; a substitute's own import of the module it replaces resolves to the real module.
  */
 import { registerHooks } from "node:module";

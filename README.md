@@ -5,20 +5,43 @@ This project builds a BPMN execution engine on Temporal Workflows, with Lean to 
 The goal is practical BPMN 2.0.2 execution within **CIB Seven's implemented element breadth and feature depth**. [Practical CIB7 Coverage](docs/PRACTICAL-CIB7-COVERAGE-TARGET.md) is the delivery target, covering useful feature depth and whole-process combinations. Full OMG Process Execution Conformance is not promised. A BPM platform adds human work and process operations through the engine's public API.
 
 - 🧱 **Evaluate the current kernel:** [Build and run the stack from a checkout](#evaluate-the-current-kernel) with Docker Compose only.
+- 💻 **Run it without Docker:** [Go from the checkout to a completed task](platform/apps/server/README.md#quick-start) with Node and Temporal's command line on your own computer.
 - 🐳 **Try the earlier release candidate:** [Run the Docker or Rancher Desktop demo](#try-the-release-candidate-with-docker-or-rancher-desktop) without a checkout or build. It runs the engine generation that preceded the current kernel.
 - 🔬 **Understand the approach:** Read [why this project exists](#why-this-project-exists) and [the architecture at a glance](#architecture-at-a-glance).
 - 🛠️ **Contribute:** [Prepare a contributor environment](#prepare-a-contributor-environment).
 
 ## Evaluate the current kernel
 
-The qualified evaluation distribution of the current kernel is the evaluation stack built from a repository checkout; no bundle of it is published yet, and the [browser walkthrough](docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md) and its screenshots describe it ([decision](docs/kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path)). From the checkout, with Docker Compose only, run these commands and open `http://localhost:3000/`; `docker compose down --volumes` removes the stack and its data:
+The qualified evaluation distribution of the current kernel is the evaluation stack built from a repository checkout; no bundle of it is published yet, and the [browser walkthrough](docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md) and its screenshots describe it ([decision](docs/kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path)). From the checkout, with Docker Compose only, run these commands once and open `http://localhost:3000/`; afterwards the last one alone starts the stack again, and `docker compose down --volumes` removes it with its data:
 
 ```sh
 docker compose build
 docker compose up --no-build --wait temporal
-docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400
+docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 604800
 docker compose up --no-build --wait
 ```
+
+**Temporal keeps what has ended for 604,800 seconds, 7 days, which is for trying out.** For real use name at least 30 days (`2592000`), and at least twice the age of the oldest backup that you would still put back ([why](docs/BACKUP-AND-RESTORE-GUIDE.md#before-anything-happens)).
+
+`docker compose logs` shows what the services wrote. Each keeps its last 50 MB, in five files of at most 10 MB, and Docker drops what is older. The limit stands in [compose.yaml](compose.yaml) because Docker alone [keeps everything](https://docs.docker.com/engine/logging/configure/) until the disk is full. An installation of your own needs a limit too, set where its processes run: the platform writes to standard output and standard error and removes nothing itself.
+
+If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few minutes while `temporal` is `healthy`, run `docker compose restart bpmn-worker`. One that [hangs](docs/ARCHITECTURE.md#an-engine-worker-that-hangs) ends itself after a minute and is started again.
+
+### Open the page to other computers
+
+**Only the computer that runs the stack reaches the page.** Started as above, it asks nobody to sign in: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that, or let them [sign in under their own names](docs/SIGN-IN-GUIDE.md), for which the web server below also tells the platform who each one is.
+
+**With a Docker Engine older than 28.0.0, computers in the same network segment may still reach the port,** although it is open at `127.0.0.1` alone ([Docker](https://docs.docker.com/engine/network/port-publishing/)). `docker version` tells yours under **Server**. Update it.
+
+To open the page to others, choose the way on purpose:
+
+- **One person, through SSH.** Nothing changes on the computer of the stack. The person runs `ssh -N -L 3000:127.0.0.1:3000 <user>@<computer>` on their own computer and opens `http://localhost:3000/` there.
+- **Several people, through a web server with HTTPS on the same computer.** It asks who they are and hands their requests on to `http://127.0.0.1:3000`. Tell the stack its public address: `BPMN_EVALUATION_ORIGIN=https://<name> docker compose up --no-build --wait`. If the web server itself runs in a container, `127.0.0.1` is that container and on Linux it does not reach the port. Let it join the network of the stack, which `docker network ls` lists as the name of the project with `_default`, and hand the requests on to `http://platform-api:3000`.
+- **Several people, and that web server runs on another computer.** Then the port itself has to be open to it. Besides the public address, set `BPMN_EVALUATION_ADDRESS` to the address of this computer at which the port shall be reached, or to `0.0.0.0` for all of them. With one address alone, `http://localhost:3000/` no longer opens on this computer either. Whoever reaches the port passes by the sign-in of the web server, so let a firewall in front of this computer admit that web server alone.
+
+Set the variables at every `docker compose up`: one without them closes the port again. `docker compose port platform-api 3000` shows where it is open, `127.0.0.1:3000` if only here.
+
+**Plain `http://` with the address of this computer is not enough for other computers.** The page opens there, but nobody can start a process, complete a task, see a diagram or download a decision table, because browsers give a page [what it needs for that](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID) only over HTTPS or from `localhost`.
 
 ## Try the release candidate with Docker or Rancher Desktop
 
@@ -37,7 +60,7 @@ tar -xzf demo.tar.gz
 ./deploy/evaluation/demo prepare
 ```
 
-The last command downloads the published images, starts the stack, and prepares three interactive processes. You complete their human tasks yourself.
+**This release candidate opens its page to every computer that reaches yours,** and it has no sign-in either, so start it only in a network whose people may use it. The last command downloads the published images, starts the stack, and prepares three interactive processes. You complete their human tasks yourself.
 
 **🌐 3. Try a process.** Open the printed `LIVE_DEMO_READY` address. Choose **Definitions → Explore process showcases**, start a prepared process, then complete its task under **Work**.
 
@@ -71,9 +94,9 @@ The graphic connects the execution model, the running engine, and their checks. 
 
 Business processes may wait hours or days for people, messages, timers, or external services. Temporal records their execution so they can resume after a worker fails. It also supplies durable timers, messaging, and retried service calls, avoiding the need to build that infrastructure from scratch.
 
-The kernel runs inside a Temporal Workflow. The kernel owns the BPMN decisions; Temporal owns durable coordination and recovery. A retried service call can still repeat an external action, so integrations must handle duplicate requests. The [Temporal research](docs/research/TEMPORAL-EXECUTION-RESEARCH.md#executive-model) explains the tradeoffs.
+The kernel runs inside a Temporal Workflow. The kernel owns the BPMN decisions; Temporal owns durable coordination and recovery. A retried service call can still repeat an external action, so integrations must handle duplicate requests. A handler that throws is called again a few seconds later, and its fifth error in one run counts as a failure of the task ([errors a handler throws](docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#errors-a-handler-throws)). The [Temporal research](docs/research/TEMPORAL-EXECUTION-RESEARCH.md#executive-model) explains the tradeoffs.
 
-Three runtime defects without a released correction are accepted as disclosed qualification exceptions: Temporal SDK Core can drop a read while it evicts a Workflow Run (TD-001) or time an input delivered during a read differently live and on replay (TD-002), and Node can abort a Worker when a Script Task's timeout stops it (TD-005). A fourth, a native V8 crash during garbage collection (TD-003), is corrected in the adopted Node 26.10.0, but that correction's separating witness has not run on Linux arm64, the evaluation image's platform. The [Temporal defects ledger](docs/TEMPORAL-DEFECTS-LEDGER.md#qualification-exceptions) records their exposure and withdraws each exception when its correction is adopted.
+Two runtime defects without a released correction are accepted as disclosed qualification exceptions: Temporal SDK Core can time an input delivered during a read differently live and on replay (TD-002), and Node can abort a Worker when a Script Task's timeout stops it (TD-005). A third, a native V8 crash during garbage collection (TD-003), is corrected in the adopted Node 26.15.1, whose prologue matches the witnessed 26.10.0 on every platform, but that correction's separating witness has not run on 26.15.1 or on Linux arm64, the evaluation image's platform. The [Temporal defects ledger](docs/TEMPORAL-DEFECTS-LEDGER.md#qualification-exceptions) records their exposure and withdraws each exception when its correction is adopted.
 
 <details>
 <summary>Optional: repository statistics</summary>
@@ -151,12 +174,12 @@ This graphic shows how the different checks build confidence together. Its sourc
 
 ## Prepare a contributor environment
 
-The full verification environment needs Node `26.10.0`, pnpm `12.18.0`, Git, `curl`, `jq`, `xmllint`, `unzip`, Lean through `elan`, and Java 21, pinned by [`.sdkmanrc`](.sdkmanrc) (`sdk env install` with [SDKMAN](https://sdkman.io)):
+The full verification environment needs Node `26.15.1`, pnpm `12.29.0`, Git, `curl`, `jq`, `xmllint`, `unzip`, Lean through `elan`, and Java 21, pinned by [`.sdkmanrc`](.sdkmanrc) (`sdk env install` with [SDKMAN](https://sdkman.io)):
 
 ```sh
 nvm install
 nvm use
-npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.18.0
+npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.29.0
 ./scripts/setup-external-sources.sh verify
 ./scripts/pnpm.sh install --frozen-lockfile
 ./scripts/doctor.sh verify
@@ -171,6 +194,7 @@ Use [`./scripts/lake.sh`](scripts/lake.sh) for every Lean build. It is the singl
 Kernel/              Lean kernel: IL, state, step, features, admission, population, runner
 contracts/           Language-neutral JSON Schemas
 docs/                Kernel architecture and semantics, specifications, research, and the plan
+examples/            Example Worker with effect handlers, and neutral runnable configurations
 model-corpus/        Retained and classified executable whole-model corpus
 packages/            Source reader, TypeScript kernel, Temporal host, engine API, and differential comparison
 platform/            BPM platform applications, modules, foundations, and UI
@@ -187,7 +211,9 @@ showcase/            BPM platform acceptance harnesses
 | Understand the kernel design | [Kernel architecture](docs/kernel/ARCHITECTURE-SPEC.md) |
 | Check which coverage rows the kernel implements | [Kernel status map](docs/kernel/KERNEL-STATUS-MAP.md) |
 | Understand the approach and component responsibilities | [Project design](docs/PROJECT-DESIGN.md) |
+| Write a handler for a Service Task | [Effect handlers](packages/effect-handlers/README.md) and the [example Worker](examples/effect-worker/README.md) |
 | Understand packages and deployment | [Architecture](docs/ARCHITECTURE.md) |
+| Back up and restore Product 2 | [Backup and restore guide](docs/BACKUP-AND-RESTORE-GUIDE.md) |
 | Inspect the executable model collection | [Model corpus](model-corpus/README.md) |
 | Prepare a clean machine | [Contributor setup guide](docs/CONTRIBUTOR-SETUP-GUIDE.md) |
 | Review dependency security and urgent fixes | [Security update procedure](docs/CONTRIBUTOR-SETUP-GUIDE.md#dependency-security-procedure) |

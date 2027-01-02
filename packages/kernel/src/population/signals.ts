@@ -10,13 +10,13 @@ import {
   DeliveryTriggerTag,
   FailureTag,
   InputTag,
-  InstanceStatus,
+  instanceStatusIsRunning,
   SignalReach,
   StartTriggerTag,
-  instanceOf, instanceText,
   openKindView,
   recorded,
   signalAddressMatches,
+  type Failure,
   type BroadcastIntent,
   type Binding,
   type Issuer,
@@ -26,7 +26,7 @@ import {
   type SignalAddress,
   type StartInput,
   type State,
-  breadthUnitKey, issueNotAfter, nameRef,
+  breadthUnitKey, inOpenOrder, issueNotAfter, nameRef,
   itemList,
   spelledRole,
 } from "../state.js";
@@ -39,6 +39,7 @@ import {
   cascadeInstanceId,
   currentDeployments,
   occurrence,
+  refusalOf,
   startInstance,
   startedInstanceId,
   type Broadcast,
@@ -56,6 +57,7 @@ export {
   ReceiverTag,
   ResolutionTag,
   currentDeployments,
+  refusalOf,
   selected,
   startInstance,
   startedInstanceId,
@@ -136,9 +138,10 @@ export function intentEmission(emitter: string, intent: BroadcastIntent): Emissi
 }
 
 /**
- * The open Signal items of `address` in one instance's `state` of `program`, by process instance identifier (a called
- * instance's own), then arming order: none unless the instance is running, and none for the `emitter`'s own State. A
- * host asks it of each instance a delivery may reach.
+ * The open Signal items of `address` in one root instance's `state` of `program`, its called instances' among them, in
+ * the order of their committed positions (CIB-INT-0030): none unless the instance is running, and none for the
+ * `emitter`'s own State. A host asks it of each instance a delivery may reach. No instance's name takes part, since a
+ * called instance's holds the one the caller of the root chose, which would then decide which of two waits fires.
  */
 export function signalReceiversOf(
   program: Program,
@@ -146,17 +149,14 @@ export function signalReceiversOf(
   address: SignalAddress,
   emitter: string | null,
 ): readonly OccurrenceRef[] {
-  if (state.status !== InstanceStatus.Running || emitter === state.instanceId) return [];
-  const waiting = itemList(state.openItems).flatMap((item) => {
+  if (!instanceStatusIsRunning(state.status) || emitter === state.instanceId) return [];
+  const waiting = itemList(state.openItems).filter((item) => {
     const signal = openKindView(item.kind).signal;
-    if (signal === null || !signalAddressMatches(address, signal.address)) return [];
-    return [[instanceText(instanceOf(state, item.scope)), item.position, occurrence(program, state, item)] as const];
+    return signal !== null && signalAddressMatches(address, signal.address);
   });
-  const ordered = mergeSort(waiting, ([leftInstance, leftItem], [rightInstance, rightItem]) =>
-    // A committed state holds committed positions only, which every unit order orders alike.
-    compareStrings(leftInstance, rightInstance) < 0 ||
-      (leftInstance === rightInstance && issueNotAfter(breadthUnitKey, state.issued, leftItem, rightItem)));
-  return ordered.map(([, , ref]) => ref);
+  // A committed state holds committed positions only, which every unit order orders alike.
+  return inOpenOrder((left, right) => issueNotAfter(breadthUnitKey, state.issued, left, right), waiting)
+    .map((item) => occurrence(program, state, item));
 }
 
 /**
@@ -164,7 +164,7 @@ export function signalReceiversOf(
  * delivery asks after its one target, which the order of the others cannot change.
  */
 export function isSignalReceiver(program: Program, state: State, address: SignalAddress, target: OccurrenceRef): boolean {
-  return state.status === InstanceStatus.Running && itemList(state.openItems).some((item) => {
+  return instanceStatusIsRunning(state.status) && itemList(state.openItems).some((item) => {
     const signal = openKindView(item.kind).signal;
     return signal !== null && signalAddressMatches(address, signal.address) && sameOccurrence(occurrence(program, state, item), target);
   });
@@ -198,19 +198,18 @@ export function signalStartReceivers(
 
 /**
  * The defined linearization of a delivery's snapshot
- * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts, CIB-INT-0030): the waiting receivers of every
- * instance by their process instance identifier, each instance's own in the order its list gives, then the start
- * receivers of each deployment in deploy order. No process instance identifier spans two instances' lists.
+ * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts, CIB-INT-0030): the list of each root instance's
+ * State whole, by the root's identifier, equal identifiers as `waiting` has them, then the start receivers of each
+ * deployment in deploy order. A receiver's own identifier takes no part: a called instance's differs from its root's.
  */
 export function linearizeReceivers(
-  waiting: readonly (readonly [instanceId: string, receivers: readonly OccurrenceRef[]])[],
+  waiting: readonly (readonly [rootId: string, receivers: readonly OccurrenceRef[]])[],
   starts: readonly (readonly [deploymentId: number, receivers: readonly Receiver[]])[],
 ): readonly Receiver[] {
-  const occurrences = mergeSort(waiting.flatMap(([, refs]) => refs), (left, right) =>
-    compareStrings(left.processInstanceId, right.processInstanceId) <= 0);
+  const roots = mergeSort(waiting, ([left], [right]) => compareStrings(left, right) <= 0);
   const deployments = mergeSort(starts, ([left], [right]) => left <= right);
   return [
-    ...occurrences.map((ref): Receiver => ({ tag: ReceiverTag.Occurrence, ref })),
+    ...roots.flatMap(([, refs]) => refs.map((ref): Receiver => ({ tag: ReceiverTag.Occurrence, ref }))),
     ...deployments.flatMap(([, receivers]) => receivers),
   ];
 }
@@ -344,10 +343,20 @@ export function machineAdd(machine: FanOutMachine, entry: FanOutEntry): FanOutMa
   return { ...machine, reversed: { head: entry, tail: machine.reversed } };
 }
 
+/**
+ * The code of the stop a fan-out records at its cascade bound, a function so the Temporal host tells the kernel's own
+ * stop from its capacity's by the code the kernel records. Lean's `FanOutMachine.stop` writes the code itself, as
+ * `Population.apply` writes `jobPriorityOverrideCode`'s.
+ */
+export function cascadeStopCode(): string {
+  // dynamic-only(capacity): how far a cascade runs depends on the population and its run
+  return "population-cascade-bound";
+}
+
 /** Stop at `receiver`: the cascade bound is reached, receivers already committed stay committed. */
 function machineStop(machine: FanOutMachine, receiver: Receiver): FanOutMachine {
-  // dynamic-only(capacity): how far a cascade runs depends on the population and its run
-  const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: "population-cascade-bound" };
+  // dynamic-only(via cascadeStopCode): the fan-out's cascade bound, which no admission sees
+  const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: cascadeStopCode() };
   return { ...machineAdd(machine, { tag: FanOutEntryTag.Failed, target: receiver, failure }), stopped: true, pending: null };
 }
 
@@ -623,11 +632,25 @@ export function cascadeCommitted(
 }
 
 /**
+ * Lean's `broadcastFormRefusal`: a broadcast's form no stage admits yet, refused before any receiver is sought, a
+ * variable marked transient, until a profile selects the mark, then a tenant selector, while the population has one
+ * tenant. The Temporal host asks it too, so its broadcast path skips no form the kernel refuses.
+ */
+export function broadcastFormRefusal(sent: Broadcast): Failure | null {
+  if ((sent.transients ?? []).length > 0) return { tag: FailureTag.Rejected, code: "transient-variables-not-admitted" };
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (sent.tenant !== undefined) return { tag: FailureTag.Unsupported, code: "command-tenant-selector" };
+  return null;
+}
+
+/**
  * Broadcast a Signal at `atMs` (PC-SIGNAL-04): every receiver of its address in the snapshot, in the command's `order`
  * or the defined linearization, each its own unit of commitment, the instances it starts named after the command
  * (`startedInstanceId`) and carrying no business key. A broadcast with variables that reaches a program under
  * `signalPayload = none` is `rejected broadcast-variables-not-admitted` before any receiver, an `order` that is no
- * permutation of the snapshot `rejected discovery-order-mismatch`.
+ * permutation of the snapshot `rejected discovery-order-mismatch`, and a variable marked transient
+ * `rejected transient-variables-not-admitted` and a tenant selector `unsupported command-tenant-selector` before anything
+ * else (`broadcastFormRefusal`).
  */
 export function broadcast(
   hooks: Hooks,
@@ -636,12 +659,17 @@ export function broadcast(
   atMs: number,
   sent: Broadcast,
 ): Refusable<readonly [readonly Instance[], Resolution]> {
+  const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
+    ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
+  const form = broadcastFormRefusal(sent);
+  if (form !== null) {
+    const resolution = refusalOf(form);
+    return resolution.ok ? { ok: true, value: [instances, resolution.value] } : resolution;
+  }
   const emission: Emission = {
     address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer,
   };
   const [snapshot, programs] = receiversOf(hooks, registry, instances, emission);
-  const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
-    ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });
   if (sent.variables.length > 0 && programs.some((program) => program.options.signalPayload === SignalPayload.None)) {
     return rejected("broadcast-variables-not-admitted");
   }

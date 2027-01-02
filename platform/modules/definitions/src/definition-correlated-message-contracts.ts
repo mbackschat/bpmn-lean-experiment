@@ -1,7 +1,7 @@
 import type {
   DefinitionCorrelatedMessageCapabilities,
   DefinitionCorrelatedMessagePublication,
-  PublicCorrelatedMessagePayload,
+  PutDefinitionCorrelatedMessagePublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageHost,
@@ -13,11 +13,9 @@ import type {
   ExactArtifactStore,
 } from "./contracts.js";
 
-export type DefinitionCorrelatedMessagePublishCommand = Readonly<{
+export type DefinitionCorrelatedMessagePublishCommand = PutDefinitionCorrelatedMessagePublicationRequest & Readonly<{
   definition: DefinitionReference;
-  catchEventId: string;
   commandId: string;
-  payload: PublicCorrelatedMessagePayload;
 }>;
 
 export const DefinitionCorrelatedMessagePublishStatus = {
@@ -36,6 +34,8 @@ export type DefinitionCorrelatedMessagePublishResult =
   | Readonly<{
       status: typeof DefinitionCorrelatedMessagePublishStatus.Resolved;
       publication: DefinitionCorrelatedMessagePublication;
+      /** What the engine threw where nobody knows what became of the publication. It is for the log alone. */
+      cause?: unknown;
     }>
   | Readonly<{
       status: typeof DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound;
@@ -78,8 +78,8 @@ export class DefinitionCorrelatedMessageUnavailableError extends Error {
 
 /** Raised when durable definition state and reconstructed engine state disagree. */
 export class DefinitionCorrelatedMessageIntegrityError extends Error {
-  constructor(evidence: string) {
-    super(evidence);
+  constructor(evidence: string, options?: ErrorOptions) {
+    super(evidence, options);
     this.name = "DefinitionCorrelatedMessageIntegrityError";
   }
 }

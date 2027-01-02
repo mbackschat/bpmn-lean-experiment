@@ -1,0 +1,3 @@
+.sound { color: var(--ui-color-muted); }
+.alarm { border-inline-start: 4px solid var(--ui-color-error); padding-inline-start: var(--ui-space-3); color: var(--ui-color-error); }
+.open { border-inline-start: 4px solid var(--ui-color-warning); padding-inline-start: var(--ui-space-3); }

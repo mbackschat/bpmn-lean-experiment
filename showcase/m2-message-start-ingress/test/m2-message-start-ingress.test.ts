@@ -66,8 +66,6 @@ const sourceUrl = new URL(
 
 test("M2 publishes one exact Message Start after response loss and replays", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-message-ingress-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m2-message-ingress-service-${process.pid}`,
@@ -76,6 +74,9 @@ test("M2 publishes one exact Message Start after response loss and replays", asy
     environmentStartupDeadlineMs,
     "M2 Message Start Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   // The Worker polls from the first deploy: registering a version and resolving a start's deployment both reach the
   // population ingress Workflow, which only a Worker answers.
   const namespace = environmentNamespace(environment);
@@ -140,12 +141,9 @@ test("M2 publishes one exact Message Start after response loss and replays", asy
     publicCaptures.push(versionTwo);
     assert.equal(versionTwo.value.version, 2);
     assert.notEqual(versionTwo.value.source.sha256, versionOne.value.source.sha256);
-    assert.equal(
-      versionTwo.value.startCapabilities.messageStarts[0]?.channel.interfaceOperationId,
-      versionTwoOperation,
-    );
     const versionTwoMessageStart = versionTwo.value.startCapabilities.messageStarts[0];
-    assert.ok(versionTwoMessageStart !== undefined);
+    assert.ok(versionTwoMessageStart?.channel.kind === "operationMessage");
+    assert.equal(versionTwoMessageStart.channel.interfaceOperationId, versionTwoOperation);
 
     const workflowsBefore = await listWorkflowExecutions(client);
     const schedulesBefore = await listScheduleIds(client);
@@ -410,13 +408,13 @@ async function startPlatform(
     publicOrigin: origin,
     dataDirectory,
     maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 5_000,
     temporalAddress,
+    temporalTls: null,
     temporalNamespace,
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
+    fakeActorGroups: ["reviewers", "operators"],
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
   });

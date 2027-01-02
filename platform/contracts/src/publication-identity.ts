@@ -7,7 +7,9 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import type { DeployedDefinitionVersion } from "./definitions.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 
@@ -40,18 +42,17 @@ export type PublicationIdentity = DeepReadonly<{
 export function publicationIdentityForPublicProcessInstance(
   instance: PublicProcessInstanceIdentity,
 ): PublicationIdentity {
-  const definition = instance.definition;
+  return { definition: publicationDefinition(instance.definition), processInstanceId: instance.processInstanceId };
+}
+
+/** The deployed version `definition` as the engine names it. */
+export function publicationDefinition(
+  definition: Pick<DeployedDefinitionVersion, "processId" | "version" | "semanticProfile" | "sourceOverlay"> & Readonly<{ source: Pick<DeployedDefinitionVersion["source"], "sha256"> }>,
+): PublicationDefinitionIdentity {
   return {
-    definition: {
-      ref: {
-        definitionKey: definition.processId,
-        version: definition.version,
-        sha256: definition.source.sha256,
-      },
-      profile: definition.semanticProfile,
-      sourceOverlay: definition.sourceOverlay === null ? null : { ...definition.sourceOverlay },
-    },
-    processInstanceId: instance.processInstanceId,
+    ref: { definitionKey: definition.processId, version: definition.version, sha256: definition.source.sha256 },
+    profile: definition.semanticProfile,
+    sourceOverlay: definition.sourceOverlay === null ? null : { ...definition.sourceOverlay },
   };
 }
 
@@ -105,6 +106,6 @@ export function samePublicationDefinition(
 
 function requireDigest(value: unknown, label: string): void {
   if (typeof value !== "string" || !lowercaseSha256.test(value)) {
-    throw new TypeError(`${label} must be a lowercase SHA-256 digest`);
+    throw new UndecodableValueError(`${label} must be a lowercase SHA-256 digest`);
   }
 }

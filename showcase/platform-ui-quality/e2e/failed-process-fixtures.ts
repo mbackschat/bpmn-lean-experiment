@@ -1,6 +1,9 @@
 import type { Page, Route } from "@playwright/test";
 
+import { followingPage } from "./execution-publication-fixtures.ts";
 import { installPublicApiFixtures } from "./fixtures.ts";
+
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } } as const;
 
 export enum FailedProcessFixtureStatus {
   Failed = "failed",
@@ -94,6 +97,7 @@ function publication(message: string | null, status: FailedProcessFixtureStatus)
     ...identity,
     headRevision: 2,
     batches,
+    gaps: [],
     current: {
       revision: 2,
       state: {
@@ -117,14 +121,18 @@ export function failedProcessExportBytes(
   return new TextEncoder().encode(canonicalJson(publication(message, status)));
 }
 
+/** The one page of the publication in the given status, as it answers the request of `url`. */
+export function failedProcessExecutionPage(message: string | null, status: FailedProcessFixtureStatus, url: string) {
+  const { format: _format, ...body } = publication(message, status);
+  return followingPage({ ...body, pageThroughRevision: 2 }, url);
+}
+
 export async function installFailedProcessFixtures(
   page: Page,
   message: string | null = failedProcessLabels.message,
   status = FailedProcessFixtureStatus.Failed,
 ): Promise<void> {
   await installPublicApiFixtures(page);
-  const value = publication(message, status);
-  const { format: _format, ...body } = value;
   const executionPath = `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -132,17 +140,18 @@ export async function installFailedProcessFixtures(
     if (request.method() !== "GET") return route.fallback();
     switch (path) {
       case "/api/v1/process-instances":
-        return json(route, { instances: [instance], nextCursor: null });
+        return json(route, { instances: [instance], takenUp: [], released: [], nextCursor: null });
       case executionPath:
-        return json(route, { ...body, requestedAfterRevision: 0, pageThroughRevision: 2 });
+        return json(route, failedProcessExecutionPage(message, status, request.url()));
       case `${executionPath}/export`:
         return attachment(route, failedProcessExportBytes(message, status), "execution-failed-process.json");
       case `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/operator-audit/export`:
         return attachment(route, new TextEncoder().encode(canonicalJson({
           format: "bpmn-lean.operator-audit.v1",
           instance,
-          work: { headEventId: null, events: [] },
-          incidentActions: { headEventId: null, events: [] },
+          work: { headEventId: null, events: [], ...wholeHistory },
+          incidentActions: { headEventId: null, events: [], ...wholeHistory },
+          release: null,
         })), `operator-audit-${instance.processInstanceId.replace(/[^A-Za-z0-9._-]+/gu, "_").slice(0, 80)}.json`);
       case `/api/v1/definitions/${definition.processId}/versions/${definition.version}/presentation`:
         return json(route, {

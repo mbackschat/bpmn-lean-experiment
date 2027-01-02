@@ -67,9 +67,9 @@ theorem flatMap_toList_filterMap {α β γ : Type} (l : List α) (g : α → Opt
 
 /-! ## Preservation by each owner primitive -/
 
-theorem emit_reach {s : State} (counted : ReachCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    ReachCounted (s.emit flows scope) := by
-  refine counted.shift ((flows.map (Token.flow · scope)).flatMap Token.flowReach) [] (by rw [emit_eq]; simp only [Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
+theorem emit_reach {s : State} (counted : ReachCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId)
+    (source : Option FlowSource) : ReachCounted (s.emit flows scope source) := by
+  refine counted.shift ((flows.map (Token.flow · scope source)).flatMap Token.flowReach) [] (by rw [emit_eq]; simp only [Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   rw [reachEntries_count, reachEntries_count, emit_eq]
   simp only [allQueuedTokens, List.flatMap_append, List.count_append, List.count_nil]
   omega
@@ -103,8 +103,8 @@ theorem closeOwnItems_reach {s : State} (counted : ReachCounted s) (keyed : Keye
   simp only [bne] at *
   omega
 
-theorem putItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (item : OpenItem) :
-    ReachCounted (s.putItem item) := by
+theorem putItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (item : OpenItem) (occurrence : Occurrence) :
+    ReachCounted (s.putItem item occurrence) := by
   refine counted.shift item.elementReach ((s.openItems[item.id]?).toList.flatMap OpenItem.elementReach) (by rw [putItem_eq]) fun x => ?_
   have := count_flatMap_insert (key := OpenItem.id) keyed (k := item.id) (new := item) rfl OpenItem.elementReach x
   rw [reachEntries_count, reachEntries_count, putItem_eq]
@@ -139,33 +139,45 @@ theorem unpark_reach {s : State} (counted : ReachCounted s) (consumed : List Par
 /-- Holding an occurrence moves the index by its position, less the one its key held before. -/
 theorem putHeld_reach {s : State} (counted : ReachCounted s) (occurrence : Occurrence) : ReachCounted (s.putHeld occurrence) := by
   refine counted.shift (Held.reach { occurrence := occurrence.id, scope := occurrence.scope })
-    ((s.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope })
+    ((s.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope })
     (by rw [putHeld_eq]) fun x => ?_
-  have := count_flatMap_insert_pair s.slots.heldMap occurrence.id occurrence.scope
-    (fun occurrence scope => Held.reach { occurrence, scope }) x
+  have := count_flatMap_insert_pair s.slots.heldMap occurrence.id { scope := occurrence.scope }
+    (fun occurrence entry => Held.reach { occurrence, scope := entry.scope }) x
   rw [reachEntries_count, reachEntries_count, putHeld_eq]
   simp only [allQueuedTokens, heldList_reach] at *
   omega
 
-theorem flatMap_reach_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey × OpenItem)) :
-    (l.map fun p => (if p.2.id == id then { p.2 with kind } else p.2)).flatMap OpenItem.elementReach =
-      (l.map (·.2)).flatMap OpenItem.elementReach := by
-  induction l with
-  | nil => rfl
-  | cons p rest ih =>
-    simp only [List.map_cons, List.flatMap_cons, ih]
-    congr 1
-    split <;> simp only [Laws.State.openItem_elementReach_def]
-
-/-- Changing an open item's kind keeps its scope occurrence, element and passivity, so its position. -/
+/-- Changing an open item's kind moves the index by the item's position under the new kind, less its old one: an `after`
+job's key reads its kind (`OpenItem.reachKey`). -/
 theorem rekindItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :
     ReachCounted (s.rekindItem id kind) := by
-  refine counted.shift [] [] (by rw [rekindItem_map keyed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
-  have := congrArg (List.count x) (flatMap_reach_rekind id kind s.openItems.toList)
-  rw [reachEntries_count, reachEntries_count, rekindItem_map keyed]
-  simp only [allQueuedTokens, itemList_toList, List.count_nil] at *
-  simp only [Std.ExtTreeMap.toList_map, List.map_map, Function.comp_def] at *
-  omega
+  cases found : s.openItems[id]? with
+  | none =>
+    have same : s.openItems.modify id (fun item => { item with kind }) = s.openItems := by
+      refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+      rw [Std.ExtTreeMap.getElem?_modify]
+      split
+      · rename_i equal
+        rw [← Std.LawfulEqCmp.eq_of_compare equal, found]; rfl
+      · rfl
+    refine counted.shift [] [] (by rw [rekindItem_eq]; simp only [found]; rfl) fun x => ?_
+    rw [reachEntries_count, reachEntries_count, rekindItem_eq]
+    simp only [allQueuedTokens, same, List.count_nil]
+  | some item =>
+    have named : ({ item with kind } : OpenItem).id = id := keyed id item found
+    have inserted : s.openItems.modify id (fun item => { item with kind }) = s.openItems.insert id { item with kind } := by
+      refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+      rw [Std.ExtTreeMap.getElem?_modify, Std.ExtTreeMap.getElem?_insert]
+      split
+      · rw [found]; rfl
+      · rfl
+    refine counted.shift (OpenItem.elementReach { item with kind }) item.elementReach
+      (by rw [rekindItem_eq]; simp only [found, Option.toList_some, List.flatMap_cons, List.flatMap_nil, List.append_nil]) fun x => ?_
+    have := count_flatMap_insert (key := OpenItem.id) keyed (k := id) (new := { item with kind }) named OpenItem.elementReach x
+    rw [reachEntries_count, reachEntries_count, rekindItem_eq]
+    simp only [allQueuedTokens, itemList_toList, values, found, inserted, Option.toList_some, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil] at *
+    omega
 
 /-- `Kernel.Step`'s take of the queued token under `unit`, which moves the index by that token's position. -/
 theorem take_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) (busy : TreeMap ScopeOccurrenceId Nat compare)
@@ -226,14 +238,14 @@ theorem queueBatch_reach {s : State} (counted : ReachCounted s) (unit : UnitKey)
 
 /-- Entering a scope occurrence moves the index by its position in its parent, less the one of the entry it
 replaces. -/
-theorem enterScope_reach {s : State} (counted : ReachCounted s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
+theorem enterScope_reach {frame : Bool} {s : State} (counted : ReachCounted s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    ReachCounted (s.enterScope element parent locals occurrence).1 := by
+    ReachCounted (s.enterScope element parent locals occurrence frame).1 := by
   rw [enterScope_eq]
   refine counted.shift _ _ rfl fun x => ?_
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := parent.child element (.fresh s.issuing s.issueNext))
     (new := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-              position := .fresh s.issuing (s.issueNext + 1), occurrence }) rfl ScopeOccurrence.elementReach x
+              position := .fresh s.issuing (s.issueNext + 1), occurrence, frame }) rfl ScopeOccurrence.elementReach x
   rw [reachEntries_count, reachEntries_count]
   simp only [allQueuedTokens, scopeList_toList, values] at *
   omega
@@ -287,7 +299,9 @@ theorem beginOccurrence_reach {s : State} (counted : ReachCounted s) (request : 
   have based : ReachCounted base := by
     rcases placed.1 with rfl | ⟨id, rfl⟩
     · exact counted
-    · rw [← withoutRecord_eq]; exact withoutRecord_reach counted id
+    · have reach := withoutRecord_reach counted id
+      rw [withoutRecord_eq] at reach
+      exact reach.kept rfl rfl rfl rfl rfl rfl
   rw [placed.2]
   exact based.kept rfl rfl rfl rfl rfl rfl
 
@@ -302,7 +316,7 @@ theorem startReserved_reach {s : State} (counted : ReachCounted s) (occurrence :
 
 /-- A reservation writes the occurrences alone of what the index reads. -/
 theorem Reserves.reach {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
-    (counted : ReachCounted before) {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) : ReachCounted after :=
+    (counted : ReachCounted before) {counter : ActivationRole} {continuation : Continuation} {released : Option FlowSource} (reserves : Reserves before after element scope reserved counter continuation released) : ReachCounted after :=
   counted.kept reserves.reachIndex reserves.tokens reserves.itemMap.1 reserves.scopeMap (by rw [reserves.slots])
     (by rw [reserves.slots])
 
@@ -443,7 +457,7 @@ theorem clearInside_reach {s : State} (counted : ReachCounted s) (indexed : Toke
     rw [made, parkedList_filter_outside]
   have afterHeld : heldList (s.clearInside le scope keep).slots.heldMap =
       (heldList s.slots.heldMap).filter (!(s.subtree le scope).contains ·.scope) := by
-    rw [made, heldList_filter]
+    rw [made, heldList_filter (p := fun x => !(s.subtree le scope).contains x)]
   rw [reachEntries_count, reachEntries_count, ← scopes_eq, ← scopes_eq, clearInside_queued indexed, clearInside_items ready,
     clearInside_scopes ready.scopes, afterParked, afterHeld]
   simp only [clearedReach_eq ready.held le, nested, allQueuedTokens, parked_eq, held_eq, List.filter_append,

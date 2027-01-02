@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_EventSubprocessLocalNested"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:event-subprocess-local-nested">
+  <bpmn:message id="Message_Poke" name="poke" />
+  <bpmn:process id="Process_EventSubprocessLocalNested" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Sub" sourceRef="Start" targetRef="Sub" />
+    <bpmn:subProcess id="Sub" name="Sub">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="subSaw">${l}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="SubStart" />
+      <bpmn:sequenceFlow id="Flow_SubStart_Work" sourceRef="SubStart" targetRef="Work" />
+      <bpmn:userTask id="Work" name="Work" />
+      <bpmn:sequenceFlow id="Flow_Work_SubEnd" sourceRef="Work" targetRef="SubEnd" />
+      <bpmn:endEvent id="SubEnd" />
+      <bpmn:subProcess id="Inner" name="Inner" triggeredByEvent="true">
+        <bpmn:startEvent id="InnerStart" isInterrupting="false">
+          <bpmn:messageEventDefinition id="Definition_InnerStart" messageRef="Message_Poke" />
+        </bpmn:startEvent>
+        <bpmn:sequenceFlow id="Flow_InnerStart_InnerEnd" sourceRef="InnerStart" targetRef="InnerEnd" />
+        <bpmn:endEvent id="InnerEnd" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Sub_End" sourceRef="Sub" targetRef="End" />
+    <bpmn:endEvent id="End" />
+  </bpmn:process>
+</bpmn:definitions>

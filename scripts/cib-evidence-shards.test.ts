@@ -204,16 +204,20 @@ test("the hosted replay runs one bounded job per shard and verifies the runtime 
     "every shard uploads its own staged evidence under its own artifact name",
   );
 
-  // Both jobs that read retained evidence verify it after any replay installed the new set (the differential suite left
+  // Every job that reads retained evidence verifies it after any replay installed the new set (the differential suite left
   // the runtime job, which ran at 90-99% of its 20-minute limit in Verify runs 47607848918-47616223239, ENGINEERING-POLICY:55).
-  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_differential", "differential"]] as const) {
+  // The pipeline compares the kernel with the retained answers; without the new set a replay's own run compared none of
+  // a new witness's answers and passed (Verify runs 50634328781 and 50650836674; the next run found the disagreements).
+  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_cib_oracle", "cib-oracle"], ["verify_differential", "differential"], ["verify_pipeline", "pipeline"]] as const) {
     const runtime = jobBlock(workflow, job);
-    assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
-    assert.match(
-      runtime,
-      /^ {4}if: needs\.changes\.outputs\.product1 == 'true' && !cancelled\(\) && \(needs\.replace_cib_evidence\.result == 'success' \|\| needs\.replace_cib_evidence\.result == 'skipped'\)$/mu,
-      `a failed or cancelled replay never lets ${job} pass; a skipped one means no replay was requested`,
-    );
+    if (job !== "verify_pipeline") {
+      assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
+      assert.match(
+        runtime,
+        /^ {4}if: needs\.changes\.outputs\.product1 == 'true' && !cancelled\(\) && \(needs\.replace_cib_evidence\.result == 'success' \|\| needs\.replace_cib_evidence\.result == 'skipped'\)$/mu,
+        `a failed or cancelled replay never lets ${job} pass; a skipped one means no replay was requested`,
+      );
+    } else assert.match(runtime, /^ {6}- verify_runtime$/mu, "the pipeline runs after the runtime job, so after the replay it waits for");
     assert.doesNotMatch(runtime, /replace:cib-evidence/u, `${job} never replays evidence itself`);
     const verify = `run: ./scripts/verify.sh ${lane}`;
     assert.equal(runtime.split(verify).length - 1, 1, `${job} runs its lane once`);
@@ -240,12 +244,16 @@ test("every job downstream of the optional replay names its prerequisites' resul
   const jobs = [...workflow.matchAll(/^ {2}([\w-]+):\n {4}/gmu)].map((m) => m[1]!);
   const downstream = (job: string): boolean => needsOf(job).some((need) => need === "replace_cib_evidence" || downstream(need));
   const checked = jobs.filter((job) => job !== "verify-complete" && job !== "release_staged_outputs" && downstream(job));
-  assert.ok(checked.includes("verify_temporal") && checked.includes("verify_pipeline"), "the walk reaches the jobs past the runtime");
+  for (const job of ["verify_temporal", "verify_temporal_capacity", "verify_temporal_failing", "verify_temporal_silent", "verify_temporal_rebuild", "verify_temporal_differential", "verify_pipeline"]) {
+    assert.ok(checked.includes(job), `the walk reaches ${job}, past the runtime`);
+  }
   for (const job of checked) {
     const condition = jobBlock(workflow, job).match(/^ {4}if: (.*)$/mu)?.[1] ?? "";
     assert.match(condition, /!cancelled\(\)/u, `${job} does not inherit a skipped ancestor through the implicit success()`);
     for (const need of needsOf(job).filter((need) => need !== "changes" && need !== "replace_cib_evidence")) {
-      assert.ok(condition.includes(`needs.${need}.result == 'success'`), `${job} requires ${need} to have succeeded`);
+      // The runtime job's build is what they need: its own red test must not hide what they find (owner, 2026-12-27).
+      const required = need === "verify_runtime" ? "outputs.built == 'true'" : "result == 'success'";
+      assert.ok(condition.includes(`needs.${need}.${required}`), `${job} requires ${need}'s ${required}`);
     }
   }
 });

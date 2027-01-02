@@ -1,5 +1,5 @@
 import { decodeDefinitionDeployResult } from "@bpmn-lean/platform-contracts";
-import { DefinitionCompilationStatus, DefinitionStartDescriptionStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionCompilationStatus, DefinitionStartDescriptionStatus, DefinitionStartReadinessStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -11,6 +11,7 @@ import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
 import type { DefinitionCompiler, DefinitionVersionRegistrar, DefinitionCompilationRequest, DefinitionVersionStarter, DefinitionVersionStartRequest } from "@bpmn-lean/platform-engine-gateway";
 import { registeringEngine } from "./support/engine-registration.ts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const bytes = new TextEncoder().encode("<exact-bpmn/>");
 const overlayBytes = new TextEncoder().encode('{"exact":"overlay"}');
@@ -34,28 +35,32 @@ async function fixture() {
     get: async (sha256) => { const retained = content.get(sha256); return retained === undefined ? null : Uint8Array.from(retained); },
   };
   const compiler: DefinitionCompiler & DefinitionVersionRegistrar = { ...registeringEngine(), compileDefinition: async (request) => ({
-    status: DefinitionCompilationStatus.Accepted, source: { ...source, id: request.sourceId, sha256: digest(request.bytes), byteLength: request.bytes.length }, diagnostics: [],
+    status: DefinitionCompilationStatus.Accepted, source: { ...source, id: request.sourceId, sha256: digest(request.bytes), byteLength: request.bytes.length }, diagnostics: [], notices: [], historyDays: { kind: "none" }, timerStartSchedule: null, userTasks: [],
     definition: { processId: "Process", semanticProfile: request.semanticProfile, sourceOverlay: request.sourceOverlay === undefined || request.sourceOverlay === null ? null : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256 } }, startCapabilities: capabilities,
+    resources: request.resources.map(({ name, sha256 }) => ({ name, sha256, decisions: ["rate"] })),
   }) };
   const calls: DefinitionVersionStartRequest[] = [];
   const engineIdentity = (request: DefinitionVersionStartRequest) => ({
     source: { ...source }, definition: { processId: "Process", semanticProfile: "profile", sourceOverlay: request.sourceOverlay === undefined || request.sourceOverlay === null ? null : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256 } }, processInstanceId: request.processInstanceId,
   });
   const starter: DefinitionVersionStarter = {
-    prepareDefinitionVersion: async (request) => ({ ...engineIdentity(request), status: DefinitionStartStatus.Admitted, locator: "opaque", intent: { protocol: "bpmn-direct-start-v1", intentSha256: "e".repeat(64) } }),
-    startPreparedDefinitionVersion: async (request) => { calls.push(structuredClone(request)); return { ...engineIdentity(request), status: DefinitionStartStatus.Started }; },
+    prepareDefinitionVersion: async (request) => ({ ...engineIdentity(request), status: DefinitionStartStatus.Admitted, locator: "opaque", intent: { protocol: "bpmn-direct-start-v1", intentSha256: "e".repeat(64) }, deployment: testDeployment }),
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => { calls.push(structuredClone(request)); return { ...engineIdentity(request), status: DefinitionStartStatus.Started }; },
+    }),
     startDefinitionVersion: async () => { throw new Error("unprepared start"); },
     describeDefinitionVersionStart: async () => ({ status: DefinitionStartDescriptionStatus.Matching }),
   };
   const confirmed = new InMemoryConfirmedProcessInstanceRepository();
-  const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+  const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
   const deployment = new DefinitionDeploymentService(compiler, artifacts, repository);
-  const start = new DefinitionStartService(starter, artifacts, repository, () => "instance", publication);
+  const start = new DefinitionStartService(starter, artifacts, repository, ({ startId }) => startId, publication);
   return { root, repository, content, writes, artifacts, compiler, starter, confirmed, publication, deployment, start, calls };
 }
 
 function request() {
-  return { bytes: Uint8Array.from(bytes), sourceId: source.id, semanticProfile: "profile", expectedSha256: source.sha256, sourceOverlay: { ...identity, bytes: Uint8Array.from(overlayBytes) } };
+  return { bytes: Uint8Array.from(bytes), decisionFiles: [], sourceId: source.id, semanticProfile: "profile", expectedSha256: source.sha256, sourceOverlay: { ...identity, bytes: Uint8Array.from(overlayBytes) } };
 }
 
 test("captures selected overlay before compiler yield and publishes exact detached identity and bytes", async () => {
@@ -93,21 +98,21 @@ test("compiler source, profile and overlay divergence refuse before artifact or 
 test("exact-version prepare and dispatch reconstruct retained overlay; missing and corrupt bytes never dispatch", async () => {
   await withFixture(async (value) => {
     await value.deployment.deploy(request());
-    const result = await value.start.start({ processId: "Process", version: 1 }, { initialVariables: [] });
+    const result = await value.start.start({ processId: "Process", version: 1, startId: "start" }, { initialVariables: [] });
     assert.equal(result.status, "started");
     assert.deepEqual(result.status === "started" && result.instance.definition.sourceOverlay, identity);
     assert.deepEqual(value.calls[0]?.sourceOverlay, { ...identity, bytes: overlayBytes });
     value.content.delete(identity.sha256);
-    await assert.rejects(value.start.start({ processId: "Process", version: 1 }, { initialVariables: [] }));
+    await assert.rejects(value.start.start({ processId: "Process", version: 1, startId: "other" }, { initialVariables: [] }));
     value.content.set(identity.sha256, new TextEncoder().encode("corrupted"));
-    await assert.rejects(value.start.start({ processId: "Process", version: 1 }, { initialVariables: [] }));
+    await assert.rejects(value.start.start({ processId: "Process", version: 1, startId: "other" }, { initialVariables: [] }));
     assert.equal(value.calls.length, 1);
   });
 });
 
 test("closed multipart accepts exact files and carries nullable public overlay identity", async () => {
   await withFixture(async (value) => {
-    const routes = new DefinitionHttpRoutes(value.deployment, value.start, { maxSourceBytes: 1024, reportInternalFailure: unexpectedInternalFailure });
+    const routes = new DefinitionHttpRoutes(value.deployment, value.start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1024, reportInternalFailure: unexpectedInternalFailure });
     const form = new FormData();
     form.append("bpmn", new Blob([bytes], { type: "application/xml" }), "ignored.bpmn");
     form.append("sourceOverlay", new Blob([overlayBytes], { type: "application/json" }), "ignored.json");

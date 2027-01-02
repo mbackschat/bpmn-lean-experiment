@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ShiftLog" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:shift-log">
+  <signal id="Signal_ShiftClosed" name="shift-closed" />
+  <process id="Process_ShiftLog" name="Write the shift log" isExecutable="true">
+    <startEvent id="StartLogByHand" name="Log opened by hand" camunda:initiator="openedBy" />
+    <startEvent id="StartShiftClosed" name="Shift closed">
+      <signalEventDefinition id="StartShiftClosed_Signal" signalRef="Signal_ShiftClosed" />
+    </startEvent>
+    <userTask id="WriteLog" name="Write the log" />
+    <endEvent id="LogWritten" name="Log written" />
+    <sequenceFlow id="Flow_ByHand" sourceRef="StartLogByHand" targetRef="WriteLog" />
+    <sequenceFlow id="Flow_ShiftClosed" sourceRef="StartShiftClosed" targetRef="WriteLog" />
+    <sequenceFlow id="Flow_Written" sourceRef="WriteLog" targetRef="LogWritten" />
+  </process>
+</definitions>

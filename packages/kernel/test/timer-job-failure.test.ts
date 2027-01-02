@@ -19,14 +19,14 @@ type Json = Record<string, unknown>;
 const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program.json", import.meta.url), "utf8")) as Json;
 
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
-const eventEnvelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
+const eventEnvelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] };
 const end = (id: string, incoming: string): Json => ({
   event: { header: header(id, "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope } },
 });
 const start = (outgoing: string): Json => ({
   start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [outgoing], initiator: null, form: { key: null, fields: [], ref: null }, envelope: eventEnvelope } },
 });
-const flow = (id: string, source: string, target: string, condition: Json | null = null): Json => ({ id, source, target, condition, immediate: true });
+const flow = (id: string, source: string, target: string, condition: Json | null = null): Json => ({ id, source, target, condition, immediate: true, listeners: [] });
 
 /** `Check`, a work-less Task that leaves to `End_Go` once `go` is set and never to `End_Never`. */
 const check = (incoming: string): Json[] => [
@@ -37,7 +37,7 @@ const check = (incoming: string): Json[] => [
         work: "none",
         envelope: {
           incoming: [incoming], outgoing: ["To_Go", "To_Never"], inputs: [], outputs: [], boundaries: [], multiInstance: null,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [],
         },
       },
     },
@@ -52,7 +52,7 @@ const checkFlows = [
 
 /** Under `continuationFailure`, with the incident's process cancellation and the CIB write that creates `go`. */
 const options = (continuationFailure: string): Json =>
-  ({ ...(slice.options as Json), continuationFailure, incidentProcessCancellation: true, undeclaredWrite: "atInstanceRoot" });
+  ({ ...(slice.options as Json), branchSchedule: "declarationDepthFirst", continuationFailure, incidentProcessCancellation: true, undeclaredWrite: "atInstanceRoot" });
 
 /** `Start → Timer → Check`, an intermediate catch Timer due after two seconds. */
 const single = (continuationFailure: string): Json => ({

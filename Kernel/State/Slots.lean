@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Input
+public import Kernel.State.MultiInstanceRun
 public import Kernel.State.ParkedOrder
 public import Kernel.State.Range
 public import Kernel.State.Reach
@@ -31,137 +32,33 @@ inductive Leave where
   | flows (selected : List FlowId)
   | raised
 
-/-- What a compensation run does once its handlers have completed: complete an existing occurrence, begin and complete
-a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or, for a group's nested run, leave
-the group's `context` and advance the run holding it as a completed handler does. -/
+/-- The catch the search decided at an Error's throw that a left level's compensation delays (R-22): the catcher's
+scope occurrence and its element, a boundary of that scope occurrence's element or an Event Sub-Process it declares. The
+re-raise takes it as recorded instead of searching again, since only the throw's state shows what the search saw. -/
+structure DecidedCatch where
+  scope : ScopeOccurrenceId
+  element : ElementId
+
+/-- What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
+occurrence, begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or raise
+the Error `code` again from the occurrence owning the run's scope occurrence (`State.exitOwner?`), an Error exit's
+compensation (R-22), whose run leaves no occurrence, toward the catch decided at the throw (`DecidedCatch`). -/
 inductive Resume where
   | complete (occurrence : OccurrenceId) (leave : Leave)
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
-  | group (context : ScopeOccurrenceId)
+  | raise (code : String) (message : Option String) (decided : DecidedCatch)
 
-/-- One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or
-completed with the value its output data item received, `none` for a loop without one. -/
-inductive Iteration where
-  | waiting
-  | active (scope : ScopeOccurrenceId)
-  | completed (output : Option Value)
+/-- What a compensation run does once its handlers have completed: resume its thrower, if it waited (`Signal.compensate`
+carries no other end), or, for a group's nested run, which `Feature.Compensation.beginHandler` alone starts, leave the
+group's context, the run's own scope occurrence, and advance the run holding it as a completed handler does. -/
+inductive RunEnd where
+  | resume (waiting : Option Resume)
+  | group
 
-/-- The running-scope index's shape (`MultiInstanceRun.active`): under each scope occurrence an instance runs in, the
-items running there, as `OwnerIndex` keeps the scope occurrences under each owner; no scope occurrence keeps an empty
-set. -/
-abbrev ActiveIndex := TreeMap ScopeOccurrenceId (TreeMap Nat Unit compare) compare
-
-/-- `index` with item `item` running in `scope`. -/
-def activeAdd (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) : ActiveIndex :=
-  index.insert scope ((index.getD scope ∅).insert item ())
-
-/-- `index` without item `item` running in `scope`, a scope occurrence left with no item erased. -/
-def activeDrop (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) : ActiveIndex :=
-  let rest := (index.getD scope ∅).erase item
-  if rest.isEmpty then index.erase scope else index.insert scope rest
-
-/-- `index` with the items `items` also running in `scope`: the commit's renaming of the index, where two scope
-occurrences the renaming merges keep the items of both. -/
-def activeMerge (index : ActiveIndex) (scope : ScopeOccurrenceId) (items : TreeMap Nat Unit compare) : ActiveIndex :=
-  index.insert scope (index.getD scope ∅ ∪ items)
-
-/-- A running Multi-Instance Activity (`Kernel.Feature.MultiInstance`): the scope occurrence it holds its instances
-in, its element and body occurrence, the input collection's members as evaluated once on entry and its form, and one
-instance per item, keyed by the item's index, with three indexes over them (DC21): how many began, how many completed and
-the items running in each scope occurrence. Instances begin in item order and never wait again, so the waiting ones are
-those from the begun count on. The running-scope index is exact in every state, reachable or not
-(`Laws.State.Coherent.running`): it keeps a set of items per scope occurrence, so two instances running in one scope
-occurrence, which the commit's renaming may merge (it keeps only standing ones apart), both stay indexed. Only
-`MultiInstanceRun.beginAt`, `MultiInstanceRun.fill` and the commit's renaming (`activeMerge`) write the instances and
-their indexes. -/
-structure MultiInstanceRun where
-  scope : ScopeOccurrenceId
-  element : ElementId
-  occurrence : OccurrenceId
-  /-- The input collection's members as evaluated once on entry, indexed by item, so an instance reads its item without
-  a walk along the collection (probe P11: a sequential loop's list read made it quadratic); none for a cardinality
-  loop. -/
-  members : Array Value
-  /-- Whether the input collection is a String List, whose instances submit Strings and whose output collection is
-  one. -/
-  strings : Bool
-  /-- One instance per item, keyed by the item's index from `0`; its list view is `instances`. -/
-  iterations : TreeMap Nat Iteration compare
-  /-- Index of `iterations`: how many instances began, the ones below it in item order. -/
-  begun : Nat := 0
-  /-- Index of `iterations`: how many instances completed. -/
-  completed : Nat := 0
-  /-- Index of `iterations`: the items running in each scope occurrence. -/
-  active : ActiveIndex := ∅
-  /-- The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
-  (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals). -/
-  results : List String := []
-
-/-- A running Multi-Instance Activity's record under its body occurrence's key (`MultiInstanceMap`): the
-`MultiInstanceRun` without the body occurrence, which the key holds, so one record per body occurrence holds by
-type. -/
-structure MultiInstanceRecord where
-  scope : ScopeOccurrenceId
-  element : ElementId
-  members : Array Value
-  strings : Bool
-  /-- The instances by item (`MultiInstanceRun.iterations`). -/
-  iterations : TreeMap Nat Iteration compare
-  /-- Index of `iterations` (`MultiInstanceRun.begun`). -/
-  begun : Nat := 0
-  /-- Index of `iterations` (`MultiInstanceRun.completed`). -/
-  completed : Nat := 0
-  /-- Index of `iterations` (`MultiInstanceRun.active`). -/
-  active : ActiveIndex := ∅
-  /-- The effect-result names earlier sequential instances left (`MultiInstanceRun.results`). -/
-  results : List String := []
-
-/-- The instances in item order, the list view of `iterations`: the body's output collection reads its outputs in it. -/
-def MultiInstanceRun.instances (run : MultiInstanceRun) : List Iteration :=
-  (List.range run.iterations.size).map fun index => run.iterations[index]?.getD .waiting
-
-/-- A record's instances in item order (`MultiInstanceRun.instances`). -/
-def MultiInstanceRecord.instances (record : MultiInstanceRecord) : List Iteration :=
-  (List.range record.iterations.size).map fun index => record.iterations[index]?.getD .waiting
-
-/-- `count` instances, every one waiting: a run's instances when its body is entered. -/
-def Iteration.waitingFor (count : Nat) : TreeMap Nat Iteration compare :=
-  (List.range count).foldl (fun iterations index => iterations.insert index .waiting) ∅
-
-/-- The run with its instance `index`, the next in item order, begun in the scope occurrence `scope`, counted, which the
-running-scope index then lists under `scope`. -/
-def MultiInstanceRun.beginAt (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) :
-    MultiInstanceRun :=
-  { run with
-    iterations := run.iterations.insert index (.active scope), begun := run.begun + 1
-    active := activeAdd run.active scope index }
-
-/-- The run with its instance `index` completed with `output`, counted, and no longer listed by the
-running-scope index under the scope occurrence it ran in. -/
-def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
-    MultiInstanceRun :=
-  { run with
-    iterations := run.iterations.insert index (.completed output), completed := run.completed + 1
-    active := match run.iterations[index]? with
-      | some (.active scope) => activeDrop run.active scope index
-      | some .waiting | some (.completed _) | none => run.active }
-
-/-- The first item in item order running in the scope occurrence `scope`, the least of the index's set there: what
-`Laws.State.activeIndex_eq` reads as the first instance of the list view running there. -/
-def MultiInstanceRun.activeIndex (run : MultiInstanceRun) (scope : ScopeOccurrenceId) : Option Nat :=
-  (run.active.getD scope ∅).minKey?
-
-/-- The run of the body occurrence `occurrence` whose record is `record`. -/
-def MultiInstanceRecord.toRun (record : MultiInstanceRecord) (occurrence : OccurrenceId) : MultiInstanceRun :=
-  { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
-    iterations := record.iterations, begun := record.begun, completed := record.completed, active := record.active
-    results := record.results }
-
-/-- A run's record under its body occurrence's key. -/
-def MultiInstanceRun.toRecord (run : MultiInstanceRun) : MultiInstanceRecord :=
-  { scope := run.scope, element := run.element, members := run.members, strings := run.strings
-    iterations := run.iterations, begun := run.begun, completed := run.completed, active := run.active
-    results := run.results }
+/-- The resume a run's end holds, none for a group's. -/
+abbrev RunEnd.resume? : RunEnd → Option Resume
+  | .resume waiting => waiting
+  | .group => none
 
 /-- A record a completed Sub-Process's record keeps (`Compensable.children`), flat: the `Compensable` it was, without a
 scope occurrence, which it takes only when its holder's handler or group begins, and its group key `group`, the
@@ -217,7 +114,7 @@ structure Compensable where
 
 /-- One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
 `running` in their own context scope occurrence, each keyed by it. Once all completed, the occurrence `leave` is
-cancelled and `resume`'s occurrence completes. `joins` holds the completion positions of the run's records whose handler
+cancelled and `onEnd` says what follows. `joins` holds the completion positions of the run's records whose handler
 waits for two or more of the run's other handlers, whose start is readiness work under `BranchSchedule.orderInvariant`
 (DC30), each with its readiness ordinal, its place among them in the run's record order when the run began; `readied`
 those of them whose readiness is queued: still pending, so a handler that waits for one of them waits on, and never
@@ -229,20 +126,21 @@ structure CompensationRun where
   pending : Records Compensable
   running : TreeMap ScopeOccurrenceId Compensable compare := ∅
   leave : Option OccurrenceId
-  resume : Option Resume
+  onEnd : RunEnd
   joins : Records Nat := ∅
   readied : Records Unit := ∅
 
 /-- The occurrence a run's readiness key names beside its scope occurrence (DC30): its trigger's, the Compensation
 throw the run resumes, or for a caught Cancel the Transaction occurrence it leaves, the one occurrence whose rollback the
-Cancel triggered, since the Cancel End's own occurrence is gone; none for a group's nested run, whose context scope
+Cancel triggered, since the Cancel End's own occurrence is gone, and an Error exit's run leaves none; none for a group's nested run, whose context scope
 occurrence its trigger's run holds once. -/
 def CompensationRun.anchor? (run : CompensationRun) : Option OccurrenceId :=
-  match run.resume with
-  | some (.complete occurrence _) => some occurrence
-  | some (.occur _ _ _) => run.leave
-  | some (.group _) => none
-  | none => run.leave
+  match run.onEnd with
+  | .resume (some (.complete occurrence _)) => some occurrence
+  | .resume (some (.occur _ _ _)) => run.leave
+  | .resume (some (.raise _ _ _)) => run.leave
+  | .resume none => run.leave
+  | .group => none
 
 /-- A compensation run's key, the scope occurrence it runs in and its trigger, which `Feature.Compensation.isRun`
 finds it by: two runs may share a scope occurrence (#103), never a trigger there, since a group's nested run has a
@@ -282,22 +180,28 @@ structure RunRecord where
   pending : Records Compensable
   running : TreeMap ScopeOccurrenceId Compensable compare := ∅
   leave : Option OccurrenceId
-  resume : Option Resume
+  onEnd : RunEnd
   joins : Records Nat := ∅
   readied : Records Unit := ∅
 
 /-- The run of key `key` whose record is `record`. -/
 def RunRecord.toRun (record : RunRecord) (key : RunKey) : CompensationRun :=
   { trigger := key.trigger, scope := key.scope, pending := record.pending, running := record.running
-    leave := record.leave, resume := record.resume, joins := record.joins, readied := record.readied }
+    leave := record.leave, onEnd := record.onEnd, joins := record.joins, readied := record.readied }
 
 /-- A run's key. -/
 def CompensationRun.key (run : CompensationRun) : RunKey := { scope := run.scope, trigger := run.trigger }
 
 /-- A run's record under its key. -/
 def CompensationRun.toRecord (run : CompensationRun) : RunRecord :=
-  { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins
+  { pending := run.pending, running := run.running, leave := run.leave, onEnd := run.onEnd, joins := run.joins
     readied := run.readied }
+
+/-- The resume a run holds for its thrower (`RunEnd.resume?`). -/
+abbrev CompensationRun.resume (run : CompensationRun) : Option Resume := run.onEnd.resume?
+
+@[inherit_doc CompensationRun.resume]
+abbrev RunRecord.resume (record : RunRecord) : Option Resume := record.onEnd.resume?
 
 /-- An occurrence a slot holds suspended: neither an open item nor a token, yet it continues in scope occurrence
 `scope` once its wait ends, leaving as `leave` says. -/
@@ -307,12 +211,12 @@ structure Suspended where
   leave : Leave
 
 /-- The occurrence a compensation run's resume holds suspended, a waiting Compensation throw's or a caught Cancel's
-boundary, which continues once the run's handlers have completed; none for a group's nested run, which resumes the run
-holding it, whose own resume counts. -/
+boundary, which continues once the run's handlers have completed. A group's nested run holds no resume: it goes on in the
+run holding it, whose own resume counts. A re-raise holds none either: its owner leaves raising, which reaches nothing. -/
 def Resume.suspended? : Resume → Option Suspended
   | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
   | .occur element scope leave => some { element, scope, leave }
-  | .group _ => none
+  | .raise _ _ _ => none
 
 /-- A suspended occurrence is a position an Inclusive join's reach starts from (CIB-INT-0016): of the element it leaves
 from by its outgoing flows, or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on
@@ -563,54 +467,30 @@ structure Held where
 outgoing flows once its InputSet is available. -/
 def Held.reach (held : Held) : List (ScopeOccurrenceId × ReachKey) := [(held.scope, .element held.occurrence.element)]
 
-/-- The held occurrences, each its scope occurrence under its occurrence's key (DC21), so one entry per occurrence
-holds by type. The Ready list a micro-step journals stays per occurrence (PD2). -/
-abbrev HeldMap := TreeMap OccurrenceId ScopeOccurrenceId compare
+/-- What a held occurrence keeps: its scope occurrence, and for an Event Sub-Process held on its InputSet the values its
+start carried, which its release writes once it enters (R-24, `Step.scopeEntry`). -/
+structure HeldEntry where
+  scope : ScopeOccurrenceId
+  writes : List (String × Value) := []
+
+/-- The held occurrences, each its entry under its occurrence's key (DC21), so one entry per occurrence holds by type.
+The Ready list a micro-step journals stays per occurrence (PD2). -/
+abbrev HeldMap := TreeMap OccurrenceId HeldEntry compare
 
 /-- The held occurrences of `held` in key order, the list view the state codec writes; no reader takes an order from
 it. -/
-def heldList (held : HeldMap) : List Held := held.toList.map fun (occurrence, scope) => { occurrence, scope }
-
-/-- The running Multi-Instance Activities, each its record under its body occurrence's key (DC21). Every reader looks
-a run up by its body occurrence (`MultiInstance.runOf?`, `Step.finishOf?`), filters or searches all of them; none
-takes an order from the map. -/
-abbrev MultiInstanceMap := TreeMap OccurrenceId MultiInstanceRecord compare
-
-/-- The runs of `runs` in key order, the list view the state codec writes; no reader takes an order from it. -/
-def multiInstanceList (runs : MultiInstanceMap) : List MultiInstanceRun :=
-  runs.toList.map fun (occurrence, record) => record.toRun occurrence
-
-/-- Whether some run lists `scope` as a running instance's. An instance runs in a child of its body's scope occurrence
-(`Laws.State.Coherent.under`), and the run of a body's scope occurrence is keyed by the occurrence that owns it
-(`owner`, `RenameCovered.bodies`), so it is one owner lookup and one run lookup (DC21) that asks what a pass over every
-run would (`Laws.State.instanceRunning_eq`). -/
-def instanceRunning (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
-    (scope : ScopeOccurrenceId) : Bool :=
-  match scope.parent?.bind owner with
-  | none => false
-  | some body => (runs[body]?).any (·.active.contains scope)
-
-/-- `runs` without the runs whose body scope occurrence is `scope`: the run keyed by the occurrence that owns `scope`
-(`owner`), if its body scope occurrence is `scope` (DC21). It is the filter of every run for runs keyed by their body
-scope occurrence's owner (`Laws.State.clearRun_eq`). -/
-def clearRun (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) :
-    MultiInstanceMap :=
-  match owner scope with
-  | none => runs
-  | some body => if (runs[body]?).any (·.scope == scope) then runs.erase body else runs
-
-/-- `runs` without the runs whose body scope occurrence is one of `inside`, each through `clearRun`. -/
-def clearRuns (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
-    (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
-  inside.foldl (clearRun owner) runs
+def heldList (held : HeldMap) : List Held := held.toList.map fun (occurrence, entry) => { occurrence, scope := entry.scope }
 
 /-- A process instance's own facts, under its root scope occurrence (`FeatureSlots.instances`): its business key, for a
 called instance the definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03,
-PC-MESSAGE-08), and whether it is suspended (`SuspensionState`). -/
+PC-MESSAGE-08), whether it is suspended (`SuspensionState`), and the job definitions of its definition suspended now,
+which a job created in it takes (R-31, `State.definitionSuspended`): only an input writes them, and none does yet, since
+job definition suspension lands with the registry (O-S-2). -/
 structure InstanceData where
   businessKey : Option String := none
   definition : Option DefinitionRef := none
   suspension : SuspensionState := .active
+  suspendedDefinitions : List JobDefinitionRef := []
 
 /-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable

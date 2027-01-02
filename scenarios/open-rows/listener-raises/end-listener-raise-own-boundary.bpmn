@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EndListenerRaiseOwnBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-raises:end-listener-raise-own-boundary">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_EndListenerRaiseOwnBoundary" name="An end listener raises a BPMN Error that the Error boundary of its own Human Task catches" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Work" name="Do the work">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.setVariable('runs', runs.concat('x'))}" />
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the end listener');</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Caught" name="Raised error caught" attachedToRef="Work">
+      <bpmn:errorEventDefinition id="ED_Caught" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="Handler_Caught" name="Handle the raised error" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Caught" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_After" sourceRef="Work" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Caught_Handler_Caught" sourceRef="Caught" targetRef="Handler_Caught" />
+    <bpmn:sequenceFlow id="Flow_Handler_Caught_End_Caught" sourceRef="Handler_Caught" targetRef="End_Caught" />
+  </bpmn:process>
+</bpmn:definitions>

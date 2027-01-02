@@ -33,7 +33,7 @@ export const endEvent = {
 } as const satisfies FlowNodeOccurrenceKey;
 
 // The occurrence batches below are aligned with the execution batches of the same names: the same command and the
-// same revision range, one batch per committed input.
+// same revision range.
 
 export const startOccurrenceBatch = {
   commandId: startBatch.commandId,

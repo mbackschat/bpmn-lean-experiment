@@ -26,7 +26,9 @@ const incidentId = {
 
 test("builds and matches the closed incident list, detail, and action routes", () => {
   assert.equal(incidentsPath(), "/api/v1/incidents");
-  assert.equal(matchIncidentsPath(incidentsPath()), true);
+  assert.deepEqual(matchIncidentsPath(incidentsPath()), {});
+  assert.deepEqual(matchIncidentsPath(incidentsPath("Charge & order-1")), { find: "Charge & order-1" });
+  for (const query of ["", "find=", "find=a&find=b", "other=a", `find=${"x".repeat(201)}`]) assert.throws(() => matchIncidentsPath(`/api/v1/incidents?${query}`), TypeError, query);
   const detail = incidentDetailPath(incidentId);
   assert.equal(
     detail,
@@ -67,6 +69,17 @@ test("builds audit filters in canonical order and defaults the limit", () => {
   assert.deepEqual(decodeIncidentAuditRequest({ cursor: "v1.MQ" }), {
     cursor: "v1.MQ",
   });
+});
+
+test("an incident audit request names the one other order, and no name leaves the insertion order", () => {
+  const request = { actionKind: "retryIncident", order: "newestFirst", cursor: "v1.MQ", limit: 25 } as const;
+  const path = incidentAuditPath(request);
+  assert.equal(path, "/api/v1/incident-audit?actionKind=retryIncident&order=newestFirst&cursor=v1.MQ&limit=25");
+  assert.deepEqual(matchIncidentAuditPath(path), request);
+  assert.equal(Object.hasOwn(matchIncidentAuditPath("/api/v1/incident-audit?limit=25")!, "order"), false);
+  for (const order of ["oldestFirst", "desc", "NewestFirst", ""]) {
+    assert.throws(() => matchIncidentAuditPath(`/api/v1/incident-audit?order=${order}`), /order/u, order);
+  }
 });
 
 test("builds and matches the detail route of a later generation", () => {

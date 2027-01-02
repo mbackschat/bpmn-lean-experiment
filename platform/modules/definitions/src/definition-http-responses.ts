@@ -2,10 +2,14 @@ import {
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
-  PublicApiErrorCode as PublicApiErrorCodeValue,
+  DefinitionDeployApiErrorCode,
+  DefinitionPresentationApiErrorCode,
+  DefinitionScheduleApiErrorCode,
+  DefinitionStartApiErrorCode,
   PublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 
+import type { DefinitionReference } from "./contracts.js";
 import {
   HttpRequestFailure,
 } from "./http-request.js";
@@ -20,20 +24,21 @@ export function requireNoQuery(request: Request, url: URL): void {
   }
 }
 
-export function jsonResponse(status: number, value: unknown): Response {
+export function jsonResponse(status: number, value: unknown, extraHeaders: Readonly<Record<string, string>> = {}): Response {
   return new Response(JSON.stringify(value), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", ...extraHeaders },
   });
 }
 
 export function errorResponse(
   status: number,
-  code: PublicApiErrorCodeValue,
+  code: DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode | DefinitionScheduleApiErrorCode,
   message: string,
   extraHeaders: Readonly<Record<string, string>> = {},
+  definition?: DefinitionReference,
 ): Response {
-  const body = { error: { code, message } } as const satisfies PublicApiErrorResponse;
+  const body = { error: { code, message, ...definition === undefined ? {} : { definition } } } as const satisfies PublicApiErrorResponse<DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode | DefinitionScheduleApiErrorCode>;
   return new Response(JSON.stringify(body), {
     status,
     headers: {

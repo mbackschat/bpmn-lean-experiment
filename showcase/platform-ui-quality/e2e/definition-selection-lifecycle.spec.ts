@@ -62,7 +62,7 @@ test("deployment modal keeps errors and input visible and closes only after succ
       requested.resolve();
       await pending.promise;
       await route.fulfill({ status: 503, json: { error: { code: "internalFailure", message: "Deployment unavailable. Try again." } } });
-    } else await route.fulfill({ status: 201, json: { status: "deployed", definition } });
+    } else await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], historyDays: { kind: "none" }, timerStart: null } });
   });
   await openDefinitions(page);
   const add = page.getByRole("button", { name: "Add BPMN definition", exact: true });
@@ -175,6 +175,16 @@ test("same exact definition selection preserves an in-flight return refresh", as
   } finally { pending.resolve(); }
 });
 
+test("opening the definitions reads and draws the diagram of the selected version once", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  let presentations = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/presentation")) presentations += 1; });
+  await openDefinitions(page);
+  await expect(page.locator('[data-ui="definition-diagram-surface"]')).toHaveAttribute("data-diagram-status", "ready");
+  await page.waitForLoadState("networkidle");
+  expect(presentations).toBe(1);
+});
+
 test("same exact definition selection preserves settled version choices", async ({ page }) => {
   await installPublicApiFixtures(page);
   await openDefinitions(page);
@@ -190,16 +200,51 @@ test("same exact definition selection preserves settled version choices", async 
   await expect(page).toHaveURL(selectedUrl);
 });
 
+test("another version or process asks before it takes a half-filled start away, and whoever stays still has it", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const newer = { ...definition, version: 8 };
+  const other = { ...definition, processId: "Process_Other" };
+  await page.route("**/api/v1/definitions", (route) => route.fulfill({ json: { definitions: [newer, other] } }));
+  await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
+  await page.route("**/Process_Other/versions", (route) => route.fulfill({ json: { processId: other.processId, versions: [other] } }));
+  await page.goto(`/#/definitions?process=${definition.processId}&version=7`);
+  const key = page.getByRole("region", { name: "Ready to start", exact: true }).getByLabel("Business key (optional)", { exact: true });
+  const versions = page.getByRole("combobox", { name: "Version", exact: true });
+  const processes = page.getByRole("combobox", { name: "Definition", exact: true });
+  await key.fill("Order 4711");
+  let [asked, goesOn] = [0, false];
+  page.on("dialog", (question) => {
+    asked += 1;
+    void (goesOn ? question.accept() : question.dismiss());
+  });
+  await versions.selectOption("8");
+  await expect.poll(() => asked).toBe(1);
+  await expect(versions).toHaveValue("7");
+  await processes.selectOption(other.processId);
+  await expect.poll(() => asked).toBe(2);
+  await expect(processes).toHaveValue(definition.processId);
+  await expect(key).toHaveValue("Order 4711");
+  goesOn = true;
+  await versions.selectOption("8");
+  await expect(page.getByRole("button", { name: "Start version 8", exact: true })).toBeVisible();
+  await expect(key).toHaveValue("");
+  await versions.selectOption("7");
+  await expect(page.getByRole("button", { name: "Start version 7", exact: true })).toBeVisible();
+  expect(asked).toBe(3);
+});
+
 test("start results stay with the exact version that was started", async ({ page }) => {
   await installPublicApiFixtures(page);
   const newer = { ...definition, version: 8 };
   await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
   const pending = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
-  await page.route("**/versions/7/start", async (route) => {
+  const startIds: string[] = [];
+  await page.route("**/versions/7/starts/*", async (route) => {
+    startIds.push(new URL(route.request().url()).pathname);
     requested.resolve();
     await pending.promise;
-    await route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "instance-version-7", definition } } });
+    await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "instance-version-7", definition } } });
   });
   await page.goto("/");
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Definitions", exact: true }).click();
@@ -207,19 +252,46 @@ test("start results stay with the exact version that was started", async ({ page
   await page.getByRole("button", { name: "Start version 7" }).click();
   await requested.promise;
   await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("8");
-  const response = page.waitForResponse("**/versions/7/start");
+  await expect(page.getByRole("button", { name: "Start version 8" })).toBeVisible();
+  const response = page.waitForResponse("**/versions/7/starts/*");
   pending.resolve();
   await response;
   await page.waitForLoadState("networkidle");
   await expect(page.getByTestId("started-instance-id")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Start version 8" })).toBeEnabled();
+  // Nobody saw the answer, so the start stands open for its version, and the same values ask after it.
+  await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("7");
+  await expect(page.getByText("no final answer for the start sent at", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Start version 7" }).click();
+  await expect(page.getByTestId("started-instance-id")).toHaveText("instance-version-7");
+  expect(startIds).toHaveLength(2);
+  expect(startIds[1]).toBe(startIds[0]);
+});
+
+test("a deployment that succeeded closes its form and shows its version while the lists cannot be read", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  await openDefinitions(page);
+  await page.route("**/api/v1/definitions", (route) => route.abort());
+  await page.route("**/api/v1/definitions?*", (route) => route.fulfill({ status: 201, json: { status: "deployed", definition: { ...definition, version: 8 }, notices: [], historyDays: { kind: "none" }, timerStart: null } }));
+  await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add BPMN definition", exact: true });
+  await dialog.getByLabel("BPMN XML file").setInputFiles({ name: "review.bpmn", mimeType: "application/xml", buffer: Buffer.from("<definitions/>") });
+  await dialog.getByLabel("Semantic profile ID").fill(definition.semanticProfile);
+  await dialog.getByRole("button", { name: "Deploy definition", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Admitted and deployed", { exact: true })).toBeVisible();
+  const versions = page.getByRole("combobox", { name: "Version", exact: true });
+  await expect(versions).toHaveValue("8");
+  await expect(versions.getByRole("option", { name: "Version 7", exact: true })).toHaveCount(1);
+  await expect(page.locator('[data-ui="not-read-again"]')).toContainText("The list of definitions and versions could not be read again since", { timeout: 15_000 });
+  await expect(versions).toHaveValue("8");
 });
 
 test("deployment keeps its exact returned version when a newer version is listed", async ({ page }) => {
   await installPublicApiFixtures(page);
   const newer = { ...definition, version: 8 };
   await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
-  await page.route("**/api/v1/definitions?*", (route) => route.fulfill({ status: 201, json: { status: "deployed", definition } }));
+  await page.route("**/api/v1/definitions?*", (route) => route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], historyDays: { kind: "none" }, timerStart: null } }));
   await page.goto("/");
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Definitions", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Version", exact: true })).toHaveValue("8");
@@ -293,11 +365,11 @@ for (const destination of Object.values(GuidedStartDestination)) {
     const pending = Promise.withResolvers<void>();
     const requested = Promise.withResolvers<void>();
     let starts = 0;
-    await page.route("**/Prepared_Showcase/versions/3/start", async (route) => {
+    await page.route("**/Prepared_Showcase/versions/3/starts/*", async (route) => {
       starts++;
       requested.resolve();
       await pending.promise;
-      await route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "guided-instance", definition: startedDefinition } } });
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "guided-instance", definition: startedDefinition } } });
     });
     await page.goto("/#/definitions?process=Prepared_Showcase&version=3");
     await expect(page.getByText("Automatic demonstration", { exact: true })).toBeVisible();
@@ -334,12 +406,16 @@ for (const destination of Object.values(GuidedStartDestination)) {
           break;
       }
       const selectedUrl = page.url();
-      const response = page.waitForResponse("**/Prepared_Showcase/versions/3/start");
+      const response = page.waitForResponse("**/Prepared_Showcase/versions/3/starts/*");
       pending.resolve();
       await response;
       await page.waitForLoadState("networkidle");
       if (destination === GuidedStartDestination.Current) {
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
+        // Back from the instance, the result stands there and the button is ready for another.
+        await page.goBack();
+        await expect(page.getByTestId("started-instance-id")).toHaveText("guided-instance");
+        await expect(page.getByRole("button", { name: "Start version 3", exact: true })).toBeEnabled();
       } else {
         await expect(page).toHaveURL(selectedUrl);
         if (destination === GuidedStartDestination.Workspace) {
@@ -353,6 +429,7 @@ for (const destination of Object.values(GuidedStartDestination)) {
       }
       expect(starts).toBe(1);
       if (destination === GuidedStartDestination.WorkspaceReturn) {
+        // One more click starts one more instance.
         await page.getByRole("button", { name: "Start version 3", exact: true }).click();
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
         expect(starts).toBe(2);

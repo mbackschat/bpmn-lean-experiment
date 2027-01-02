@@ -1,0 +1,63 @@
+{
+  "kind": "scenario",
+  "id": "after-flow-order-timer-catch-plain",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "after-flow-order-timer-catch-plain",
+    "relativePath": "scenarios/open-rows/after-flow-order/timer-catch-plain.bpmn",
+    "sha256": "ce744a624e13b6cea4b822e9c80924f222bf9522e75f7e213db86922acd691fb",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-Split-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Split",
+        "activation": 1
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Split-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Split",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Split-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Split",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 10000
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java"
+    ]
+  }
+}

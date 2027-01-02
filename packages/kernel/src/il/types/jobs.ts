@@ -36,8 +36,8 @@ export interface JobDefinitionKey {
 /**
  * A job definition's overriding priority (`ManagementService#setOverridingJobPriorityForJobDefinition`), which CIB reads
  * before the element's or the process's when it creates a job (`DefaultJobPriorityProvider.java:38-46`). `priority` is
- * the decimal text of a Java `long`, since a wire number cannot carry a negative or an integer past 2^53
- * (`contracts/README.md`, exact scalar boundary).
+ * the decimal text of a Java `long`, since a wire number carries a negative only as an Integer value and no
+ * integer past 2^53 (`contracts/README.md`, exact scalar boundary).
  */
 export interface JobPriorityOverride {
   readonly definition: JobDefinitionKey;

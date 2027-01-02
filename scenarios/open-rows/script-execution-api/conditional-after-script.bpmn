@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_ConditionalAfterScript"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:conditional-after-script">
+  <bpmn:process id="Process_ConditionalAfterScript" name="A Script Task whose script, result, end listener and output mapping each write what one of four interrupting Conditional boundaries reads" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:scriptTask id="S" name="Write" scriptFormat="javascript" camunda:resultVariable="r">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">execution.setVariable('late', true);</camunda:script>
+        </camunda:executionListener>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="viaOutput">${true}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:script>execution.setVariable('flag', true); wantResult ? 'ok' : null;</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:boundaryEvent id="CB" attachedToRef="S">
+      <bpmn:conditionalEventDefinition id="CED_CB">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true and baseline == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="CR" attachedToRef="S">
+      <bpmn:conditionalEventDefinition id="CED_CR">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true and r == 'ok'}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="CL" attachedToRef="S">
+      <bpmn:conditionalEventDefinition id="CED_CL">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true and late == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="CO" attachedToRef="S">
+      <bpmn:conditionalEventDefinition id="CED_CO">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true and viaOutput == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="HB" name="Handle baseline" />
+    <bpmn:userTask id="HR" name="Handle result" />
+    <bpmn:userTask id="HL" name="Handle late listener" />
+    <bpmn:userTask id="HO" name="Handle late output" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:endEvent id="End_HB" />
+    <bpmn:endEvent id="End_HR" />
+    <bpmn:endEvent id="End_HL" />
+    <bpmn:endEvent id="End_HO" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_S" sourceRef="Start_Order" targetRef="S" />
+    <bpmn:sequenceFlow id="Flow_S_After" sourceRef="S" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_Order" sourceRef="After" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_CB_HB" sourceRef="CB" targetRef="HB" />
+    <bpmn:sequenceFlow id="Flow_HB_End_HB" sourceRef="HB" targetRef="End_HB" />
+    <bpmn:sequenceFlow id="Flow_CR_HR" sourceRef="CR" targetRef="HR" />
+    <bpmn:sequenceFlow id="Flow_HR_End_HR" sourceRef="HR" targetRef="End_HR" />
+    <bpmn:sequenceFlow id="Flow_CL_HL" sourceRef="CL" targetRef="HL" />
+    <bpmn:sequenceFlow id="Flow_HL_End_HL" sourceRef="HL" targetRef="End_HL" />
+    <bpmn:sequenceFlow id="Flow_CO_HO" sourceRef="CO" targetRef="HO" />
+    <bpmn:sequenceFlow id="Flow_HO_End_HO" sourceRef="HO" targetRef="End_HO" />
+  </bpmn:process>
+</bpmn:definitions>

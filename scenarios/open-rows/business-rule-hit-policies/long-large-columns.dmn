@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_LongLargeColumns" name="LongLargeColumns" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="longTests" name="longTests">
+    <decisionTable id="DecisionTable_longTests" hitPolicy="COLLECT">
+      <input id="Input_longTests" label="amount">
+        <inputExpression id="InputExpression_longTests" typeRef="long"><text>amount</text></inputExpression>
+      </input>
+      <output id="Output_longTests" name="result" typeRef="string" />
+      <rule id="Rule_longTests_1">
+        <inputEntry id="InputEntry_longTests_1"><text>9007199254740992</text></inputEntry>
+        <outputEntry id="OutputEntry_longTests_1"><text>"neighbour"</text></outputEntry>
+      </rule>
+      <rule id="Rule_longTests_2">
+        <inputEntry id="InputEntry_longTests_2"><text>9007199254740993</text></inputEntry>
+        <outputEntry id="OutputEntry_longTests_2"><text>"exact"</text></outputEntry>
+      </rule>
+      <rule id="Rule_longTests_3">
+        <inputEntry id="InputEntry_longTests_3"><text>9223372036854775807</text></inputEntry>
+        <outputEntry id="OutputEntry_longTests_3"><text>"greatest"</text></outputEntry>
+      </rule>
+      <rule id="Rule_longTests_4">
+        <inputEntry id="InputEntry_longTests_4"><text>null</text></inputEntry>
+        <outputEntry id="OutputEntry_longTests_4"><text>"none"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <decision id="longOutputs" name="longOutputs">
+    <decisionTable id="DecisionTable_longOutputs" hitPolicy="UNIQUE">
+      <input id="Input_longOutputs" label="region">
+        <inputExpression id="InputExpression_longOutputs" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_longOutputs" name="result" typeRef="long" />
+      <rule id="Rule_longOutputs_1">
+        <inputEntry id="InputEntry_longOutputs_1"><text>"north"</text></inputEntry>
+        <outputEntry id="OutputEntry_longOutputs_1"><text>9007199254740993</text></outputEntry>
+      </rule>
+      <rule id="Rule_longOutputs_2">
+        <inputEntry id="InputEntry_longOutputs_2"><text>"south"</text></inputEntry>
+        <outputEntry id="OutputEntry_longOutputs_2"><text>9223372036854775807</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

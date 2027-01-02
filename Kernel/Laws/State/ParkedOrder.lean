@@ -159,19 +159,16 @@ instance : Std.LawfulEqOrd ParkedPlace where
     simp only [parkedOrder, ParkedTie.compareTies, compareLex_eq_eq] at h
     obtain ⟨scopes, elements, flows, tied⟩ := h
     obtain ⟨⟨tags, ranks, units, numbers⟩, occurrences⟩ := tied
-    cases a with | mk scope element flow tie occurrence =>
-    cases b with | mk scope' element' flow' tie' occurrence' =>
-    cases element; cases element'; cases flow; cases flow'; cases tie; cases tie'
     simp only [compareOn] at scopes elements flows tags ranks units numbers occurrences
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare scopes
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare elements
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare flows
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare tags
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare ranks
-    obtain rfl := breadth_tied units
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare numbers
-    obtain rfl := Std.LawfulEqOrd.eq_of_compare occurrences
-    rfl
+    -- a place is the constructor of its fields, by structure eta, so equal fields make equal places
+    have eta : ∀ place : ParkedPlace, place = ParkedPlace.mk (scope := place.scope)
+        (element := ElementId.mk (value := place.element.value)) (flow := FlowId.mk (value := place.flow.value))
+        (tie := ParkedTie.mk (tag := place.tie.tag) (rank := place.tie.rank) (unit := place.tie.unit) (number := place.tie.number))
+        (occurrence := place.occurrence) :=
+      fun _ => rfl
+    rw [eta a, eta b, Std.LawfulEqOrd.eq_of_compare scopes, Std.LawfulEqOrd.eq_of_compare elements,
+      Std.LawfulEqOrd.eq_of_compare flows, Std.LawfulEqOrd.eq_of_compare tags, Std.LawfulEqOrd.eq_of_compare ranks,
+      breadth_tied units, Std.LawfulEqOrd.eq_of_compare numbers, Std.LawfulEqOrd.eq_of_compare occurrences]
 
 /-- The rank-0 tie order of two issues is `Issue.notAfter` under breadth-first units. -/
 theorem tie_le (p q : Issue) :

@@ -1,9 +1,13 @@
 import {
+  DiagnosedFailure,
   ExecutionPublicationResultKind,
+  FailureDiagnosis,
   decodeExecutionPublicationResult,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  ExecutionHistoryGap,
   ExecutionPublicationPage,
+  ProcessStop,
 } from "@bpmn-lean/platform-contracts";
 
 import type { ProcessInstanceRepository } from "./contracts.js";
@@ -17,7 +21,7 @@ import type {
   ExecutionPublicationProjectionImage,
   ExecutionPublicationRepository,
 } from "./execution-publication-contracts.js";
-import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
+import { isFinal, projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 
 export enum ExecutionPublicationReconciliationKind {
@@ -25,6 +29,7 @@ export enum ExecutionPublicationReconciliationKind {
   NotFound = "notFound",
   Unavailable = "unavailable",
   Gap = "gap",
+  EndedOutside = "endedOutside",
 }
 
 export type ExecutionPublicationReconciliationResult =
@@ -32,20 +37,32 @@ export type ExecutionPublicationReconciliationResult =
       kind: ExecutionPublicationReconciliationKind.Available;
       projection: ExecutionPublicationProjectionImage;
     }>
+  /** The instance was ended outside the engine and can be read no more; `projection` is what is retained of it. */
   | Readonly<{
-      kind:
-        | ExecutionPublicationReconciliationKind.NotFound
-        | ExecutionPublicationReconciliationKind.Unavailable
-        | ExecutionPublicationReconciliationKind.Gap;
-    }>;
+      kind: ExecutionPublicationReconciliationKind.EndedOutside;
+      projection: ExecutionPublicationProjectionImage;
+    }>
+  | Readonly<{ kind: ExecutionPublicationReconciliationKind.NotFound }>
+  | IncompleteReconciliation;
+
+/** `cause` is set only when nobody expects the result, not for an engine that has no answer yet. */
+type IncompleteReconciliation = Readonly<{
+  kind:
+    | ExecutionPublicationReconciliationKind.Unavailable
+    | ExecutionPublicationReconciliationKind.Gap;
+  cause?: unknown;
+}>;
 
 export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
-  registrations: Pick<ProcessInstanceRepository, "getRegistration">;
+  registrations: Pick<ProcessInstanceRepository, "getRegistration" | "recordObservation">;
   publications: ExecutionPublicationRepository;
   gateway: ExecutionPublicationGateway;
   /** How many head pages without a committed state are read before the projection is classified unavailable. */
   currentReadAttempts?: number;
   maxPagesPerReconciliation?: number;
+  /** How long after its beginning a reconciliation still asks for a further page; without an end when absent. */
+  reconciliationMs?: number;
+  now?: () => number;
   beforeCurrentReread?: (attempt: number) => Promise<void>;
 }>;
 
@@ -58,6 +75,19 @@ export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
  * confirmed yet, which is the transient condition a later reconciliation resolves without a rebuild. An engine
  * `integrityFailure` (the instance's chain runs another definition or instance) is classified `gap`, like a local
  * integrity failure: the retained prefix cannot be continued from that producer.
+ *
+ * An instance ended outside the engine that can be read no more is `endedOutside`, with what is retained of it. It stays so
+ * while the engine has no answer, as when Temporal has deleted the instance meanwhile, until the engine answers a page.
+ *
+ * Two calls may read one instance at once. A page is judged against what is retained when it is applied, so there a gap is
+ * a contradiction. An answer without a page to compare counts only while the retained head is still the one it was asked
+ * from and the instance is not retained to its end; otherwise the call goes on from what another call has retained, within
+ * the same number of pages. A rebuild asks from revision 0 whatever is retained, so its marks name no head.
+ *
+ * Where the engine can no longer reach what follows the retained head, the gap is retained with the first page after it.
+ *
+ * A history longer than one call takes, by its pages or its time, is `unavailable` too, and the next call goes on from the
+ * retained head. Every call reads one page at least.
  */
 export class ExecutionPublicationReconciliationService {
   readonly #options: Required<
@@ -69,6 +99,8 @@ export class ExecutionPublicationReconciliationService {
       ...options,
       currentReadAttempts: options.currentReadAttempts ?? 3,
       maxPagesPerReconciliation: options.maxPagesPerReconciliation ?? 100,
+      reconciliationMs: options.reconciliationMs ?? Infinity,
+      now: options.now ?? Date.now,
     };
     requirePositive(this.#options.currentReadAttempts, "currentReadAttempts");
     requirePositive(
@@ -77,8 +109,10 @@ export class ExecutionPublicationReconciliationService {
     );
   }
 
+  /** `beganAtMs` is when the request began that this reconciliation is a part of. */
   async reconcile(
     processInstanceId: string,
+    beganAtMs: number = this.#options.now(),
   ): Promise<ExecutionPublicationReconciliationResult> {
     const registration = await this.#options.registrations.getRegistration(processInstanceId);
     if (registration === null) {
@@ -86,25 +120,43 @@ export class ExecutionPublicationReconciliationService {
     }
     let currentReads = 0;
     let pageCount = 0;
-    while (pageCount < this.#options.maxPagesPerReconciliation) {
+    let retainedHead = 0;
+    let missing: ExecutionHistoryGap | undefined;
+    // A gap is entered with the page after it, so the two are one step of a call, however long the first took.
+    while (pageCount === 0 || (pageCount === 1 && missing !== undefined) ||
+        (pageCount < this.#options.maxPagesPerReconciliation && this.#options.now() - beganAtMs < this.#options.reconciliationMs)) {
       const prior = await this.#options.publications.get(processInstanceId);
+      if (prior?.status === ExecutionPublicationProjectionStatus.Released) return { kind: ExecutionPublicationReconciliationKind.Available, projection: prior };
+      // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
+      if (prior !== null && isFinal(prior)) {
+        // An end stored before it closed the registration, or read by another call since this one began.
+        if (registration.observation !== "closed") await this.#options.registrations.recordObservation(processInstanceId, "closed");
+        return { kind: ExecutionPublicationReconciliationKind.Available, projection: prior };
+      }
       const afterRevision = prior?.headRevision ?? 0;
-      const observed = await this.#observe(registration, afterRevision);
+      retainedHead = afterRevision;
+      if (missing?.afterRevision !== afterRevision) missing = undefined;
+      const askedAfter = missing?.throughRevision ?? afterRevision;
+      const observed = await this.#observe(registration, askedAfter);
       if (observed.kind === ExecutionPublicationReconciliationKind.Unavailable) {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-        return observed;
+        const answer = await this.#withoutPage(registration, afterRevision, { cause: observed.cause });
+        if (answer !== null) return answer;
+        pageCount += 1;
+        continue;
       }
       let result;
       try {
         const identity = projectionIdentityFromRegistration(registration);
         result = decodeExecutionPublicationResult(observed.value, {
           ...identity,
-          afterRevision,
+          afterRevision: askedAfter,
           limit: 100,
         });
       } catch (error: unknown) {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-        return { kind: ExecutionPublicationReconciliationKind.Gap };
+        const answer = await this.#gap(registration, afterRevision, error);
+        if (answer !== null) return answer;
+        pageCount += 1;
+        continue;
       }
       switch (result.kind) {
         case ExecutionPublicationResultKind.Available: {
@@ -113,6 +165,7 @@ export class ExecutionPublicationReconciliationService {
             projection = await this.#options.publications.applyPage(
               registration,
               result.page,
+              missing,
             );
           } catch (error: unknown) {
             if (
@@ -121,12 +174,14 @@ export class ExecutionPublicationReconciliationService {
               error instanceof TypeError ||
               error instanceof RangeError
             ) {
-              await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-              return { kind: ExecutionPublicationReconciliationKind.Gap };
+              return await this.#gap(registration, undefined, error) ?? contradiction(error);
             }
             throw error;
           }
-          if (projection.headRevision !== projection.producerHeadRevision) {
+          retainedHead = projection.headRevision;
+          // A late page takes no mark back, so the engine is asked again from the head that another call has reached.
+          if (projection.status !== ExecutionPublicationProjectionStatus.Healthy ||
+              projection.headRevision !== projection.producerHeadRevision) {
             pageCount += 1;
             break;
           }
@@ -138,23 +193,40 @@ export class ExecutionPublicationReconciliationService {
           }
           currentReads += 1;
           if (currentReads >= this.#options.currentReadAttempts) {
-            await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
+            await this.#options.publications.mark(registration, ExecutionPublicationProjectionStatus.Unavailable, retainedHead);
             return { kind: ExecutionPublicationReconciliationKind.Unavailable };
           }
           await this.#options.beforeCurrentReread?.(currentReads);
           break;
         }
         case ExecutionPublicationResultKind.NotFound:
-        case ExecutionPublicationResultKind.Unavailable:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-          return { kind: ExecutionPublicationReconciliationKind.Unavailable };
+        case ExecutionPublicationResultKind.Unavailable: {
+          const ending = result.kind === ExecutionPublicationResultKind.Unavailable ? result : {};
+          const answer = await this.#withoutPage(registration, afterRevision, ending);
+          if (answer?.kind === ExecutionPublicationReconciliationKind.Unavailable && result.kind === ExecutionPublicationResultKind.NotFound) {
+            await this.#options.publications.noteUnknown(processInstanceId);
+          }
+          if (answer !== null) return answer;
+          pageCount += 1;
+          break;
+        }
         case ExecutionPublicationResultKind.Gap:
-        case ExecutionPublicationResultKind.IntegrityFailure:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-          return { kind: ExecutionPublicationReconciliationKind.Gap };
+          // The page is asked for as any other is: from here on the gap lies before it, or another call has entered it.
+          missing = {
+            afterRevision, throughRevision: result.retainedAfterRevision, noticedAtEpochMs: this.#options.now(),
+            ...(result.early ? { early: true } : {}),
+          };
+          pageCount += 1;
+          break;
+        case ExecutionPublicationResultKind.IntegrityFailure: {
+          const answer = await this.#gap(registration, afterRevision, historyRefused(registration));
+          if (answer !== null) return answer;
+          pageCount += 1;
+          break;
+        }
       }
     }
-    await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
+    await this.#options.publications.mark(registration, ExecutionPublicationProjectionStatus.Unavailable, retainedHead);
     return { kind: ExecutionPublicationReconciliationKind.Unavailable };
   }
 
@@ -165,14 +237,15 @@ export class ExecutionPublicationReconciliationService {
     if (registration === null) {
       return { kind: ExecutionPublicationReconciliationKind.NotFound };
     }
+    const retained = await this.#options.publications.get(processInstanceId);
+    if (retained?.status === ExecutionPublicationProjectionStatus.Released) return { kind: ExecutionPublicationReconciliationKind.Available, projection: retained };
     const pages: ExecutionPublicationPage[] = [];
     let afterRevision = 0;
     let currentReads = 0;
     while (pages.length < this.#options.maxPagesPerReconciliation) {
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === ExecutionPublicationReconciliationKind.Unavailable) {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-        return observed;
+        return await this.#withoutPage(registration, undefined, { cause: observed.cause }) ?? { kind: ExecutionPublicationReconciliationKind.Unavailable };
       }
       let result;
       try {
@@ -182,9 +255,8 @@ export class ExecutionPublicationReconciliationService {
           afterRevision,
           limit: 100,
         });
-      } catch {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-        return { kind: ExecutionPublicationReconciliationKind.Gap };
+      } catch (error: unknown) {
+        return await this.#gap(registration, undefined, error) ?? contradiction(error);
       }
       switch (result.kind) {
         case ExecutionPublicationResultKind.Available:
@@ -194,7 +266,7 @@ export class ExecutionPublicationReconciliationService {
           if (result.page.current === null) {
             currentReads += 1;
             if (currentReads >= this.#options.currentReadAttempts) {
-              await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
+              await this.#options.publications.mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
               return { kind: ExecutionPublicationReconciliationKind.Unavailable };
             }
             await this.#options.beforeCurrentReread?.(currentReads);
@@ -214,24 +286,22 @@ export class ExecutionPublicationReconciliationService {
                 error instanceof TypeError ||
                 error instanceof RangeError
               ) {
-                await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-                return { kind: ExecutionPublicationReconciliationKind.Gap };
+                return await this.#gap(registration, undefined, error) ?? contradiction(error);
               }
               throw error;
             }
           }
           break;
         case ExecutionPublicationResultKind.NotFound:
+          return await this.#withoutPage(registration, undefined, {}) ?? { kind: ExecutionPublicationReconciliationKind.Unavailable };
         case ExecutionPublicationResultKind.Unavailable:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-          return { kind: ExecutionPublicationReconciliationKind.Unavailable };
+          return await this.#withoutPage(registration, undefined, result) ?? { kind: ExecutionPublicationReconciliationKind.Unavailable };
         case ExecutionPublicationResultKind.Gap:
         case ExecutionPublicationResultKind.IntegrityFailure:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-          return { kind: ExecutionPublicationReconciliationKind.Gap };
+          return await this.#gap(registration, undefined, historyRefused(registration)) ?? contradiction(historyRefused(registration));
       }
     }
-    await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
+    await this.#options.publications.mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
     return { kind: ExecutionPublicationReconciliationKind.Unavailable };
   }
 
@@ -240,7 +310,7 @@ export class ExecutionPublicationReconciliationService {
     afterRevision: number,
   ): Promise<
     | Readonly<{ kind: "observed"; value: unknown }>
-    | Readonly<{ kind: ExecutionPublicationReconciliationKind.Unavailable }>
+    | Readonly<{ kind: ExecutionPublicationReconciliationKind.Unavailable; cause: unknown }>
   > {
     const identity = projectionIdentityFromRegistration(registration);
     try {
@@ -254,19 +324,47 @@ export class ExecutionPublicationReconciliationService {
           limit: 100,
         }),
       };
-    } catch {
-      return { kind: ExecutionPublicationReconciliationKind.Unavailable };
+    } catch (error: unknown) {
+      return { kind: ExecutionPublicationReconciliationKind.Unavailable, cause: error };
     }
   }
 
-  async #mark(
+  /**
+   * Marks what is retained after an answer without a page, `stopped` where the engine can tell no more of the instance, and
+   * answers null where such an answer no longer applies to it.
+   */
+  async #withoutPage(
     registration: OperateProcessRegistration,
-    status:
-      | ExecutionPublicationProjectionStatus.Gap
-      | ExecutionPublicationProjectionStatus.Unavailable,
-  ): Promise<void> {
-    await this.#options.publications.mark(registration, status);
+    askedFrom: number | undefined,
+    { stopped, cause }: Readonly<{ stopped?: ProcessStop; cause?: unknown }>,
+  ): Promise<Exclude<ExecutionPublicationReconciliationResult, { kind: ExecutionPublicationReconciliationKind.Available }> | null> {
+    const { EndedOutside, Unavailable } = ExecutionPublicationProjectionStatus;
+    const status = stopped === undefined ? Unavailable : EndedOutside;
+    if (!await this.#options.publications.mark(registration, status, askedFrom)) return null;
+    const projection = await this.#options.publications.get(registration.instance.processInstanceId);
+    return projection?.status === EndedOutside
+      ? { kind: ExecutionPublicationReconciliationKind.EndedOutside, projection }
+      : { kind: ExecutionPublicationReconciliationKind.Unavailable, ...(cause === undefined ? {} : { cause }) };
   }
+
+  /** Marks a gap, or answers null where the failure no longer applies to what is retained. */
+  async #gap(
+    registration: OperateProcessRegistration,
+    askedFrom: number | undefined,
+    cause: unknown,
+  ): Promise<IncompleteReconciliation | null> {
+    const marked = await this.#options.publications.mark(registration, ExecutionPublicationProjectionStatus.Gap, askedFrom);
+    return marked ? contradiction(cause) : null;
+  }
+}
+
+function contradiction(cause: unknown): IncompleteReconciliation {
+  return { kind: ExecutionPublicationReconciliationKind.Gap, cause };
+}
+
+function historyRefused(registration: OperateProcessRegistration): DiagnosedFailure {
+  const { processInstanceId } = registration.instance;
+  return new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryRefused, { processInstanceId });
 }
 
 function requirePositive(value: number, name: string): void {

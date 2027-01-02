@@ -365,6 +365,15 @@ theorem scopeMap_of_scopes {s t : State} (keyedT : ScopesKeyed t.scopeMap) (keye
 theorem occurrenceList_toList (m : OccurrenceMap) : occurrenceList m = m.toList.map (·.2) := by
   unfold occurrenceList; rfl
 
+/-- `Continuation.body?`'s equations, so an importer evaluates it without its body. -/
+@[simp] theorem _root_.Kernel.Continuation.body?_flow : Continuation.flow.body? = none := by rfl
+
+@[simp] theorem _root_.Kernel.Continuation.body?_multiInstance (body : OccurrenceId) :
+    (Continuation.multiInstance body).body? = some body := by rfl
+
+@[simp] theorem _root_.Kernel.Continuation.body?_compensation (run : ScopeOccurrenceId) :
+    (Continuation.compensation run).body? = none := by rfl
+
 /-- The scope list is the map's values in key order (`Keyed.values`). -/
 theorem scopeList_toList (m : ScopeMap) : scopeList m = m.toList.map (·.2) := by
   unfold scopeList; rfl

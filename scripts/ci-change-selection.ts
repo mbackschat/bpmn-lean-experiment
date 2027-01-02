@@ -8,6 +8,7 @@ const product2OnlyRootFiles = new Set([
   ".github/workflows/ui-quality.yml",
   "scripts/playwright-loopback-ports.test.ts",
   "scripts/playwright-loopback-ports.ts",
+  "tsconfig.platform-built-harness.json",
   "tsconfig.platform-harness.json",
   "tsconfig.platform-postgresql-harness.json",
 ]);

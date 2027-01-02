@@ -1,10 +1,11 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { valueExpression, valueSource } from "./data.js";
-import { declaredCode } from "./events.js";
+import { declaredCode, genericTimerTrigger } from "./events.js";
 import { classify, content } from "./form.js";
 import { ReadRefusal, ReadRefusalCode, extensionNamespaceOf, namespaceOf, optionalId, reference, text } from "./model.js";
 import type { EffectBinding, ReadContext } from "./model.js";
+import { ctor } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 export const activityProtocol = "urn:bpmn-lean:effect-protocol:activity-v1";
@@ -185,7 +186,76 @@ function boundBy(ctx: ReadContext, element: ElementRecord): EffectBinding | unde
 export function delegateRoot(ctx: ReadContext, element: ElementRecord): string | null {
   const declared = declaredImplementation(ctx, element);
   if (declared?.family !== "delegateExpression" && declared?.family !== "expression") return null;
-  return /^[$#]\{\s*([A-Za-z_$][\w$]*)/u.exec(declared.value)?.[1] ?? null;
+  return expressionRoot(declared.value);
+}
+
+/** The root identifier of an expression's text, as `delegateRoot` reads it. */
+const expressionRoot = (value: string): string | null => /^[$#]\{\s*([A-Za-z_$][\w$]*)/u.exec(value)?.[1] ?? null;
+
+/** The implementation attributes of a CIB execution listener, in `BpmnParse#parseExecutionListener`'s order, by family. */
+const listenerFamilies = [["class", "javaClass"], ["expression", "expression"], ["delegateExpression", "delegateExpression"]] as const;
+
+/**
+ * What a CIB execution or task listener runs (`ListenerImplementation`), as `BpmnParse#parseExecutionListener`
+ * (`BpmnParse.java:4488-4523`) and `#parseTaskListener` (`:3066-3093`) both read it: the first declared of its
+ * implementation attributes, with the `camunda:field` children CIB reads beside a class or a delegate expression
+ * (`parseFieldDeclarations`), else its `camunda:script` child, else nothing, which CIB refuses at deployment.
+ */
+function listenerImplementation(ctx: ReadContext, listener: ElementRecord): KernelJson {
+  const children = (tag: string): ElementRecord[] =>
+    (asElementArray(listener.$children) ?? []).filter((child) => String(child.$type).endsWith(`:${tag}`));
+  const childText = (field: ElementRecord, tag: string): string | null => {
+    const found = (asElementArray(field.$children) ?? []).find((entry) => String(entry.$type).endsWith(`:${tag}`));
+    return found === undefined ? null : typeof found.$body === "string" ? found.$body : "";
+  };
+  const declared = listenerFamilies.find(([attribute]) => typeof listener[attribute] === "string");
+  if (declared !== undefined) {
+    const [attribute, family] = declared;
+    const value = String(listener[attribute]);
+    const fields = family === "expression" ? [] : children("field").map((field) => ({
+      name: text(field, "name") ?? "",
+      stringValue: text(field, "stringValue") ?? childText(field, "string"),
+      expression: text(field, "expression") ?? childText(field, "expression"),
+    }));
+    const root = family === "javaClass" ? null : expressionRoot(value);
+    return ctor("handler", { payload: { family, text: value, delegateRoot: root, fields } });
+  }
+  const [script] = children("script");
+  if (script === undefined) return null;
+  const resource = typeof script.resource === "string" ? script.resource : null;
+  if (resource !== null) ctx.noteScriptResource(resource);
+  return ctor("script", { payload: {
+    format: typeof script.scriptFormat === "string" ? script.scriptFormat : "",
+    source: typeof script.$body === "string" ? script.$body : null,
+    resource,
+  } });
+}
+
+/** A `camunda:executionListener` as `ExecutionListener`: its `event` as written and what it runs. */
+const executionListener = (ctx: ReadContext, listener: ElementRecord): KernelJson =>
+  ({ event: typeof listener.event === "string" ? listener.event : null, implementation: listenerImplementation(ctx, listener) });
+
+/** The execution listeners of a flow node, a Sequence Flow or a process, in document order. */
+export function executionListeners(ctx: ReadContext, holder: ElementRecord): KernelJson[] {
+  return ctx.extensions(holder, "executionListener").map((listener) => executionListener(ctx, listener));
+}
+
+/**
+ * The `camunda:taskListener`s of a User Task as `TaskListener`, in document order (`BpmnParse#parseTaskListeners`,
+ * `:3041-3064`): each one's `event` as written and what it runs, and a `timeout` listener's `id` and Timer, which CIB reads
+ * for that event alone (`parseTimeoutTaskListener`, `:3095-3113`); every other event's `id` and Timer CIB ignores.
+ */
+export function taskListeners(ctx: ReadContext, task: ElementRecord): KernelJson[] {
+  return ctx.extensions(task, "taskListener").map((listener) => {
+    const event = typeof listener.event === "string" ? listener.event : null;
+    const timeout = event === "timeout";
+    return {
+      event,
+      id: timeout && typeof listener.id === "string" ? listener.id : null,
+      implementation: listenerImplementation(ctx, listener),
+      timer: timeout ? genericTimerTrigger(ctx, optionalId(task), listener) : null,
+    };
+  });
 }
 
 /**

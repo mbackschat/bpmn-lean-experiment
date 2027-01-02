@@ -5,28 +5,57 @@
  * result. The scan Activity answers a page at a time from a cursor, and the ingress joins the pages before its driver
  * reads the answer, so the driver decides over the whole answer as before.
  */
+import { defaultBounds } from "@bpmn-lean/kernel";
+
 import { canonicalBytes } from "./capacity.js";
+import { answeredFirst, askedTogether } from "./population-attempt.js";
 import type { Answer, ChainSignals } from "./population.js";
+import { bothLost, type AskedDeployments } from "./population-lost.js";
+import { bothPassed, passedOverBytes, type AskedInstances } from "./population-silent.js";
 import type { JsonValue, MessageScan, Wire } from "./port.js";
 import { expandStrings, internStrings } from "./wire-codec.js";
 
 /**
- * The bytes of entries one page holds: entries join a page while it stays within this, and a page holds at least one,
- * so an entry is never split. One entry is one chain's or one deployment's Query answer.
+ * The bytes of entries one page holds: entries join a page while it stays within this, and its first joins whatever it
+ * weighs, so an entry is never split. One entry is one chain's or one deployment's Query answer.
  */
 export const scanPageBytes = 1_048_576;
 
-/** The most a page adds around its entries: the answer's kind and lists, and the cursor. */
-export const scanPageEnvelopeBytes = 512;
+/**
+ * The Workflows one page asks at most, chains and deployments together, whether they answer an entry or nothing, so that
+ * a page's work is bounded where nothing answers. A Worker that no longer caches an instance took 43 ms to answer for it
+ * (measured 2026-12-27, instances of ten inputs), so 256 of them take 11 s; a page that takes longer than an attempt goes
+ * on in the next (`population-attempt.ts`). A smaller count would only add pages, each recorded in the ingress's history
+ * (`population-history.ts`).
+ */
+export const scanPageWorkflows = 256;
+
+/** The most canonical JSON writes for a string of `bytes` UTF-8 bytes: six for a control character, and its quotes. */
+const widestString = (bytes: number): number => 6 * bytes + 2;
+
+/** An instance identity and a Workflow ID, each at its bound. */
+const widestName = widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
+
+/** The most an answer adds that names an instance it passed over. */
+export const widestPassedOver = passedOverBytes + widestName;
 
 /**
- * Where a scan's next page starts: the chains of registry shard `shard` from `sequence` on, which a shard keeps for each
- * chain from its first registration (`ShardRegistration.sequence`), then the later shards, then the named deployments
- * from index `deployment` on. A chain registering or leaving between two pages moves no other chain past the cursor.
+ * The most a page adds around its entries: the answer's kind, lists and lost deployments, the silent instances heard, for how long it waited for instances in the Worker's line, and the cursor. The wider cursor is a snapshot's,
+ * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
+ * read's (`ScanCursor`) names the Workflow ID alone. A snapshot also names the last instance it passed over.
+ */
+export const scanPageEnvelopeBytes = 360 + widestName + widestPassedOver;
+
+/**
+ * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first
+ * when `null`, then the later shards, then the named deployments from index `deployment` on. A page that asked its count
+ * of Workflows names the last it asked, and a full one the last chain before the one it had no room for, which the next
+ * page asks again with those after it; so a scan keeps at most one answer of a chain, whether the chain registers, leaves
+ * or returns between two pages (`LookupPage`).
  */
 export interface ScanCursor {
   readonly shard: number;
-  readonly sequence: number;
+  readonly after: string | null;
   readonly deployment: number;
 }
 
@@ -61,7 +90,7 @@ export type PackedMessageScan = Exclude<MessageScan, { readonly kind: "receivers
 /** A scan page's answer as it travels: each chain's receivers packed. */
 export type PackedScanAnswer =
   | Exclude<ScanAnswer, { readonly kind: "signalScan" | "messageScan" }>
-  | { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
+  | AskedDeployments & AskedInstances & { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
   | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: PackedMessageScan }[] };
 
 export function packMessageScan(scan: MessageScan): PackedMessageScan {
@@ -85,12 +114,59 @@ export function unpackScanAnswer(answer: PackedScanAnswer): ScanAnswer {
 export interface ScanPage {
   readonly answer: PackedScanAnswer;
   readonly next: ScanCursor | null;
+  /** The places in the request's `silent` of the instances that answered after all; left out for none. */
+  readonly heard?: readonly number[];
 }
 
-/** One page's entries so far, counted as they join it. */
+/** The answers a page gathered so far, an attempt's place among them. */
+export interface Gathered {
+  /** The Workflows asked for them. */
+  readonly asked: number;
+  readonly chains: readonly unknown[];
+  readonly starts: readonly unknown[];
+}
+
+/** What one page holds and asked so far; it may end without an entry, once it asked `scanPageWorkflows` that answer none. */
 export class PageFill {
   private entries = 0;
   private bytes = 0;
+  asked = 0;
+
+  /** The fill of a page that goes on from what an earlier attempt gathered. */
+  constructor(gathered: Gathered | null = null) {
+    if (gathered === null) return;
+    for (const entry of [...gathered.chains, ...gathered.starts]) this.take(entry);
+    this.asked = gathered.asked;
+  }
+
+  /** The Workflows the page may still ask. */
+  get left(): number {
+    return scanPageWorkflows - this.asked;
+  }
+
+  /** Whether the page asks no further Workflow. */
+  get spent(): boolean {
+    return this.asked >= scanPageWorkflows;
+  }
+
+  /** How many of `entries`, `null` for one that adds nothing, would join the page one after the other. */
+  joining(entries: readonly unknown[]): number {
+    let [held, bytes] = [this.entries, this.bytes];
+    const refused = entries.findIndex((entry) => {
+      if (entry === null) return false;
+      bytes += canonicalBytes(entry) + (held > 0 ? 1 : 0);
+      held += 1;
+      return held > 1 && bytes > scanPageBytes;
+    });
+    return refused < 0 ? entries.length : refused;
+  }
+
+  /** The first of `workflows` with what `question` answers for each, one step's and no more than the page may still ask; only those answered count as asked. */
+  async ask<W, A>(workflows: readonly W[], question: (workflow: W) => Promise<A>, failed?: (workflow: W) => void): Promise<readonly (readonly [W, A])[]> {
+    const answered = await answeredFirst(workflows.slice(0, Math.min(askedTogether, this.left)), question, failed);
+    this.asked += answered.length;
+    return answered;
+  }
 
   /**
    * Whether `entry` joins the page within `scanPageBytes`, or as its first entry; a joining entry is counted with the
@@ -160,12 +236,12 @@ function joinedPair(left: ScanAnswer, right: ScanAnswer): ScanAnswer {
   const mismatch = (): never => { throw new TypeError(`a ${left.kind} scan answered a ${right.kind} page`); };
   switch (left.kind) {
     case "signalScan":
-      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts], ...bothLost(left, right), ...bothPassed(left, right) } : mismatch();
     case "messageScan":
       return right.kind === "messageScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains] } : mismatch();
     case "messageStarts":
-      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
     case "conditionalStarts":
-      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
   }
 }

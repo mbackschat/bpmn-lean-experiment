@@ -15,7 +15,7 @@ type ViteManifestEntry = Readonly<{
   isEntry?: boolean;
 }>;
 
-test("keeps Work eager and optional workspaces plus detail-only code deferred", async () => {
+test("keeps the list of Work eager and the page of one task, the other workspaces and detail-only code deferred", async (context) => {
   const manifest = JSON.parse(await readFile(
     path.join(distRoot, ".vite/manifest.json"),
     "utf8",
@@ -32,13 +32,15 @@ test("keeps Work eager and optional workspaces plus detail-only code deferred", 
 
   assert.ok(
     initialBytes < entryJavaScriptCeilingBytes,
-    `default Work JavaScript graph must stay below ${entryJavaScriptCeilingBytes} bytes`,
+    `the start page's JavaScript is ${initialBytes} bytes and must stay below ${entryJavaScriptCeilingBytes}`,
   );
+  context.diagnostic(`the start page's JavaScript is ${initialBytes} bytes, ${entryJavaScriptCeilingBytes - initialBytes} below the limit`);
   assert.match(initialSource, /Candidate group/u);
   assert.doesNotMatch(initialSource, /bjs-powered-by|http:\/\/bpmn\.io/u);
 
   const scripts = (await readdir(assetRoot)).filter((name) => name.endsWith(".js"));
   for (const stem of [
+    "open-work-task",
     "deferred-definition-workspace",
     "deferred-operations-workspace",
     "capabilities-panel",
@@ -62,6 +64,11 @@ test("keeps Work eager and optional workspaces plus detail-only code deferred", 
       .filter((name) => !initialPaths.includes(path.join(assetRoot, name)))
       .map(async (name) => readFile(path.join(assetRoot, name), "utf8")),
   )).join("\n");
+  // A completion, what its refusal says and why a Script failed are read on other pages than the first, and few releases ask.
+  for (const text of [/Completion delivery is unknown/u, /Your completion was not taken/u, /The script threw an error/u, /Keep the task/u]) {
+    assert.doesNotMatch(initialSource, text);
+    assert.match(deferredSource, text);
+  }
   assert.match(deferredSource, /bjs-powered-by/u);
   assert.match(deferredSource, /http:\/\/bpmn\.io/u);
 });

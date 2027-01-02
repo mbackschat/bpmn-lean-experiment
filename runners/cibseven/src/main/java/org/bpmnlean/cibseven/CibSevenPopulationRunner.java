@@ -21,6 +21,7 @@ import org.bpmnlean.cibseven.PopulationProtocol.PopulationResult;
 import org.bpmnlean.cibseven.PopulationProtocol.PopulationScenario;
 import org.bpmnlean.cibseven.PopulationProtocol.StepEntry;
 import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.CleanupProjection;
+import org.bpmnlean.cibseven.ScenarioProtocol.CancelInstance;
 import org.bpmnlean.cibseven.ScenarioProtocol.CanonicalObservation;
 import org.bpmnlean.cibseven.ScenarioProtocol.Command;
 import org.bpmnlean.cibseven.ScenarioProtocol.Deliver;
@@ -239,12 +240,17 @@ final class CibSevenPopulationRunner {
       case Start start -> new Start(start.commandId(), start.instanceId(), start.startEvent(), start.trigger(),
           start.businessKey(), start.variables(), at, start.issuer());
       case Command command ->
-          new Command(command.commandId(), command.occurrence(), command.action(), at, command.issuer());
+          new Command(command.commandId(), command.occurrence(), command.processInstanceId(), command.action(), at,
+              command.issuer());
       case Deliver deliver -> new Deliver(deliver.commandId(), deliver.occurrence(), deliver.trigger(),
-          deliver.correlation(), deliver.payload(), deliver.variables(), at, deliver.issuer());
+          deliver.correlation(), deliver.payload(), deliver.variables(), deliver.localVariables(),
+          deliver.triggeredScopeVariables(), at, deliver.issuer());
       case TimerFire fire -> new TimerFire(fire.commandId(), fire.occurrence(), fire.logicalTimeMs(), at, fire.issuer());
       case EffectResult result ->
           new EffectResult(result.commandId(), result.occurrence(), result.outcome(), at, result.issuer());
+      case CancelInstance cancel -> new CancelInstance(cancel.commandId(), cancel.processInstanceId(),
+          cancel.skipSubprocesses(), cancel.skipCustomListeners(), cancel.skipIoMappings(),
+          cancel.externallyTerminated(), at, cancel.issuer());
     };
   }
 

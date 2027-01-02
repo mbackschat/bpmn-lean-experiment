@@ -1,0 +1,76 @@
+{
+  "kind": "scenario",
+  "id": "compensation-handler-form-refusals-looping-handler-after-failing",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-handler-form-refusals-looping-handler-after-failing",
+    "relativePath": "scenarios/open-rows/compensation-handler-form-refusals/looping-handler-after-failing.bpmn",
+    "sha256": "aeb3d701fdf0c9d8a178aa8012d2d4876ad2696d4965d7f6a6fa766d9ce95d68",
+    "sourceOverlay": null
+  },
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-UserTask_Book-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Book",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-UserTask_Undo-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Undo",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s04-run-SubProcess_Undo-job-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "SubProcess_Undo",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.5",
+      "BPMN 2.0.2 §10.3.8",
+      "BPMN 2.0.2 §10.7.2",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/CompensationEventHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/MultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BpmnActivityBehavior.java"
+    ]
+  }
+}

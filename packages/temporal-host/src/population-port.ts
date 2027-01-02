@@ -1,7 +1,9 @@
 /**
  * Binds the host's `PopulationPort` to the TypeScript kernel's population layer, beside `kernel-port.ts` the only
- * module of this package that imports the kernel. Kernel values cross the port in the continuation codec's form
- * (`wire-codec.ts`), so the ingress carries them through Updates, Activities and Continue-As-New without reading them.
+ * module of this package that binds the ports' type parameters to the kernel; an operation that needs the hooks record
+ * it reaches through the run layer's entry for it (`runMessageReceivers` and its siblings). Kernel values cross the
+ * port in the continuation codec's form (`wire-codec.ts`), so the ingress carries them through Updates, Activities and
+ * Continue-As-New without reading them.
  *
  * A fan-out machine's work list and entries are persistent stacks; on the wire they are flat arrays, so the depth of an
  * encoded machine never grows with its stack.
@@ -13,7 +15,7 @@ import {
   DefinitionSelectorTag,
   DeliveryTriggerTag,
   FailureTag,
-  HaltTag,
+  recorded,
   FanOutEntryTag,
   FanOutNextTag,
   InputTag,
@@ -25,9 +27,9 @@ import {
   SignalReach,
   StartTriggerTag,
   cascadeBound,
+  cascadeStopCode,
   channelToJson,
-  conditionalStartVerdict,
-  criteriaRefusal,
+  defaultBounds,
   definitionCapabilities,
   deploymentSummary,
   elementActivity,
@@ -40,19 +42,19 @@ import {
   fanOutPass,
   fanOutRecord,
   fanOutSnapshot,
-  hooks,
   hostView,
   inOrder,
   jobPriorityOverrideCode,
   linearizeReceivers,
-  messageReceivers,
   messageStartCandidates,
   populationCommandFromJson,
+  publicationCriteriaRefusal,
   publicationFormRefusal,
+  broadcastFormRefusal,
+  evaluationFormRefusal,
   nameWithinBound,
   publishedNames,
   publishedReferences,
-  reachOccurrence,
   refusesSignalVariables,
   compactRegistryCurrent,
   compactRegistryCount,
@@ -61,12 +63,15 @@ import {
   registerSummary,
   resolutionJson,
   rootStarts,
+  runConditionalStartVerdict,
+  runMessageReceivers,
+  runReachOccurrence,
+  runSignalStartReceivers,
+  runStep,
   signalAddressToJson,
   signalReceiversOf,
-  signalStartReceivers,
   startCriteriaRefusal,
   startedInstanceId,
-  step,
   timerInstanceId,
   timerOccurrences,
   timerStartCheck,
@@ -80,6 +85,7 @@ import {
   type FanOutEntry,
   type FanOutMachine,
   type Failure,
+  type Issuer,
   type MessageChannel,
   type OccurrenceRef,
   type Outcome,
@@ -98,10 +104,13 @@ import {
 
 import { canonicalBytes, chainCapacity, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
-import { hostRecorded } from "./kernel-port.js";
-import { fanOutCapacityCode } from "./population.js";
+import { hostRecorded, outcomeWithinHost, programWithinHost } from "./kernel-port.js";
+import { isRecord } from "./population-attempt.js";
+import { deploymentLostCode } from "./population-lost.js";
+import { fanOutCapacityCode, timerOccurrenceClosedCode } from "./population.js";
+import { TimerVerdictKind } from "./port.js";
 import type {
-  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
+  CommandView, DerivedBytes, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
@@ -145,25 +154,41 @@ function stopEntryBytes(instanceIdBytes: number, identifierBytes: number): numbe
   return Math.max(...receivers.map((target) => canonicalBytes(fanOutEntryJson({ tag: FanOutEntryTag.Failed, target, failure }))));
 }
 
-/** The kernel's own stop code of a fan-out past its cascade bound (`Kernel.Population.Signals.machineStop`). */
-const kernelStopCode = "population-cascade-bound";
-
-/** A delivery the ingress hands a chain: a Signal's broadcast reach, or a publication's Message delivery. */
+/**
+ * A delivery the ingress hands a chain: a Signal's broadcast reach, which carries its emission's issuer, or a
+ * publication's Message delivery, which carries the publication and so its issuer.
+ */
 type Delivery =
-  | Readonly<{ signal: Readonly<{ address: SignalAddress; variables: readonly Binding[]; target: OccurrenceRef }> }>
+  | Readonly<{ signal: Readonly<{ address: SignalAddress; variables: readonly Binding[]; issuer: Issuer | null; target: OccurrenceRef }> }>
   | Readonly<{ message: Readonly<{ target: OccurrenceRef; channel: MessageChannel; publication: Publication }> }>;
 
-/** A start the ingress asks a new chain to make; a Timer start's trigger takes the chain's logical time. */
+/**
+ * A start the ingress asks a new chain to make; a Timer start's trigger takes the chain's logical time. `issuer` is the
+ * publication's, the emission's or the evaluation's, and `null` for a Timer start, which CIB's job executor fires
+ * without a user (`Kernel.Population.Timers.timerStart`).
+ */
 type StartRequest = Readonly<{
   startEvent: string;
   instanceId: string;
   variables: readonly Binding[];
   businessKey: string | null;
   trigger: StartTrigger | null;
+  issuer: Issuer | null;
 }>;
 
-/** A fan-out machine on the wire: its stacks as arrays, top first. */
-type FlatMachine = Readonly<{ commandId: string; pending: readonly Pending[]; reversed: readonly FanOutEntry[]; budget: number; stopped: boolean }>;
+/**
+ * A pending item on the wire: a receiver names its emission by position in `FlatMachine.emissions`, since the receivers
+ * of one snapshot share it, variables included.
+ */
+type FlatPending =
+  | Extract<Pending, { tag: PendingTag.Intent }>
+  | Readonly<{ tag: PendingTag.Receiver; emission: number | null; receiver: Receiver }>;
+
+/** A fan-out machine on the wire: its stacks as arrays, top first, and each emission its receivers share once. */
+type FlatMachine = Readonly<{
+  commandId: string; emissions: readonly Emission[]; pending: readonly FlatPending[]; reversed: readonly FanOutEntry[];
+  budget: number; stopped: boolean;
+}>;
 
 type Stack<T> = Readonly<{ head: T; tail: Stack<T> }> | null;
 
@@ -179,11 +204,24 @@ function itemsOf<T>(stack: Stack<T>): T[] {
   return items;
 }
 
+/** The machine's pending items as the wire writes them, and the emissions they name. */
+function flatPending(machine: FanOutMachine): readonly [readonly FlatPending[], readonly Emission[]] {
+  const positions = new Map<Emission, number>();
+  const pending = itemsOf(machine.pending as Stack<Pending>).map((item): FlatPending => {
+    if (item.tag === PendingTag.Intent) return item;
+    if (item.emission !== null && !positions.has(item.emission)) positions.set(item.emission, positions.size);
+    return { ...item, emission: item.emission === null ? null : positions.get(item.emission)! };
+  });
+  return [pending, [...positions.keys()]];
+}
+
 /** A machine's wire form; `machineFromWire` inverts it. */
 export function machineToWire(machine: FanOutMachine): Wire {
+  const [pending, emissions] = flatPending(machine);
   const flat: FlatMachine = {
     commandId: machine.commandId,
-    pending: itemsOf(machine.pending as Stack<Pending>),
+    emissions,
+    pending,
     reversed: itemsOf(machine.reversed as Stack<FanOutEntry>),
     budget: machine.budget,
     stopped: machine.stopped,
@@ -192,8 +230,14 @@ export function machineToWire(machine: FanOutMachine): Wire {
 }
 
 export function machineFromWire(wire: Wire): FanOutMachine {
-  const flat = fromWire(wire) as FlatMachine;
-  return { ...flat, pending: stackOf(flat.pending), reversed: stackOf(flat.reversed) } as FanOutMachine;
+  const { emissions, pending, reversed, ...rest } = fromWire(wire) as FlatMachine;
+  const items = pending.map((item): Pending => {
+    if (item.tag === PendingTag.Intent) return item;
+    const emission = item.emission === null ? null : emissions[item.emission];
+    if (emission === undefined) throw new TypeError("a pending receiver names no emission of its machine");
+    return { ...item, emission };
+  });
+  return { ...rest, pending: stackOf(items), reversed: stackOf(reversed) } as FanOutMachine;
 }
 
 const decode = <T>(wire: Wire): T => fromWire(wire) as T;
@@ -265,7 +309,36 @@ export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: bo
 function stoppedAtBound(entries: readonly FanOutEntry[]): boolean {
   const last = entries.at(-1);
   return last !== undefined && last.tag === FanOutEntryTag.Failed && last.failure.tag === FailureTag.Unsupported &&
-    last.failure.code === kernelStopCode;
+    last.failure.code === cascadeStopCode();
+}
+
+/** The instances whose emissions the pending items still carry, first item first, each once. */
+function cutEmitters(machine: FanOutMachine): readonly string[] {
+  const emitters = new Set<string>();
+  for (let rest = machine.pending as Stack<Pending>; rest !== null; rest = rest.tail) {
+    const emitter = rest.head.tag === PendingTag.Intent ? rest.head.emitter : rest.head.emission?.emitter ?? null;
+    if (emitter !== null) emitters.add(emitter);
+  }
+  return [...emitters];
+}
+
+type SnapshotStep = Extract<FanOutStep, { readonly kind: "snapshot" }>;
+
+/** The step of each pending intent met, which every machine that still holds the intent shares. */
+const thrownSteps = new WeakMap<Pending, SnapshotStep>();
+
+/** The snapshot steps of the pending intents before a receiver, and past a first receiver those behind it. */
+function thrownAhead(machine: FanOutMachine): readonly SnapshotStep[] {
+  const steps: SnapshotStep[] = [];
+  let rest = machine.pending as Stack<Pending>;
+  if (rest?.head.tag === PendingTag.Receiver) rest = rest.tail;
+  for (; rest !== null && rest.head.tag === PendingTag.Intent; rest = rest.tail) {
+    const held = thrownSteps.get(rest.head) ?? nextStep({ ...machine, pending: rest });
+    if (held.kind !== "snapshot") throw new TypeError("a pending intent asks for its snapshot");
+    thrownSteps.set(rest.head, held);
+    steps.push(held);
+  }
+  return steps;
 }
 
 function nextStep(machine: FanOutMachine): FanOutStep {
@@ -284,7 +357,8 @@ function nextStep(machine: FanOutMachine): FanOutStep {
   return assertNever(next);
 }
 
-function populationStep(outcome: Outcome): PopulationStep<State> {
+function populationStep(program: Program, stepped: Outcome): PopulationStep<State> {
+  const outcome = outcomeWithinHost(program, stepped);
   return outcome.ok ? { kind: "committed", state: outcome.value } : { kind: "failed", failure: toWire(hostRecorded(outcome.failure)) };
 }
 
@@ -304,15 +378,81 @@ function parts(resolution: ResolutionParts): Resolution {
   return assertNever(resolution);
 }
 
-/**
- * The emission of an API broadcast: no business key, origin or emitter (`Kernel.Population.Signals.broadcast`), and no
- * issuer: the host makes every call unauthenticated, since its port carries no actor (PD1, H3).
- */
-function broadcastEmission(command: Wire): Emission {
+type CommandPayloads = Readonly<{
+  publication: Publication | null;
+  broadcast: Extract<Command, { tag: CommandTag.Broadcast }>["broadcast"] | null;
+  evaluation: Extract<Command, { tag: CommandTag.EvaluateConditions }>["evaluation"] | null;
+}>;
+
+/** A command's payload for the port operations that each take one kind, any other kind there being a host fault; the
+ * one match of those operations, so a new command kind is decided here. */
+function commandPayloads(command: Wire): CommandPayloads {
   const issued = decode<Command>(command);
-  if (issued.tag !== CommandTag.Broadcast) throw new TypeError("not a broadcast");
-  const sent = issued.broadcast;
-  return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: null };
+  const none: CommandPayloads = { publication: null, broadcast: null, evaluation: null };
+  switch (issued.tag) {
+    case CommandTag.Publish: return { ...none, publication: issued.publication };
+    case CommandTag.Broadcast: return { ...none, broadcast: issued.broadcast };
+    case CommandTag.EvaluateConditions: return { ...none, evaluation: issued.evaluation };
+    case CommandTag.TimerStart:
+    case CommandTag.OverrideJobPriority:
+      return none;
+  }
+  return assertNever(issued);
+}
+
+function publicationOf(command: Wire): Publication {
+  const { publication } = commandPayloads(command);
+  if (publication === null) throw new TypeError("not a publication");
+  return publication;
+}
+
+function broadcastOf(command: Wire): NonNullable<CommandPayloads["broadcast"]> {
+  const { broadcast } = commandPayloads(command);
+  if (broadcast === null) throw new TypeError("not a broadcast");
+  return broadcast;
+}
+
+function evaluationOf(command: Wire): NonNullable<CommandPayloads["evaluation"]> {
+  const { evaluation } = commandPayloads(command);
+  if (evaluation === null) throw new TypeError("not a Conditional evaluation");
+  return evaluation;
+}
+
+/** The emission of an API broadcast: its issuer, and no business key, origin or emitter (`Kernel.Population.Signals.broadcast`). */
+function broadcastEmission(command: Wire): Emission {
+  const sent = broadcastOf(command);
+  return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer };
+}
+
+/** What a committed state hands the population. A kind added here has to be measured by `derivedBytes` before it compiles. */
+const intentsOf = (program: Program, state: State): ReturnType<typeof hostView>["broadcasts"] => hostView(program, state).broadcasts;
+type Intent = ReturnType<typeof intentsOf>[number];
+
+type SentSignal = Pick<Emission, "address" | "variables" | "businessKey" | "issuer">;
+
+function signalDelivery(sent: SentSignal, target: OccurrenceRef): Wire {
+  return toWire({ signal: { address: sent.address, variables: sent.variables, issuer: sent.issuer, target } } satisfies Delivery);
+}
+
+function signalStart(sent: SentSignal, instanceId: string, startEvent: string): Wire {
+  return startRequest({
+    startEvent, instanceId, variables: [], businessKey: sent.businessKey,
+    trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables }, issuer: sent.issuer,
+  });
+}
+
+/**
+ * The receiver whose identity takes the most canonical bytes: an instance identity may hold control characters, which
+ * JSON writes as six bytes each, and an element's identifier is an XML name, of which JSON escapes nothing.
+ */
+const widestReceiver: OccurrenceRef = {
+  processInstanceId: "\u0000".repeat(defaultBounds.instanceIdentityBytes), element: "x".repeat(chainCapacity.elementIdentifierBytes),
+  activation: Number.MAX_SAFE_INTEGER, role: ActivationRole.MultiInstanceBody,
+};
+
+function derivedBytes(intent: Intent): DerivedBytes {
+  const { processInstanceId, element } = widestReceiver;
+  return { delivery: canonicalBytes(signalDelivery(intent, widestReceiver)), start: canonicalBytes(signalStart(intent, processInstanceId, element)) };
 }
 
 function rootStart(program: Program, publicStart: string) {
@@ -325,24 +465,52 @@ function startRequest(request: StartRequest): Wire {
   return toWire(request);
 }
 
-/** A publication's criteria refusal as resolution parts; the kernel's criteria refusals only reject or refuse as
- * unsupported, as `publish` relies on too. */
-/** A publication's command-level refusal; it only rejects or refuses as unsupported, so another failure is a defect. */
+/** A command-level refusal, a form's or a publication's criteria's; it only rejects or refuses as unsupported, so another failure is a defect. */
 function refusalParts(refusal: Failure): RefusalParts {
-  const tag = refusal.tag;
+  const record = recorded(refusal);
+  if (!record.ok) throw new TypeError("publication-request-unanswered");
+  const { tag, code } = record.value;
   switch (tag) {
-    case FailureTag.Rejected: return { kind: "rejected", code: refusal.code };
-    case FailureTag.Unsupported: return { kind: "unsupported", code: refusal.code };
+    case FailureTag.Rejected: return { kind: "rejected", code };
+    case FailureTag.Unsupported: return { kind: "unsupported", code };
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
-      throw new TypeError(`publication refusal ${refusal.code} is not command-level`);
-    case HaltTag.Request:
-      throw new TypeError("publication-request-unanswered");
+      throw new TypeError(`publication refusal ${code} is not command-level`);
   }
   return assertNever(tag);
 }
 
-const criteriaRefusalParts = (refusal: Failure | null): ResolutionParts | null => refusal === null ? null : refusalParts(refusal);
+const commandRefusalParts = (refusal: Failure | null): ResolutionParts | null => refusal === null ? null : refusalParts(refusal);
+
+/** The kernel's refusals of a Timer start, and the host's own, that say more of a driver than that one date brought no start. */
+const timerRefusals: Readonly<Record<string, TimerVerdictKind.TooEarly | TimerVerdictKind.Superseded | TimerVerdictKind.Used | TimerVerdictKind.Undeployed>> = {
+  "timer-not-due": TimerVerdictKind.TooEarly,
+  "timer-start-superseded": TimerVerdictKind.Superseded,
+  "timer-start-occurrence-consumed": TimerVerdictKind.Used,
+  [timerOccurrenceClosedCode]: TimerVerdictKind.Used,
+  "definition-not-deployed": TimerVerdictKind.Undeployed,
+  "no-start-event": TimerVerdictKind.Undeployed,
+  [deploymentLostCode]: TimerVerdictKind.Undeployed,
+};
+
+function timerVerdict(resolution: JsonValue): TimerVerdict {
+  const answer = resolution as { readonly kind: string; readonly code?: string; readonly entries?: readonly { readonly kind: string; readonly instanceId?: string; readonly code?: string }[] };
+  const entry = answer.entries?.[0];
+  if (entry?.kind === "started" && entry.instanceId !== undefined) return { kind: TimerVerdictKind.Started, processInstanceId: entry.instanceId };
+  const code = answer.code ?? entry?.code;
+  if (code === undefined) throw new TypeError(`no answer of a Timer start: ${answer.kind}`);
+  // A start that failed is one refused date, whatever its code: the codes above are the population's own of the command.
+  const kind = answer.code === undefined ? TimerVerdictKind.Refused : timerRefusals[code] ?? TimerVerdictKind.Refused;
+  return kind === TimerVerdictKind.Refused || kind === TimerVerdictKind.Undeployed ? { kind, code } : { kind };
+}
+
+/** `value` as a failure that an ingress can record, `null` where this version knows none of that shape; nothing else of it is taken over. */
+export function readFailure(value: unknown): Wire | null {
+  if (!isRecord(value)) return null;
+  const { tag, code } = value;
+  const known = Object.values(FailureTag).find((name) => name === tag);
+  return known === undefined || typeof code !== "string" ? null : toWire({ tag: known, code } satisfies RecordedFailure);
+}
 
 export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   decodeCommand: (kind, json) => {
@@ -376,6 +544,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const summary = decode<DeploymentSummary>(candidate);
     return { keys: [...new Set([summary.key, ...summary.keys])], names: [...new Set(summary.messageStartNames)] };
   },
+  summaryVersions: (summary) => decode<DeploymentSummary>(summary).versions,
   summaryKey: (summary) => decode<DeploymentSummary>(summary).key,
   projectedRegistry: (readings, records) => toWire({
     counts: records.flatMap((record) => record.count === 0 ? [] : [[record.key, record.count] as const]),
@@ -395,22 +564,21 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   readingsOf: (registry) => toWire({ ...emptyCompactRegistry, readings: decode<CompactRegistry>(registry).readings }),
   currentOf: (registry, key) => compactRegistryCurrent(decode<CompactRegistry>(registry), key)?.deploymentId ?? null,
   publicationRefusal: (registry, command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
+    const publication = publicationOf(command);
     const readings = decode<CompactRegistry>(registry).readings;
-    return criteriaRefusalParts(publicationFormRefusal(issued.publication)
-      ?? criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
+    return commandRefusalParts(publicationFormRefusal(publication)
+      ?? publicationCriteriaRefusal(readings, publication));
   },
-  startRefusal: (summary, command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return criteriaRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, issued.publication.criteria));
-  },
+  broadcastRefusal: (command) => commandRefusalParts(broadcastFormRefusal(broadcastOf(command))),
+  evaluationRefusal: (command) => commandRefusalParts(evaluationFormRefusal(evaluationOf(command))),
+  startRefusal: (summary, command) =>
+    commandRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, publicationOf(command).criteria)),
   timerStartCheck: (registry, deployment, startEvent, dueMs, atMs, consumed) =>
     timerStartCheck(decode<CompactRegistry>(registry), deployment === null ? null : decode<DeploymentSummary>(deployment), startEvent, dueMs, atMs,
       consumed),
   startedInstanceId,
   timerInstanceId,
+  timerVerdict,
   nextTimerOccurrence: (summary, startEvent, afterMs) =>
     timerOccurrences(decode<DeploymentSummary>(summary), startEvent, afterMs === null ? 0 : afterMs + 1, 1)?.[0] ?? null,
   timerStartIndex: (summary, startEvent) => {
@@ -433,11 +601,10 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     return fanOutBegin(sent.commandId, ordered.map((receiver): Pending => ({ tag: PendingTag.Receiver, emission, receiver })), budget);
   },
   conditionsBegin: (command, starts, budget) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.EvaluateConditions) throw new TypeError("not a Conditional evaluation");
-    const ordered = inOrder((receiver: Receiver) => receiver, starts.map((wire) => decode<Receiver>(wire)), issued.evaluation.order);
+    const evaluation = evaluationOf(command);
+    const ordered = inOrder((receiver: Receiver) => receiver, starts.map((wire) => decode<Receiver>(wire)), evaluation.order);
     if (ordered === null) return null;
-    return fanOutBegin(issued.evaluation.commandId,
+    return fanOutBegin(evaluation.commandId,
       ordered.map((receiver): Pending => ({ tag: PendingTag.Receiver, emission: null, receiver })), budget);
   },
   fanOutPass,
@@ -453,6 +620,17 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     intents.map((intent) => decode<BroadcastIntent>(intent)), emitter),
   machineWire: machineToWire,
   machineOf: machineFromWire,
+  fanOutAhead: (machine) => {
+    const [pending, emissions] = flatPending(machine);
+    const shared = emissions.map(toWire);
+    return pending.map((item) => ({
+      receiver: item.tag === PendingTag.Receiver ? toWire(item.receiver) : null,
+      emission: item.tag === PendingTag.Receiver && item.emission !== null ? shared[item.emission]! : null,
+      bytes: canonicalBytes(toWire(item)),
+    }));
+  },
+  fanOutThrown: thrownAhead,
+  fanOutCut: cutEmitters,
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
   fanOutReach: (machine) => machine.budget,
   stopEntryBytes,
@@ -478,53 +656,34 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   renderResolution: (resolution) => resolutionJson(parts(resolution)) as JsonValue,
   renderEntries: (entries) => entries.map((wire) => fanOutEntryJson(decode<FanOutEntry>(wire)) as JsonValue),
   messageDelivery: (command, target, channel) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return toWire({ message: { target: decode<OccurrenceRef>(target), channel: decode<MessageChannel>(channel), publication: issued.publication } } satisfies Delivery);
+    const publication = publicationOf(command);
+    return toWire({ message: { target: decode<OccurrenceRef>(target), channel: decode<MessageChannel>(channel), publication } } satisfies Delivery);
   },
-  signalDelivery: (emission, target) => {
-    const sent = decode<Emission>(emission);
-    return toWire({ signal: { address: sent.address, variables: sent.variables, target: decode<OccurrenceRef>(target) } } satisfies Delivery);
-  },
-  signalStart: (emission, instanceId, startEvent) => {
-    const sent = decode<Emission>(emission);
-    return startRequest({
-      startEvent, instanceId, variables: [], businessKey: sent.businessKey,
-      trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables },
-    });
-  },
+  signalDelivery: (emission, target) => signalDelivery(decode<Emission>(emission), decode<OccurrenceRef>(target)),
+  signalStart: (emission, instanceId, startEvent) => signalStart(decode<Emission>(emission), instanceId, startEvent),
   messageStart: (command, instanceId, startEvent, channel) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    const publication = issued.publication;
+    const publication = publicationOf(command);
     return startRequest({
       startEvent, instanceId, variables: publication.variables, businessKey: publication.businessKey,
       trigger: { tag: StartTriggerTag.Message, channel: decode<MessageChannel>(channel), payload: publication.payload },
+      issuer: publication.issuer,
     });
   },
-  timerStartRequest: (instanceId, startEvent) => startRequest({ startEvent, instanceId, variables: [], businessKey: null, trigger: null }),
+  timerStartRequest: (instanceId, startEvent) =>
+    startRequest({ startEvent, instanceId, variables: [], businessKey: null, trigger: null, issuer: null }),
   conditionStart: (command, instanceId, startEvent) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.EvaluateConditions) throw new TypeError("not a Conditional evaluation");
-    const evaluation = issued.evaluation;
+    const evaluation = evaluationOf(command);
     return startRequest({
       startEvent, instanceId, variables: evaluation.variables, businessKey: evaluation.businessKey, trigger: { tag: StartTriggerTag.Condition },
+      issuer: evaluation.issuer,
     });
   },
-  publication: (command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return toWire(issued.publication);
-  },
-  messageAddress: (command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return toWire(issued.publication.message);
-  },
+  publication: (command) => toWire(publicationOf(command)),
+  messageAddress: (command) => toWire(publicationOf(command).message),
   signalReceivers: (program, state, address, emitter) =>
     signalReceiversOf(program, state, decode<SignalAddress>(address), emitter).map(toWire),
   messageReceivers: (program, state, publication) => {
-    const scanned = messageReceivers(hooks, program, state, decode<Publication>(publication));
+    const scanned = runMessageReceivers(program, state, decode<Publication>(publication));
     return scanned.ok
       ? { kind: "receivers", receivers: scanned.value.map(([ref, channel]) => [toWire(ref), toWire(channel)] as const) }
       : { kind: "refused", refusal: refusalParts(scanned.failure) };
@@ -532,44 +691,46 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   populationReach: (program, state, delivery, atMs) => {
     const sent = decode<Delivery>(delivery);
     if ("signal" in sent) {
-      // Unauthenticated, since the port carries no actor (PD1, H3), as every host-made delivery and start below.
-      const reached = reachOccurrence(hooks, program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
-      return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
+      const { address, variables, issuer, target } = sent.signal;
+      const reached = runReachOccurrence(programWithinHost(program), state, address, variables, issuer, target, atMs);
+      return reached.skipped ? { kind: "skipped" } : populationStep(program, reached.outcome);
     }
     const { target, channel, publication } = sent.message;
-    return populationStep(step(hooks, program, state, {
+    return populationStep(program, runStep(programWithinHost(program), state, {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
         payload: publication.payload as Value | null, variables: publication.variables, localVariables: publication.localVariables,
-        triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: null, answers: [],
+        triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: publication.issuer, answers: [],
       },
-    }));
+    }, null));
   },
   populationStart: (program, request, atMs) => {
     const asked = decode<StartRequest>(request);
     const input: StartInput = {
       instanceId: asked.instanceId, startEvent: rootStart(program, asked.startEvent), variables: asked.variables,
       trigger: asked.trigger ?? { tag: StartTriggerTag.Timer, logicalTimeMs: atMs }, businessKey: asked.businessKey, atMs,
-      conditionChoices: [], issuer: null, answers: [],
+      conditionChoices: [], issuer: asked.issuer, answers: [],
     };
     // A Conditional start's predicate is asked over the exact input it then starts with (CIB-EXT-0044).
     if (input.trigger.tag === StartTriggerTag.Condition) {
-      const verdict = conditionalStartVerdict(hooks, program, input);
+      const verdict = runConditionalStartVerdict(program, input);
       if (!verdict.ok) return { kind: "failed", failure: toWire(hostRecorded(verdict.failure)) };
       if (!verdict.value) return { kind: "passed" };
     }
-    return populationStep(step(hooks, program, null, { tag: InputTag.Start, payload: input }));
+    return populationStep(program, runStep(programWithinHost(program), null, { tag: InputTag.Start, payload: input }, null));
   },
   hostRefusal: (code) => toWire({ tag: FailureTag.Rejected, code } satisfies RecordedFailure),
   capacityFailure: (code) => toWire({ tag: FailureTag.Unsupported, code } satisfies RecordedFailure),
-  intentsOf: (program, state) => hostView(program, state).broadcasts.map(toWire),
+  intentsOf: (program, state) => intentsOf(program, state).map(toWire),
+  derivedBytes: (intent) => derivedBytes(decode<Intent>(intent)),
   instanceIdOf: (state) => state.instanceId,
   failureCode: (failure) => decode<RecordedFailure>(failure).code,
   signalStartReceivers: (program, deploymentId, address, variables) =>
-    signalStartReceivers(hooks, deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
+    runSignalStartReceivers(deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
   emissionAddress: (emission) => toWire(decode<Emission>(emission).address),
   emissionVariables: (emission) => toWire(decode<Emission>(emission).variables),
+  emissionThrower: (emission) => decode<Emission>(emission).emitter,
   messageStartCandidates: (program, message) => {
     const starts = rootStarts(program);
     return messageStartCandidates(program, decode<Parameters<typeof messageStartCandidates>[1]>(message)).map(([startEvent, channel]) => {

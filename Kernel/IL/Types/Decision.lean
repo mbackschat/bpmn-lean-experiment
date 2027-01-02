@@ -18,25 +18,25 @@ namespace Kernel
 /-- A `typeRef` CIB matches ignoring case (`DefaultDataTypeTransformerRegistry.java:41-61`); the reader keeps every
 spelling but the six lower-case names CIB registers a transformer for as `foreign`, which admission refuses
 (`decision.typeRef`). -/
-inductive TypeRef where
+inductive TypeRef where -- guard-exception(3): DMN's column types, a separate vocabulary from JUEL's values.
   | string | integer | boolean
-  /-- DMN `double`: carried for A3, which converts to `Value.double`; admission refuses it (`decision.typeRef`). -/
-  | double
-  /-- DMN `long` and `date` (`LongDataTypeTransformer`, `DateDataTypeTransformer`): carried so a later level converts to
-  a Java Long `Value.int` and to `Value.date` without another shape; admission refuses both (`decision.typeRef`). -/
-  | long | date
+  | double | long
+  /-- DMN `date` (`DateDataTypeTransformer`), whose values are `Value.date`. -/
+  | date
   | foreign (name : String)
 
 inductive Comparison where
   -- guard-exception(3): FEEL unary-test comparisons (decision semantics item 4), a separate expression language from JUEL's operators.
   | lt | le | gt | ge
 
-/-- A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale`, exactly as written. -/
+/-- A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale` and a `date and time(…)` its text,
+both exactly as written. -/
 inductive FeelLiteral where -- guard-exception(3): FEEL unary-test literals (decision semantics item 4), a separate expression language from JUEL's values.
   | null
   | bool (value : Bool)
   | number (coefficient : Int) (scale : Nat)
   | string (value : String)
+  | dateTime (text : String)
 
 structure Interval where
   low : FeelLiteral
@@ -84,7 +84,6 @@ structure DecisionOutput where
   typeRef : Option TypeRef
 
 structure DecisionRule where
-  -- guard-exception(19): evaluation tests entries only; CIB reports the id in decision history, outside the boundary.
   id : String
   inputs : List InputEntry
   outputs : List OutputEntry
@@ -119,19 +118,27 @@ inductive DecisionLogic where
   | literalExpression (value : LiteralDecision)
   | foreign (element : String)
 
-/-- `requires` lists the decisions its information requirements name. -/
+/-- `requires` lists the decisions its information requirements name. `version` is the decision definition's version
+for its key, which CIB numbers per key at deployment, `none` until a population stamps it, read as 1 as a process's is;
+`versionTag` its `camunda:versionTag`. With its resource's deployment and tenant they are the decision's definition
+identity (`Program.decisionDefinitions`), which a Business Rule Task's binding selects through the rule a Call's does
+(`CallBinding.selects`, R-38). -/
 structure Decision where
   id : String
   logic : DecisionLogic
   requires : List String := []
+  version : Option Nat := none
+  versionTag : Option String := none
 
-/-- One DMN resource the program carries, bound by its exact bytes. -/
+/-- One DMN resource the program carries, bound by its exact bytes; `deployment` and `tenant` are the deployment that
+carries it and its tenant, `none` until a population stamps them, as a carried process's are. -/
 structure DecisionResource where
-  -- guard-exception(19): binds the resource to its exact bytes as evidence; no evaluation reads it.
   sourceSha256 : String
   «namespace» : String
   expressionLanguage : Option String := none
   decisions : List Decision
+  deployment : Option Nat := none
+  tenant : Option String := none
 
 /-- The significant digits of `coefficient`, trailing zeros dropped: at most 15 is exact both as a Decimal128 and as a
 Java `double` (DECISION-SEMANTICS-SPEC item 4). -/

@@ -17,7 +17,10 @@ import { projectRoot } from "./pipeline-target-support.ts";
 
 type Module = Readonly<Record<string, any>>;
 
+// guard-exception(16): lean-law Kernel.ScopeOccurrenceId.outerOrder: the key orders of Kernel/State/Key.lean, whose
+// in-place text reading is TypeScript's own; multi-instance-sub-process/parallel-two-bodies-reversed orders such keys end to end.
 const key = await import(path.join(projectRoot, "packages/kernel/dist/state/key.js")) as Module;
+// guard-exception(16): lean-law Kernel.UnitRoot.rootRank: the rank of a unit root kind, which the oracle's unit order reads.
 const { rootRank } = await import(path.join(projectRoot, "packages/kernel/dist/state/root.js")) as Module;
 const { UnitRootTag } = key;
 const reversed: boolean = key.orientKeyOrder(1) < 0;

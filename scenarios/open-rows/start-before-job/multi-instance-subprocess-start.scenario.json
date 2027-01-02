@@ -1,0 +1,93 @@
+{
+  "kind": "scenario",
+  "id": "start-before-job-multi-instance-subprocess-start",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "start-before-job-multi-instance-subprocess-start",
+    "relativePath": "scenarios/open-rows/start-before-job/multi-instance-subprocess-start.bpmn",
+    "sha256": "2d763ec182ce94189dc0184788d7c9ab108757c4a1abfd1538762c2cab1f0e25",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-run-Start_Handled-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Handled",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-Start_Handled-job-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Handled",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Register",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Register-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-Confirm",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Confirm",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.4",
+      "BPMN 2.0.2 §13.3.7"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessStart.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java"
+    ]
+  }
+}

@@ -13,12 +13,17 @@ export function parseStrictJson<T = unknown>(
   return parseJson(text, label, false);
 }
 
-/** Admits a wire document's canonical unsigned integers before JavaScript can round them (AA-13). */
+/**
+ * Admits a wire document's canonical safe integers before JavaScript can round them (AA-13). One below zero stands only
+ * as a tagged Integer value (`requireUnsignedOutsideValues`).
+ */
 export function parseWireJson<T = unknown>(
   text: string,
   label = "wire document",
 ): T {
-  return parseJson(text, label, true);
+  const value = parseJson<T>(text, label, true);
+  requireUnsignedOutsideValues(value, label);
+  return value;
 }
 
 /** Preserves malformed-encoding refusal at the actual artifact byte boundary (AA-13). */
@@ -26,7 +31,19 @@ export function parseWireJsonBytes<T = unknown>(
   bytes: Uint8Array,
   label = "wire document",
 ): T {
-  return parseWireJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), label);
+  return parseWireJson(decodeUtf8(bytes), label);
+}
+
+/**
+ * Reads a JSON Schema document as strictly as a wire document but for the sign: a schema states the bounds of an
+ * Integer value, which lie below zero, and carries no value itself.
+ */
+export function parseSchemaBytes<T = unknown>(bytes: Uint8Array, label = "JSON Schema"): T {
+  return parseJson(decodeUtf8(bytes), label, true);
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
 function parseJson<T>(text: string, label: string, wireIntegers: boolean): T {
@@ -34,6 +51,24 @@ function parseJson<T>(text: string, label: string, wireIntegers: boolean): T {
   const value: unknown = JSON.parse(text);
   requireWellFormedUnicode(value, label);
   return value as T;
+}
+
+/**
+ * Refuses a wire integer below zero anywhere but as the `value` of a tagged Integer (`{"kind":"integer","value":-1}`).
+ * Every other integer field of every wire document keeps the tokenizer's lower bound, so admitting signed values adds no
+ * duty to a field that counts, orders or names something.
+ */
+function requireUnsignedOutsideValues(value: unknown, label: string): void {
+  if (typeof value === "number") {
+    if (value < 0) throw new SyntaxError(`${label} holds a negative integer outside an Integer value`);
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  const integer = !Array.isArray(value) && Object.hasOwn(value, "kind") && (value as { kind: unknown }).kind === "integer";
+  for (const [key, item] of Object.entries(value)) {
+    if (integer && key === "value" && typeof item === "number") continue;
+    requireUnsignedOutsideValues(item, label);
+  }
 }
 
 export function requireWellFormedUnicode(
@@ -202,10 +237,11 @@ function scanJsonTokens(text: string, label: string, wireIntegers: boolean): voi
         if (token === undefined) fail();
         if (wireIntegers && /^[-0-9]/u.test(token)) {
           const maximum = "9007199254740991";
-          if (!/^(?:0|[1-9][0-9]*)$/u.test(token) ||
-            token.length > maximum.length ||
-            (token.length === maximum.length && token > maximum)) {
-            throw new SyntaxError(`${label} requires canonical nonnegative safe wire integers`);
+          const magnitude = token.replace("-", "");
+          if (!/^(?:0|-?[1-9][0-9]*)$/u.test(token) ||
+            magnitude.length > maximum.length ||
+            (magnitude.length === maximum.length && magnitude > maximum)) {
+            throw new SyntaxError(`${label} requires canonical safe wire integers`);
           }
         }
         index += token.length;

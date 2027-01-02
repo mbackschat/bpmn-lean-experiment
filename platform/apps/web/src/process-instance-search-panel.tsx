@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
+import { decodeProcessInstanceSearchRequest } from "@bpmn-lean/platform-contracts";
 import type {
+  ListedInstanceBusinessKeys,
+  ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -9,29 +12,44 @@ import { Button, ButtonVariant, DataTable, DataTableResponsiveMode } from "@bpmn
 
 import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
+import { businessKeySearchHelpText, listedBusinessKeyLines, nothingFound, typedBusinessKey } from "./business-key-search.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import {
   ProcessExecutionDetailLoadKind,
   ProcessExecutionDetailLoader,
+  rereadDelay,
   ProcessInstanceExecutionDetailBoundary,
 } from "./process-instance-execution-detail.tsx";
 import type {
   ProcessExecutionDetailSelection,
+  InstanceRelease,
 } from "./process-instance-execution-detail.tsx";
+import { releasedLabel } from "./process-stop-label.ts";
 import styles from "./process-instance-search-panel.module.css";
+import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { starterLine, startersOf } from "./instance-starter.ts";
+import type { InstanceStarters } from "./instance-starter.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
+import { readAgainWhileSeen } from "./read-again.ts";
+import { isRefusedReading } from "./refused-reading.ts";
+import { WhyMissing } from "./why-missing.ts";
 
 export type ProcessInstanceSearchPanelProps = Readonly<{
   api: ProcessInstanceSearchApi;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   executionApi: ProcessExecutionApi;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances" | "getInstanceWaitingSteps">;
   operatorAuditApi: OperatorAuditApi;
   isActive: boolean;
   initialInstance?: PublicProcessInstanceIdentity;
+  /** Whether the answer that led to `initialInstance` said that the platform found it in the engine. */
+  initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
+  /** Leads to the form that sends a Message, with an instance. Absent for a person who may send it none. */
+  onSendMessage?: (processInstanceId: string) => void;
 }>;
 
 /** Global search surface for confirmed Product 2 starts and their public identity only. */
@@ -39,27 +57,40 @@ export function ProcessInstanceSearchPanel({
   api,
   definitionApi,
   executionApi,
+  incidentApi,
   operatorAuditApi,
   isActive,
   initialInstance,
+  initialFound = false,
   navigation,
+  onSendMessage,
 }: ProcessInstanceSearchPanelProps) {
   const [processInstanceId, setProcessInstanceId] = useState("");
   const [processId, setProcessId] = useState("");
   const [version, setVersion] = useState("");
   const [sourceSha256, setSourceSha256] = useState("");
+  const [businessKey, setBusinessKey] = useState("");
+  /** Whether an answer has shown that the person may see business keys, which only the platform knows. */
+  const [seesKeys, setSeesKeys] = useState(false);
+  const [keys, setKeys] = useState<ReadonlyMap<string, ListedInstanceBusinessKeys>>(new Map());
   const [instances, setInstances] = useState<
     ReadonlyArray<PublicProcessInstanceIdentity>
   >([]);
+  const [takenUp, setTakenUp] = useState<ReadonlySet<string>>(new Set());
+  const [starters, setStarters] = useState<InstanceStarters>(new Map());
+  const [released, setReleased] = useState<ReadonlyMap<string, InstanceRelease>>(new Map());
   const [activeRequest, setActiveRequest] = useState<
     ProcessInstanceSearchRequest | null
   >(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [unnamed, setUnnamed] = useState(0);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState<"search" | "more" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ProcessExecutionDetailSelection>(null);
   const detailLoader = useRef(new ProcessExecutionDetailLoader());
+  const shownDetail = useRef(detail);
+  useEffect(() => { shownDetail.current = detail; });
   const returnFocusKey = useRef<string | null>(null);
   const restoreFocus = useRef(false);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -72,27 +103,67 @@ export function ProcessInstanceSearchPanel({
   const filterProcess = navigation?.search.process;
   const filterVersion = navigation?.search.version;
   const filterSource = navigation?.search.source;
-  const filterKey = JSON.stringify([filterInstance, filterProcess, filterVersion, filterSource]);
+  const filterBusinessKey = navigation?.search.key;
+  const filterKey = JSON.stringify([filterInstance, filterProcess, filterVersion, filterSource, filterBusinessKey]);
   const previousFilterKey = useRef(filterKey);
   const collectionRequests = useRef(new LatestRequest());
+
+  const noteMarks = useCallback((page: ProcessInstanceSearchPage): void => {
+    // An answer without them is one to somebody who may not see them, or no longer.
+    setStarters((known) => page.startedBy === undefined ? new Map() : new Map([...known, ...startersOf(page)]));
+    if (page.released.length > 0) setReleased((known) => new Map([...known, ...page.released.map((release) => [release.processInstanceId, release] as const)]));
+    if (page.takenUp.length > 0) setTakenUp((known) => new Set([...known, ...page.takenUp]));
+  }, []);
+
+  const noteKeys = useCallback(({ businessKeys }: ProcessInstanceSearchPage, listed: "all" | "more" | "none"): void => {
+    if (businessKeys !== undefined) setSeesKeys(true);
+    if (listed === "none") return;
+    const added = (businessKeys ?? []).map((entry) => [entry.processInstanceId, entry] as const);
+    setKeys((known) => new Map(listed === "more" ? [...known, ...added] : added));
+  }, []);
+
+  /** Tells why nothing came. What was listed before stays, unless the platform refuses it to this person. */
+  const noteFailure = useCallback((cause: unknown): void => {
+    setError(errorMessage(cause));
+    if (!isRefusedReading(cause)) return;
+    setSeesKeys(false);
+    setInstances([]);
+    setKeys(new Map());
+    setStarters(new Map());
+    setUnnamed(0);
+    setActiveRequest(null);
+    setNextCursor(null);
+    setSearched(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isActive || seesKeys || routeInstance !== undefined) return;
+    let current = true;
+    // The answer says by a member of its own whether the person may see keys, and the form shows its field for one only then.
+    api.search({ limit: 1 }).then((page) => { if (current) noteKeys(page, "none"); }, () => undefined);
+    return () => { current = false; };
+  }, [api, isActive, noteKeys, routeInstance, seesKeys]);
 
   const runSearch = useCallback(async (request: ProcessInstanceSearchRequest): Promise<void> => {
     const generation = collectionRequests.current.begin();
     setBusy("search");
-    setError(null);
     try {
       const page = await api.search(request);
       if (!collectionRequests.current.isCurrent(generation)) return;
+      setError(null);
       setInstances(page.instances);
+      noteMarks(page);
+      noteKeys(page, "all");
+      setUnnamed(page.unnamed ?? 0);
       setActiveRequest(request);
       setNextCursor(page.nextCursor);
       setSearched(true);
     } catch (cause: unknown) {
-      if (collectionRequests.current.isCurrent(generation)) setError(errorMessage(cause));
+      if (collectionRequests.current.isCurrent(generation)) noteFailure(cause);
     } finally {
       if (collectionRequests.current.isCurrent(generation)) setBusy(null);
     }
-  }, [api]);
+  }, [api, noteFailure, noteKeys, noteMarks]);
 
   useEffect(() => {
     if (!isActive && !routed) detailLoader.current.clear(executionApi, setDetail);
@@ -106,19 +177,37 @@ export function ProcessInstanceSearchPanel({
     void detailLoader.current.load(initialInstance, executionApi, setDetail);
   }, [executionApi, initialInstance, isActive, routed]);
 
+  const initialId = initialInstance?.processInstanceId;
+  useEffect(() => {
+    if (!isActive || initialId === undefined) return;
+    let current = true;
+    // No list led to this instance, so no answer has told yet who started it.
+    api.search({ processInstanceId: initialId, limit: 1 }).then((page) => { if (current) noteMarks(page); }, () => undefined);
+    return () => { current = false; };
+  }, [api, initialId, isActive, noteMarks]);
+
   useEffect(() => {
     if (!routed || !isActive) return;
+    const shown = shownDetail.current;
+    if (shown !== null && shown.kind !== ProcessExecutionDetailLoadKind.Pending
+      && (shown.kind === ProcessExecutionDetailLoadKind.Current ? shown.instance : shown.requested).processInstanceId === routeInstance) {
+      // The reader is back from another tab: the page stands, and with it a cancellation whose outcome is still open.
+      void detailLoader.current.refresh(shown, executionApi, setDetail);
+      return () => { detailLoader.current.invalidate(executionApi); };
+    }
     let current = true;
     detailLoader.current.clear(executionApi, setDetail);
     setLookupError(null);
     if (routeInstance === undefined) return;
     void (async () => {
       try {
-        const instance = initialInstance?.processInstanceId === routeInstance
-          ? initialInstance
-          : (await api.search({ processInstanceId: routeInstance, limit: 2 })).instances
-            .find((candidate) => candidate.processInstanceId === routeInstance);
-        if (!current) return;
+        let instance = initialInstance?.processInstanceId === routeInstance ? initialInstance : undefined;
+        if (instance === undefined) {
+          const page = await api.search({ processInstanceId: routeInstance, limit: 2 });
+          if (!current) return;
+          noteMarks(page);
+          instance = page.instances.find((candidate) => candidate.processInstanceId === routeInstance);
+        }
         if (instance === undefined) throw new Error("No matching public Process instance was found.");
         await detailLoader.current.load(instance, executionApi, setDetail);
       } catch (cause: unknown) {
@@ -129,7 +218,7 @@ export function ProcessInstanceSearchPanel({
       current = false;
       detailLoader.current.invalidate(executionApi);
     };
-  }, [api, executionApi, initialInstance, isActive, routeInstance, routed]);
+  }, [api, executionApi, initialInstance, isActive, noteMarks, routeInstance, routed]);
 
   useEffect(() => {
     if (!routed || !isActive || routeInstance !== undefined) return;
@@ -139,31 +228,32 @@ export function ProcessInstanceSearchPanel({
     setProcessId(filterProcess ?? "");
     setVersion(filterVersion === undefined ? "" : String(filterVersion));
     setSourceSha256(filterSource ?? "");
-    if (filterInstance === undefined && filterProcess === undefined && filterVersion === undefined && filterSource === undefined) {
+    setBusinessKey(filterBusinessKey ?? "");
+    if ([filterInstance, filterProcess, filterVersion, filterSource, filterBusinessKey].every((filter) => filter === undefined)) {
       setBusy(null);
       if (changed) void runSearch({ limit: 2 });
       return () => { collectionRequests.current.invalidate(); };
     }
-    const request = processInstanceSearchRequest({
-      processInstanceId: filterInstance ?? "", processId: filterProcess ?? "",
-      version: filterVersion === undefined ? "" : String(filterVersion), sourceSha256: filterSource ?? "",
-    });
-    void runSearch(request);
+    try {
+      void runSearch(processInstanceSearchRequest({
+        processInstanceId: filterInstance ?? "", processId: filterProcess ?? "",
+        version: filterVersion === undefined ? "" : String(filterVersion), sourceSha256: filterSource ?? "", businessKey: filterBusinessKey ?? "",
+      }));
+    } catch (cause: unknown) {
+      setError(errorMessage(cause));
+    }
     return () => { collectionRequests.current.invalidate(); };
-  }, [filterInstance, filterKey, filterProcess, filterSource, filterVersion, isActive, routeInstance, routed, runSearch]);
+  }, [filterBusinessKey, filterInstance, filterKey, filterProcess, filterSource, filterVersion, isActive, routeInstance, routed, runSearch]);
 
   useEffect(() => {
-    if (
-      !isActive ||
-      detail?.kind !== ProcessExecutionDetailLoadKind.Current ||
-      detail.publication.current.state.status !== "running" ||
-      (!Object.hasOwn(detail.publication.current.state, "openMultiInstances")
-        && findProcessShowcase(detail.instance.definition)?.showcase?.mode !== "guided")
-    ) return;
-    const timer = window.setTimeout(() => {
-      void detailLoader.current.refresh(detail, executionApi, setDetail);
-    }, 500);
-    return () => { window.clearTimeout(timer); };
+    if (!isActive || detail === null || detail.kind === ProcessExecutionDetailLoadKind.Pending) return;
+    const polled = detail.kind === ProcessExecutionDetailLoadKind.Current
+      && (Object.hasOwn(detail.publication.current.state, "openMultiInstances")
+        || findProcessShowcase(detail.instance.definition)?.showcase?.mode === "guided");
+    const delay = rereadDelay(detail, polled);
+    if (delay === null) return;
+    // Nobody reads a page that is not seen.
+    return readAgainWhileSeen(document, delay, async () => { await detailLoader.current.refresh(detail, executionApi, setDetail); });
   }, [detail, executionApi, isActive]);
 
   useEffect(() => () => {
@@ -197,7 +287,7 @@ export function ProcessInstanceSearchPanel({
     return (
       <section className={styles.panel}>
         <h2>Process instance</h2>
-        <Button variant={ButtonVariant.Secondary} onPress={backToCollection}>Back to Process instances</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={backToCollection}>Back to Process instances</Button>
         {lookupError === null
           ? <p role="status">Finding the public Process instance…</p>
           : <p role="alert">Process instance unavailable. {lookupError}</p>}
@@ -210,36 +300,47 @@ export function ProcessInstanceSearchPanel({
       <ProcessInstanceExecutionDetailBoundary
         api={executionApi}
         definitionApi={definitionApi}
+        incidentApi={incidentApi}
+        isActive={isActive}
         operatorAuditApi={operatorAuditApi}
         onBack={backToCollection}
-        onUnavailable={(requested, message) => {
-          executionApi.invalidate();
-          setDetail({ kind: ProcessExecutionDetailLoadKind.Failed, requested, message });
+        onReadAgain={(shown) => {
+          if (shown.kind !== ProcessExecutionDetailLoadKind.Pending) void detailLoader.current.refresh(shown, executionApi, setDetail);
         }}
         state={detail}
+        takenUp={detailInstance !== undefined
+          && (takenUp.has(detailInstance.processInstanceId) || (initialFound && detailInstance.processInstanceId === initialInstance?.processInstanceId))}
+        startedBy={detailInstance === undefined ? null : starterLine(starters, detailInstance.processInstanceId)}
+        released={detailInstance === undefined ? null : released.get(detailInstance.processInstanceId) ?? null}
         {...(navigation === undefined ? {} : { navigation })}
+        {...(onSendMessage === undefined ? {} : { onSendMessage })}
       />
     );
   }
 
   async function search(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    const request = processInstanceSearchRequest({
-      processInstanceId,
-      processId,
-      version,
-      sourceSha256,
-    });
+    // A field that is not shown is not searched by, although an address that somebody sent may have filled it.
+    const typedKey = seesKeys ? businessKey : "";
+    let request: ProcessInstanceSearchRequest;
+    try {
+      request = decodeProcessInstanceSearchRequest(processInstanceSearchRequest({ processInstanceId, processId, version, sourceSha256, businessKey: typedKey }));
+    } catch (cause: unknown) {
+      setError(errorMessage(cause));
+      return;
+    }
     if (navigation !== undefined) {
-      const { filterInstance: _filterInstance, process: _process, version: _version, source: _source, ...rest } = navigation.search;
+      const { filterInstance: _filterInstance, process: _process, version: _version, source: _source, key: _key, ...rest } = navigation.search;
       const changed = processInstanceId !== (filterInstance ?? "") || processId !== (filterProcess ?? "") ||
-        version !== (filterVersion === undefined ? "" : String(filterVersion)) || sourceSha256 !== (filterSource ?? "");
+        version !== (filterVersion === undefined ? "" : String(filterVersion)) || sourceSha256 !== (filterSource ?? "") ||
+        request.businessKey !== filterBusinessKey;
       navigation.navigate({
         ...rest,
         ...(request.processInstanceId === undefined ? {} : { filterInstance: request.processInstanceId }),
         ...(request.processId === undefined ? {} : { process: request.processId }),
         ...(request.version === undefined ? {} : { version: request.version }),
         ...(request.sourceSha256 === undefined ? {} : { source: request.sourceSha256 }),
+        ...(request.businessKey === undefined ? {} : { key: request.businessKey }),
       });
       if (changed) return;
     }
@@ -252,7 +353,6 @@ export function ProcessInstanceSearchPanel({
     }
     const generation = collectionRequests.current.begin();
     setBusy("more");
-    setError(null);
     try {
       const accumulatedIds = new Set(
         instances.map(({ processInstanceId: id }) => id),
@@ -263,10 +363,14 @@ export function ProcessInstanceSearchPanel({
         accumulatedIds,
       );
       if (!collectionRequests.current.isCurrent(generation)) return;
+      setError(null);
       setInstances((current) => [...current, ...page.instances]);
+      noteMarks(page);
+      noteKeys(page, "more");
+      setUnnamed((known) => known + (page.unnamed ?? 0));
       setNextCursor(page.nextCursor);
     } catch (cause: unknown) {
-      if (collectionRequests.current.isCurrent(generation)) setError(errorMessage(cause));
+      if (collectionRequests.current.isCurrent(generation)) noteFailure(cause);
     } finally {
       if (collectionRequests.current.isCurrent(generation)) setBusy(null);
     }
@@ -281,11 +385,12 @@ export function ProcessInstanceSearchPanel({
         <div>
           <p className={styles.eyebrow}>Find an instance</p>
           <h2 id="process-instance-search-heading" ref={collectionHeading} tabIndex={-1}>Process instances</h2>
-          <p>Instances started through this app, including scheduled and message-triggered starts.</p>
+          <p>Instances started through this app, including scheduled and message-triggered starts, and those the platform found in the engine after a restore.</p>
         </div>
       </div>
 
       <form
+        data-only-shows
         className={styles.form}
         onSubmit={(event) => { void search(event); }}
       >
@@ -330,17 +435,37 @@ export function ProcessInstanceSearchPanel({
             onChange={(event) => { setSourceSha256(event.currentTarget.value); }}
           />
         </label>
-        <Button type="submit" isPending={busy !== null}>
+        {seesKeys ? (
+          <div className={styles.keyField}>
+            <label>
+              Business key
+              <input
+                name="businessKey"
+                type="text"
+                value={businessKey}
+                aria-describedby="business-key-search-help"
+                onChange={(event) => { setBusinessKey(event.currentTarget.value); }}
+              />
+            </label>
+            <p id="business-key-search-help">{businessKeySearchHelpText}</p>
+          </div>
+        ) : null}
+        <Button everyPress type="submit" isPending={busy !== null}>
           {busy === "search" ? "Searching…" : "Search"}
         </Button>
       </form>
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      {searched && instances.length === 0 ? (
-        <p className={styles.empty}>No process instances match these filters.</p>
+      <UnnamedInstances unnamed={unnamed} hasMore={nextCursor !== null} isFiltered={activeRequest !== null && [activeRequest.processId, activeRequest.version, activeRequest.sourceSha256].some((filter) => filter !== undefined)} />
+      {searched && instances.length === 0 && unnamed === 0 ? (
+        <NothingFound request={activeRequest ?? {}} />
       ) : (
         <ProcessInstanceSearchTable
           instances={instances}
+          takenUp={takenUp}
+          released={released}
+          keys={keys}
+          starters={starters}
           onOpen={(instance, row) => {
             returnFocusKey.current = instance.processInstanceId;
             rowRefs.current.set(instance.processInstanceId, row);
@@ -354,7 +479,7 @@ export function ProcessInstanceSearchPanel({
         />
       )}
       {nextCursor === null ? null : (
-        <Button
+        <Button everyPress
           className={styles.loadMore!}
           variant={ButtonVariant.Secondary}
           isPending={busy !== null}
@@ -367,12 +492,47 @@ export function ProcessInstanceSearchPanel({
   );
 }
 
+/** What the list lacks. A person looking for one of these must not take it for one that never was. Whether it matches a filter, nobody can say. */
+export function UnnamedInstances({ unnamed, hasMore, isFiltered }: Readonly<{ unnamed: number; hasMore: boolean; isFiltered: boolean }>) {
+  if (unnamed === 0) return null;
+  const missing = isFiltered ? "may be missing" : unnamed === 1 ? "is missing" : "are missing";
+  return (
+    <p role="status">
+      {hasMore ? "So far, " : ""}{unnamed === 1 ? `1 Process instance ${missing} here, because the platform cannot read its record.` : `${unnamed} Process instances ${missing} here, because the platform cannot read their records.`}
+      {" "}The log of the platform server names {unnamed === 1 ? "it" : "them"}.
+    </p>
+  );
+}
+
+/** The place of an empty list. */
+export function NothingFound({ request }: Readonly<{ request: ProcessInstanceSearchRequest }>) {
+  const { sentences, reasons } = nothingFound(request);
+  return (
+    <div className={styles.empty}>
+      {sentences.map((sentence) => <p key={sentence}>{sentence}</p>)}
+      <WhyMissing reasons={reasons} />
+    </div>
+  );
+}
+
 export function ProcessInstanceSearchTable({
   instances,
+  takenUp = new Set(),
+  released = new Map(),
+  keys = new Map(),
+  starters = new Map(),
   onOpen = () => undefined,
   registerRow = () => undefined,
 }: Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
+  /** The IDs of those that the platform found in the engine. */
+  takenUp?: ReadonlySet<string>;
+  /** Those that an operator released, by their IDs. */
+  released?: ReadonlyMap<string, InstanceRelease>;
+  /** The business keys that the person may see, by the instances' IDs. */
+  keys?: ReadonlyMap<string, ListedInstanceBusinessKeys>;
+  /** Who started them, as far as the person may see it. */
+  starters?: InstanceStarters;
   onOpen?: (instance: PublicProcessInstanceIdentity, row: HTMLButtonElement) => void;
   registerRow?: (processInstanceId: string, row: HTMLButtonElement | null) => void;
 }>) {
@@ -399,13 +559,13 @@ export function ProcessInstanceSearchTable({
         cell: (instance) => <strong>{findProcessShowcase(instance.definition)?.title ?? instance.definition.processId}</strong>,
       }, {
         id: "instance", header: "Instance ID", responsiveLabel: "Instance ID",
-        cell: (instance) => <code>{instance.processInstanceId}</code>,
+        cell: (instance) => <><code>{instance.processInstanceId}</code>{takenUp.has(instance.processInstanceId) ? <p>Found in the engine</p> : null}{released.has(instance.processInstanceId) ? <p>{releasedLabel}</p> : null}{[...listedBusinessKeyLines(keys.get(instance.processInstanceId)), starterLine(starters, instance.processInstanceId)].map((line) => line === null ? null : <p className={styles.businessKey} key={line}>{line}</p>)}</>,
       }, {
         id: "version", header: "Definition version", responsiveLabel: "Definition version",
         cell: (instance) => <span>{instance.definition.version}</span>,
       }, {
         id: "action", header: "Action", responsiveLabel: "Action",
-        cell: (instance) => <Button
+        cell: (instance) => <Button everyPress
           variant={ButtonVariant.Secondary}
           ref={(row) => { registerRow(instance.processInstanceId, row); }}
           onPress={(event) => {
@@ -425,7 +585,9 @@ export function processInstanceSearchRequest(fields: Readonly<{
   processId: string;
   version: string;
   sourceSha256: string;
+  businessKey?: string;
 }>): ProcessInstanceSearchRequest {
+  const businessKey = typedBusinessKey(fields.businessKey ?? "");
   return {
     limit: 2,
     ...(fields.processInstanceId === ""
@@ -434,6 +596,7 @@ export function processInstanceSearchRequest(fields: Readonly<{
     ...(fields.processId === "" ? {} : { processId: fields.processId }),
     ...(fields.version === "" ? {} : { version: Number(fields.version) }),
     ...(fields.sourceSha256 === "" ? {} : { sourceSha256: fields.sourceSha256 }),
+    ...(businessKey === undefined ? {} : { businessKey }),
   };
 }
 

@@ -46,19 +46,12 @@ function unresolvedReference(warning: unknown): UnresolvedReference | undefined 
     : undefined;
 }
 
-export async function importBpmnGraph(
-  xml: string,
-  deadlineMs: number,
-): Promise<ImportedBpmnGraph> {
+export async function importBpmnGraph(xml: string): Promise<ImportedBpmnGraph> {
   const moddle = new BpmnModdle({
     bpmn: bpmn202ModdleDescriptor,
     bpmnLean: configuredTaskModdle,
   });
-  const result = await withDeadline(
-    () => moddle.fromXML(xml),
-    deadlineMs,
-    "bpmn-moddle import",
-  );
+  const result = await moddle.fromXML(xml);
   if (
     typeof result !== "object" ||
     result === null ||
@@ -167,24 +160,4 @@ export function parserFailureDiagnostics(
       evidence: readMessage(error, "bpmn-moddle import failed."),
     },
   ];
-}
-
-export function withDeadline<T>(
-  operation: () => Promise<T>,
-  timeoutMs: number,
-  operationName: string,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${operationName} exceeded ${timeoutMs}ms`)),
-      timeoutMs,
-    );
-  });
-  const operationPromise = Promise.resolve().then(operation);
-  return Promise.race([operationPromise, deadline]).finally(() => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-  });
 }

@@ -1,23 +1,30 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { AppShell, AppWorkspace } from "./app-shell";
+import { LaterPart, laterPart } from "./later-part.ts";
+import { Leaving, leavingFor, ownMoves } from "./leaving.ts";
+import { useSignedInPerson } from "./signed-in-person.ts";
+import { mayLoseSomething } from "./typed-entries.ts";
 import { WorkWorkspace } from "./work-workspace";
 import { validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./navigation/route-search.ts";
 import type { DefinitionSearch, OperationsSearch, WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
-const DefinitionWorkspace = lazy(async () => ({ default: (await import("./deferred-definition-workspace")).DeferredDefinitionWorkspace }));
-const OperationsWorkspace = lazy(async () => ({ default: (await import("./deferred-operations-workspace")).DeferredOperationsWorkspace }));
-const CapabilitiesPanel = lazy(async () => ({ default: (await import("./capabilities-panel")).CapabilitiesPanel }));
+const DefinitionWorkspace = laterPart(async () => (await import("./deferred-definition-workspace")).DeferredDefinitionWorkspace);
+const OperationsWorkspace = laterPart(async () => (await import("./deferred-operations-workspace")).DeferredOperationsWorkspace);
+const CapabilitiesPanel = laterPart(async () => (await import("./capabilities-panel")).CapabilitiesPanel);
 
 export type AppProps = Readonly<{ origin: string; productVersion: string }>;
 
 export function App({ origin, productVersion }: AppProps) {
   const router = useRouter();
+  const { me: signedIn, askAgain } = useSignedInPerson(origin);
+  const isOperator = signedIn?.isOperator ?? null;
+  const operator = useMemo(() => ({ isOperator, askAgain }), [isOperator, askAgain]);
   const location = useRouterState({ select: (state) => state.location });
   const workspace = workspaceAt(location.pathname);
-  const [initialInstance, setInitialInstance] = useState<PublicProcessInstanceIdentity>();
+  const [initial, setInitial] = useState<Readonly<{ initialInstance: PublicProcessInstanceIdentity; initialFound: boolean }>>();
   const [retained, setRetained] = useState<Partial<Record<AppWorkspace, string>>>({});
   const retainedRef = useRef(retained);
   const [notice, setNotice] = useState<string | null>(null);
@@ -48,45 +55,42 @@ export function App({ origin, productVersion }: AppProps) {
     setRetained(next);
   }, []);
   useBlocker({
-    enableBeforeUnload: Object.keys(retained).length > 0,
-    shouldBlockFn: ({ next }) => {
-      const retained = retainedRef.current;
-      let blocked = false;
-      switch (next.pathname) {
-        case "/work": blocked = retained.work !== undefined && validateWorkSearch(next.search).task !== retained.work; break;
-        case "/operations": blocked = retained.operations !== undefined && validateOperationsSearch(next.search).incident !== retained.operations; break;
-        case "/definitions": blocked = retained.definitions !== undefined && validateDefinitionSearch(next.search).model !== retained.definitions; break;
-        case "/about": break;
-        default: blocked = Object.keys(retained).length > 0;
-      }
-      if (blocked) setNotice("Resolve the pending or uncertain action before leaving its selected item.");
-      return blocked;
+    // A page that hid itself is being replaced, and its person has answered the question already.
+    enableBeforeUnload: () => !document.body.hidden && mayLoseSomething(retainedRef.current),
+    shouldBlockFn: ({ action, next }) => {
+      const leaving = leavingFor({ action, next, retained: retainedRef.current });
+      if (leaving === Leaving.Unresolved) setNotice("Resolve the pending or uncertain action before leaving its selected item.");
+      return leaving !== Leaving.Goes;
     },
   });
+  const shownPath = useCallback(() => router.state.location.pathname, [router]);
   const workNavigation = useMemo<WorkspaceNavigation<WorkSearch>>(() => ({
     search: workSearch,
-    navigate: (search, replace = false) => {
-      if (router.state.location.pathname === "/work") void router.navigate({ to: "/work", search, replace });
-      else setSaved((current) => ({ ...current, work: search }));
-    },
+    navigate: ownMoves({
+      pathname: "/work", shownPath,
+      show: (search, replace) => { void router.navigate({ to: "/work", search, replace }); },
+      keep: (search) => { setSaved((current) => ({ ...current, work: search })); },
+    }),
     retainSelection: (key) => retain(AppWorkspace.Work, key),
-  }), [router, workSearch, retain]);
+  }), [router, shownPath, workSearch, retain]);
   const definitionNavigation = useMemo<WorkspaceNavigation<DefinitionSearch>>(() => ({
     search: definitionSearch,
-    navigate: (search, replace = false) => {
-      if (router.state.location.pathname === "/definitions") void router.navigate({ to: "/definitions", search, replace, resetScroll: false });
-      else setSaved((current) => ({ ...current, definitions: search }));
-    },
+    navigate: ownMoves({
+      pathname: "/definitions", shownPath,
+      show: (search, replace) => { void router.navigate({ to: "/definitions", search, replace, resetScroll: false }); },
+      keep: (search) => { setSaved((current) => ({ ...current, definitions: search })); },
+    }),
     retainSelection: (key) => retain(AppWorkspace.Definitions, key),
-  }), [router, definitionSearch, retain]);
+  }), [router, shownPath, definitionSearch, retain]);
   const operationsNavigation = useMemo<WorkspaceNavigation<OperationsSearch>>(() => ({
     search: operationsSearch,
-    navigate: (search, replace = false) => {
-      if (router.state.location.pathname === "/operations") void router.navigate({ to: "/operations", search, replace });
-      else setSaved((current) => ({ ...current, operations: search }));
-    },
+    navigate: ownMoves({
+      pathname: "/operations", shownPath,
+      show: (search, replace) => { void router.navigate({ to: "/operations", search, replace }); },
+      keep: (search) => { setSaved((current) => ({ ...current, operations: search })); },
+    }),
     retainSelection: (key) => retain(AppWorkspace.Operations, key),
-  }), [router, operationsSearch, retain]);
+  }), [router, shownPath, operationsSearch, retain]);
 
   function destination(next: AppWorkspace) {
     switch (next) {
@@ -102,17 +106,18 @@ export function App({ origin, productVersion }: AppProps) {
       {notice === null ? null : <p role="alert">{notice}</p>}
       <AppShell
         activeWorkspace={workspace}
+        signedIn={signedIn}
         homeHref={router.history.createHref(router.buildLocation({ to: "/work", search: {} }).href)}
         onHome={() => { void router.navigate({ to: "/work", search: {} }); }}
         navigationHref={(next) => router.history.createHref(router.buildLocation(destination(next)).href)}
         onNavigate={(next) => { void router.navigate(destination(next)); }}
-        about={<Suspense fallback={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></Suspense>}
+        about={<LaterPart loading={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></LaterPart>}
         work={<WorkWorkspace origin={origin} navigation={workNavigation} />}
-        operations={<Suspense fallback={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...(initialInstance === undefined ? {} : { initialInstance })} /></Suspense>}
-        definitions={<Suspense fallback={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} navigation={definitionNavigation} onOpenInstance={(instance) => {
-          setInitialInstance(instance);
+        operations={<LaterPart loading={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} operator={operator} navigation={operationsNavigation} {...initial} /></LaterPart>}
+        definitions={<LaterPart loading={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} operator={operator} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
+          setInitial({ initialInstance: instance, initialFound: found });
           void router.navigate({ to: "/operations", search: { instance: instance.processInstanceId } });
-        }} /></Suspense>}
+        }} /></LaterPart>}
       />
     </>
   );

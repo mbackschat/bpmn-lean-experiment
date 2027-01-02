@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_StartListenerMessageName"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-begin-writes:start-listener-message-name">
+  <bpmn:message id="Message_Notice" name="${channel}" />
+  <bpmn:process id="Process_StartListenerMessageName" name="A start listener writes the variable the Message name of its Human Task's boundary reads" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Host_Work" name="Work and await a notice">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('channel', 'late')}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Notice" name="Notice received" attachedToRef="Host_Work">
+      <bpmn:messageEventDefinition id="MED_Notice" messageRef="Message_Notice" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Handler_Notice" name="Handle the notice" />
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:endEvent id="End_Notice" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Host_Work" sourceRef="Start_Order" targetRef="Host_Work" />
+    <bpmn:sequenceFlow id="Flow_Host_Work_End_Work" sourceRef="Host_Work" targetRef="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Notice_Handler_Notice" sourceRef="Notice" targetRef="Handler_Notice" />
+    <bpmn:sequenceFlow id="Flow_Handler_Notice_End_Notice" sourceRef="Handler_Notice" targetRef="End_Notice" />
+  </bpmn:process>
+</bpmn:definitions>

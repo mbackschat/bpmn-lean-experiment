@@ -1,0 +1,89 @@
+{
+  "kind": "scenario",
+  "id": "event-subprocess-before-jobs-second-interrupting",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "event-subprocess-before-jobs-second-interrupting",
+    "relativePath": "scenarios/open-rows/event-subprocess-before-jobs/second-interrupting.bpmn",
+    "sha256": "1f1c39b6ba0bdb95c20477540526fa0365799d04071815111bf805461be53e3f",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Start_Amended",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Amended",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_OrderAmended"
+        }
+      }
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s03-deliver-Start_Cancelled",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Cancelled",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_OrderCancelled"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s04-run-Amend-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Amend",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Close",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Close",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCreateConcurrentExecution.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

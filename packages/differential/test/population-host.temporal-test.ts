@@ -2,7 +2,7 @@
  * Hosted witnesses of the population ingress ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
  * population scenarios replayed through the Temporal ingress, its deployment Workflows and process chains answer every
  * command with the kernel population runner's resolution and leave each instance in the runner's status with the same
- * open waits. Receivers step at host time, so logical times are not compared. One replay runs with an ingress forced to
+ * variables and open waits. Receivers step at host time, so logical times are not compared. One replay runs with an ingress forced to
  * continue as new every few events, so commands settle across its Runs, mid-fan-out included.
  */
 import assert from "node:assert/strict";
@@ -12,17 +12,18 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 
 import { runPopulation, timerInstanceId } from "@bpmn-lean/kernel";
-import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId, type JsonValue } from "@bpmn-lean/temporal-host/client";
+import { ProcessClient, type PopulationClient, Scheduling, processInstanceWorkflowId, type JsonValue } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
+import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { deploymentOrder, populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput, type PopulationScenarioDocument } from "./scenario-discovery.ts";
+import { createdPopulation } from "../../temporal-host/test/fixtures/created-population.ts";
 
 const taskQueue = "bpmn-lean-differential-population-host";
-const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 const deadlineMs = 20_000;
 
 /** One witness each of the hosted population's mechanisms. */
@@ -35,6 +36,11 @@ const witnesses = [
   "scenarios/open-rows/signal-broadcast-population/broadcast-replay.population-scenario.json",
   "scenarios/open-rows/signal-broadcast-population/emitter-first-cascade.population-scenario.json",
   "scenarios/open-rows/signal-broadcast-population/sibling-branch-cascade.population-scenario.json",
+  "scenarios/open-rows/signal-broadcast-population/thrown-signal-receiver-fails.population-scenario.json",
+  // Receivers in called instances, in the order of their root instances.
+  "scenarios/open-rows/signal-broadcast-population/kernel-two-bids-one-award.population-scenario.json",
+  // A wait in a called process of another deployment, by the called instance's own identity and business key.
+  "scenarios/open-rows/call-binding-versions/callee-wait-in-another-deployment.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-select-one-of-two-instances.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-ambiguous-two-instances.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-none-no-start-definition.population-scenario.json",
@@ -42,17 +48,23 @@ const witnesses = [
   "scenarios/open-rows/message-start-population/object-valued-criterion-with-start.population-scenario.json",
   "scenarios/open-rows/message-start-population/publish-falls-back-to-start.population-scenario.json",
   "scenarios/open-rows/message-start-population/publish-waiting-catch-wins-over-start.population-scenario.json",
+  "scenarios/open-rows/message-start-population/publish-waiting-receive-task-wins-over-start.population-scenario.json",
   "scenarios/open-rows/message-start-population/start-only-with-criteria.population-scenario.json",
   "scenarios/open-rows/message-start-population/start-replay-different-content.population-scenario.json",
   "scenarios/open-rows/conditional-start-population/one-start-fails-others-start.population-scenario.json",
   "scenarios/open-rows/conditional-start-population/two-definitions-one-request.population-scenario.json",
   "scenarios/message-key-correlation/unique.population-scenario.json",
+  // The issuer: `camunda:initiator` variables hold the user each start was made as, whichever Workflow handed it on.
+  "scenarios/open-rows/signal-broadcast-population/issuer-broadcast.population-scenario.json",
+  "scenarios/open-rows/signal-broadcast-population/issuer-thrown-signal.population-scenario.json",
+  "scenarios/open-rows/message-start-population/issuer-publication.population-scenario.json",
+  "scenarios/open-rows/conditional-start-population/issuer-evaluation.population-scenario.json",
 ];
 
 type Step = Readonly<Record<string, JsonValue>>;
 type Expected = Readonly<{
   steps: readonly Readonly<{ commandId: string; resolution: JsonValue }>[];
-  processStates: readonly Readonly<{ instanceId: string; status: string; openWaits: readonly Readonly<{ id: Readonly<{ elementId: string }> }>[] }>[];
+  processStates: readonly Readonly<{ instanceId: string; status: string; variables: JsonValue; openWaits: readonly Readonly<{ id: Readonly<{ elementId: string }> }>[] }>[];
 }>;
 
 let environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
@@ -69,7 +81,7 @@ before(async () => {
     connection: environment.nativeConnection,
     taskQueue,
     scriptTimeoutMs: 1_000,
-    effects: async () => ({ kind: EffectResultKind.Success, outputs: [] }),
+    effects: [],
   });
   running = worker.run();
   processes = new ProcessClient(environment.client, taskQueue);
@@ -98,7 +110,7 @@ async function quiet(population: PopulationClient): Promise<void> {
 async function replay(relativePath: string, document: PopulationScenarioDocument, rolloverEvents: number | null) {
   const sources = await populationPrograms(relativePath, document);
   const name = `population-${randomUUID()}`;
-  const population = new PopulationClient(environment.client, taskQueue, name, config, rolloverEvents);
+  const population = await createdPopulation(environment.client, taskQueue, name, config, { rolloverEvents });
   const steps = document.steps as readonly Step[];
   const order = deploymentOrder((document as unknown as Readonly<{ definitions: readonly Step[] }>).definitions
     .map((definition) => definition["definitionRef"] as string), steps);
@@ -108,9 +120,9 @@ async function replay(relativePath: string, document: PopulationScenarioDocument
     const program = sources[next] as JsonValue;
     const definitionRef = order[next] as string;
     const deploymentRequestId = `${name}:${String(next)}`;
-    const answer = await population.registerDeployment({ deploymentRequestId, digest: definitionRef, program });
-    // The registry records the answer the caller received, deploy time included, across the start Activity's await.
-    assert.deepEqual(await population.deployment(deploymentRequestId), answer, `${relativePath}: deployment ${deploymentRequestId}`);
+    const answer = await population.registerDeployment({ deploymentRequestId, label: null, digest: definitionRef, program });
+    // The registry records the digest and the answer the caller received, deploy time included, across the start Activity's await.
+    assert.deepEqual(await population.deployment(deploymentRequestId), { deploymentRequestId, digest: definitionRef, answer }, `${relativePath}: deployment ${deploymentRequestId}`);
     if ("deploymentId" in answer) deployed.set(definitionRef, { deploymentId: answer.deploymentId, program });
     next += 1;
   };
@@ -169,8 +181,8 @@ async function witnessed(rolloverEvents: number | null, only: readonly string[])
     assert.deepEqual(resolutions, expected.steps.map((step) => step.resolution), scenario.relativePath);
     for (const state of expected.processStates) {
       const observed = await processes.observation(chains.get(state.instanceId) ?? processInstanceWorkflowId(name, state.instanceId)) as Expected["processStates"][number];
-      assert.deepEqual([observed.status, observed.openWaits.map((wait) => wait.id.elementId)],
-        [state.status, state.openWaits.map((wait) => wait.id.elementId)], `${scenario.relativePath}: ${state.instanceId}`);
+      assert.deepEqual([observed.status, observed.variables, observed.openWaits.map((wait) => wait.id.elementId)],
+        [state.status, state.variables, state.openWaits.map((wait) => wait.id.elementId)], `${scenario.relativePath}: ${state.instanceId}`);
     }
     compared += 1;
   }
@@ -182,7 +194,8 @@ test("each population mechanism answers through the hosted ingress as through th
 });
 
 test("commands settle with the runner's resolutions while the ingress continues as new between their receivers", async () => {
-  const fanOuts = witnesses.filter((witness) => witness.includes("broadcast-two-definitions") || witness.includes("one-start-fails"));
+  const fanOuts = witnesses.filter((witness) =>
+    witness.includes("broadcast-two-definitions") || witness.includes("one-start-fails") || witness.includes("/issuer-broadcast"));
   assert.equal(await witnessed(12, fanOuts), fanOuts.length);
 });
 
@@ -203,8 +216,8 @@ test("a population start onto a directly started chain of its instance identity 
   if (input.kind === "refused") throw new Error(`${relativePath} is refused`);
   const program = JSON.parse(JSON.stringify(input.program)) as JsonValue;
   const name = `population-${randomUUID()}`;
-  const population = new PopulationClient(environment.client, taskQueue, name, config);
-  const deployed = await population.registerDeployment({ deploymentRequestId: name, digest: "timer-start-event", program });
+  const population = await createdPopulation(environment.client, taskQueue, name, config);
+  const deployed = await population.registerDeployment({ deploymentRequestId: name, label: null, digest: "timer-start-event", program });
   if (!("deploymentId" in deployed)) throw new Error(`deployment refused: ${deployed.refused}`);
   const startEvent = "TimerStart_PT1S";
   const dueMs = deployed.deployedAtMs + 1_000;

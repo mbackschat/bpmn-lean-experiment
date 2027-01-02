@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions_Discount" targetNamespace="urn:bpmn-lean:showcase:discount">
+  <bpmn:process id="Process_Discount" name="Grant a discount" isExecutable="true">
+    <bpmn:startEvent id="OrderReceived" name="Order received" />
+    <bpmn:userTask id="RegisterOrder" name="Register the order" camunda:candidateGroups="reviewers">
+      <bpmn:extensionElements>
+        <camunda:formData><camunda:formField id="customerClass" type="string" /></camunda:formData>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:businessRuleTask id="LookUpDiscount" name="Look up the discount" camunda:decisionRef="discount" camunda:mapDecisionResult="singleEntry" camunda:resultVariable="discount" />
+    <bpmn:userTask id="ConfirmDiscount" name="Confirm the discount" camunda:candidateGroups="reviewers">
+      <bpmn:extensionElements>
+        <camunda:formData><camunda:formField id="discount" type="string" /></camunda:formData>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="DiscountGranted" name="Discount granted" />
+    <bpmn:sequenceFlow id="Flow_Received_Register" sourceRef="OrderReceived" targetRef="RegisterOrder" />
+    <bpmn:sequenceFlow id="Flow_Register_LookUp" sourceRef="RegisterOrder" targetRef="LookUpDiscount" />
+    <bpmn:sequenceFlow id="Flow_LookUp_Confirm" sourceRef="LookUpDiscount" targetRef="ConfirmDiscount" />
+    <bpmn:sequenceFlow id="Flow_Confirm_Granted" sourceRef="ConfirmDiscount" targetRef="DiscountGranted" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DirectAndThroughJoin" targetNamespace="urn:bpmn-lean:scenarios:before-job-order:DirectAndThroughJoin">
+  <process id="Process_DirectAndThroughJoin" name="A Parallel split reaching the asyncBefore Inclusive join Join first through the Task Pass and second directly" isExecutable="true">
+    <startEvent id="Started" />
+    <parallelGateway id="Split" name="Split" />
+    <task id="Pass" name="Pass" />
+    <inclusiveGateway id="Join" name="Join" camunda:asyncBefore="true" />
+    <userTask id="After" name="After" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <sequenceFlow id="Flow_Through" sourceRef="Split" targetRef="Pass" />
+    <sequenceFlow id="Flow_Direct" sourceRef="Split" targetRef="Join" />
+    <sequenceFlow id="Flow_Passed" sourceRef="Pass" targetRef="Join" />
+    <sequenceFlow id="Flow_After" sourceRef="Join" targetRef="After" />
+  </process>
+</definitions>

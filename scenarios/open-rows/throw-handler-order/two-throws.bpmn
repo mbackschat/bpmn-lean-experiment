@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_TwoThrows"
+  targetNamespace="urn:bpmn-lean:scenarios:throw-handler-order:two-throws">
+  <bpmn:signal id="Signal_First" name="first notice" />
+  <bpmn:signal id="Signal_Second" name="second notice" />
+  <bpmn:process id="Process_TwoThrows" name="Send two notices one after the other" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:intermediateThrowEvent id="NotifyFirst" name="Send the first notice"><bpmn:signalEventDefinition id="Definition_NotifyFirst" signalRef="Signal_First" /></bpmn:intermediateThrowEvent>
+    <bpmn:intermediateThrowEvent id="NotifySecond" name="Send the second notice"><bpmn:signalEventDefinition id="Definition_NotifySecond" signalRef="Signal_Second" /></bpmn:intermediateThrowEvent>
+    <bpmn:subProcess id="Write_Thrower" name="Record the thrower">
+      <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">thrower</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+      <bpmn:startEvent id="WriteStarted_Thrower" />
+      <bpmn:endEvent id="WriteEnded_Thrower" />
+      <bpmn:sequenceFlow id="Flow_Write_Thrower" sourceRef="WriteStarted_Thrower" targetRef="WriteEnded_Thrower" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Start_NotifyFirst" sourceRef="Start" targetRef="NotifyFirst" />
+    <bpmn:sequenceFlow id="Flow_NotifyFirst_NotifySecond" sourceRef="NotifyFirst" targetRef="NotifySecond" />
+    <bpmn:sequenceFlow id="Flow_NotifySecond_Write" sourceRef="NotifySecond" targetRef="Write_Thrower" />
+    <bpmn:sequenceFlow id="Flow_Write_Inspect" sourceRef="Write_Thrower" targetRef="Inspect" />
+    <bpmn:userTask id="Inspect" name="Inspect the outcome" />
+    <bpmn:endEvent id="End_Inspected" />
+    <bpmn:sequenceFlow id="Flow_Inspect_End" sourceRef="Inspect" targetRef="End_Inspected" />
+    <bpmn:subProcess id="Handle_First" name="Handle the first notice" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_HandleFirst" isInterrupting="false"><bpmn:signalEventDefinition id="Definition_HandleFirst" signalRef="Signal_First" /></bpmn:startEvent>
+      <bpmn:subProcess id="Write_First" name="Record the first handler">
+        <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">first</camunda:outputParameter><camunda:outputParameter name="lastHandler">first</camunda:outputParameter><camunda:outputParameter name="firstRan">yes</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+        <bpmn:startEvent id="WriteStarted_First" />
+        <bpmn:endEvent id="WriteEnded_First" />
+        <bpmn:sequenceFlow id="Flow_Write_First" sourceRef="WriteStarted_First" targetRef="WriteEnded_First" />
+      </bpmn:subProcess>
+      <bpmn:endEvent id="End_HandleFirst" />
+      <bpmn:sequenceFlow id="Flow_HandleFirst_Write" sourceRef="Start_HandleFirst" targetRef="Write_First" />
+      <bpmn:sequenceFlow id="Flow_HandleFirst_End" sourceRef="Write_First" targetRef="End_HandleFirst" />
+    </bpmn:subProcess>
+    <bpmn:subProcess id="Handle_Second" name="Handle the second notice" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_HandleSecond" isInterrupting="false"><bpmn:signalEventDefinition id="Definition_HandleSecond" signalRef="Signal_Second" /></bpmn:startEvent>
+      <bpmn:subProcess id="Write_Second" name="Record the second handler">
+        <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">second</camunda:outputParameter><camunda:outputParameter name="lastHandler">second</camunda:outputParameter><camunda:outputParameter name="secondRan">yes</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+        <bpmn:startEvent id="WriteStarted_Second" />
+        <bpmn:endEvent id="WriteEnded_Second" />
+        <bpmn:sequenceFlow id="Flow_Write_Second" sourceRef="WriteStarted_Second" targetRef="WriteEnded_Second" />
+      </bpmn:subProcess>
+      <bpmn:endEvent id="End_HandleSecond" />
+      <bpmn:sequenceFlow id="Flow_HandleSecond_Write" sourceRef="Start_HandleSecond" targetRef="Write_Second" />
+      <bpmn:sequenceFlow id="Flow_HandleSecond_End" sourceRef="Write_Second" targetRef="End_HandleSecond" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

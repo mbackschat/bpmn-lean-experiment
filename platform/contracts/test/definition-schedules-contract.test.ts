@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CompletionRefusalReason,
   decodeDefinitionSchedule,
   decodeDefinitionScheduleConflictErrorResponse,
   decodeDefinitionScheduleListResponse,
@@ -157,7 +158,13 @@ test("decodes every closed public schedule status and reconstructs nested values
     scheduled,
     { ...scheduled, status: DefinitionScheduleStatus.Missed },
     { ...scheduled, status: DefinitionScheduleStatus.Cancelled },
+    { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown },
+    { ...scheduled, status: DefinitionScheduleStatus.IdTaken, cancelling: false },
+    { ...scheduled, status: DefinitionScheduleStatus.IdTaken, cancelling: true },
+    { ...scheduled, status: DefinitionScheduleStatus.Unserved, cancelling: false },
+    { ...scheduled, status: DefinitionScheduleStatus.Unconfirmed, cancelling: true },
     { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "timer-start-superseded" },
+    { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "host.capacity.pendingTimers", refusalReason: CompletionRefusalReason.TooManyTimers },
     {
       ...scheduled,
       status: DefinitionScheduleStatus.Started,
@@ -171,6 +178,12 @@ test("decodes every closed public schedule status and reconstructs nested values
     assert.notStrictEqual(decoded, schedule);
     assert.notStrictEqual(decoded.definition, schedule.definition);
     assert.notStrictEqual(decoded.timerStart, schedule.timerStart);
+  }
+});
+
+test("only a schedule that the engine does not have as stored tells of a cancellation, and always does", () => {
+  for (const [status, more] of [[DefinitionScheduleStatus.IdTaken, {}], [DefinitionScheduleStatus.Unserved, {}], [DefinitionScheduleStatus.Unconfirmed, {}], [DefinitionScheduleStatus.IdTaken, { cancelling: "yes" }], [DefinitionScheduleStatus.Scheduled, { cancelling: false }]] as const) {
+    assert.throws(() => decodeDefinitionSchedule({ ...scheduled, status, ...more }), /exactly its public fields|cancelling must be a Boolean/u);
   }
 });
 
@@ -249,6 +262,10 @@ test("rejects malformed schedule identities, capabilities, instants, and status 
     {
       value: { ...scheduled, refusal: "timer-start-superseded" },
       message: /definition schedule must contain exactly its public fields/u,
+    },
+    {
+      value: { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "code", refusalReason: "taskNotOpen" },
+      message: /refusalReason is not public/u,
     },
     {
       value: { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "" },

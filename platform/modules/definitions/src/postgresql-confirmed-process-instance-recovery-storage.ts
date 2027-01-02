@@ -1,22 +1,23 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import {
-  ConfirmedProcessInstanceState,
-} from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
   encodeDirectIntent,
   encodePublicInstance,
-  sameStartCommandBytes,
-  sameIntent,
-  samePublication,
+  holdsStart,
+  requireOwnInstance,
+  sameConfirmedRecord,
   snapshotConfirmedPublication,
+  starterMember,
+  wasConfirmed,
 } from "./confirmed-process-instance-values.js";
 import {
   decodePostgresqlConfirmedProcessInstanceRecord,
+  postgresqlStarter,
 } from "./postgresql-confirmed-process-instance-repository.js";
 import { encodePostgresqlText } from "./postgresql-definition-values.js";
 import {
@@ -38,45 +39,50 @@ export async function readConfirmedRecoveryRecord(
   const row = result.rows[0];
   if (row === undefined) return null;
   try {
-    return decodePostgresqlConfirmedProcessInstanceRecord(row);
-  } catch {
-    throw new PostgresqlDefinitionsRecoveryStoredValueError();
+    return requireOwnInstance(processInstanceId, decodePostgresqlConfirmedProcessInstanceRecord(row));
+  } catch (error: unknown) {
+    throw new PostgresqlDefinitionsRecoveryStoredValueError(error);
   }
 }
 
-/** Applies a transition only while the exact prepared row remains current. */
+/** Applies a transition only while the exact prepared row remains current. `losesStarter` says that nobody can tell who began the start (`isStarterLost`). */
 export async function applyConfirmedRecoveryState(
   session: PostgresqlSession,
   expected: ConfirmedProcessInstanceRecord,
   next: ConfirmedProcessInstanceRecord["state"],
+  losesStarter = false,
 ): Promise<boolean> {
   const current = await readConfirmedRecoveryRecord(
     session,
     expected.instance.processInstanceId,
     true,
   );
-  if (!sameConfirmedRecord(current, expected)) return false;
+  if (current === null || !sameConfirmedRecord(current, expected)) return false;
   const result = await session.query({
     text: `
       UPDATE bpmn_platform.confirmed_process_instances
       SET state = $1,
         operate_pending = ($1 = 'confirmed'),
-        work_pending = ($1 = 'confirmed')
+        work_pending = ($1 = 'confirmed'),
+        starter_kind = CASE WHEN $4 THEN NULL ELSE starter_kind END,
+        started_by = CASE WHEN $4 THEN NULL ELSE started_by END
       WHERE process_instance_id = $2 AND state = $3
     `,
     values: [
       next,
       encodePostgresqlText(expected.instance.processInstanceId),
       expected.state,
+      losesStarter,
     ],
   });
   return result.rowCount === 1;
 }
 
-/** Inserts or compares one exact confirmation without resetting delivery markers. */
+/** Inserts or compares one exact confirmation without resetting delivery markers; `starter` is `undefined` where it is not known, and one that is stored stays. */
 export async function confirmProcessInstanceForRecovery(
   session: PostgresqlSession,
   publicationValue: ConfirmedProcessInstancePublication,
+  starter: InstanceStarter | undefined,
 ): Promise<void> {
   const publication = snapshotConfirmedPublication(publicationValue);
   await session.query({
@@ -84,14 +90,15 @@ export async function confirmProcessInstanceForRecovery(
       INSERT INTO bpmn_platform.confirmed_process_instances (
         process_instance_id, public_instance_json, work_locator,
         direct_intent_json, direct_start_command,
-        state, operate_pending, work_pending
-      ) VALUES ($1, $2, $3, NULL, NULL, 'confirmed', true, true)
+        state, operate_pending, work_pending, starter_kind, started_by
+      ) VALUES ($1, $2, $3, NULL, NULL, 'confirmed', true, true, $4, $5)
       ON CONFLICT (process_instance_id) DO NOTHING
     `,
     values: [
       encodePostgresqlText(publication.instance.processInstanceId),
       encodePublicInstance(publication.instance),
       encodePostgresqlText(publication.locator),
+      ...postgresqlStarter(starter),
     ],
   });
   const retained = await readConfirmedRecoveryRecord(
@@ -101,26 +108,11 @@ export async function confirmProcessInstanceForRecovery(
   );
   if (
     retained === null ||
-    retained.state !== ConfirmedProcessInstanceState.Confirmed ||
-    retained.intent !== null ||
-    retained.startCommandBytes !== null ||
-    !samePublication(retained, publication)
+    !wasConfirmed(retained.state) ||
+    !holdsStart(retained, { ...publication, intent: null, startCommandBytes: null })
   ) {
     throw new TypeError("recovery confirmation conflicts with retained identity");
   }
-}
-
-export function sameConfirmedRecord(
-  left: ConfirmedProcessInstanceRecord | null,
-  right: ConfirmedProcessInstanceRecord,
-): boolean {
-  return left !== null &&
-    left.state === right.state &&
-    left.operatePending === right.operatePending &&
-    left.workPending === right.workPending &&
-    samePublication(left, right) &&
-    sameIntent(left.intent, right.intent) &&
-    sameStartCommandBytes(left.startCommandBytes, right.startCommandBytes);
 }
 
 export function directReservation(
@@ -137,5 +129,6 @@ export function directReservation(
       intentSha256: string;
     },
     startCommandBytes: Uint8Array.from(record.startCommandBytes),
+    ...starterMember(record.starter),
   };
 }

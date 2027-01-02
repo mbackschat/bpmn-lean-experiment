@@ -84,12 +84,12 @@ for (const modelId of ["request-review-with-form", "external-service-recording",
     await page.route("**/Prepared_Showcase/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
     await page.route("**/api/v1/definitions?*", (route) => {
       prepared = true;
-      return route.fulfill({ status: 201, json: { status: "deployed", definition } });
+      return route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], historyDays: { kind: "none" }, timerStart: null } });
     });
-    await page.route("**/versions/3/start", (route) => {
+    await page.route("**/versions/3/starts/*", (route) => {
       starts++;
       expect(route.request().postDataJSON()).toEqual(model.showcase!.start);
-      return route.fulfill({ status: 201, json: { status: "started", instance: { processInstanceId: "prepared-instance", definition } } });
+      return route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "prepared-instance", definition } } });
     });
     await page.goto(`/#/definitions?view=showcases&model=${model.id}`);
     await page.getByRole("button", { name: "Prepare this showcase" }).click();

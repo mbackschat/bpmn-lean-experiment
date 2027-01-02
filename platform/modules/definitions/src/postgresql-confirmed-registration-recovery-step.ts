@@ -7,6 +7,7 @@ import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
+  ConfirmedProcessInstanceOperatePublication,
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
 } from "./confirmed-process-instance-contracts.js";
@@ -25,22 +26,20 @@ import {
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
 } from "./postgresql-definitions-recovery-step.js";
-import {
-  readConfirmedRecoveryRecord,
-  sameConfirmedRecord,
-} from "./postgresql-confirmed-process-instance-recovery-storage.js";
+import { operatePublication, sameConfirmedRecord } from "./confirmed-process-instance-values.js";
+import { readConfirmedRecoveryRecord } from "./postgresql-confirmed-process-instance-recovery-storage.js";
 import { encodePostgresqlText } from "./postgresql-definition-values.js";
 
-export type PostgresqlConfirmedRegistrationSubscriber = Readonly<{
+export type PostgresqlConfirmedRegistrationSubscriber<Publication = ConfirmedProcessInstancePublication> = Readonly<{
   recordConfirmedProcessInstance: (
     session: PostgresqlSession,
-    publication: ConfirmedProcessInstancePublication,
+    publication: Publication,
   ) => Promise<void>;
 }>;
 
 export type PostgresqlConfirmedRegistrationRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
-  operate: PostgresqlConfirmedRegistrationSubscriber;
+  operate: PostgresqlConfirmedRegistrationSubscriber<ConfirmedProcessInstanceOperatePublication>;
   work: PostgresqlConfirmedRegistrationSubscriber;
 }>;
 
@@ -74,6 +73,7 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
         PostgresqlDefinitionsRecoveryFailureEvidence.StoredRow,
+        { error },
       );
     }
     if (
@@ -86,6 +86,7 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
     const expected = structuredClone(current);
     return {
       kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+      cause: null,
       apply: async (session) => {
         await this.#apply(session, expected);
       },
@@ -101,21 +102,17 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
       expected.instance.processInstanceId,
       true,
     );
-    if (!sameConfirmedRecord(current, expected)) return;
-    const publication = {
-      instance: structuredClone(expected.instance),
-      locator: expected.locator,
-    };
+    if (current === null || !sameConfirmedRecord(current, expected)) return;
     if (expected.operatePending) {
       await this.#options.operate.recordConfirmedProcessInstance(
         session,
-        structuredClone(publication),
+        operatePublication(expected),
       );
     }
     if (expected.workPending) {
       await this.#options.work.recordConfirmedProcessInstance(
         session,
-        structuredClone(publication),
+        { instance: structuredClone(expected.instance), locator: expected.locator },
       );
     }
     const result = await session.query({

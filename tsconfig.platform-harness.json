@@ -29,6 +29,9 @@
       "@bpmn-lean/platform-bpmn-definition-projection": [
         "./platform/foundation/bpmn-definition-projection/src/index.ts"
       ],
+      "@bpmn-lean/platform-failure-log": [
+        "./platform/foundation/failure-log/src/index.ts"
+      ],
       "@bpmn-lean/platform-identity-policy": [
         "./platform/foundation/identity-policy/src/index.ts"
       ],
@@ -50,11 +53,20 @@
       "@bpmn-lean/platform-operate": [
         "./platform/modules/operate/src/index.ts"
       ],
+      "@bpmn-lean/platform-postgresql-migrate": [
+        "./platform/apps/postgresql-migrate/src/index.ts"
+      ],
       "@bpmn-lean/platform-postgresql-runtime": [
         "./platform/foundation/postgresql-runtime/src/index.ts"
       ],
+      "@bpmn-lean/platform-postgresql-runtime/exact-text": [
+        "./platform/foundation/postgresql-runtime/src/exact-text.ts"
+      ],
       "@bpmn-lean/platform-postgresql-runtime/migrations": [
         "./platform/foundation/postgresql-runtime/src/postgresql-migrations.ts"
+      ],
+      "@bpmn-lean/platform-postgresql-runtime/shared-reading": [
+        "./platform/foundation/postgresql-runtime/src/shared-reading.ts"
       ],
       "@bpmn-lean/platform-recovery-runtime": [
         "./platform/foundation/recovery-runtime/src/index.ts"
@@ -68,6 +80,9 @@
       "@bpmn-lean/kernel": [
         "./packages/kernel/src/index.ts"
       ],
+      "@bpmn-lean/kernel/admission": [
+        "./packages/kernel/src/admission-registry.ts"
+      ],
       "@bpmn-lean/kernel/testing": [
         "./packages/kernel/src/run.ts"
       ],
@@ -77,11 +92,17 @@
       "@bpmn-lean/temporal-host/host": [
         "./packages/temporal-host/src/host.ts"
       ],
+      "@bpmn-lean/temporal-host/admission": [
+        "./packages/temporal-host/src/admission-service.ts"
+      ],
       "@bpmn-lean/temporal-host/memory-host": [
         "./packages/temporal-host/src/memory-host.ts"
       ],
       "@bpmn-lean/temporal-host/testing": [
         "./packages/temporal-host/src/testing.ts"
+      ],
+      "@bpmn-lean/temporal-host/transmissions": [
+        "./packages/temporal-host/src/transmissions.ts"
       ],
       "@bpmn-lean/temporal-host/worker": [
         "./packages/temporal-host/src/worker.ts"
@@ -93,14 +114,44 @@
   },
   "include": [
     "platform/foundation/bpmn-definition-projection/src/bpmn-moddle-types.d.ts",
+    "platform/apps/postgresql-migrate/test/*.ts",
+    "platform/apps/recovery-worker/test/deleted-instances.test.ts",
+    "platform/apps/recovery-worker/test/due-readings.test.ts",
+    "platform/apps/recovery-worker/test/histories.test.ts",
+    "platform/apps/recovery-worker/test/list-requests.test.ts",
+    "platform/apps/recovery-worker/test/open-lists.test.ts",
+    "platform/apps/recovery-worker/test/package-entry.test.ts",
+    "platform/apps/recovery-worker/test/statement-pages.test.ts",
+    "platform/apps/recovery-worker/test/support/*.ts",
     "platform/apps/server/test/*.ts",
+    "platform/apps/server/test/support/*.ts",
     "platform/contracts/test/*.ts",
+    "platform/contracts/test/support/*.ts",
     "platform/foundation/audit/test/*.ts",
+    "platform/foundation/audit/test/support/*.ts",
     "platform/foundation/engine-gateway/test/*.ts",
+    "platform/foundation/failure-log/test/*.ts",
     "platform/foundation/identity-policy/test/*.ts",
+    "platform/foundation/postgresql-runtime/test/exact-text.test.ts",
+    "platform/foundation/postgresql-runtime/test/platform-postgresql-suite-runner.test.ts",
+    "platform/foundation/postgresql-runtime/test/shared-reading.test.ts",
+    "platform/foundation/postgresql-runtime/test/support/*.ts",
+    "platform/foundation/recovery-runtime/test/instance-look.test.ts",
+    "platform/foundation/recovery-runtime/test/instance-readings.test.ts",
+    "platform/foundation/recovery-runtime/test/later-actions.test.ts",
+    "platform/foundation/recovery-runtime/test/open-registrations.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-candidate-pager.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-migration.test.ts",
+    "platform/foundation/recovery-runtime/test/support/changed-byte.ts",
+    "platform/foundation/recovery-runtime/test/support/instance-readings-contract.ts",
+    "platform/foundation/recovery-runtime/test/support/record-look.ts",
+    "platform/foundation/recovery-runtime/test/support/stored-reading.ts",
     "platform/modules/definitions/test/*.ts",
+    "platform/modules/definitions/test/support/*.ts",
     "platform/modules/operate/test/*.ts",
+    "platform/modules/operate/test/support/*.ts",
     "platform/modules/work/test/*.ts",
+    "platform/modules/work/test/support/*.ts",
     "scripts/*.platform-test.ts"
   ],
   "exclude": []

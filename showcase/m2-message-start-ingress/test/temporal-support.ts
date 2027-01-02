@@ -8,6 +8,8 @@ import { withDeadline } from "../src/host-worker.ts";
 import type { TemporalEnvironment } from "../src/host-worker.ts";
 
 const operationDeadlineMs = 10_000;
+/** Ends a wait for what never comes. How fast Temporal, its Worker and the platform are is not under test, so no wait ends after a number of looks. */
+const giveUpAfterMs = 30_000;
 
 type TemporalClient = TemporalEnvironment["client"];
 type ProcessHandle = ReturnType<TemporalClient["workflow"]["getHandle"]>;
@@ -57,7 +59,7 @@ export async function waitForOnlyNewWorkflow(
 ): Promise<TemporalWorkflowExecution> {
   const previous = new Set(before.map(({ workflowId }) => workflowId));
   let latest: readonly TemporalWorkflowExecution[] = [];
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await listWorkflowExecutions(client);
     const added = latest.filter(({ workflowId }) => !previous.has(workflowId));
     if (added.length === 1) {
@@ -81,11 +83,11 @@ export async function waitForOpenUserTask(
   expectedName: string,
 ): Promise<OpenUserTaskSnapshot> {
   let latest: unknown;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     try {
       latest = await withDeadline(
         observationOf(handle),
-        1_000,
+        operationDeadlineMs,
         "Message Start state observation Query",
       );
       const tasks = decodeOpenUserTasks(latest);

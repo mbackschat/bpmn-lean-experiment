@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CatchRead"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:catch-read">
+  <bpmn:message id="Message_Note" name="note" />
+  <bpmn:process id="Process_CatchRead" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Catch" sourceRef="Start" targetRef="Catch" />
+    <bpmn:intermediateCatchEvent id="Catch">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="catchSawL">${execution.getVariable('l')}</camunda:outputParameter>
+          <camunda:outputParameter name="catchSawT">${execution.getVariable('t')}</camunda:outputParameter>
+          <camunda:outputParameter name="catchSawX">${execution.getVariable('x')}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:messageEventDefinition id="Definition_Catch" messageRef="Message_Note" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="Flow_Catch_Wait" sourceRef="Catch" targetRef="Wait" />
+    <bpmn:userTask id="Wait" name="Wait" />
+    <bpmn:sequenceFlow id="Flow_Wait_End" sourceRef="Wait" targetRef="End" />
+    <bpmn:endEvent id="End" />
+  </bpmn:process>
+</bpmn:definitions>

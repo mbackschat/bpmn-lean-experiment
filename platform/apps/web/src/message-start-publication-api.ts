@@ -4,8 +4,10 @@ import {
   decodePutMessageStartPublicationRequest,
   messageStartPublicationPath,
   MessageStartPublicationStatus,
-  LegacyPublicApiErrorCodes,
+  MessageStartApiErrorCodes,
   parseWireJson,
+  PublicApiErrorCode,
+  sameMessageStart,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
@@ -14,6 +16,7 @@ import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import {
   DefinitionApiError,
   DefinitionProtocolError,
@@ -22,6 +25,19 @@ import {
   sameExactDefinition,
   snapshotExactDefinition,
 } from "./exact-definition.ts";
+import { unlessNotAdmitted } from "./page-person.ts";
+
+/** No answer to a publication came back, so nobody knows whether the platform has it. */
+export class MessageStartPublicationUnansweredError extends Error {
+  constructor(cause: unknown) {
+    super("No answer came back, so nobody knows whether this publication started an instance. Publish again under the same publication ID with the same business key: the platform then tells what became of it and starts no second instance. Under another publication ID it can.", { cause });
+    this.name = "MessageStartPublicationUnansweredError";
+  }
+}
+
+/** In the place of the server's words for `startUndecided`, which speak to programs of the request. */
+const undecidedPublication = "It is not known yet whether this publication started an instance. That does not mean that it failed: the instance may exist already. Wait a little, then publish again under the same publication ID with the same business key: that tells what became of it and starts no second instance. Under another publication ID it can.";
+const undecidedLook = "It is not known yet what became of this publication. Wait a little, then refresh it again.";
 
 /** Same-origin Message Start publication client bound to one exact deployed definition. */
 export class MessageStartPublicationApiClient {
@@ -34,15 +50,16 @@ export class MessageStartPublicationApiClient {
       throw new TypeError("Message Start publication API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async publish(
     publicationId: string,
     definition: DeployedDefinitionVersion,
     messageStart: PublicMessageStartCapability,
+    key: Readonly<{ businessKey?: string }> = {},
   ): Promise<MessageStartPublication> {
-    const expected = snapshotTarget(publicationId, definition, messageStart);
+    const expected = snapshotTarget(publicationId, definition, messageStart, key);
     const response = await this.#fetch(this.#url(expected.publicationId), {
       method: "PUT",
       headers: {
@@ -50,18 +67,20 @@ export class MessageStartPublicationApiClient {
         "content-type": "application/json",
       },
       body: JSON.stringify(expected.request),
-    });
+    }).catch(unlessNotAdmitted((cause) => new MessageStartPublicationUnansweredError(cause)));
     switch (response.status) {
       case 200:
       case 201:
-      case 202: {
+      case 202:
+      case 422: {
+        if (response.status === 422 && !await tellsPublication(response)) return await this.#throwApiError(response, undecidedPublication);
         const publication = await readPublication(response);
         requirePublicationIdentity(publication, expected);
         requirePutStatus(response.status, publication.status);
         return publication;
       }
       default:
-        return await this.#throwApiError(response);
+        return await this.#throwApiError(response, undecidedPublication);
     }
   }
 
@@ -76,7 +95,7 @@ export class MessageStartPublicationApiClient {
       headers: { accept: "application/json" },
     });
     if (response.status !== 200) {
-      return await this.#throwApiError(response);
+      return await this.#throwApiError(response, undecidedLook);
     }
     const publication = await readPublication(response);
     requirePublicationIdentity(publication, expected);
@@ -87,17 +106,14 @@ export class MessageStartPublicationApiClient {
     return new URL(messageStartPublicationPath(publicationId), this.#origin);
   }
 
-  async #throwApiError(response: Response): Promise<never> {
+  async #throwApiError(response: Response, undecided: string): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, MessageStartApiErrorCodes),
       "Message Start publication API error response",
     );
-    throw new DefinitionApiError(
-      response.status,
-      decoded.error.code,
-      decoded.error.message,
-    );
+    const { code, message } = decoded.error;
+    throw new DefinitionApiError(response.status, code, code === PublicApiErrorCode.StartUndecided ? undecided : message);
   }
 }
 
@@ -108,10 +124,21 @@ type PublicationTargetSnapshot = Readonly<{
   request: PutMessageStartPublicationRequest;
 }>;
 
+/** Refuses what `publish` refuses before it sends anything. */
+export function requireSendable(
+  publicationId: string,
+  definition: DeployedDefinitionVersion,
+  messageStart: PublicMessageStartCapability,
+  key: Readonly<{ businessKey?: string }>,
+): void {
+  snapshotTarget(publicationId, definition, messageStart, key);
+}
+
 function snapshotTarget(
   publicationId: string,
   definition: DeployedDefinitionVersion,
   messageStart: PublicMessageStartCapability,
+  key: Readonly<{ businessKey?: string }> = {},
 ): PublicationTargetSnapshot {
   const expectedDefinition = snapshotExactDefinition(definition);
   const expectedRequest = decodePutMessageStartPublicationRequest({
@@ -120,6 +147,7 @@ function snapshotTarget(
       version: expectedDefinition.version,
     },
     messageStart: snapshotMessageStart(messageStart),
+    ...key,
   });
   const matchingCapabilities = expectedDefinition.startCapabilities.messageStarts.filter(
     (capability) => sameMessageStart(capability, expectedRequest.messageStart),
@@ -143,12 +171,7 @@ function snapshotMessageStart(
 ): PublicMessageStartCapability {
   return {
     startEventId: messageStart.startEventId,
-    channel: {
-      kind: messageStart.channel.kind,
-      interfaceId: messageStart.channel.interfaceId,
-      interfaceOperationId: messageStart.channel.interfaceOperationId,
-      messageId: messageStart.channel.messageId,
-    },
+    channel: { ...messageStart.channel },
   };
 }
 
@@ -158,6 +181,12 @@ async function readPublication(response: Response): Promise<MessageStartPublicat
     decodeMessageStartPublication,
     "Message Start publication response",
   );
+}
+
+/** Whether a 422 answers with a refused publication, and not with an error whose request stored nothing. */
+async function tellsPublication(response: Response): Promise<boolean> {
+  const body = await readJson(response.clone());
+  return typeof body === "object" && body !== null && Object.hasOwn(body, "publicationId");
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -206,7 +235,7 @@ function requirePublicationIdentity(
 }
 
 function requirePutStatus(
-  httpStatus: 200 | 201 | 202,
+  httpStatus: 200 | 201 | 202 | 422,
   publicationStatus: MessageStartPublication["status"],
 ): void {
   switch (httpStatus) {
@@ -218,8 +247,15 @@ function requirePutStatus(
         );
       }
       return;
+    case 422:
+      if (publicationStatus !== MessageStartPublicationStatus.Refused) {
+        throw new DefinitionProtocolError(
+          "Message Start publication HTTP status does not match its public status",
+        );
+      }
+      return;
     case 202:
-      if (publicationStatus === MessageStartPublicationStatus.Accepted) {
+      if (publicationStatus === MessageStartPublicationStatus.Accepted || publicationStatus === MessageStartPublicationStatus.Refused) {
         throw new DefinitionProtocolError(
           "Message Start publication HTTP status does not match its public status",
         );
@@ -228,17 +264,6 @@ function requirePutStatus(
     default:
       return assertNever(httpStatus);
   }
-}
-
-function sameMessageStart(
-  left: PublicMessageStartCapability,
-  right: PublicMessageStartCapability,
-): boolean {
-  return left.startEventId === right.startEventId &&
-    left.channel.kind === right.channel.kind &&
-    left.channel.interfaceId === right.channel.interfaceId &&
-    left.channel.interfaceOperationId === right.channel.interfaceOperationId &&
-    left.channel.messageId === right.channel.messageId;
 }
 
 function assertNever(value: never): never {

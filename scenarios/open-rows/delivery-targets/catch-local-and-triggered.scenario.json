@@ -1,0 +1,76 @@
+{
+  "kind": "scenario",
+  "id": "delivery-targets-catch-local-and-triggered",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "delivery-targets-catch",
+    "relativePath": "scenarios/open-rows/delivery-targets/catch.bpmn",
+    "sha256": "e7eefc805f748b9df5a7e05cda5297a95e77718bb09515159e84b3754e47276c",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-catch",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Catch",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Note"
+        }
+      },
+      "localVariables": [
+        {
+          "name": "l",
+          "value": {
+            "kind": "string",
+            "value": "L"
+          }
+        }
+      ],
+      "triggeredScopeVariables": [
+        {
+          "name": "t",
+          "value": {
+            "kind": "string",
+            "value": "T"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-wait",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

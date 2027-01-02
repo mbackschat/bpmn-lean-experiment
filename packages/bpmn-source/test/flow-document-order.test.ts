@@ -31,7 +31,7 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
 
 async function program(): Promise<Json> {
   const read: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   return (read as Extract<KernelRead, { kind: "read" }>).program as Json;

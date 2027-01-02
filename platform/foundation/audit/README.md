@@ -4,7 +4,7 @@
 
 ## What you can do
 
-Persist and page Work or incident-action audit events with exact filters, idempotent source identity, and opaque exclusive cursors. SQLite and PostgreSQL sinks retain each producer-owned source ordinal as a strict contiguous suffix. PostgreSQL reads fail closed unless the independent Work or incident producer stream and its sink are byte-exact and complete at the same captured head. Each repository can also capture one bounded, source-local snapshot for a hosting Process instance without claiming a shared order across the two audit streams.
+Persist and page Work or incident-action audit events with exact filters, idempotent source identity, and opaque exclusive cursors. SQLite and PostgreSQL sinks retain each producer-owned source ordinal as a strict contiguous suffix. PostgreSQL reads show the events up to the producer's head at their beginning. They wait up to two seconds for the delivery of those and compare the newest 10,000 entries of producer stream and sink, every entry that they show, and those that the daily check found damaged. What differs, cannot be read, is missing or is not delivered is [marked in its place](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness). They fail closed where nobody can tell which of the two is right. `ActionHistoryCheck` reads and compares every entry of both once a day for the recovery Workers, stores the numbers of the damaged ones, which this package alone reads, and counts the entries through each index by which a look finds them. Each repository can also capture one bounded, source-local snapshot for a hosting Process instance without claiming a shared order across the two audit streams.
 
 ## Quick start
 

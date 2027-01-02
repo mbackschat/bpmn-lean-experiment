@@ -1,0 +1,61 @@
+{
+  "kind": "scenario",
+  "id": "activity-local-scope-local-output-condition",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "activity-local-scope-call-local-output",
+    "relativePath": "scenarios/open-rows/activity-local-scope/call-local-output.bpmn",
+    "sha256": "3d647f7da9282e561ca00a14fadf2f40468c69939f7039dcff513e542bd3c457",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "status",
+          "value": {
+            "kind": "string",
+            "value": "pending"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "assess",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:5:Check:1",
+        "elementId": "Assess",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "verdict",
+            "value": {
+              "kind": "string",
+              "value": "approved"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §13.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallableElementActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BpmnActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessEnd.java"
+    ]
+  }
+}

@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import {
+  CorrelatedMessageApiErrorCodes,
+  DefinitionDeployApiErrorCodes,
+  DefinitionPresentationApiErrorCodes,
+  DefinitionScheduleApiErrorCodes,
+  DefinitionStartApiErrorCodes,
+  LegacyPublicApiErrorCodes,
+  MessageStartApiErrorCodes,
+  PublicApiErrorCode,
+  decodePublicApiErrorResponse,
+  withoutPerson,
+} from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   createBpmnEngineGatewayRuntime,
@@ -25,6 +37,9 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
+  DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
+  DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
   ExactArtifactStore,
@@ -35,9 +50,13 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { noCalls } from "./support/no-calls.ts";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
+/** The reader cannot yet produce a notice, so the compiler stub states one. */
+const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" };
 
 const CompilerBehavior = {
   Accept: "accept",
@@ -148,6 +167,7 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
     semanticProfile: "test/profile",
     expectedSha256: undefined,
     sourceOverlay: null,
+    resources: [],
   }]);
   assert.deepEqual(await responseJson(response), {
     status: "deployed",
@@ -166,6 +186,9 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
       startCapabilities: { messageStarts: [], timerStarts: [] },
       sourceOverlay: null,
     },
+    notices: [ignoredArrow],
+    historyDays: { kind: "none" },
+    timerStart: null,
   });
 });
 
@@ -423,10 +446,64 @@ test("requires a positive safe source-byte ceiling", () => {
       () => new DefinitionHttpRoutes(
         fixture.service,
         fixture.startService,
-        { maxSourceBytes, reportInternalFailure: unexpectedInternalFailure },
+        { operator: () => ({ actorId: "olga" }), maxSourceBytes, reportInternalFailure: unexpectedInternalFailure },
       ),
       /positive safe integer/u,
     );
+  }
+});
+
+test("only a member of the operations group deploys, and nothing of another person's request is read, looked up or stored", async () => {
+  const fixture = createFixture();
+  let operator: { actorId: string } | null = { actorId: "olga" };
+  const routes = routesFor(fixture, 1_024, unexpectedInternalFailure, () => operator);
+  const sent = () => deploymentRequest(encoder.encode("<definitions/>"));
+  const forbidden = [403, { error: { code: PublicApiErrorCode.Forbidden, message: "Only members of the operations group can deploy a process model. This request stored nothing." } }];
+  const before = await routes.handle(sent());
+  assert.equal(before?.status, 201);
+  // The same file again, from a person who has left the group since.
+  operator = null;
+  const repeated = sent();
+  const withDecisionFiles = new FormData();
+  withDecisionFiles.append("bpmn", new Blob(["<definitions/>"]), "p.bpmn");
+  withDecisionFiles.append("dmn", new Blob(["<definitions/>"]), "d.dmn");
+  const others = [
+    repeated,
+    deploymentRequest(encoder.encode("<definitions/>"), {}, "sourceId=a&semanticProfile=b&asVersion=1"),
+    new Request("http://platform.test/api/v1/definitions?sourceId=a&semanticProfile=b", { method: "POST", body: withDecisionFiles }),
+    deploymentRequest(null, {}, "nonsense=1"),
+  ];
+  for (const request of others) {
+    const response = await routes.handle(request);
+    assert.deepEqual([response?.status, await responseJson(response)], forbidden);
+    assert.equal(request.bodyUsed, false);
+  }
+  assert.equal(fixture.compileCalls.length, 1);
+  const list = async () => await responseJson(await routes.handle(new Request("http://platform.test/api/v1/definitions"))) as { definitions: { version: number }[] };
+  assert.deepEqual((await list()).definitions.map(({ version }) => version), [1], "whoever is signed in reads the list");
+  operator = { actorId: "olga" };
+  assert.equal((await routes.handle(sent()))?.status, 201);
+});
+
+test("the page takes every code that the Definitions routes name", async () => {
+  const lists: Readonly<Record<string, readonly string[]>> = {
+    "definition-correlated-message-http-routes.ts": CorrelatedMessageApiErrorCodes,
+    "definition-schedule-http-routes.ts": DefinitionScheduleApiErrorCodes,
+    "message-start-publication-http-routes.ts": MessageStartApiErrorCodes,
+    // Which of its routes sends which is seen where they are asked.
+    "http-routes.ts": [...DefinitionDeployApiErrorCodes, ...DefinitionPresentationApiErrorCodes, ...DefinitionStartApiErrorCodes],
+    // What they send stands in every list.
+    "definition-http-responses.ts": LegacyPublicApiErrorCodes,
+    "definition-schedule-http-request.ts": LegacyPublicApiErrorCodes,
+    "definition-start-http-request.ts": LegacyPublicApiErrorCodes,
+    "http-deployment-request.ts": LegacyPublicApiErrorCodes,
+    "http-request.ts": LegacyPublicApiErrorCodes,
+  };
+  for (const [file, taken] of Object.entries(lists)) {
+    const source = await readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
+    const named = [...source.matchAll(/PublicApiErrorCode\.(\w+)/gu)].map(([, name]) => PublicApiErrorCode[name as keyof typeof PublicApiErrorCode]);
+    assert.ok(named.length > 0, file);
+    assert.deepEqual(named.filter((code) => !taken.includes(code)), [], file);
   }
 });
 
@@ -471,12 +548,14 @@ function routesFor(
   }>,
   maxSourceBytes: number,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
+  operator: () => { actorId: string } | null = () => ({ actorId: "olga" }),
 ): DefinitionHttpRoutes {
-  return new DefinitionHttpRoutes(
+  return withTakenErrors(new DefinitionHttpRoutes(
     fixture.service,
     fixture.startService,
-    { maxSourceBytes, reportInternalFailure },
-  );
+    { operator, maxSourceBytes, reportInternalFailure },
+  ), ({ method, url }) => (body) =>
+    decodePublicApiErrorResponse(body, method === "POST" && new URL(url).pathname === "/api/v1/definitions" ? DefinitionDeployApiErrorCodes : LegacyPublicApiErrorCodes));
 }
 
 function createFixture(
@@ -504,15 +583,17 @@ function createFixture(
       }
       if (behavior === CompilerBehavior.Reject) {
         const runtime = createBpmnEngineGatewayRuntime({
+          inPersonsTime: withoutPerson,
           maxSourceBytes: 1_024,
-          parserDeadlineMs: 500,
           temporalAddress: "localhost:7233",
+          temporalTls: null,
           temporalNamespace: "default",
           temporalTaskQueue: "unused-test-queue",
           temporalConnectTimeoutMs: 100,
           profileRelations: () => [],
           servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-          effectStartToCloseMs: 1_000,
+          reportFailure: () => undefined,
+          reportRefusedCompletion: () => undefined,
         });
         try {
           const result = await runtime.gateway.compileDefinition(request);
@@ -534,6 +615,11 @@ function createFixture(
         status: DefinitionCompilationStatus.Accepted,
         source,
         diagnostics: [],
+        notices: [ignoredArrow],
+    historyDays: { kind: "none" },
+        timerStartSchedule: null,
+        userTasks: [],
+        resources: [],
         definition: { sourceOverlay: null, processId, semanticProfile: request.semanticProfile },
         startCapabilities: { messageStarts: [], timerStarts: [] },
       } as const satisfies DefinitionCompilationResult;
@@ -555,7 +641,9 @@ function createFixture(
   const definitions: DefinitionMetadata[] = [];
   const versionListProcessIds: string[] = [];
   const answered = new Set<string>();
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository & DefinitionHistoryDaysRepository = {
+    storedNumbers: async (requested) => ({ all: new Set(definitions.filter(({ processId: stored }) => stored === requested).map(({ version }) => version)), refused: new Set() }),
+    allocateAt: async () => { throw new Error("nothing is lost in this fixture"); },
     allocateNext: async (metadata: NewDefinitionMetadata) => {
       const version = definitions.filter(
         (candidate) => candidate.processId === metadata.processId,
@@ -573,7 +661,7 @@ function createFixture(
       definitions.forEach((definition) => latest.set(definition.processId, definition));
       return [...latest.values()];
     },
-    listVersions: async (requestedProcessId) => {
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async (requestedProcessId) => {
       versionListProcessIds.push(requestedProcessId);
       return definitions.filter(
         (definition) => definition.processId === requestedProcessId,
@@ -584,6 +672,10 @@ function createFixture(
         definition.processId === reference.processId &&
         definition.version === reference.version,
     ) ?? null,
+    engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
+    hasRegisteredVersion: async () => definitions.length > 0,
+    historyDays: async () => null,
+    ...noCalls,
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&
       !answered.has(`${definition.processId}/${definition.version}`)),
@@ -595,7 +687,7 @@ function createFixture(
     prepareDefinitionVersion: async () => {
       throw new Error("start is outside this fixture");
     },
-    startPreparedDefinitionVersion: async () => {
+    readyDefinitionVersionStart: async () => {
       throw new Error("start is outside this fixture");
     },
     describeDefinitionVersionStart: async () => {
@@ -611,6 +703,7 @@ function createFixture(
     repository,
     () => "unused-instance",
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

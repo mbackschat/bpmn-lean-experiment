@@ -11,6 +11,8 @@ import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.t
 
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const { noRecords } = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
 const { canonicalBytes, chainCapacity } = capacity;
@@ -18,7 +20,10 @@ const { canonicalBytes, chainCapacity } = capacity;
 type IngressState = import("../src/population.ts").IngressState<Wire>;
 type EmitReference = import("../src/population.ts").EmitReference;
 
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const { takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
+  typeof import("../src/population-record.ts");
+
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 const ingressBytes = (state: IngressState) => carry.restingIngressBytes(frame, state);
@@ -38,7 +43,7 @@ function port(answers: Partial<PopulationPort<never, never, Wire>>): PopulationP
 }
 const silent = port({});
 
-const reference = (commandId: string, workflowId = "W"): EmitReference => ({ workflowId, commandId, count: 1, digest: "" });
+const reference = (commandId: string, workflowId = "W"): EmitReference => ({ workflowId, revision: 1, commandId, count: 1, digest: "" });
 const hex = (index: number, length: number) => index.toString(16).padStart(length, "0");
 /** A process chain's Workflow ID as the population addresses it: a fixed-length digest of 84 characters. */
 const chainId = (index: number) => `bpmn-process-sha256:${hex(index, 64)}`;
@@ -51,12 +56,12 @@ function accepted(offer: import("../src/population.ts").EmitOffer<Wire>): Ingres
 }
 
 /** The settled entries of `head` whose ledger entry grows the resting ingress by exactly the answer reserve, the most its fan-out may. */
-function largestEntries(head: EmitReference): JsonValue {
-  const shell = canonicalBytes({ kind: "emit", workflowId: head.workflowId, commandId: head.commandId, entries: "" }) -
-    canonicalBytes(head.workflowId) - canonicalBytes(head.commandId);
-  const entries = "e".repeat(reserve - shell);
-  assert.equal(canonicalBytes({ kind: "emit", workflowId: head.workflowId, commandId: head.commandId, entries }) -
-    canonicalBytes(head.workflowId) - canonicalBytes(head.commandId), reserve);
+function largestEntries(head: EmitReference, room = reserve): JsonValue {
+  const shell = canonicalBytes({ kind: "emit", workflowId: head.workflowId, revision: head.revision, entries: "" }) -
+    canonicalBytes(head.workflowId) - canonicalBytes(head.revision);
+  const entries = "e".repeat(room - shell);
+  assert.equal(canonicalBytes({ kind: "emit", workflowId: head.workflowId, revision: head.revision, entries }) -
+    canonicalBytes(head.workflowId) - canonicalBytes(head.revision), room);
   return entries;
 }
 
@@ -65,7 +70,7 @@ function inFlight(state: IngressState, entries: JsonValue): IngressState {
   const [item, ...queue] = state.queue;
   assert.ok(item !== undefined && item.kind === "emit");
   return { ...state, queue,
-    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0, summaries: [], named: null } };
+    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0, summaries: [], named: null, resumes: null } };
 }
 
 const settled = (state: IngressState) => population.answer(silent, frame, state, { kind: "settled" }, 1_000);
@@ -112,6 +117,26 @@ test("waiting hand-offs are admitted in arrival order as room frees, the first t
   assert.ok(ingressBytes(taken.state) <= admissible);
 });
 
+test("a hand-off that goes before its turn is performed by an ingress too full to take it, and once, and what it interrupts goes on", () => {
+  const base = restingAt(admissible - 5_000);
+  const state = inFlight(accepted(population.enqueueEmit(frame, accepted(population.enqueueEmit(frame, base, reference("head"), [])), reference("behind", "V"), [])), []);
+  const early = reference("x".repeat(6_000), "A");
+  assert.deepEqual(population.enqueueEmit(frame, state, early, []), { deferred: true });
+  const owes = (workflowId: string, { revision, commandId, count }: EmitReference) =>
+    population.answer(silent, frame, state, { kind: "owes", workflowId, emit: { revision, commandId, count } }, 1_000);
+  const [queued, begun] = [owes("V", reference("behind")), owes("A", early)];
+  assert.deepEqual(queued.queue, [], "one that is queued leaves the queue");
+  assert.deepEqual([begun.current?.item, begun.current?.resumes, begun.queue], [{ kind: "emit", ticket: null, reference: early }, state.current, state.queue]);
+  assert.equal(accepted(population.enqueueEmit(frame, begun, early, [])), begun, "its chain's offer is no second hand-off");
+  // What it interrupts still counts as the queue entry it was admitted as.
+  assert.deepEqual([queued, begun].map(ingressBytes), [ingressBytes(state), ingressBytes(state) + canonicalBytes(begun.current!.item) + 1]);
+  assert.equal(population.admitWaiting(frame, begun, [early]).state, begun, "nor is one that waited");
+  const room = carry.answerRoom(frame, begun.current!);
+  const after = settled({ ...begun, current: { ...begun.current!, phase: { kind: "settleEmit", entries: largestEntries(early, room) } } });
+  assert.deepEqual([after.current, after.queue], [state.current, state.queue]);
+  assert.ok(ingressBytes(after) <= frame.continuationBytes);
+});
+
 // Construction A of the analysis: 2,112 queued hand-offs with digest Workflow IDs and UUID command identifiers carried an
 // otherwise empty ingress past the bound when they were accepted unmeasured.
 test("a burst of 2,112 hand-offs with ordinary identifiers fills the ingress, the rest wait, and the head settles its largest answer", () => {
@@ -156,54 +181,27 @@ test("an ingress filled to its ceiling while a hand-off is in flight settles tha
   assert.deepEqual(population.enqueueEmit(frame, state, reference(commandId(2), chainId(2)), []), { deferred: true });
 });
 
-// The cold audit's R2 sequence: the rollover measured the whole carry once, an in-flight fan-out machine of 300,000
-// bytes included, and the at-rest admissions made while the Run waited to end, which count that item as its queue entry
-// only, could then fill the ingress past what it can carry.
-test("while the ingress rolls over, an admission is refused once the whole carry, the machine in flight included, could not hold it", () => {
-  const head = reference(commandId(1), chainId(1));
-  const [item] = accepted(population.enqueueEmit(frame, population.emptyIngress, head, [])).queue;
-  assert.ok(item !== undefined);
-  const machinePort = port({ machineWire: (machine: Wire) => machine });
-  const window: IngressState = { ...population.emptyIngress, tickets: 1, current: { item, ordinal: 0, atMs: 0, command: null, view: null,
-    phase: { kind: "fanOut", machine: "m".repeat(300_000), budget: 1, finish: { kind: "emit" },
-      answer: { growth: 0, entries: 0, listBytes: 0 }, stop: null }, routes: [], reached: 0, summaries: [], named: null } };
-  assert.notEqual(carry.fittedIngress(machinePort, frame, window), null, "the carry fits as the rollover begins");
-  const command = { kind: "broadcast", payload: "p".repeat(50_000) };
-  const fill = (admits: (candidate: IngressState) => boolean) => {
-    let state = window;
-    for (let index = 0; ; index += 1) {
-      const next = population.enqueueCommand(frame, state, `c${String(index)}`, "broadcast", command, "d", []);
-      if (!("state" in next) || !admits(next.state)) return { state, refusedAt: index };
-      state = next.state;
-    }
-  };
-  const atRest = fill(() => true);
-  assert.equal(carry.fittedIngress(machinePort, frame, atRest.state), null, "at-rest admission alone carries the ingress past its bound");
-  const rolling = fill((candidate) => carry.rollingAdmits(machinePort, frame, candidate));
-  assert.ok(rolling.refusedAt > 0 && rolling.refusedAt < atRest.refusedAt, "the rollover refuses before the at-rest ceiling");
-  assert.notEqual(carry.fittedIngress(machinePort, frame, rolling.state), null, "every admission the rollover took still fits");
-});
-
-test("three repeats of a command whose answer filled the Query bound settle in one driver step, each within the bound", () => {
+test("three repeats of a command whose answer filled the Query bound take one place and settle in one driver step within the bound", () => {
   const answer = (pad: number) => ({ commandId: "c", ordinal: 1, atMs: 0, resolution: "r".repeat(pad), chain: null });
   const full = answer(chainCapacity.queryBytes - canonicalBytes({ kind: "settled", answer: answer(0) }));
   assert.equal(canonicalBytes({ kind: "settled", answer: full }), chainCapacity.queryBytes);
-  let state: IngressState = { ...population.emptyIngress, ordinal: 1, ledger: [{ kind: "command", commandId: "c", digest: "d", answer: full }] };
-  const tickets: number[] = [];
+  let state: IngressState = { ...population.emptyIngress, ordinal: 1, ledger: [{ kind: "command", commandId: "c", digest: "d", answer: full } as import("../src/population.ts").Settled] };
+  const tickets: (number | null)[] = [];
   for (let index = 0; index < 3; index += 1) {
     const enqueued = population.enqueueCommand(frame, state, "c", "publish", { kind: "publish", commandId: "c" }, "d", []);
     assert.ok("state" in enqueued);
     state = enqueued.state;
     tickets.push(enqueued.ticket);
   }
+  const [ticket, ...joined] = tickets;
+  assert.ok(ticket != null);
+  assert.deepEqual(joined, [null, null]);
   assert.equal(state.ledger.length, 1, "admission kept the recorded answer");
   const repeating = port({ decodeCommand: () => ({ view: { kind: "publish", commandId: "c" } as CommandView, command: null as unknown as Wire }) });
   const [after, action] = population.advance(repeating, frame, state, 5);
   assert.equal(action, null);
   assert.ok(ingressBytes(after) <= chainCapacity.continuationBytes);
-  for (const ticket of tickets) {
-    assert.equal((population.takeAnswer(after, ticket)?.[1] as { resolution: JsonValue } | undefined)?.resolution, full.resolution);
-  }
+  assert.equal((takeAnswer(after, ticket)?.[1] as { resolution: JsonValue } | undefined)?.resolution, full.resolution);
 });
 
 // The cold audit's A5: a deployment request is evaluated again once its Workflow started, since the ingress took other
@@ -216,28 +214,31 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
     registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
   const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
   const base = restingAt(admissible - 5_000);
-  const first = population.registerDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0);
+  const first = registrations.registerDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0);
   const deployed = first.answer;
   assert.ok(first.state !== base && "deploymentId" in deployed, "the first evaluation registers it");
-  // During the start, emits take the room the deployment needs.
-  let filled = base;
-  for (let index = 0; ; index += 1) {
-    const offered = population.enqueueEmit(frame, filled, reference(commandId(index), chainId(index)), []);
-    if (!("state" in offered)) break;
-    filled = offered.state;
-  }
-  const admits = () => true;
-  const settled = population.startedDeployment(registry, frame, filled, noRecords, "late", "d", candidate, 0, deployed.deploymentId, admits);
+  // During the start, emits take all the room `admission` leaves.
+  const filledUnder = (admission: typeof frame): IngressState => {
+    let filled = base;
+    for (let index = 0; ; index += 1) {
+      const offered = population.enqueueEmit(admission, filled, reference(commandId(index), chainId(index)), []);
+      if (!("state" in offered)) return filled;
+      filled = offered.state;
+    }
+  };
+  const held = filledUnder(carry.holdingRoom(frame, base, first.state));
+  assert.ok(held.queue.length > 0);
+  assert.deepEqual(registrations.startedDeployment(registry, frame, held, noRecords, "late", "d", candidate, 0, deployed.deploymentId).answer,
+    deployed, "its room held back from them, the request is taken");
+  const filled = filledUnder(frame);
+  const settled = registrations.startedDeployment(registry, frame, filled, noRecords, "late", "d", candidate, 0, deployed.deploymentId);
   assert.deepEqual(settled.answer, { refused: carry.ingressContinuationCode });
   assert.equal(settled.state.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
   assert.deepEqual([settled.writes, settled.summary], [null, null], "nothing was registered or recorded");
-  assert.deepEqual(population.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
-  const next = population.registerDeployment(registry, frame, { ...settled.state, queue: [] }, noRecords, "next", "n", candidate, 0).answer;
+  assert.deepEqual(registrations.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
+  const next = registrations.registerDeployment(registry, frame, { ...settled.state, queue: [] }, noRecords, "next", "n", candidate, 0).answer;
   assert.ok("deploymentId" in next && next.deploymentId === deployed.deploymentId + 1, "the next request takes a fresh ordinal");
-  const rolling = population.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId, () => false);
-  assert.deepEqual(rolling.answer, { refused: carry.ingressContinuationCode }, "one the rolling Run could not carry is refused alike");
-  assert.equal(rolling.state.deployments, deployed.deploymentId);
-  const taken = population.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId, admits);
+  const taken = registrations.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId);
   assert.deepEqual(taken, first, "one that still fits is registered as first answered");
 });
 
@@ -257,10 +258,10 @@ test("a deployment's key writes measured while the ingress has no room are the o
     if (!("state" in offered)) break;
     filled = offered.state;
   }
-  assert.equal(population.registerDeployment(registry, frame, filled, noRecords, "r", "d", candidate, 0).writes, null,
+  assert.equal(registrations.registerDeployment(registry, frame, filled, noRecords, "r", "d", candidate, 0).writes, null,
     "with no room at rest the ingress refuses the request for now");
-  const measured = population.deploymentWrites(registry, filled, noRecords, "r", "d", candidate, 0);
-  const applied = population.registerDeployment(registry, frame, base, noRecords, "r", "d", candidate, 0).writes;
+  const measured = registrations.deploymentWrites(registry, filled, noRecords, "r", "d", candidate, 0);
+  const applied = registrations.registerDeployment(registry, frame, base, noRecords, "r", "d", candidate, 0).writes;
   assert.notEqual(applied, null, "once the emits settle it takes the request");
   assert.deepEqual(measured, applied);
 });

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_HandlerJob"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-event-subprocess-async-before:handler-job">
+  <bpmn:process id="Process_HandlerJob" name="A Compensation Event Sub-Process marked asyncBefore, compensated by a first throw and met again by a second" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Group" name="Group">
+      <bpmn:startEvent id="StartEvent_Group" />
+      <bpmn:userTask id="UserTask_Task" name="Do the task" />
+      <bpmn:endEvent id="EndEvent_Group" />
+      <bpmn:sequenceFlow id="Flow_StartGroup_Task" sourceRef="StartEvent_Group" targetRef="UserTask_Task" />
+      <bpmn:sequenceFlow id="Flow_Task_EndGroup" sourceRef="UserTask_Task" targetRef="EndEvent_Group" />
+      <bpmn:subProcess id="EventSubProcess_Undo" triggeredByEvent="true" camunda:asyncBefore="true">
+        <bpmn:startEvent id="StartEvent_Undo">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_Undo" name="Undo the group" />
+        <bpmn:endEvent id="EndEvent_Undo" />
+        <bpmn:sequenceFlow id="Flow_StartUndo_Undo" sourceRef="StartEvent_Undo" targetRef="UserTask_Undo" />
+        <bpmn:sequenceFlow id="Flow_Undo_EndUndo" sourceRef="UserTask_Undo" targetRef="EndEvent_Undo" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:userTask id="UserTask_Pause" name="Pause before compensating" />
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_First">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_First" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="UserTask_Between" name="Pause between the throws" />
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_Second">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Second" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="UserTask_After" name="Continue after compensation" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Group" sourceRef="StartEvent_Start" targetRef="SubProcess_Group" />
+    <bpmn:sequenceFlow id="Flow_Group_Pause" sourceRef="SubProcess_Group" targetRef="UserTask_Pause" />
+    <bpmn:sequenceFlow id="Flow_Pause_First" sourceRef="UserTask_Pause" targetRef="IntermediateThrow_First" />
+    <bpmn:sequenceFlow id="Flow_First_Between" sourceRef="IntermediateThrow_First" targetRef="UserTask_Between" />
+    <bpmn:sequenceFlow id="Flow_Between_Second" sourceRef="UserTask_Between" targetRef="IntermediateThrow_Second" />
+    <bpmn:sequenceFlow id="Flow_Second_After" sourceRef="IntermediateThrow_Second" targetRef="UserTask_After" />
+    <bpmn:sequenceFlow id="Flow_After_Done" sourceRef="UserTask_After" targetRef="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

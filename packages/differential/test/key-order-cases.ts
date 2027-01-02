@@ -17,11 +17,13 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 
-import { compareScopeOccurrenceId, rootScope, runHostView, runPopulation } from "@bpmn-lean/kernel";
+// guard-exception(16): harness: tells whether the loaded build's scope order is the substituted opposite one, asserting no kernel answer
+import { compareScopeOccurrenceId } from "@bpmn-lean/kernel";
 import type { ScopeOccurrenceId } from "@bpmn-lean/kernel";
 import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
+import { rootScope, runHostView, runPopulation } from "../../kernel/test/lean-paired.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";

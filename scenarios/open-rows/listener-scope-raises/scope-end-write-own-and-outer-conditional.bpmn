@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_ScopeEndWriteOwnAndOuterConditional"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-scope-raises:scope-end-write-own-and-outer-conditional">
+  <bpmn:process id="Process_ScopeEndWriteOwnAndOuterConditional" name="The end listener of a Sub-Process makes its own Conditional start and an outer Conditional boundary true" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Outer" name="Outer">
+      <bpmn:startEvent id="Outer_Start" />
+      <bpmn:subProcess id="Region" name="Region">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end" expression="${execution.setVariable('flag', true)}" />
+        </bpmn:extensionElements>
+        <bpmn:startEvent id="Region_Start" />
+        <bpmn:userTask id="Work" name="Do the work" />
+        <bpmn:endEvent id="Region_End" />
+        <bpmn:sequenceFlow id="Flow_Region_Start_Work" sourceRef="Region_Start" targetRef="Work" />
+        <bpmn:sequenceFlow id="Flow_Work_Region_End" sourceRef="Work" targetRef="Region_End" />
+        <bpmn:subProcess id="Handling" triggeredByEvent="true">
+          <bpmn:startEvent id="Start_Ready">
+            <bpmn:conditionalEventDefinition id="CED_Start_Ready">
+              <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true}</bpmn:condition>
+            </bpmn:conditionalEventDefinition>
+          </bpmn:startEvent>
+          <bpmn:userTask id="Handler_Inside" name="Handle the readiness inside" />
+          <bpmn:endEvent id="End_Ready_Inside" />
+          <bpmn:sequenceFlow id="Flow_Start_Ready_Handler_Inside" sourceRef="Start_Ready" targetRef="Handler_Inside" />
+          <bpmn:sequenceFlow id="Flow_Handler_Inside_End_Ready_Inside" sourceRef="Handler_Inside" targetRef="End_Ready_Inside" />
+        </bpmn:subProcess>
+      </bpmn:subProcess>
+      <bpmn:endEvent id="Outer_End" />
+      <bpmn:sequenceFlow id="Flow_Outer_Start_Region" sourceRef="Outer_Start" targetRef="Region" />
+      <bpmn:sequenceFlow id="Flow_Region_Outer_End" sourceRef="Region" targetRef="Outer_End" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Ready" name="Ready" attachedToRef="Outer">
+      <bpmn:conditionalEventDefinition id="CED_Ready">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:userTask id="Handler_Outside" name="Handle the readiness outside" />
+    <bpmn:endEvent id="End_Ready" />
+    <bpmn:sequenceFlow id="Flow_Ready_Handler_Outside" sourceRef="Ready" targetRef="Handler_Outside" />
+    <bpmn:sequenceFlow id="Flow_Handler_Outside_End_Ready" sourceRef="Handler_Outside" targetRef="End_Ready" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Outer" sourceRef="Start_Order" targetRef="Outer" />
+    <bpmn:sequenceFlow id="Flow_Outer_After" sourceRef="Outer" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+  </bpmn:process>
+</bpmn:definitions>

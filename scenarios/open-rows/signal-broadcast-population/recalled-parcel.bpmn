@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:own="urn:bpmn-lean:scenarios:signal-broadcast-population:recalled-parcel"
+             id="Definitions_RecalledParcel" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:recalled-parcel">
+  <signal id="Signal_Recall" name="recall" />
+  <process id="Process_DispatchParcel" name="Dispatch a parcel and take it back on a recall" isExecutable="true">
+    <startEvent id="ParcelReady" name="Parcel ready" />
+    <callActivity id="CarryParcel" name="Carry the parcel" calledElement="own:Process_CarryParcel" />
+    <boundaryEvent id="RecallAnnounced" name="Recall announced" attachedToRef="CarryParcel" cancelActivity="true">
+      <signalEventDefinition id="RecallAnnounced_Signal" signalRef="Signal_Recall" />
+    </boundaryEvent>
+    <userTask id="FileReceipt" name="File the receipt" />
+    <userTask id="TakeBack" name="Take the parcel back" />
+    <endEvent id="ReceiptFiled" name="Receipt filed" />
+    <endEvent id="ParcelBack" name="Parcel back" />
+    <sequenceFlow id="Flow_Ready" sourceRef="ParcelReady" targetRef="CarryParcel" />
+    <sequenceFlow id="Flow_Carried" sourceRef="CarryParcel" targetRef="FileReceipt" />
+    <sequenceFlow id="Flow_Filed" sourceRef="FileReceipt" targetRef="ReceiptFiled" />
+    <sequenceFlow id="Flow_Recalled" sourceRef="RecallAnnounced" targetRef="TakeBack" />
+    <sequenceFlow id="Flow_Back" sourceRef="TakeBack" targetRef="ParcelBack" />
+  </process>
+  <process id="Process_CarryParcel" name="Carry a parcel until a recall is heard" isExecutable="true">
+    <startEvent id="TourStarted" name="Tour started" />
+    <intermediateCatchEvent id="RecallHeard" name="Recall heard on tour">
+      <signalEventDefinition id="RecallHeard_Signal" signalRef="Signal_Recall" />
+    </intermediateCatchEvent>
+    <endEvent id="TourOver" name="Tour over" />
+    <sequenceFlow id="Flow_Tour" sourceRef="TourStarted" targetRef="RecallHeard" />
+    <sequenceFlow id="Flow_TourOver" sourceRef="RecallHeard" targetRef="TourOver" />
+  </process>
+</definitions>

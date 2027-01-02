@@ -1,7 +1,6 @@
 module
 
 public import Kernel.IL.Types
-public import Kernel.IL.Paths
 
 /-! # Admission of Scopes and scope membership. A refusal carries a stable code. -/
 
@@ -18,11 +17,14 @@ def implicitChild (program : Program) (header : Header) : Bool :=
     !children.any (·.start?.isSome) && children.any fun child => child.header.id == header.id && child.beginsImplicitly
 
 /-- A Scope without a none start Event begins its Activities without incoming flow; a Gateway or Event without one would
-also begin (§13.3.4), which the kernel has no token for. -/
+also begin (§13.3.4), which the kernel has no token for. One with neither a start Event nor a child to begin, as an empty
+one, has no entry the clause defines, and `Kernel.Feature.Scopes.behaveSubProcess` begins none
+(`scope-without-start-event`). -/
 def implicitStart (program : Program) (header : Header) : Option String :=
   let children := program.children (some header.id)
   if children.any (·.start?.isSome) then none
-  else if children.any fun child => child.beginsImplicitly && child.activity?.isNone && child.scope?.isNone then
+  else if !children.any (·.beginsImplicitly) ||
+      children.any fun child => child.beginsImplicitly && child.activity?.isNone && child.scope?.isNone then
     some "scope.implicitStart"
   else none
 
@@ -129,7 +131,8 @@ def rooted (program : Program) : Nat → Option ElementId → Bool
 one, sits in that Scope, and a called process lists only process-level children that no other called process lists: an
 element outside its parent's list, or listed by a Scope it does not sit in, would be begun or cleared by one owner and
 not the other, and a child two processes list would run in the first that lists it (`Program.processOf`), breaking
-`Laws.IL.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
+`Laws.IL.ReferencesPlaced.processChildren` for the second. No list repeats a child, which would be begun or opened once
+per entry (`State.childrenOf`). Every parent chain reaches the process level within
 fewer elements than the program holds (`rooted`): a chain longer than that repeats an element, a parent cycle no source
 reads to, which Scopes listing each other would otherwise pass, and on which every reader that climbs a parent chain on
 a fuel bound of the element count would answer for a chain cut short (`Kernel.Laws.Admission.Scopes`). Where a
@@ -142,11 +145,12 @@ def membership (program : Program) : Option String :=
   let member (element : Element) : Bool :=
     element.header.parent.all fun parent =>
       ((program.element? parent).bind (·.scope?)).any (·.2.children.contains element.header.id)
+  let distinct (children : List ElementId) : Bool := children.all (children.count · == 1)
   let lists (element : Element) : Bool :=
     element.scope?.all fun (header, payload) =>
-      payload.children.all fun child => parentOf child == some (some header.id)
+      distinct payload.children && payload.children.all fun child => parentOf child == some (some header.id)
   let called (process : CalledProcess) : Bool :=
-    process.children.all fun child => parentOf child == some none
+    distinct process.children && process.children.all fun child => parentOf child == some none
   let shared : Bool := program.processes.zipIdx.any fun (process, index) =>
     program.processes.zipIdx.any fun (other, otherIndex) => index != otherIndex && process.children.any other.children.contains
   let acyclic := program.elements.all fun element => rooted program (program.elements.length - 1) element.header.parent
@@ -154,15 +158,29 @@ def membership (program : Program) : Option String :=
     none
   else some "il.reference"
 
+/-- The levels whose records a throw in `level` takes, `none` a process level: its own and those outward through Event
+Sub-Processes, up to the first level of another kind (COMPENSATION-SEMANTICS-SPEC I2). A Compensation Event Sub-Process
+ends the walk: it is its Scope's own handler, whose throws compensate what the Scope kept (§10.7.1). -/
+def reachedFrom (program : Program) : Nat → Option ElementId → List (Option ElementId)
+  | 0, _ => []
+  | _, none => [none]
+  | fuel + 1, some id =>
+    some id :: match (program.element? id).bind (·.scope?) with
+      | some (header, payload) =>
+        if (eventSubProcess? payload).any (!·.1.trigger.isCompensation) then reachedFrom program fuel header.parent else []
+      | none => []
+
 /-- When a Sub-Process completes, the records retained in it pass to its compensation handler or, without one, to its
 parent (BPMN 2.0.2 §13.5.5); that implicit compensation is contradictory while BPMN21-403 is open. A subject is refused
-when the Scope retaining it hands its records to the parent occurrence, where a throw that begins compensation shares
-that parent,
-unless `ImplicitCompensation.everySubProcess` keeps them there as the Scope's group (CIB-INT-0036). A Scope with a
-handler keeps them for that handler, whose own throws compensate them recursively (§10.7.1). `throws` lists the
-throws that begin compensation handlers: Compensation throws and Cancel Ends, which compensate their Transaction
-(§10.5.5 Cancel Event; `Kernel.Admission.Propagation.throwReading`). -/
-def handOn (program : Program) (throws : List Element) : Nat → Option ElementId → Option String
+when the Scope retaining it hands its records to the parent occurrence, whose records a throw that begins compensation
+takes (`reachedFrom`), unless `ImplicitCompensation.everySubProcess` keeps them there as the Scope's group
+(CIB-INT-0036). A throw inside the retaining Scope itself, an Event Sub-Process, finds them only in a later occurrence,
+which one that interrupts (`interrupts`) never has. A Scope with a handler keeps them for that handler, whose own throws
+compensate them recursively (§10.7.1). `throws` lists the throws that begin compensation handlers: Compensation throws
+and Cancel Ends, which compensate their Transaction (§10.5.5 Cancel Event;
+`Kernel.Admission.Propagation.throwReading`). -/
+def handOn (program : Program) (interrupts : ScopePayload → Bool) (throws : List Element) :
+    Nat → Option ElementId → Option String
   | 0, _ => none
   | _, none => none
   | fuel + 1, some scope =>
@@ -173,32 +191,18 @@ def handOn (program : Program) (throws : List Element) : Nat → Option ElementI
       | [] =>
         match program.options.implicitCompensation with
         | .refused =>
-          if throws.any (·.header.parent == retaining.header.parent) then some "compensation.implicit"
-          else handOn program throws fuel retaining.header.parent
-        | .everySubProcess => handOn program throws fuel retaining.header.parent
+          let once := retaining.scope?.any fun (_, payload) => interrupts payload
+          let takes (thrower : Element) : Bool :=
+            let levels := reachedFrom program (program.elements.length + 1) thrower.header.parent
+            levels.contains retaining.header.parent && !(once && levels.contains (some scope))
+          if throws.any takes then some "compensation.implicit"
+          else handOn program interrupts throws fuel retaining.header.parent
+        | .everySubProcess => handOn program interrupts throws fuel retaining.header.parent
       | _ => none
 
-def nestedCompensation (program : Program) (throws : List Element) (header : Header) (envelope : Envelope) :
-    Option String :=
-  if !envelope.compensationHandlers.isEmpty then handOn program throws (program.elements.length + 1) header.parent
-  else none
-
-/-- BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be
-performed before compensation of A if that particular Event occurred." Compensation orders B's handler first whenever a
-path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the Event
-occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary Event it
-starts at, one that `transits` does not pass; a compensable B whose origins include a boundary of a compensable A and
-anything else is refused, since its record cannot show which arrival it stems from. -/
-def boundaryDependency (program : Program) (header : Header) (envelope : Envelope) : Option String :=
-  let origins := (program.elements.flatMap fun element =>
-      element.header.id :: ((element.envelope?.map fun envelope => envelope.boundaries.map (·.id)).getD [])).filter
-    fun id => !transits program id && flowReaches program [id] header.id
-  let hosts := origins.map fun origin => (program.boundary? origin).map (·.1.header.id)
-  let compensable (host : ElementId) : Bool :=
-    ((program.element? host).bind (·.envelope?)).any fun hostEnvelope => !hostEnvelope.compensationHandlers.isEmpty
-  if !envelope.compensationHandlers.isEmpty &&
-      hosts.any fun host => host.any compensable && hosts.any (· != host) then
-    some "compensation.dependency.boundary"
+def nestedCompensation (program : Program) (interrupts : ScopePayload → Bool) (throws : List Element) (header : Header)
+    (envelope : Envelope) : Option String :=
+  if !envelope.compensationHandlers.isEmpty then handOn program interrupts throws (program.elements.length + 1) header.parent
   else none
 
 end Kernel.Admission.Scopes

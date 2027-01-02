@@ -61,7 +61,7 @@ export const muePreviewBetaCheckpoints = Object.freeze([
     evidenceKind: MuePreviewBetaEvidenceKind.RegisteredExecutableCapability,
     productSurface: MuePreviewBetaProductSurface.About,
     boundary: "Closure-reviewed bounded parallel User Task capability",
-    remainingLimit: "no dedicated Product 2 journey is claimed.",
+    remainingLimit: "no dedicated journey in the platform is claimed.",
   }),
   checkpoint({
     id: "MECHANISM-MATURITY-EVIDENCE",
@@ -93,6 +93,6 @@ export const muePreviewBetaCheckpoints = Object.freeze([
     evidenceKind: MuePreviewBetaEvidenceKind.ReviewedCheckpointOnly,
     productSurface: MuePreviewBetaProductSurface.None,
     boundary: "First reviewed end-to-end private Compensation checkpoint",
-    remainingLimit: "profile registration, public commands, corpus, and Product 2 capability remain absent.",
+    remainingLimit: "profile registration, public commands, corpus, and platform capability remain absent.",
   }),
 ]);

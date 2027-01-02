@@ -36,7 +36,7 @@ theorem orderJournal_sizes {schedule : BranchSchedule} {program : Program} {star
     (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations
       ⟨facts.quietSignals, facts.quietTokens⟩)
   have sizes := compact_sizes ran (ordered_covers formed counted batches)
-  exact ⟨sizes.1, sizes.2.1, sizes.2.2.1, sizes.2.2.2.1, sizes.2.2.2.2.1, sizes.2.2.2.2.2.1, sizes.2.2.2.2.2.2,
+  exact ⟨sizes.1, sizes.2.1.trans Laws.State.size_durableVariables, sizes.2.2.1, sizes.2.2.2.1, sizes.2.2.2.2.1, sizes.2.2.2.2.2.1, sizes.2.2.2.2.2.2,
     compact_runs_size (u := ordered log state) ran (ordered_moved formed counted batches) apart⟩
 
 end Kernel.Laws.Step

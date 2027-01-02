@@ -1,26 +1,31 @@
 /**
  * Product 2's representation-free Timer start Schedule host: a Schedule fires one occurrence of a stored version's
  * Timer start, named by its canonical UTC due instant, which must be one of the engine's occurrences
- * (`timer-occurrence-unknown`); the instance it starts takes the engine's identity, which `occurrences` reports.
+ * (`timer-occurrence-unknown`); the instance it starts takes the engine's identity, which `occurrences` reports. Only
+ * `occurrences`, which every reservation is made from, compiles the stored bytes; the operations on a reserved Schedule
+ * go by the version's registration, so they stay possible after the engine compiles the bytes otherwise.
  */
 import {
   EngineDefinitionCompilationStatus,
+  EngineDefinitionScheduleIntegrityCode,
   EngineDefinitionScheduleStatus,
   EngineTimerStartOccurrencesStatus,
-  compileBpmnDefinition,
-  createBpmnDefinitionSchedule,
+  compileStoredBpmnDefinition,
   deleteBpmnDefinitionSchedule,
+  holdBpmnDefinitionSchedule,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
+  recoverBpmnDefinitionSchedule,
   serializeEngineProcessLocator,
-  type EngineDefinitionScheduleBindingRequest,
   type EngineDefinitionScheduleResult,
+  type EngineReservedDefinitionScheduleRequest,
+  type EngineResourceSelection,
   type EngineSourceOverlayIdentity,
   type EngineSourceOverlaySelection,
   type EngineTimerStartDefinitionRequest,
 } from "@bpmn-lean/engine-api";
-import type { ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
+import { publicInstant, type ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
 
 import {
   engineTimerSchedule,
@@ -38,6 +43,8 @@ export type DefinitionScheduleValidationRequest = Readonly<{
   semanticProfile: string;
   expectedProcessId: string;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The version's DMN files. */
+  resources: readonly EngineResourceSelection[];
 }>;
 
 export type DefinitionScheduleValidationResult =
@@ -68,6 +75,8 @@ export type DefinitionScheduleHostRequest = DefinitionTimerStartRequest & Readon
 }>;
 
 export type DefinitionTimerOccurrencesRequest = DefinitionTimerStartRequest & Readonly<{
+  /** The version's DMN files. */
+  resources: readonly EngineResourceSelection[];
   /** The first canonical UTC instant a listed occurrence may be due at. */
   from: string;
   /** At most `engineTimerOccurrenceListLimit`. */
@@ -91,6 +100,12 @@ export const DefinitionScheduleHostPhase = {
   /** The action ran and the engine refused the occurrence, such as after a redeploy superseded the version. */
   Refused: "refused",
   Missed: "missed",
+  /** The deployment does not serve now what the version needs, so nothing was created; it may serve it again. */
+  Unserved: "unserved",
+  /** Nothing the engine can still ask tells whether the occurrence fired. */
+  OutcomeUnknown: "outcomeUnknown",
+  /** Another installation holds the Schedule's identifier in the engine, so this one's is not there. It can be free again later. */
+  IdTaken: "idTaken",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -98,19 +113,35 @@ export type DefinitionScheduleHostResult =
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Pending | typeof DefinitionScheduleHostPhase.Firing; paused: boolean }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Started; processInstanceId: string; processLocator: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Refused; code: string }>
-  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed }>
-  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.IntegrityFailure; evidence: string }>;
+  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed | typeof DefinitionScheduleHostPhase.IdTaken }>
+  /** `firingFailed`: Temporal still has the firing, which ended without an answer; otherwise nothing of it is left. */
+  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.OutcomeUnknown; evidence: string; firingFailed: boolean }>
+  | Readonly<{
+      phase: typeof DefinitionScheduleHostPhase.Unserved | typeof DefinitionScheduleHostPhase.IntegrityFailure;
+      evidence: string;
+    }>;
 
 export interface DefinitionScheduleHost {
   validateDefinition(request: DefinitionScheduleValidationRequest): Promise<DefinitionScheduleValidationResult>;
   occurrences(request: DefinitionTimerOccurrencesRequest): Promise<DefinitionTimerOccurrencesResult>;
+  /**
+   * Creates the Schedule of a reserved occurrence, or finds it already created. A Schedule another process stopped in the
+   * meantime is found paused, so the caller reads its row again before it judges the answer.
+   */
   createOrCompare(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
   inspect(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
+  /** Stops an existing Schedule. */
   pause(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
-  delete(request: DefinitionScheduleHostRequest): Promise<void>;
+  /** Stops the Schedule of a creation nobody answered: a missing one is created paused, so a late create finds it. */
+  hold(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
+  /**
+   * Deletes the Schedule and answers `true` once it is gone, or `false` while a stopped one must stay: until its instant
+   * has passed, only the identifier it holds keeps a create still under way from making a Schedule that fires.
+   */
+  delete(request: DefinitionScheduleHostRequest): Promise<boolean>;
 }
 
-type ScheduleOperation = (request: EngineDefinitionScheduleBindingRequest) => Promise<EngineDefinitionScheduleResult>;
+type ScheduleOperation = (request: EngineReservedDefinitionScheduleRequest) => Promise<EngineDefinitionScheduleResult>;
 
 export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   readonly #context: GatewayContext;
@@ -122,12 +153,14 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   async validateDefinition(request: DefinitionScheduleValidationRequest): Promise<DefinitionScheduleValidationResult> {
     const profile = resolveProfile(this.#context, request.semanticProfile);
     if (profile === null) return { status: "rejected", evidence: `The profile catalog does not hold ${request.semanticProfile}.` };
-    const result = await compileBpmnDefinition({
+    const result = await compileStoredBpmnDefinition({
+      host: this.#context.host,
       bytes: request.bytes,
       sourceId: request.sourceId,
       expectedSha256: request.expectedSha256,
       profile,
       sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
       limits: this.#context.limits,
     });
     if (result.status === EngineDefinitionCompilationStatus.Rejected) {
@@ -157,8 +190,10 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
       case EngineTimerStartOccurrencesStatus.Listed:
         return {
           kind: "listed",
-          occurrences: result.occurrences.map((occurrence) =>
-            ({ dueAt: new Date(occurrence.dueAtEpochMs).toISOString(), processInstanceId: occurrence.processInstanceId })),
+          occurrences: result.occurrences.flatMap(({ dueAtEpochMs, processInstanceId }) => {
+            const dueAt = publicInstant(dueAtEpochMs);
+            return dueAt === null ? [] : [{ dueAt, processInstanceId }];
+          }),
         };
       case EngineTimerStartOccurrencesStatus.Rejected:
         return { kind: "refused", code: result.failure.code, evidence: result.failure.evidence };
@@ -168,7 +203,7 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   }
 
   createOrCompare(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult> {
-    return this.#bound(request, createBpmnDefinitionSchedule);
+    return this.#bound(request, recoverBpmnDefinitionSchedule);
   }
 
   inspect(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult> {
@@ -179,15 +214,29 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
     return this.#bound(request, pauseBpmnDefinitionSchedule);
   }
 
-  delete(request: DefinitionScheduleHostRequest): Promise<void> {
+  hold(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult> {
+    return this.#bound(request, holdBpmnDefinitionSchedule);
+  }
+
+  delete(request: DefinitionScheduleHostRequest): Promise<boolean> {
     return deleteBpmnDefinitionSchedule({ host: this.#context.host, scheduleId: request.hostScheduleId });
   }
 
   async #bound(request: DefinitionScheduleHostRequest, operation: ScheduleOperation): Promise<DefinitionScheduleHostResult> {
     const dueAtEpochMs = parseUtcInstant(request.dueAt, "dueAt");
-    const selected = await this.#selected(request);
-    if ("evidence" in selected) return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: selected.evidence };
-    const result = mapHostResult(await operation({ ...selected, scheduleId: request.hostScheduleId, dueAtEpochMs }));
+    const { definition } = request;
+    const result = mapHostResult(await operation({
+      host: this.#context.host,
+      expectedProcessId: definition.processId,
+      version: definition.version,
+      expectedSha256: definition.source.sha256,
+      profile: { id: definition.semanticProfile },
+      sourceOverlay: request.sourceOverlay ?? null,
+      timerStart: { startEventId: request.timerStart.startEventId },
+      scheduleId: request.hostScheduleId,
+      dueAtEpochMs,
+      processInstanceId: request.processInstanceId,
+    }));
     if (result.phase === DefinitionScheduleHostPhase.Started && result.processInstanceId !== request.processInstanceId) {
       return {
         phase: DefinitionScheduleHostPhase.IntegrityFailure,
@@ -198,9 +247,9 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   }
 
   /** The engine request for the stored version and its selected Timer start, after the stored bytes recompile. */
-  async #selected(request: DefinitionTimerStartRequest): Promise<EngineTimerStartDefinitionRequest | Readonly<{ evidence: string }>> {
+  async #selected(request: DefinitionTimerOccurrencesRequest): Promise<EngineTimerStartDefinitionRequest | Readonly<{ evidence: string }>> {
     const overlay = request.sourceOverlay ?? null;
-    const resolved = await recompileStoredDefinition(this.#context, request.bytes, overlay, request.definition);
+    const resolved = await recompileStoredDefinition(this.#context, request.bytes, overlay, request.resources, request.definition);
     if (resolved.kind === "integrityFailure") return { evidence: resolved.evidence };
     const definition = request.definition;
     const timer = engineTimerSchedule(resolved.compilation.capabilities, request.timerStart.startEventId);
@@ -209,6 +258,7 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
       host: this.#context.host,
       bytes: request.bytes,
       sourceOverlay: overlay,
+      resources: request.resources,
       sourceId: definition.source.id,
       expectedSha256: definition.source.sha256,
       expectedByteLength: definition.source.byteLength,
@@ -238,8 +288,17 @@ function mapHostResult(result: EngineDefinitionScheduleResult): DefinitionSchedu
       return { phase: DefinitionScheduleHostPhase.Refused, code: result.failure.code };
     case EngineDefinitionScheduleStatus.Missed:
       return { phase: DefinitionScheduleHostPhase.Missed };
+    case EngineDefinitionScheduleStatus.Unserved:
+      return { phase: DefinitionScheduleHostPhase.Unserved, evidence: result.failure.evidence };
+    case EngineDefinitionScheduleStatus.OutcomeUnknown:
+      return {
+        phase: DefinitionScheduleHostPhase.OutcomeUnknown,
+        evidence: result.failure.evidence,
+        firingFailed: result.failure.code === EngineDefinitionScheduleIntegrityCode.FiringFailed,
+      };
     case EngineDefinitionScheduleStatus.Rejected:
     case EngineDefinitionScheduleStatus.IntegrityFailure:
+      if (result.failure.code === EngineDefinitionScheduleIntegrityCode.ScheduleIdTaken) return { phase: DefinitionScheduleHostPhase.IdTaken };
       return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: result.failure.evidence };
   }
 }

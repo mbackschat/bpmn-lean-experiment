@@ -1,5 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
+
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   DefinitionMessageStartCapability,
@@ -14,6 +17,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
+import { requireOwnPublication, requireTakeOver, storedMessageChannel, storedOperation } from "./message-start-publication-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodePostgresqlText,
@@ -39,38 +43,9 @@ export class PostgresqlMessageStartPublicationRepository
   ): Promise<MessageStartPublicationReservation> {
     const exact = snapshotRecord(record);
     try {
-      const result = await this.#runtime.query({
-        text: `
-          INSERT INTO bpmn_platform.message_start_publications (
-            publication_id, process_id, version, source_kind, source_id,
-            source_sha256, source_byte_length, source_declared_encoding,
-            source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
-            message_start_event_id, message_interface_id,
-            message_interface_operation_id, message_id, process_instance_id,
-            command_id, workflow_id, intent_protocol, intent_sha256, state
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 'reserved')
-          ON CONFLICT (publication_id) DO NOTHING
-          RETURNING *
-        `,
-        values: [
-          encodePostgresqlText(exact.publicationId),
-          encodePostgresqlText(exact.definition.processId),
-          exact.definition.version,
-          ...metadataSqlValues(exact.definition),
-          encodePostgresqlText(exact.messageStart.startEventId),
-          encodePostgresqlText(exact.messageStart.channel.interfaceId),
-          encodePostgresqlText(exact.messageStart.channel.interfaceOperationId),
-          encodePostgresqlText(exact.messageStart.channel.messageId),
-          encodePostgresqlText(exact.identity.processInstanceId),
-          encodePostgresqlText(exact.identity.commandId),
-          encodePostgresqlText(exact.identity.workflowId),
-          encodePostgresqlText(exact.intent.protocol),
-          exact.intent.intentSha256,
-        ],
-      });
-      const inserted = result.rows[0];
+      const inserted = await insertRecord(this.#runtime, exact, MessageStartPublicationState.Reserved);
       if (inserted !== undefined) {
-        return { inserted: true, record: decodeRecord(inserted) };
+        return { inserted: true, record: requireOwnPublication(exact.publicationId, decodeRecord(inserted)) };
       }
       const existing = await this.get(exact.publicationId);
       if (existing === null) {
@@ -90,46 +65,112 @@ export class PostgresqlMessageStartPublicationRepository
   }
 
   async get(publicationId: string): Promise<MessageStartPublicationRecord | null> {
-    const result = await this.#runtime.query({
-      text: `
-        SELECT * FROM bpmn_platform.message_start_publications
-        WHERE publication_id = $1
-      `,
-      values: [encodePostgresqlText(publicationId)],
-    });
-    const row = result.rows[0];
-    return row === undefined ? null : decodeRecord(row);
+    return await getRecord(this.#runtime, publicationId);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<MessageStartPublicationRecord>> {
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT * FROM bpmn_platform.message_start_publications
+        SELECT publication_id FROM bpmn_platform.message_start_publications
         WHERE state IN ('reserved', 'starting', 'indeterminate', 'accepted')
         ORDER BY publication_id ASC
       `,
     });
-    return result.rows.map(decodeRecord);
+    return readableItems(result.rows, (row) => requireNonemptyByteText(row, "publication_id"), reportUnreadable);
   }
 
   async compareAndSet(
-    publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    requireLegalTransition(expected, next);
-    const result = await this.#runtime.query({
-      text: `
-        UPDATE bpmn_platform.message_start_publications
-        SET state = $1
-        WHERE publication_id = $2 AND state = $3
-        RETURNING *
-      `,
-      values: [next, encodePostgresqlText(publicationId), expected],
+    requireLegalTransition(judged.state, next);
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, judged.publicationId, true), judged)) return null;
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.message_start_publications
+          SET state = $1
+          WHERE publication_id = $2
+          RETURNING *
+        `,
+        values: [next, encodePostgresqlText(judged.publicationId)],
+      });
+      const row = result.rows[0];
+      return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
     });
-    const row = result.rows[0];
-    return row === undefined ? null : decodeRecord(row);
   }
+
+  async takeOver(
+    judged: MessageStartPublicationRecord,
+    held: NewMessageStartPublicationRecord,
+  ): Promise<MessageStartPublicationRecord | null> {
+    requireTakeOver(judged, held);
+    const exact = snapshotRecord(held);
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, judged.publicationId, true), judged)) return null;
+      await session.query({
+        text: "DELETE FROM bpmn_platform.message_start_publications WHERE publication_id = $1",
+        values: [encodePostgresqlText(judged.publicationId)],
+      });
+      const row = await insertRecord(session, exact, MessageStartPublicationState.Accepted);
+      return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
+    });
+  }
+}
+
+async function insertRecord(
+  session: Pick<PostgresqlSession, "query">,
+  record: NewMessageStartPublicationRecord,
+  state: MessageStartPublicationState,
+): Promise<PostgresqlRow | undefined> {
+  const result = await session.query({
+    text: `
+      INSERT INTO bpmn_platform.message_start_publications (
+        publication_id, process_id, version, source_kind, source_id,
+        source_sha256, source_byte_length, source_declared_encoding,
+        source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
+        message_start_event_id, message_interface_id,
+        message_interface_operation_id, message_id, process_instance_id,
+        command_id, workflow_id, intent_protocol, intent_sha256, state, business_key, started_by
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+      ON CONFLICT (publication_id) DO NOTHING
+      RETURNING *
+    `,
+    values: [
+      encodePostgresqlText(record.publicationId),
+      encodePostgresqlText(record.definition.processId),
+      record.definition.version,
+      ...metadataSqlValues(record.definition),
+      encodePostgresqlText(record.messageStart.startEventId),
+      ...storedOperation(record.messageStart).map((id) => id === null ? null : encodePostgresqlText(id)),
+      encodePostgresqlText(record.messageStart.channel.messageId),
+      encodePostgresqlText(record.identity.processInstanceId),
+      encodePostgresqlText(record.identity.commandId),
+      encodePostgresqlText(record.identity.workflowId),
+      encodePostgresqlText(record.intent.protocol),
+      record.intent.intentSha256,
+      state,
+      record.businessKey === undefined ? null : encodePostgresqlText(record.businessKey),
+      record.startedBy === undefined ? null : encodePostgresqlText(record.startedBy),
+    ],
+  });
+  return result.rows[0];
+}
+
+async function getRecord(
+  session: Pick<PostgresqlSession, "query">,
+  publicationId: string,
+  lock: boolean = false,
+): Promise<MessageStartPublicationRecord | null> {
+  const result = await session.query({
+    text: `
+      SELECT * FROM bpmn_platform.message_start_publications
+      WHERE publication_id = $1${lock ? " FOR UPDATE" : ""}
+    `,
+    values: [encodePostgresqlText(publicationId)],
+  });
+  const row = result.rows[0];
+  return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
 }
 
 function snapshotRecord(
@@ -138,6 +179,8 @@ function snapshotRecord(
   requireInputString(record.publicationId, "publicationId");
   const definition = snapshotDefinitionMetadata(record.definition);
   const messageStart = snapshotMessageStart(record.messageStart);
+  if (record.businessKey !== undefined) requireInputString(record.businessKey, "businessKey");
+  if (record.startedBy !== undefined) requireInputString(record.startedBy, "startedBy");
   requireInputString(record.identity.processInstanceId, "processInstanceId");
   requireInputString(record.identity.commandId, "commandId");
   requireInputString(record.identity.workflowId, "workflowId");
@@ -149,6 +192,8 @@ function snapshotRecord(
     publicationId: record.publicationId,
     definition,
     messageStart,
+    ...(record.businessKey === undefined ? {} : { businessKey: record.businessKey }),
+    ...(record.startedBy === undefined ? {} : { startedBy: record.startedBy }),
     identity: { ...record.identity },
     intent: { ...record.intent },
   };
@@ -158,14 +203,10 @@ function snapshotMessageStart(
   value: DefinitionMessageStartCapability,
 ): DefinitionMessageStartCapability {
   requireInputString(value.startEventId, "messageStart.startEventId");
-  if (value.channel.kind !== "operationMessage") {
-    throw new TypeError("messageStart channel must be operationMessage");
+  if (value.channel.kind === "operationMessage") {
+    requireInputString(value.channel.interfaceId, "messageStart.channel.interfaceId");
+    requireInputString(value.channel.interfaceOperationId, "messageStart.channel.interfaceOperationId");
   }
-  requireInputString(value.channel.interfaceId, "messageStart.channel.interfaceId");
-  requireInputString(
-    value.channel.interfaceOperationId,
-    "messageStart.channel.interfaceOperationId",
-  );
   requireInputString(value.channel.messageId, "messageStart.channel.messageId");
   return { startEventId: value.startEventId, channel: { ...value.channel } };
 }
@@ -178,16 +219,14 @@ export function decodePostgresqlMessageStartPublicationRecord(
     definition: decodeNonemptyDefinitionMetadata(row),
     messageStart: {
       startEventId: requireNonemptyByteText(row, "message_start_event_id"),
-      channel: {
-        kind: "operationMessage",
-        interfaceId: requireNonemptyByteText(row, "message_interface_id"),
-        interfaceOperationId: requireNonemptyByteText(
-          row,
-          "message_interface_operation_id",
-        ),
-        messageId: requireNonemptyByteText(row, "message_id"),
-      },
+      channel: storedMessageChannel(
+        requireNonemptyByteText(row, "message_id"),
+        row.message_interface_id === null ? null : requireNonemptyByteText(row, "message_interface_id"),
+        row.message_interface_operation_id === null ? null : requireNonemptyByteText(row, "message_interface_operation_id"),
+      ),
     },
+    ...(row.business_key === null ? {} : { businessKey: requireNonemptyByteText(row, "business_key") }),
+    ...(row.started_by === null ? {} : { startedBy: requireNonemptyByteText(row, "started_by") }),
     identity: {
       processInstanceId: requireNonemptyByteText(row, "process_instance_id"),
       commandId: requireNonemptyByteText(row, "command_id"),
@@ -208,7 +247,7 @@ function requireLegalTransition(
   next: MessageStartPublicationState,
 ): void {
   const legal = next === MessageStartPublicationState.IntegrityFailure
-    ? current !== MessageStartPublicationState.IntegrityFailure
+    ? current !== MessageStartPublicationState.IntegrityFailure && current !== MessageStartPublicationState.AddressTaken
     : legalNextStates(current).includes(next);
   if (!legal) {
     throw new MessageStartPublicationIntegrityError(
@@ -227,11 +266,14 @@ function legalNextStates(
       return [
         MessageStartPublicationState.Accepted,
         MessageStartPublicationState.Indeterminate,
+        MessageStartPublicationState.AddressTaken,
       ];
     case MessageStartPublicationState.Indeterminate:
-      return [MessageStartPublicationState.Accepted];
-    case MessageStartPublicationState.Accepted:
+      return [MessageStartPublicationState.Accepted, MessageStartPublicationState.AddressTaken];
     case MessageStartPublicationState.IntegrityFailure:
+      return [MessageStartPublicationState.AddressTaken];
+    case MessageStartPublicationState.Accepted:
+    case MessageStartPublicationState.AddressTaken:
       return [];
     default:
       return assertNever(state);

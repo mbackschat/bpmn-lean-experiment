@@ -3,8 +3,9 @@ import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import type { ExactArtifactStore } from "./contracts.js";
+import type { DefinitionRepository, ExactArtifactStore } from "./contracts.js";
 import type { ProcessWorkLocatorFactory } from "./confirmed-process-instance-contracts.js";
+import { isStarterLost } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 import {
   messageStartPublicationHostRequest,
@@ -14,9 +15,16 @@ import {
 } from "./message-start-publication-contracts.js";
 import type {
   MessageStartPublicationHost,
+  MessageStartPublicationIdentityPolicy,
+  MessageStartPublicationReadiness,
   MessageStartPublicationRecord,
   MessageStartPublicationState as MessageStartState,
 } from "./message-start-publication-contracts.js";
+import {
+  messageStartDefinitionFault,
+  messageStartRowFault,
+} from "./message-start-publication-row.js";
+import type { MessageStartRowFault } from "./message-start-publication-row.js";
 import {
   decodeDefinitionsRecoveryCandidateKey,
   DefinitionsRecoveryFamily,
@@ -29,25 +37,33 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
-  retryHostUnavailable,
-  retryStartPending,
+  startGivenUp,
+  undecided,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
 } from "./postgresql-definitions-recovery-step.js";
 import {
   applyMessageStartRecovery,
+  isConfirmationStored,
+  noteStoredConfirmation,
   readMessageStartRecoveryRecord,
 } from "./postgresql-message-start-recovery-storage.js";
 
 export type PostgresqlMessageStartRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
-  host: Pick<MessageStartPublicationHost, "start" | "describe">;
+  definitions: Pick<DefinitionRepository, "get" | "decisionFiles">;
+  identities: MessageStartPublicationIdentityPolicy;
+  host: Pick<MessageStartPublicationHost, "ready" | "describe">;
   locators: Pick<ProcessWorkLocatorFactory, "canonicalLocator">;
 }>;
 
-/** Recovers one retained Message Start identity without preparation or redispatch. */
+/**
+ * Recovers one retained Message Start identity without preparation or redispatch, judging the row as the request path
+ * does (`MessageStartPublicationService`): each write takes only the exact row it judged, and a row another process moved
+ * is left to a later pass.
+ */
 export class PostgresqlMessageStartRecoveryStep {
   readonly #options: PostgresqlMessageStartRecoveryStepOptions;
 
@@ -77,19 +93,32 @@ export class PostgresqlMessageStartRecoveryStep {
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
         PostgresqlDefinitionsRecoveryFailureEvidence.StoredRow,
+        { error },
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
+    if (record.state === MessageStartPublicationState.IntegrityFailure || record.state === MessageStartPublicationState.AddressTaken) return completeWithoutDatabaseChange();
+    if (record.state === MessageStartPublicationState.Accepted && await isConfirmationStored(this.#options.runtime, record)) {
+      return {
+        kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+        cause: null,
+        apply: async (session) => { await noteStoredConfirmation(session, record); },
+      };
+    }
+    const corrupt = messageStartRowFault(record, this.#options.identities);
+    if (corrupt !== null) return refuse(record, corrupt);
+    if (record.state === MessageStartPublicationState.Accepted) return apply(record, null, this.#confirmation(record));
+    const drifted = messageStartDefinitionFault(record, await this.#options.definitions.get({
+      processId: record.definition.processId,
+      version: record.definition.version,
+    }));
+    if (drifted !== null) return refuse(record, drifted);
     switch (record.state) {
       case MessageStartPublicationState.Reserved:
         return await this.#dispatch(record);
       case MessageStartPublicationState.Starting:
       case MessageStartPublicationState.Indeterminate:
         return await this.#observe(record);
-      case MessageStartPublicationState.Accepted:
-        return apply(record, null, this.#confirmation(record));
-      case MessageStartPublicationState.IntegrityFailure:
-        return completeWithoutDatabaseChange();
       default:
         return assertNever(record.state);
     }
@@ -100,18 +129,21 @@ export class PostgresqlMessageStartRecoveryStep {
   ): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     let retained: RetainedDefinitionArtifacts;
     try {
-      retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, record.definition);
+      retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, this.#options.definitions, record.definition);
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-      return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact);
+      return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
     }
-    const request = messageStartPublicationHostRequest(
-      retained.bytes,
-      record.definition,
-      record.messageStart,
-      record.identity,
-      retained.sourceOverlay,
-    );
+    const request = messageStartPublicationHostRequest(retained, record);
+    let readiness: MessageStartPublicationReadiness;
+    try {
+      readiness = await this.#options.host.ready({ ...request, expectedIntent: { ...record.intent } });
+    } catch (error: unknown) {
+      return undecided({ error });
+    }
+    if (readiness.status === "undecided") return undecided();
+    if (readiness.status !== "ready") return apply(record, MessageStartPublicationState.IntegrityFailure);
+    const { send } = readiness;
     const starting = {
       ...structuredClone(record),
       state: MessageStartPublicationState.Starting,
@@ -132,24 +164,18 @@ export class PostgresqlMessageStartRecoveryStep {
       continue: async () => {
         let result;
         try {
-          result = await this.#options.host.start({
-            ...request,
-            bytes: Uint8Array.from(request.bytes),
-            expectedIntent: { ...record.intent },
-          });
-        } catch {
-          return retryHostUnavailable();
+          result = await send();
+        } catch (error: unknown) {
+          return undecided({ error });
         }
         switch (result.status) {
           case "started":
-            return apply(
-              starting,
-              MessageStartPublicationState.Accepted,
-              this.#confirmation(starting),
-            );
+            return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting), isStarterLost(result));
+          case "addressTaken":
+            return endDispatched(starting, MessageStartPublicationState.AddressTaken, null);
           case "rejected":
           case "integrityFailure":
-            return apply(starting, MessageStartPublicationState.IntegrityFailure);
+            return endDispatched(starting, MessageStartPublicationState.IntegrityFailure, null);
           default:
             return assertNever(result);
         }
@@ -166,8 +192,8 @@ export class PostgresqlMessageStartRecoveryStep {
         workflowId: record.identity.workflowId,
         expectedIntent: { ...record.intent },
       });
-    } catch {
-      return retryHostUnavailable();
+    } catch (error: unknown) {
+      return undecided({ error });
     }
     switch (result.status) {
       case "matching":
@@ -177,17 +203,19 @@ export class PostgresqlMessageStartRecoveryStep {
           this.#confirmation(record),
         );
       case "pending":
-        return retryStartPending();
+      case "failing":
+      case "unavailable":
+        return undecided();
       case "notCommitted":
         return apply(record, MessageStartPublicationState.IntegrityFailure);
       case "missing":
         return record.state === MessageStartPublicationState.Starting
-          ? apply(record, MessageStartPublicationState.Indeterminate)
-          : completeWithoutDatabaseChange();
+          ? undecided(null, async (session) => {
+              await applyMessageStartRecovery(session, record, MessageStartPublicationState.Indeterminate, null);
+            })
+          : undecided();
       case "divergent":
-        return apply(record, MessageStartPublicationState.IntegrityFailure);
-      case "unavailable":
-        return retryHostUnavailable();
+        return apply(record, MessageStartPublicationState.AddressTaken);
       default:
         return assertNever(result.status);
     }
@@ -206,6 +234,32 @@ export class PostgresqlMessageStartRecoveryStep {
   }
 }
 
+function refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFault): PostgresqlDefinitionsRecoveryStepResult {
+  return fault.proven ? apply(record, MessageStartPublicationState.IntegrityFailure) : undecided();
+}
+
+/**
+ * Ends the row by the answer to its one dispatch, this step's, also when a reader who found no start yet left it
+ * `indeterminate` meanwhile.
+ */
+function endDispatched(
+  starting: MessageStartPublicationRecord,
+  next: Exclude<MessageStartState, "reserved" | "starting" | "indeterminate">,
+  confirmation: Parameters<typeof applyMessageStartRecovery>[3],
+  losesStarter = false,
+): PostgresqlDefinitionsRecoveryStepResult {
+  const undecided = { ...starting, state: MessageStartPublicationState.Indeterminate };
+  return {
+    kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    cause: null,
+    apply: async (session) => {
+      const ended = await applyMessageStartRecovery(session, starting, next, confirmation, losesStarter) ||
+        await applyMessageStartRecovery(session, undecided, next, confirmation, losesStarter);
+      if (ended && isGivenUp(next)) return startGivenUp;
+    },
+  };
+}
+
 function apply(
   record: MessageStartPublicationRecord,
   next: MessageStartState | null,
@@ -215,10 +269,15 @@ function apply(
   const publication = confirmation === null ? null : structuredClone(confirmation);
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
-      await applyMessageStartRecovery(session, expected, next, publication);
+      if (await applyMessageStartRecovery(session, expected, next, publication) && isGivenUp(next)) return startGivenUp;
     },
   };
+}
+
+function isGivenUp(next: MessageStartState | null): boolean {
+  return next === MessageStartPublicationState.IntegrityFailure || next === MessageStartPublicationState.AddressTaken;
 }
 
 function assertNever(value: never): never {

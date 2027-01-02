@@ -7,7 +7,7 @@ import type {
   DeployedDefinitionVersion,
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
-import { Button } from "@bpmn-lean/platform-ui-kit";
+import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
   BpmnDiagramMarkerKind,
@@ -15,7 +15,10 @@ import {
 import type { BpmnDiagramViewer } from "./bpmn-viewer.ts";
 import type { DefinitionApiClient } from "./definitions-api";
 import { downloadDefinitionPresentation } from "./definition-presentation-download";
+import { DiagramFailure, hasNoDiagram } from "./diagram-failure.tsx";
 import type { FlowNodeMetricBadge } from "./flow-node-metric-overlay.ts";
+import { partFile } from "./later-part.ts";
+import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./definition-diagram.module.css";
 
 export type DefinitionDiagramHighlight =
@@ -41,7 +44,8 @@ export type DefinitionDiagramProps = Readonly<{
 
 export function DefinitionDiagram(props: DefinitionDiagramProps) {
   const { definition } = props;
-  return <DefinitionDiagramContent key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}`} {...props} />;
+  const [attempt, setAttempt] = useState(0);
+  return <DefinitionDiagramContent key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}:${attempt}`} {...props} isTriedAgain={attempt > 0} onTryAgain={() => { setAttempt(attempt + 1); }} />;
 }
 
 function DefinitionDiagramContent({
@@ -51,14 +55,21 @@ function DefinitionDiagramContent({
   metricBadges,
   onMissingElementIds,
   onMissingMetricElementIds,
-}: DefinitionDiagramProps) {
+  isTriedAgain,
+  onTryAgain,
+}: DefinitionDiagramProps & Readonly<{ isTriedAgain: boolean; onTryAgain: () => void }>) {
+  const surface = useRef<HTMLElement>(null);
+  // The button that asked for another try went with the diagram that failed.
+  useEffect(() => { if (isTriedAgain) surface.current?.focus(); }, [isTriedAgain]);
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<BpmnDiagramViewer>(null);
   const generation = useRef(0);
   const [presentation, setPresentation] =
     useState<ResolvedBpmnDiagramPresentation | null>(null);
+  // The key above holds one version, and a later reading of the same version is no reason to draw it again.
+  const [drawn] = useState(definition);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [renderError, setRenderError] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState<unknown>(null);
   const [rendering, setRendering] = useState(true);
   const [renderedGeneration, setRenderedGeneration] = useState(0);
   const [viewerReady, setViewerReady] = useState(false);
@@ -76,16 +87,16 @@ function DefinitionDiagramContent({
       return;
     }
     let active = true;
-    void Promise.all([
+    void partFile(() => Promise.all([
       import("./bpmn-js-factory"),
       import("./bpmn-viewer"),
-    ]).then(([{ createBpmnJsViewer }, { BpmnDiagramViewer }]) => {
+    ])).then(([{ createBpmnJsViewer }, { BpmnDiagramViewer }]) => {
       if (!active) return;
       viewer.current = new BpmnDiagramViewer(element, createBpmnJsViewer);
       setViewerReady(true);
     }).catch((error: unknown) => {
       if (!active) return;
-      setRenderError(errorMessage(error));
+      setRenderError(error);
       setRendering(false);
     });
     return () => {
@@ -101,15 +112,12 @@ function DefinitionDiagramContent({
     const activeGeneration = generation.current + 1;
     generation.current = activeGeneration;
     setRendering(true);
-    setDownloadError(null);
-    setRenderError(null);
-    setPresentation(null);
     setRenderedGeneration(0);
     onMissingElementIds?.([]);
     viewer.current?.clearMetricBadges();
     void (async () => {
       try {
-        const resolved = await api.getPresentation(definition);
+        const resolved = await api.getPresentation(drawn);
         if (generation.current !== activeGeneration) {
           return;
         }
@@ -143,12 +151,13 @@ function DefinitionDiagramContent({
             case undefined:
               break;
           }
+          setRenderError(null);
           setRenderedGeneration(activeGeneration);
         }
       } catch (error: unknown) {
         if (generation.current === activeGeneration) {
           viewer.current?.clearMetricBadges();
-          setRenderError(errorMessage(error));
+          setRenderError(error);
         }
       } finally {
         if (generation.current === activeGeneration) {
@@ -163,7 +172,7 @@ function DefinitionDiagramContent({
     };
   }, [
     api,
-    definition,
+    drawn,
     highlightedElementId,
     highlightedElementIds,
     markerKind,
@@ -187,31 +196,35 @@ function DefinitionDiagramContent({
     } catch (error: unknown) {
       activeViewer.clearMetricBadges();
       onMissingMetricElementIds?.([]);
-      setRenderError(errorMessage(error));
+      setRenderError(error);
     }
   }, [metricBadges, onMissingMetricElementIds, renderedGeneration]);
 
   return (
     <section
+      ref={surface}
+      tabIndex={-1}
       className={styles.panel}
       aria-label={`Complete diagram workspace for ${definition.processId}, version ${definition.version}`}
-      data-diagram-status={rendering ? "rendering" : renderError === null ? "ready" : "failed"}
+      data-diagram-status={rendering ? "rendering" : renderError === null ? "ready" : hasNoDiagram(renderError) ? "none" : "failed"}
       data-ui="definition-diagram-surface"
     >
       <div className={styles.heading}>
         <div>
           <p className={styles.eyebrow}>Process diagram</p>
-          <h2 id="diagram-heading">BPMN process ID: {definition.processId}, version {definition.version}</h2>
+          <h2>BPMN process ID: {definition.processId}, version {definition.version}</h2>
         </div>
         <code>{definition.source.sha256.slice(0, 12)}…</code>
       </div>
-      {rendering ? <p className={styles.status} role="status">Rendering diagram…</p> : null}
+      {!rendering ? null
+        : presentation === null ? <p className={styles.status} role="status">Rendering diagram…</p>
+          : <RefreshNote>Rendering diagram…</RefreshNote>}
       {presentation === null ? null : (
         <>
           <p className={styles.status}>{presentationLabel(presentation)}</p>
           <div className={styles.download}>
             <p>Derived presentation copy, not admitted source.</p>
-            <Button
+            <Button everyPress
               onPress={() => {
                 try {
                   downloadDefinitionPresentation(presentation);
@@ -232,12 +245,12 @@ function DefinitionDiagramContent({
         </p>
       )}
       {renderError === null ? null : (
-        <p className={styles.error} role="alert">
-          Diagram view is unavailable: {renderError}
-        </p>
+        <DiagramFailure error={renderError} />
       )}
+      {renderError === null || hasNoDiagram(renderError) ? null : <Button everyPress variant={ButtonVariant.Secondary} onPress={onTryAgain}>Try again</Button>}
       <div
         className={styles.canvas}
+        hidden={hasNoDiagram(renderError)}
         ref={container}
         style={{ visibility: rendering || renderError !== null ? "hidden" : "visible" }}
         aria-hidden={rendering || renderError !== null}

@@ -1,12 +1,17 @@
+import { TemporalSettingsError } from "@bpmn-lean/platform-engine-gateway";
+import { writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import type {
+  RecoveryCause,
   RecoveryLoopRun,
 } from "@bpmn-lean/platform-recovery-runtime";
 
+import { RecoveryWorkerConfigurationError } from "./config.js";
 import type {
   RecoveryWorkerFamily,
   SupervisedRecoveryLoop,
 } from "./family-loops.js";
 import { recoveryWorkerFamilies } from "./family-loops.js";
+import { createRecoveryRunSummary } from "./run-summary.js";
 
 export type RecoveryRunReport = Readonly<{
   family: RecoveryWorkerFamily;
@@ -17,13 +22,17 @@ export type RecoveryRunReporter = (
   report: RecoveryRunReport,
 ) => void | Promise<void>;
 
+/** Told after each batch whether the family could not list or claim its items. */
+export type FamilyNote = (family: RecoveryWorkerFamily, isFailing: boolean) => void;
+
 export type CloseableOwner = Readonly<{ close(): void | Promise<void> }>;
 
 export class RecoveryWorkerInfrastructureError extends Error {
   readonly family: RecoveryWorkerFamily;
 
-  constructor(family: RecoveryWorkerFamily) {
-    super(`recovery-worker family ${family} reported an infrastructure failure`);
+  /** `cause` is `null` where the family's loop ended without an error although nobody stopped it. */
+  constructor(family: RecoveryWorkerFamily, cause: RecoveryCause) {
+    super(`recovery-worker family ${family} reported an infrastructure failure`, cause === null ? undefined : { cause: cause.error });
     this.name = "RecoveryWorkerInfrastructureError";
     this.family = family;
   }
@@ -35,6 +44,7 @@ export class RecoveryWorkerRuntime {
   readonly #engineOwner: CloseableOwner;
   readonly #postgresqlOwner: CloseableOwner;
   readonly #report: RecoveryRunReporter;
+  readonly #noteFamily: FamilyNote;
   readonly #controller = new AbortController();
   #runPromise: Promise<void> | null = null;
   #closePromise: Promise<void> | null = null;
@@ -43,12 +53,14 @@ export class RecoveryWorkerRuntime {
     loops: readonly SupervisedRecoveryLoop[],
     engineOwner: CloseableOwner,
     postgresqlOwner: CloseableOwner,
-    report: RecoveryRunReporter = reportRecoveryRun,
+    report: RecoveryRunReporter = createRecoveryRunSummary(),
+    noteFamily: FamilyNote = () => undefined,
   ) {
     this.#loops = snapshotLoops(loops);
     this.#engineOwner = engineOwner;
     this.#postgresqlOwner = postgresqlOwner;
     this.#report = report;
+    this.#noteFamily = noteFamily;
   }
 
   run(): Promise<void> {
@@ -68,14 +80,15 @@ export class RecoveryWorkerRuntime {
     let firstFailure: unknown;
     const running = this.#loops.map(async (loop) => {
       try {
-        await loop.runUntilAborted(this.#controller.signal, async (run) => {
+        await loop.runUntilAborted(this.#controller.signal, async (run, storeFailure, familyFailure) => {
+          this.#noteFamily(loop.family, familyFailure !== null);
           await this.#report({ family: loop.family, run: { ...run } });
           if (run.errors > 0) {
-            throw new RecoveryWorkerInfrastructureError(loop.family);
+            throw new RecoveryWorkerInfrastructureError(loop.family, storeFailure);
           }
         });
         if (!this.#controller.signal.aborted) {
-          throw new RecoveryWorkerInfrastructureError(loop.family);
+          throw new RecoveryWorkerInfrastructureError(loop.family, null);
         }
       } catch (error: unknown) {
         firstFailure ??= error;
@@ -107,26 +120,22 @@ export class RecoveryWorkerRuntime {
   }
 }
 
-/** Emits bounded domain counters only, never exception text or credentials. */
-export function reportRecoveryRun(report: RecoveryRunReport): void {
-  if (
-    report.run.claimed === 0 &&
-    report.run.completed === 0 &&
-    report.run.retried === 0 &&
-    report.run.permanentlyFailed === 0 &&
-    report.run.leaseLost === 0 &&
-    report.run.errors === 0
-  ) {
+/** Tells the operator once why the worker ended: a wrong setting in its own words, which quote no value, anything else by class and place. */
+export function reportRecoveryWorkerFailure(error: unknown, writeLine: (line: string) => void = writeToStderr): void {
+  // The files of the connection to Temporal are read once more when it is made, and may have changed.
+  if (error instanceof RecoveryWorkerConfigurationError || error instanceof TemporalSettingsError) {
+    writeLine(`${error.message}\n`);
     return;
   }
-  process.stdout.write(`${JSON.stringify({ family: report.family, ...report.run })}\n`);
+  const family = error instanceof RecoveryWorkerInfrastructureError ? { family: error.family } : {};
+  writeFailureLine({ event: "recoveryWorkerFailure", message: "The recovery worker ended", ...family }, error, writeLine);
 }
 
 function snapshotLoops(
   loops: readonly SupervisedRecoveryLoop[],
 ): readonly SupervisedRecoveryLoop[] {
   if (loops.length !== recoveryWorkerFamilies.length) {
-    throw new TypeError("recovery-worker runtime requires exactly twelve loops");
+    throw new TypeError(`recovery-worker runtime requires exactly ${recoveryWorkerFamilies.length} loops`);
   }
   const byFamily = new Map(loops.map((loop) => [loop.family, loop]));
   if (byFamily.size !== recoveryWorkerFamilies.length ||

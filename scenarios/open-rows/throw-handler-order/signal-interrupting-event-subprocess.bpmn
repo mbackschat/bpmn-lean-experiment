@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_SignalInterruptingEventSubprocess"
+  targetNamespace="urn:bpmn-lean:scenarios:throw-handler-order:signal-interrupting-event-subprocess">
+  <bpmn:signal id="Signal_Notice" name="notice" />
+  <bpmn:process id="Process_SignalInterruptingEventSubprocess" name="Send a notice that replaces the work of another branch" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:parallelGateway id="Fork" name="Work and send the notice" />
+    <bpmn:intermediateThrowEvent id="Notify" name="Send the notice"><bpmn:signalEventDefinition id="Definition_Notify" signalRef="Signal_Notice" /></bpmn:intermediateThrowEvent>
+    <bpmn:subProcess id="Write_Thrower" name="Record the thrower">
+      <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">thrower</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+      <bpmn:startEvent id="WriteStarted_Thrower" />
+      <bpmn:endEvent id="WriteEnded_Thrower" />
+      <bpmn:sequenceFlow id="Flow_Write_Thrower" sourceRef="WriteStarted_Thrower" targetRef="WriteEnded_Thrower" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Region" sourceRef="Fork" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Fork_Notify" sourceRef="Fork" targetRef="Notify" />
+    <bpmn:sequenceFlow id="Flow_Notify_Write" sourceRef="Notify" targetRef="Write_Thrower" />
+    <bpmn:sequenceFlow id="Flow_Write_Inspect" sourceRef="Write_Thrower" targetRef="Inspect" />
+    <bpmn:userTask id="Inspect" name="Inspect the outcome" />
+    <bpmn:endEvent id="End_Inspected" />
+    <bpmn:sequenceFlow id="Flow_Inspect_End" sourceRef="Inspect" targetRef="End_Inspected" />
+    <bpmn:subProcess id="Region" name="Work under notice">
+      <bpmn:startEvent id="RegionStarted" />
+      <bpmn:userTask id="Prepare" name="Prepare the order" />
+      <bpmn:endEvent id="RegionEnded" />
+      <bpmn:sequenceFlow id="Flow_Region_Prepare" sourceRef="RegionStarted" targetRef="Prepare" />
+      <bpmn:sequenceFlow id="Flow_Prepare_End" sourceRef="Prepare" targetRef="RegionEnded" />
+      <bpmn:subProcess id="Handle" name="Handle the notice" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_Handle" isInterrupting="true"><bpmn:signalEventDefinition id="Definition_Handle" signalRef="Signal_Notice" /></bpmn:startEvent>
+        <bpmn:subProcess id="Write_Handler" name="Record the handler">
+          <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">handler</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+          <bpmn:startEvent id="WriteStarted_Handler" />
+          <bpmn:endEvent id="WriteEnded_Handler" />
+          <bpmn:sequenceFlow id="Flow_Write_Handler" sourceRef="WriteStarted_Handler" targetRef="WriteEnded_Handler" />
+        </bpmn:subProcess>
+        <bpmn:endEvent id="End_Handle" />
+        <bpmn:sequenceFlow id="Flow_Handle_Write" sourceRef="Start_Handle" targetRef="Write_Handler" />
+        <bpmn:sequenceFlow id="Flow_Handle_End" sourceRef="Write_Handler" targetRef="End_Handle" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="End_Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Done" sourceRef="Region" targetRef="End_Region" />
+  </bpmn:process>
+</bpmn:definitions>

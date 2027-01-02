@@ -2,12 +2,21 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import type { DefinitionCallsResponse } from "../../../platform/contracts/src/definition-calls.ts";
+
 export enum FixtureWorkState {
   Normal = "normal",
   Empty = "empty",
   Error = "error",
   Loading = "loading",
   EmptyAfterDetail = "emptyAfterDetail",
+  Unsupported = "unsupported",
+  Incomplete = "incomplete",
+  NewInstance = "newInstance",
+  /** Somebody answered a task beside the first one, in the same Process instance. */
+  Reviewed = "reviewed",
+  Aged = "aged",
+  Silent = "silent",
 }
 
 export enum FixtureTaskDetailState {
@@ -79,12 +88,23 @@ const tasks = [
   workTask(4, "Approve customer activation", "occurrence-eu-central-000004", "activation-reviewers", null),
 ] as const;
 
+/** The answer of a version that calls no process of another file and is called by none, which its page shows as nothing. */
+export function noDefinitionCalls(processId: string, version: number): DefinitionCallsResponse {
+  const none = { listed: [], more: 0 };
+  return {
+    processId, version, state: "registered", waitsFor: null, refusal: null, pendingCallers: none, areProcessesKnown: true, numbers: [{ processId, version, newest: version }],
+    calls: { ...none, changes: none, steps: { ...none, cycle: null } }, callersInForce: { listed: [], total: 0, behind: 0, nextCursor: null }, olderCallers: none,
+  };
+}
+
 export async function installPublicApiFixtures(
   page: Page,
   options: PublicApiFixtureOptions = {},
 ): Promise<void> {
   let completionAttempt = 0;
+  let newUntil: number | undefined;
   let detailRequested = false;
+  const claims: FixtureClaims = new Map();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -105,7 +125,40 @@ export async function installPublicApiFixtures(
       ) {
         return json(route, { tasks: [] });
       }
-      return json(route, { tasks: taskCandidates(options) });
+      const candidates = taskCandidates(options, claims);
+      const find = new URL(request.url()).searchParams.get("find");
+      if (find !== null) return json(route, { tasks: candidates.filter(({ task }) => task.name.toLowerCase().includes(find.toLowerCase())) });
+      if (work === FixtureWorkState.Unsupported) {
+        const [{ hostingInstance, task }] = candidates;
+        const { processInstanceId, elementId } = task.id;
+        return json(route, { tasks: [], unsupportedTasks: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "severalGroups" } }] });
+      }
+      if (work === FixtureWorkState.NewInstance && Date.now() < (newUntil ??= Date.now() + 3_000)) {
+        return json(route, { tasks: candidates.slice(1), unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
+      }
+      if (work === FixtureWorkState.Reviewed) {
+        const [first, ...others] = candidates;
+        return json(route, { tasks: [{ ...first, mayBeOver: true }, ...others], unread: { causes: [{ cause: "taskCompleted", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
+      }
+      if (work === FixtureWorkState.Incomplete) {
+        return json(route, { tasks: candidates, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
+      }
+      if (work === FixtureWorkState.Aged || work === FixtureWorkState.Silent) {
+        const oldestEpochMs = 1_798_372_800_000;
+        return json(route, {
+          tasks: candidates, omittedTasks: 12,
+          aged: { processInstances: 30, ofProcessInstances: 512, oldestEpochMs, nothingReadSinceEpochMs: work === FixtureWorkState.Silent ? oldestEpochMs + 20_000 : null },
+        });
+      }
+      return json(route, { tasks: candidates });
+    }
+    if (request.method() === "PUT" && path.endsWith("/claim")) {
+      const claimed = taskFromPath(path.slice(0, -"/claim".length), taskCandidates(options, claims));
+      if (claimed !== undefined) {
+        const claim = { actorId: "demo-user", generation: claimed.claimGeneration + 1 };
+        claims.set(claimed.task.id.activation, claim);
+        return json(route, { taskId: claimed.task.id, claim }, 201);
+      }
     }
     if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) {
       detailRequested = true;
@@ -118,7 +171,7 @@ export async function installPublicApiFixtures(
         completionAttempt,
       );
     }
-    return fulfillPublicRequest(route, options);
+    return fulfillPublicRequest(route, options, claims);
   });
 }
 
@@ -143,18 +196,40 @@ export const fixtureLabels = longText;
 async function fulfillPublicRequest(
   route: Route,
   options: PublicApiFixtureOptions,
+  claims: FixtureClaims,
 ): Promise<void> {
   const request = route.request();
   const url = new URL(request.url());
   const path = url.pathname;
+  if (request.method() === "GET" && path === "/api/v1/me") {
+    return await route.fulfill({
+      headers: { "Bpmn-Person": "demo-user" },
+      json: { person: "demo-user", groups: ["operators", "reviewers"], isOperator: true, signIn: { kind: "singleUser" } },
+    });
+  }
   if (request.method() === "GET" && path === "/api/v1/definitions") {
     return json(route, { definitions: [definition] });
+  }
+  if (request.method() === "GET" && path === "/api/v1/definitions/lost-versions") {
+    return json(route, { versions: [], unreadableDeployments: [] });
   }
   if (
     request.method() === "GET" &&
     path === `/api/v1/definitions/${encodeURIComponent(processId)}/versions`
   ) {
     return json(route, { processId, versions: [definition] });
+  }
+  const decisionFiles = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/decision-files$/u.exec(path);
+  if (request.method() === "GET" && decisionFiles !== null) {
+    return json(route, { processId: decodeURIComponent(decisionFiles[1]!), version: Number(decisionFiles[2]), files: [] });
+  }
+  const notices = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/notices$/u.exec(path);
+  if (request.method() === "GET" && notices !== null) {
+    return json(route, { processId: decodeURIComponent(notices[1]!), version: Number(notices[2]), notices: [], historyDays: { kind: "none" } });
+  }
+  const calls = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/calls$/u.exec(path);
+  if (request.method() === "GET" && calls !== null) {
+    return json(route, noDefinitionCalls(decodeURIComponent(calls[1]!), Number(calls[2])));
   }
   if (request.method() === "GET" && path.endsWith("/presentation")) {
     switch (options.presentation ?? FixturePresentationState.Generated) {
@@ -176,7 +251,7 @@ async function fulfillPublicRequest(
     }
   }
   if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) {
-    const task = taskFromPath(path, taskCandidates(options));
+    const task = taskFromPath(path, taskCandidates(options, claims));
     if (task !== undefined) {
       return json(route, taskDetail(
         task,
@@ -227,7 +302,19 @@ function taskFromPath(
   );
 }
 
-function taskCandidates(options: PublicApiFixtureOptions) {
+/** What was claimed on the page, by the task's activation, which differs between the fixture's tasks. */
+type FixtureClaims = Map<number, Readonly<{ actorId: string; generation: number }>>;
+
+function taskCandidates(options: PublicApiFixtureOptions, claims: FixtureClaims) {
+  const [first, ...others] = fixtureTasks(options);
+  const current = (task: ReturnType<typeof workTask>): ReturnType<typeof workTask> => {
+    const claim = claims.get(task.task.id.activation);
+    return claim === undefined ? task : { ...task, claim, claimGeneration: claim.generation };
+  };
+  return [current(first), ...others.map(current)] as const;
+}
+
+function fixtureTasks(options: PublicApiFixtureOptions) {
   if (options.taskDetail !== FixtureTaskDetailState.CalledProcess) return tasks;
   const selected = tasks[0];
   if (selected === undefined) return tasks;
@@ -259,6 +346,7 @@ function taskDetail(
           ? "incompatible"
           : "compatible",
       }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   };
 }

@@ -1,5 +1,6 @@
 module
 
+public import Kernel.Population.InstanceNames
 public import Kernel.State
 
 /-! # Population: contract
@@ -60,6 +61,15 @@ inductive PublicationCardinality where
   | all
   deriving DecidableEq
 
+/-- Which tenants a command reaches (R-N2): `withoutTenant` the definitions and instances without one, `tenant id` that
+tenant's; a command without a selector reaches every tenant's (`MessageCorrelationBuilderImpl.java:214-228`,
+`SignalEventReceivedBuilderImpl.java:69-84`, `ConditionEvaluationBuilderImpl.java:107-118`). The population has one
+tenant, so every selector is refused until multi-tenancy lands (CIB-LIM-0033). -/
+inductive TenantSelector where
+  | withoutTenant
+  | tenant (id : String)
+  deriving DecidableEq
+
 /-- A Message publication; `criteria` are read as the profile's `messageCorrelation` says. `variables`,
 `localVariables` and `triggeredScopeVariables` are CIB's three variable targets, as a delivery carries them
 (`DeliveryInput`); the last two and `cardinality := .all` are refused until H2 (`publicationFormRefusal`). -/
@@ -77,6 +87,9 @@ structure Publication where
   localVariables : List (String × Value) := []
   triggeredScopeVariables : List (String × Value) := []
   cardinality : PublicationCardinality := .exactlyOne
+  /-- The variables the publication marks transient (`TransientMark`), rejected until a profile selects them. -/
+  transients : List TransientMark := []
+  tenant : Option TenantSelector := none
 
 /-- A receiver of a fan-out: a waiting occurrence, or a start Event of a deployment. -/
 inductive Receiver where
@@ -91,6 +104,9 @@ structure Broadcast where
   order : Option (List Receiver)
   /-- The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. -/
   issuer : Option Issuer := none
+  /-- The variables the broadcast marks transient, as `Publication.transients`. -/
+  transients : List TransientMark := []
+  tenant : Option TenantSelector := none
 
 structure ConditionEvaluation where
   commandId : String
@@ -100,6 +116,9 @@ structure ConditionEvaluation where
   order : Option (List Receiver)
   /-- The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. -/
   issuer : Option Issuer := none
+  /-- The variables the evaluation marks transient, as `Publication.transients`. -/
+  transients : List TransientMark := []
+  tenant : Option TenantSelector := none
 
 /-- A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. -/
 structure TimerStart where
@@ -224,26 +243,36 @@ structure Result where
   /-- Every withdrawal in scenario order. -/
   withdrawals : List WithdrawalResult := []
 
-/-- The identity of the instance a command starts at `startEvent` of a deployment
-(docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): each part prefixed by its UTF-8 byte
-length, as `State.calledInstanceId`, so a command starts at most one instance per deployment and start Event and a
-retried command can never start a second one. -/
-def startedInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
-  let deployment := toString deploymentId
-  s!"start:{commandId.utf8ByteSize}:{commandId}:{deployment.utf8ByteSize}:{deployment}:" ++
-    s!"{startEvent.utf8ByteSize}:{startEvent}"
+/-- `part` after its UTF-8 byte length, `<len>:<part>`, as `State.calledInstanceId` writes a part. -/
+def lengthPrefixed (part : String) : String := toString part.utf8ByteSize ++ (":" ++ part)
 
-/-- The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
-command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startedInstanceId`'s
-parts, then the throw's own occurrence `emitter` as one length-prefixed key
+/-- What started the instance a command starts at `startEvent` of a deployment, spelled out:
+`start:<len>:<commandId>:<len>:<deploymentId>:<len>:<startEvent>`. -/
+def startText (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
+  "start:" ++ (lengthPrefixed commandId ++
+    (":" ++ (lengthPrefixed (toString deploymentId) ++ (":" ++ lengthPrefixed startEvent))))
+
+/-- What a throw adds to `startText`: its own occurrence `emitter` as one length-prefixed key
 `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `State.calledInstanceId` writes an
 occurrence, and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by
-absence, so two throws of one cascade never start the same instance. -/
+absence. -/
+def emitterText (emitter : OccurrenceRef) : String :=
+  let role := (emitter.role.spelled?.map (":" ++ ·)).getD ""
+  ":" ++ lengthPrefixed s!"{lengthPrefixed emitter.processInstanceId}:{lengthPrefixed emitter.element.value}:{emitter.activation}{role}"
+
+/-- The identity of the instance a command starts at `startEvent` of a deployment
+(docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): `startText`, by its digest when it is long
+(`derivedInstanceId`), so a command starts at most one instance per deployment and start Event and a retried command can
+never start a second one. -/
+def startedInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
+  derivedInstanceId (startText commandId deploymentId startEvent) deploymentId
+
+/-- The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
+command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startText`, then the
+throw's own occurrence (`emitterText`), so two throws of one cascade never start the same instance; by its digest when it
+is long (`derivedInstanceId`), so a chain of instances that start one another goes on without end. -/
 def cascadeInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) (emitter : OccurrenceRef) :
     String :=
-  let role := (emitter.role.spelled?.map (":" ++ ·)).getD ""
-  let key := s!"{emitter.processInstanceId.utf8ByteSize}:{emitter.processInstanceId}:" ++
-    s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}{role}"
-  s!"{startedInstanceId commandId deploymentId startEvent}:{key.utf8ByteSize}:{key}"
+  derivedInstanceId (startText commandId deploymentId startEvent ++ emitterText emitter) deploymentId
 
 end Kernel.Population

@@ -10,8 +10,6 @@ import type {
   WorkAuditEvent,
 } from "@bpmn-lean/platform-contracts";
 import {
-  AuditStoredValueError,
-  IncidentAuditStoredValueError,
   SqliteAuditRepository,
   SqliteIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
@@ -47,7 +45,7 @@ const incidentEvent: IncidentAuditEvent = {
   outcome: "reserved",
 };
 
-test("Work audit rejects semantically equal noncanonical stored event JSON", async () => {
+test("Work audit shows no semantically equal noncanonical stored event JSON", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-audit-canonical-"));
   const databaseFile = join(directory, "audit.sqlite");
   try {
@@ -58,10 +56,7 @@ test("Work audit rejects semantically equal noncanonical stored event JSON", asy
 
     const reopened = new SqliteAuditRepository(databaseFile);
     try {
-      await assert.rejects(
-        reopened.search({ actorId: "actor-1", limit: 50 }),
-        AuditStoredValueError,
-      );
+      assert.deepEqual((await reopened.search({ actorId: "actor-1", limit: 50 })).entries, [{ ordinal: 1, kind: "unreadable" }]);
     } finally {
       reopened.close();
     }
@@ -70,7 +65,7 @@ test("Work audit rejects semantically equal noncanonical stored event JSON", asy
   }
 });
 
-test("incident audit rejects semantically equal noncanonical stored event JSON", async () => {
+test("incident audit shows no semantically equal noncanonical stored event JSON", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-canonical-"));
   const databaseFile = join(directory, "incident-audit.sqlite");
   try {
@@ -81,10 +76,7 @@ test("incident audit rejects semantically equal noncanonical stored event JSON",
 
     const reopened = new SqliteIncidentAuditRepository(databaseFile);
     try {
-      await assert.rejects(
-        reopened.search({ limit: 50 }),
-        IncidentAuditStoredValueError,
-      );
+      assert.deepEqual((await reopened.search({ limit: 50 })).entries, [{ ordinal: 1, kind: "unreadable" }]);
     } finally {
       reopened.close();
     }

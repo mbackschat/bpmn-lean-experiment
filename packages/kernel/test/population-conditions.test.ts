@@ -45,7 +45,7 @@ test("a start whose predicate fails is its own failed entry and leaves the other
 
 test("a value outside the domain fails every start before its predicate reads it, holding or not", () => {
   const program = processModel("Orders", [["Large", condition("amount")], ["Flagged", condition("flag", false)]]);
-  const variables = [...amount(10), { name: "flag", value: integer(-1) }];
+  const variables = [...amount(10), { name: "flag", value: { kind: "decimal", coefficient: "10", scale: 1 } }];
   const outside = { outcome: "rejected", code: "value-outside-domain" };
   assert.deepEqual(fixture("conditionalStartVerdict", [program],
     { instanceId: "I", startEvent: "Flagged", variables, businessKey: null, atMs: 5_000 }), outside);

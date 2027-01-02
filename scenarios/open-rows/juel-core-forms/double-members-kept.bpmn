@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleMembersKept" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-members-kept">
+  <process id="Process_DoubleMembersKept" name="Look Doubles up in Lists and a Map without a negative zero" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="nan">${0.0 / 0.0}</camunda:inputParameter>
+          <camunda:inputParameter name="members">
+            <camunda:list>
+              <camunda:value>${0.0}</camunda:value>
+              <camunda:value>${0.0 / 0.0}</camunda:value>
+              <camunda:value>${1.5}</camunda:value>
+            </camunda:list>
+          </camunda:inputParameter>
+          <camunda:inputParameter name="sameMembers">
+            <camunda:list>
+              <camunda:value>${0.0}</camunda:value>
+              <camunda:value>${0.0 / 0.0}</camunda:value>
+              <camunda:value>${1.5}</camunda:value>
+            </camunda:list>
+          </camunda:inputParameter>
+          <camunda:inputParameter name="sameInner">
+            <camunda:list>
+              <camunda:value>${2.0}</camunda:value>
+            </camunda:list>
+          </camunda:inputParameter>
+          <camunda:inputParameter name="nested">
+            <camunda:list>
+              <camunda:list>
+                <camunda:value>${2.0}</camunda:value>
+              </camunda:list>
+            </camunda:list>
+          </camunda:inputParameter>
+          <camunda:inputParameter name="entries">
+            <camunda:map>
+              <camunda:entry key="a">${1.5}</camunda:entry>
+              <camunda:entry key="b">${2.0}</camunda:entry>
+            </camunda:map>
+          </camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Written" sourceRef="StartEvent_Hold" targetRef="UserTask_Written" />
+      <userTask id="UserTask_Written" name="Observe in the transaction that writes">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="integersContainDouble">${integers.contains(1.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="integersContainInteger">${integers.contains(one)}</camunda:inputParameter>
+            <camunda:inputParameter name="integersIndexOfDouble">${integers.indexOf(2.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="decimalsContainDouble">${decimals.contains(1.5)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainZero">${members.contains(0.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainNegativeZero">${members.contains(-0.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainNan">${members.contains(nan)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersIndexOfNan">${members.indexOf(nan)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainText">${members.contains('1.5')}</camunda:inputParameter>
+            <camunda:inputParameter name="firstMemberText">first=${members[0]}</camunda:inputParameter>
+            <camunda:inputParameter name="firstMemberIsZero">${members[0] == 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="nestedContainsEqualList">${nested.contains(sameInner)}</camunda:inputParameter>
+            <camunda:inputParameter name="listsEqual">${members.equals(sameMembers)}</camunda:inputParameter>
+            <camunda:inputParameter name="entriesContainDouble">${entries.containsValue(1.5)}</camunda:inputParameter>
+            <camunda:inputParameter name="entriesContainInteger">${entries.containsValue(2)}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Written_Reloaded" sourceRef="UserTask_Written" targetRef="UserTask_Reloaded" />
+      <userTask id="UserTask_Reloaded" name="Observe after the database gave them back">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="integersContainDouble">${integers.contains(1.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="integersContainInteger">${integers.contains(one)}</camunda:inputParameter>
+            <camunda:inputParameter name="integersIndexOfDouble">${integers.indexOf(2.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="decimalsContainDouble">${decimals.contains(1.5)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainZero">${members.contains(0.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainNegativeZero">${members.contains(-0.0)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainNan">${members.contains(nan)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersIndexOfNan">${members.indexOf(nan)}</camunda:inputParameter>
+            <camunda:inputParameter name="membersContainText">${members.contains('1.5')}</camunda:inputParameter>
+            <camunda:inputParameter name="firstMemberText">first=${members[0]}</camunda:inputParameter>
+            <camunda:inputParameter name="firstMemberIsZero">${members[0] == 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="nestedContainsEqualList">${nested.contains(sameInner)}</camunda:inputParameter>
+            <camunda:inputParameter name="listsEqual">${members.equals(sameMembers)}</camunda:inputParameter>
+            <camunda:inputParameter name="entriesContainDouble">${entries.containsValue(1.5)}</camunda:inputParameter>
+            <camunda:inputParameter name="entriesContainInteger">${entries.containsValue(2)}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Reloaded_Held" sourceRef="UserTask_Reloaded" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

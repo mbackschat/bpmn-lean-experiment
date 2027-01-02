@@ -43,7 +43,7 @@ test("deploys, versions, renders, starts, and rejects a runtime-created third-pa
   await expect(startPanel.getByText("Process instance started")).toBeVisible();
   await expect(startPanel.getByText(`${processId}, version 1`, { exact: true })).toBeVisible();
   await expect(startPanel.getByText(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
   )).toBeVisible();
 
   const rejectedSource = secondSource.replaceAll("bpmn:userTask", "bpmn:scriptTask");
@@ -51,6 +51,8 @@ test("deploys, versions, renders, starts, and rejects a runtime-created third-pa
   await expect(page.getByText("Not deployed")).toBeVisible();
   await expect(page.getByText(/Element UserTask_Approve/u)).toBeVisible();
   await expect(versionSelect).toHaveValue("1");
+  // A refused upload keeps its dialog open for a corrected file, and the page behind a modal dialog is inert.
+  await page.getByRole("dialog", { name: "Add BPMN definition" }).getByRole("button", { name: "Cancel" }).click();
   await versionSelect.selectOption("2");
   await expect(versionSelect).toHaveValue("2");
 });

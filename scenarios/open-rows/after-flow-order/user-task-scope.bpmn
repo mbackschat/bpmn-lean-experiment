@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_UserTaskScope" targetNamespace="urn:bpmn-lean:scenarios:after-flow-order:UserTaskScope">
+  <process id="Process_UserTaskScope" name="The same User Task as a scope, a non-interrupting Timer boundary attached" isExecutable="true">
+    <startEvent id="Started" />
+    <userTask id="Split" name="Split" camunda:asyncAfter="true" />
+    <boundaryEvent id="Remind" attachedToRef="Split" cancelActivity="false">
+      <timerEventDefinition id="Remind_Ted"><timeDuration>PT1H</timeDuration></timerEventDefinition>
+    </boundaryEvent>
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="TaskA" />
+    <endEvent id="Reminded" />
+    <sequenceFlow id="Flow_Remind" sourceRef="Remind" targetRef="Reminded" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="TaskB" />
+  </process>
+</definitions>

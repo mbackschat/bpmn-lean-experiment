@@ -10,16 +10,15 @@
  * than rounded.
  */
 import {
+  DateReadingTag, above, civilFromDays, daysFromCivil, daysInMonth, digitsValue, fractionMillis, isDigit, maxComponent, msPerDay,
+  readDate, spanDigits,
+} from "./moment.js";
+import {
   RecurrenceRuleTag, TimerScheduleTag, assertNever, durationExactMs, valueSourceLiteral, type Duration, type TimerRecurrence, type TimerSchedule,
 } from "./types.js";
 
-/** Java's `Integer.MAX_VALUE`. */
-export const maxComponent = 2_147_483_647;
-
 /** The canonical schema's safe integer, `2^53 - 1`. */
 export const maxDeadlineMs = Number.MAX_SAFE_INTEGER;
-
-const msPerDay = 86_400_000;
 
 /** Which Timer definition a lexeme fills; a cycle's dialect is read from the lexeme (a leading `R` is ISO 8601). */
 export enum TimerKind { Duration = "duration", Date = "date", Cycle = "cycle" }
@@ -81,45 +80,6 @@ const malformed = (code: TimerCode): Classified => ({ tag: ClassifiedTag.Malform
 
 // Calendar
 
-function leap(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-}
-
-function daysInMonth(year: number, month: number): number {
-  switch (month) {
-    case 2:
-      return leap(year) ? 29 : 28;
-    case 4: case 6: case 9: case 11:
-      return 30;
-    default:
-      return 31;
-  }
-}
-
-/** Days from the epoch to a proleptic Gregorian date of a year from 1 (H. Hinnant's `days_from_civil`). */
-function daysFromCivil(year: bigint, month: bigint, day: bigint): bigint {
-  const y = month <= 2n ? year - 1n : year;
-  const era = y / 400n;
-  const yoe = y - era * 400n;
-  const mp = month > 2n ? month - 3n : month + 9n;
-  const doy = (153n * mp + 2n) / 5n + day - 1n;
-  const doe = yoe * 365n + yoe / 4n - yoe / 100n + doy;
-  return era * 146_097n + doe - 719_468n;
-}
-
-/** The date of a day counted from the epoch (H. Hinnant's `civil_from_days`). */
-function civilFromDays(days: number): readonly [number, number, number] {
-  const z = days + 719_468;
-  const era = Math.floor(z / 146_097);
-  const doe = z - era * 146_097;
-  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36_524) - Math.floor(doe / 146_096)) / 365);
-  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
-  const mp = Math.floor((5 * doy + 2) / 153);
-  const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
-  const month = mp < 10 ? mp + 3 : mp - 9;
-  return [month <= 2 ? yoe + era * 400 + 1 : yoe + era * 400, month, day];
-}
-
 /** `duration` added at `now`: years, then months (each clamping the day of month), then the exact fields. */
 function addDuration(now: number, duration: Duration): bigint {
   const [startYear, startMonth, startDay] = civilFromDays(Math.floor(now / msPerDay));
@@ -136,23 +96,6 @@ function addDuration(now: number, duration: Duration): bigint {
 }
 
 // Lexical helpers
-
-const isDigit = (char: string): boolean => char >= "0" && char <= "9";
-
-function digitsValue(digits: readonly string[]): number {
-  return digits.length === 0 ? 0 : Number(BigInt(digits.join("")) > BigInt(maxDeadlineMs) ? maxDeadlineMs : BigInt(digits.join("")));
-}
-
-/** Whether the digits name a value above `bound`, without rounding. */
-function above(digits: readonly string[], bound: number): boolean {
-  return digits.length > 0 && BigInt(digits.join("")) > BigInt(bound);
-}
-
-function spanDigits(chars: readonly string[]): readonly [string[], string[]] {
-  let count = 0;
-  while (count < chars.length && isDigit(chars[count] ?? "")) count += 1;
-  return [chars.slice(0, count), chars.slice(count)];
-}
 
 /** `chars` split at `separator`, dropping trailing empty parts as Java's `String#split` does. */
 function splitJava(chars: readonly string[], separator: string): string[][] {
@@ -247,63 +190,27 @@ function classifyDuration(lexeme: string): Classified {
     value: {
       years: componentValue(date, "Y"), months: componentValue(date, "M"), days: componentValue(date, "D"),
       hours: componentValue(time, "H"), minutes: componentValue(time, "M"), seconds: componentValue(time, "S"),
-      millis: digitsValue([...fraction, ..."000".slice(fraction.length)]),
+      millis: fractionMillis(fraction),
     },
   });
 }
 
 // Dates
 
-const dateAlphabet = (char: string): boolean => isDigit(char) || "+-:.,TtZzWw".includes(char);
-
-/** `chars` against `template`, where `d` is a digit and `T` either case of the designator. */
-function shaped(template: string, chars: readonly string[]): boolean {
-  return template.length === chars.length && Array.from(template).every((expected, index) => {
-    const char = chars[index] ?? "";
-    return expected === "d" ? isDigit(char) : expected === "T" ? char === "T" || char === "t" : expected === char;
-  });
-}
-
-function fieldDigits(chars: readonly string[], start: number, count: number): number {
-  return digitsValue(chars.slice(start, start + count));
-}
-
-/** The offset in minutes east of UTC: `undefined` when not `Z` or `±hh:mm`, `null` when out of range. */
-function offsetMinutes(zone: readonly string[]): number | null | undefined {
-  if (zone.length === 1 && (zone[0] === "Z" || zone[0] === "z")) return 0;
-  if (zone.length === 6 && (zone[0] === "+" || zone[0] === "-") && shaped("+dd:dd", ["+", ...zone.slice(1)])) {
-    const hours = fieldDigits(zone, 1, 2);
-    const minutes = fieldDigits(zone, 4, 2);
-    if (hours > 23 || minutes > 59) return null;
-    return (zone[0] === "-" ? -1 : 1) * (hours * 60 + minutes);
-  }
-  return undefined;
-}
-
+/** A date lexeme (`readDate`); one before the epoch or past `maxDeadlineMs` is outside, as no deadline holds it. */
 function classifyDate(lexeme: string): Classified {
-  const chars = Array.from(lexeme);
-  if (chars.length === 0) return malformed(TimerCode.Date);
-  if (chars[0] === "P") return outside(TimerCode.Date);
-  if (!chars.every(dateAlphabet)) return malformed(TimerCode.Date);
-  if (!shaped("dddd-dd-ddTdd:dd:dd", chars.slice(0, 19))) return outside(TimerCode.Date);
-  const rest = chars.slice(19);
-  const [fraction, zone] = rest[0] === "." ? spanDigits(rest.slice(1)) : [[], rest];
-  const fractionOk = rest[0] !== "." || fraction.length > 0;
-  const offset = offsetMinutes(zone);
-  if (!fractionOk || offset === undefined) return outside(TimerCode.Date);
-  if (offset === null) return malformed(TimerCode.Date);
-  const [year, month, day] = [fieldDigits(chars, 0, 4), fieldDigits(chars, 5, 2), fieldDigits(chars, 8, 2)];
-  const [hour, minute, second] = [fieldDigits(chars, 11, 2), fieldDigits(chars, 14, 2), fieldDigits(chars, 17, 2)];
-  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) {
-    return malformed(TimerCode.Date);
+  const reading = readDate(Array.from(lexeme));
+  switch (reading.tag) {
+    case DateReadingTag.Instant:
+      return reading.ms < 0n || reading.ms > BigInt(maxDeadlineMs)
+        ? outside(TimerCode.Date)
+        : admitted({ tag: ParsedTag.Date, instantMs: Number(reading.ms) });
+    case DateReadingTag.Unread:
+      return outside(TimerCode.Date);
+    case DateReadingTag.Malformed:
+      return malformed(TimerCode.Date);
   }
-  if (fraction.length > 3 || year < 1) return outside(TimerCode.Date);
-  const millis = digitsValue([...fraction, ..."000".slice(fraction.length)]);
-  const instant = daysFromCivil(BigInt(year), BigInt(month), BigInt(day)) * BigInt(msPerDay) +
-    BigInt(hour * 3_600_000 + minute * 60_000 + second * 1000 + millis) - BigInt(offset) * 60_000n;
-  return instant < 0n || instant > BigInt(maxDeadlineMs)
-    ? outside(TimerCode.Date)
-    : admitted({ tag: ParsedTag.Date, instantMs: Number(instant) });
+  return assertNever(reading);
 }
 
 // Cron (Quartz as CIB parses it by default, CIB-CFG; owner decision 2026-11-08)

@@ -1,11 +1,11 @@
 /**
  * A User Task as a Multi-Instance body under `SubmissionRule.installsVariables` (CIB-EXT-0005, PC-HUM-01/PC-HUM-02):
  * CIB's `TaskService.complete` sets each submitted value through the instance's task execution
- * (`AbstractVariableScope#setVariable`), so a loop without an output data item admits the submission and every name
- * reaches its nearest owner or the root; a loop that declares an output data item keeps the standards reading, which
- * holds the submitted item as the instance's local. The oracle is the retained CIB answer of
- * `human-task-metadata-composition/body-metadata`, where two bodies completed out of order leave the later submission
- * at the root.
+ * (`AbstractVariableScope#setVariable`), so the loop admits any submission and every name reaches its nearest owner or
+ * the root. Under `MultiInstanceOutputs.none` (CIB-LIM-0001) a loop's output data item changes none of that: CIB's parser
+ * reads no `outputDataItem`. Under `aggregates` the instance submits exactly that item (BPMN 2.0.2 §13.3.7). The oracle
+ * is the retained CIB answer of `human-task-metadata-composition/body-metadata`, where two bodies completed out of order
+ * leave the later submission at the root.
  *
  * A submitted name equal to a loop counter would rewrite CIB's loop state, which the kernel computes rather than holds:
  * sequentially the task runs in the body's execution, whose `loopCounter` and `nrOfInstances` the next instance reads
@@ -25,7 +25,7 @@ import type { State } from "@bpmn-lean/kernel";
 import { activity, base, loop, task, userWork, withOptions, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const installs = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot", multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst" };
+const installs = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot", multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceOutputs: "none" };
 
 function program(options: Json, outputDataItem: string | null, mode = "parallel") {
   const decoded = decodeProgram(withOptions(wired(task(activity("T", userWork(), {
@@ -41,14 +41,16 @@ const stimulus = (raw: Record<string, unknown>) => {
   return decoded.value[1];
 };
 
-const complete = (activation: number, name: string, value: string) => stimulus({
+type Submission = Readonly<Record<string, string | boolean>>;
+
+const complete = (activation: number, submission: Submission) => stimulus({
   kind: "command", occurrence: { processInstanceId: "I", elementId: "T", activation },
-  action: { kind: "completeUserTask", values: [{ name, value: { kind: "string", value } }] },
+  action: { kind: "completeUserTask", values: Object.entries(submission).map(([name, value]) => ({ name, value: { kind: typeof value, value } })) },
 });
 
 /** The root variables and the open activations of `T` (or the status once ended) after each completion in turn. */
-function run(outputDataItem: string | null, completions: ReadonlyArray<readonly [number, string, string]>, mode = "parallel"): unknown[] {
-  const decoded = program(installs, outputDataItem, mode);
+function run(outputDataItem: string | null, completions: ReadonlyArray<readonly [number, Submission]>, mode = "parallel", options: Json = installs): unknown[] {
+  const decoded = program(options, outputDataItem, mode);
   const started = step(decoded, null, stimulus({
     kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }],
   }));
@@ -62,8 +64,8 @@ function run(outputDataItem: string | null, completions: ReadonlyArray<readonly 
   });
   const trace: unknown[] = [];
   let state = started.value;
-  for (const [activation, name, value] of completions) {
-    const outcome = step(decoded, state, complete(activation, name, value));
+  for (const [activation, submission] of completions) {
+    const outcome = step(decoded, state, complete(activation, submission));
     if (outcome.ok) state = outcome.value;
     trace.push(outcome.ok ? seen(outcome.value) : outcome.failure);
   }
@@ -77,21 +79,45 @@ test("a User Task body without an output data item is admitted only when the sub
 });
 
 test("each body's submission reaches the root, the later completion winning", () => {
-  assert.deepEqual(run(null, [[2, "grade", "A"], [1, "grade", "B"]]), [
+  assert.deepEqual(run(null, [[2, { grade: "A" }], [1, { grade: "B" }]]), [
     { root: { grade: "A" }, open: [1] },
     { root: { grade: "B" }, open: "completed" },
   ]);
 });
 
-test("a declared output data item fills its slot and, under the installing submission, also reaches the root", () => {
-  assert.deepEqual(run("result", [[1, "result", "r1"], [2, "other", "x"]]), [
-    { root: { result: "r1" }, open: [2] },
-    { tag: "rejected", code: "undeclared-output" },
+/** One submission each of what an instance may be asked to take: another name, the item, nothing, two names, no String. */
+const submissions: readonly Submission[] = [{ grade: "A" }, { result: "r1" }, {}, { note: "n", result: "r1" }, { result: true }, { item: "x" }, { loopCounter: "9" }];
+
+test("a declared output data item changes no completion where CIB's reading selects no output collection", () => {
+  for (const mode of ["parallel", "sequential"]) {
+    for (const first of submissions) {
+      const completions = [[1, first], [2, { grade: "B" }]] as const;
+      const without = run(null, completions, mode);
+      for (const item of ["result", "grade", "loopCounter"]) {
+        assert.deepEqual(run(item, completions, mode), without, `${mode} ${item} ${JSON.stringify(first)}`);
+      }
+    }
+  }
+  assert.deepEqual(run("result", [[1, { grade: "A" }], [2, { grade: "B" }]]), [
+    { root: { grade: "A" }, open: [2] },
+    { root: { grade: "B" }, open: "completed" },
+  ]);
+  assert.deepEqual(run("result", [[1, {}], [2, { result: true }]], "sequential"), [
+    { root: {}, open: [2] },
+    { root: { result: true }, open: "completed" },
   ]);
 });
 
+test("where the loop's outputs are aggregated an instance submits exactly its output data item", () => {
+  const rejected = (code: string) => [{ tag: "rejected", code }];
+  assert.deepEqual(run("result", [[1, { result: "r1" }]], "parallel", {}), [{ root: {}, open: [2] }]);
+  assert.deepEqual(run("result", [[1, { grade: "A" }]], "parallel", {}), rejected("undeclared-output"));
+  assert.deepEqual(run("result", [[1, {}]], "parallel", {}), rejected("output-unavailable"));
+  assert.deepEqual(run("result", [[1, { result: true }]], "parallel", {}), rejected("instance-output-kind"));
+});
+
 test("a sequential body's submission reaches the root as each instance completes in turn", () => {
-  assert.deepEqual(run(null, [[1, "grade", "A"], [2, "grade", "B"]], "sequential"), [
+  assert.deepEqual(run(null, [[1, { grade: "A" }], [2, { grade: "B" }]], "sequential"), [
     { root: { grade: "A" }, open: [2] },
     { root: { grade: "B" }, open: "completed" },
   ]);
@@ -99,12 +125,12 @@ test("a sequential body's submission reaches the root as each instance completes
 
 test("a submission naming a loop counter is unsupported in both modes", () => {
   const shadows = { tag: "unsupported", code: "multiInstance.resultShadowsInstance" };
-  assert.deepEqual(run(null, [[1, "nrOfCompletedInstances", "9"]]), [shadows]);
-  assert.deepEqual(run(null, [[1, "loopCounter", "9"]], "sequential"), [shadows]);
+  assert.deepEqual(run(null, [[1, { nrOfCompletedInstances: "9" }]]), [shadows]);
+  assert.deepEqual(run(null, [[1, { loopCounter: "9" }]], "sequential"), [shadows]);
 });
 
 test("a submission naming the input data item stays with the instance", () => {
-  assert.deepEqual(run(null, [[1, "item", "x"], [2, "grade", "B"]]), [
+  assert.deepEqual(run(null, [[1, { item: "x" }], [2, { grade: "B" }]]), [
     { root: {}, open: [2] },
     { root: { grade: "B" }, open: "completed" },
   ]);

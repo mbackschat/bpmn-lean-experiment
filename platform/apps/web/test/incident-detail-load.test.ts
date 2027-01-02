@@ -12,6 +12,7 @@ import type {
   IncidentDetailLoadBoundaryProps,
   IncidentDetailSelection,
 } from "../src/incident-detail-load.tsx";
+import { incidentKey, namedIncidentOf } from "../src/incident-key.ts";
 
 const source = await readFile(
   new URL("../src/incident-detail-load.tsx", import.meta.url),
@@ -38,6 +39,10 @@ const transformed = await transformWithEsbuild(
   { format: "esm", jsx: "automatic", loader: "tsx" },
 );
 const runnable = transformed.code
+  .replaceAll(
+    '"./incident-key.ts"',
+    JSON.stringify(new URL("../src/incident-key.ts", import.meta.url).href),
+  )
   .replaceAll(
     '"./latest-request.ts"',
     JSON.stringify(new URL("../src/latest-request.ts", import.meta.url).href),
@@ -121,6 +126,22 @@ for (const failure of [
   });
 }
 
+test("a link opens the incident it names, not one of the same step in another instance, and other text names none", async () => {
+  const named = namedIncidentOf(incidentKey(first));
+  assert.ok(named !== null);
+  const load = async (answered: PublicIncident) => {
+    let selection: IncidentDetailSelection = null;
+    await new module.IncidentDetailLoader().load(named as PublicIncident, async (id) => {
+      assert.deepEqual(id, first.incident.id);
+      return answered;
+    }, (state) => { selection = state; });
+    return selected(selection).kind;
+  };
+  assert.equal(await load(first), module.IncidentDetailLoadKind.Current);
+  assert.equal(await load({ ...first, hostingInstance: { ...first.hostingInstance, processInstanceId: "another" } }), module.IncidentDetailLoadKind.Failed);
+  for (const text of ["", "{}", "[]", "[1,2,3,4,5]", '["a","b","c","1",1]', '["a","b","c",1]']) assert.equal(namedIncidentOf(text), null, text);
+});
+
 test("tab invalidation removes pending detail and ignores delayed success and failure", async () => {
   for (const outcome of ["success", "failure"] as const) {
     const loader = new module.IncidentDetailLoader();
@@ -175,6 +196,7 @@ function render(state: IncidentDetailSelection): string {
 
 function incident(elementId: string, generation: number): PublicIncident {
   return {
+    hostingInstance: { processInstanceId: "semantic-process-1" },
     incident: {
       id: {
         effectId: {

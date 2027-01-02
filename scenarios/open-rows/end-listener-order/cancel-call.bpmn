@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_CancelCall"
+  targetNamespace="urn:bpmn-lean:scenarios:end-listener-order:cancel-call">
+  <bpmn:message id="Message_Cancel" name="cancel-order" />
+  <bpmn:process id="Process_CancelCall" name="A Sub-Process holding a Call Activity is interrupted by a Message; each end listener appends its name to one variable of the caller" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Outer" name="Outer">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.setVariable('trace', trace.concat('Outer;'))}" />
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="Outer_Start" />
+      <bpmn:callActivity id="Call_Child" name="Call the child" calledElement="Process_CancelCallChild">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end" expression="${execution.setVariable('trace', trace.concat('Call;'))}" />
+        </bpmn:extensionElements>
+      </bpmn:callActivity>
+      <bpmn:endEvent id="Outer_End" />
+      <bpmn:sequenceFlow id="Flow_Outer_Start_Call_Child" sourceRef="Outer_Start" targetRef="Call_Child" />
+      <bpmn:sequenceFlow id="Flow_Call_Child_Outer_End" sourceRef="Call_Child" targetRef="Outer_End" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Cancel" name="Order cancelled" attachedToRef="Outer">
+      <bpmn:messageEventDefinition id="MED_Cancel" messageRef="Message_Cancel" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="Handler_Cancelled" name="Handle the cancellation" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Cancelled" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Outer" sourceRef="Start_Order" targetRef="Outer" />
+    <bpmn:sequenceFlow id="Flow_Outer_After" sourceRef="Outer" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Cancel_Handler_Cancelled" sourceRef="Cancel" targetRef="Handler_Cancelled" />
+    <bpmn:sequenceFlow id="Flow_Handler_Cancelled_End_Cancelled" sourceRef="Handler_Cancelled" targetRef="End_Cancelled" />
+  </bpmn:process>
+  <bpmn:process id="Process_CancelCallChild" name="The called process whose end listeners append to the variable of the process that called it" isExecutable="true">
+    <bpmn:extensionElements>
+      <camunda:executionListener event="end" expression="${execution.processInstance.superExecution.setVariable('trace', execution.processInstance.superExecution.getVariable('trace').concat('Process;'))}" />
+    </bpmn:extensionElements>
+    <bpmn:startEvent id="Child_Start" />
+    <bpmn:userTask id="Task_Deep" name="Deep task">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.processInstance.superExecution.setVariable('trace', execution.processInstance.superExecution.getVariable('trace').concat('Deep;'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="Child_End" />
+    <bpmn:sequenceFlow id="Flow_Child_Start_Task_Deep" sourceRef="Child_Start" targetRef="Task_Deep" />
+    <bpmn:sequenceFlow id="Flow_Task_Deep_Child_End" sourceRef="Task_Deep" targetRef="Child_End" />
+  </bpmn:process>
+</bpmn:definitions>

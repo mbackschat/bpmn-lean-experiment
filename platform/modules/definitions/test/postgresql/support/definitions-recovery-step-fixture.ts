@@ -7,6 +7,7 @@ import { PostgresqlDefinitionRepository } from "@bpmn-lean/platform-definitions"
 import type {
   ConfirmedProcessInstancePublication,
   DefinitionMetadata,
+  MessageStartPublicationIdentityPolicy,
   NewDefinitionScheduleRecord,
   NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
@@ -252,7 +253,7 @@ export async function seedDefinition(
       }],
     },
     sourceOverlay: sourceOverlay === null ? null : { id: sourceOverlay.id, sha256: sourceOverlay.sha256 },
-  });
+  }, null, []);
 }
 export function confirmedPublication(
   processInstanceId: string,
@@ -292,10 +293,15 @@ export function scheduleRecord(
   };
 }
 
+export const messageIdentities: MessageStartPublicationIdentityPolicy = {
+  processInstanceId: (publicationId) => `instance:${publicationId}`,
+  commandId: (publicationId) => `command:${publicationId}`,
+  workflowId: (processInstanceId) => `workflow:${processInstanceId}`,
+};
+
 export function messageRecord(
   definition: DefinitionMetadata,
   publicationId: string,
-  processInstanceId: string,
 ): NewMessageStartPublicationRecord {
   const messageStart = definition.startCapabilities.messageStarts[0];
   assert(messageStart !== undefined);
@@ -304,9 +310,9 @@ export function messageRecord(
     definition: structuredClone(definition),
     messageStart: structuredClone(messageStart),
     identity: {
-      processInstanceId,
-      commandId: `command:${publicationId}`,
-      workflowId: `workflow:${publicationId}`,
+      processInstanceId: messageIdentities.processInstanceId(publicationId),
+      commandId: messageIdentities.commandId(publicationId),
+      workflowId: messageIdentities.workflowId(messageIdentities.processInstanceId(publicationId)),
     },
     intent: { protocol: "message-start-v1", intentSha256: "c".repeat(64) },
   };
@@ -355,6 +361,13 @@ export async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.confirmed_process_instances,
         bpmn_platform.definition_diagram_presentations,
         bpmn_platform.definition_engine_registrations,
+        bpmn_platform.definition_engine_deployments,
+        bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_history_days,
+        bpmn_platform.definition_reached_processes,
+        bpmn_platform.definition_newest_processes,
+        bpmn_platform.definition_processes,
+        bpmn_platform.definition_timer_starts,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
         bpmn_platform.exact_artifacts

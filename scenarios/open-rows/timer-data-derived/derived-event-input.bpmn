@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_DerivedEventInput"
+  targetNamespace="urn:bpmn-lean:scenarios:timer-data-derived:event-input">
+  <bpmn:process id="Process_ReviewPeriod" name="Review after a waiting period" isExecutable="true">
+    <bpmn:startEvent id="Start_Submitted" />
+    <bpmn:intermediateCatchEvent id="Catch_ReviewPeriod" name="Wait for the review period">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="reviewPeriod">PT30S</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">${reviewPeriod}</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Review" name="Review the submission" />
+    <bpmn:endEvent id="End_Reviewed" />
+    <bpmn:sequenceFlow id="Flow_Start_Submitted_Catch_ReviewPeriod" sourceRef="Start_Submitted" targetRef="Catch_ReviewPeriod" />
+    <bpmn:sequenceFlow id="Flow_Catch_ReviewPeriod_Review" sourceRef="Catch_ReviewPeriod" targetRef="Review" />
+    <bpmn:sequenceFlow id="Flow_Review_End_Reviewed" sourceRef="Review" targetRef="End_Reviewed" />
+  </bpmn:process>
+</bpmn:definitions>

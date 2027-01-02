@@ -21,7 +21,7 @@
  * built module, so a kernel change that moves it fails the load instead of leaving a mutant that changes nothing.
  *
  * N is 1,024 or 2,048, the smaller at which each witness's mutants pass 1.6 to 1.8 (2026-12-05), against 1.1 to 1.3 for the
- * kernel (`elements` and `reach`: 1.76 and 1.79 against 1.09 and 1.05 at 1,024, 2026-12-06); `record` takes 2,048 because only there did the kernel that read every run entered in a cleared scope's parent
+ * kernel (`elements`: 1.66 against 1.08 at 1,024, 2026-12-28; `reach`: 1.79 against 1.05 at 1,024, 2026-12-06); `record` takes 2,048 because only there did the kernel that read every run entered in a cleared scope's parent
  * fail on its own (1.61, against 1.40 at 1,024; 2026-12-05). A mutant that reads the family a few times adds work in
  * proportion to N against a probe whose own count grows as log N, so a mechanism read few times needs N in the thousands.
  * The members stand in the process root beside the cell (`cost-witness-models.ts`), so a read of every entry under the
@@ -32,8 +32,8 @@
  * The element index is read by the offer of a variable write to Conditional items (`candidateKeys`,
  * `feature/subscriptions/conditions.ts`): one key range of each element's set of open item keys, within the write's scope
  * occurrence. Its witness (`elements`) holds N Conditional catch items of one element, one in each Multi-Instance
- * instance's scope occurrence, and the probe writes the `loopCounter` of the first instance, so the write finds one of the
- * N items by that range; answering the range by a pass over the element's keys measured 1.76 (2026-12-06). The reach
+ * instance's scope occurrence, and the probe writes the Property of the first instance, so the write finds one of the
+ * N items by that range; answering the range by a pass over the element's keys measured 1.66 (2026-12-28). The reach
  * indexes are read by an Inclusive join for the flows its scope occurrence's positions continue on (`positions`,
  * `feature/flow/reach.ts`). Their witness (`reach`) holds N open items of one element in the process root, one key of the
  * root's few, and the probe's completion reaches a join; recounting the positions of every token, open item, scope
@@ -45,6 +45,11 @@
  * retained there by it (`featureSlotsClear`, `leaveScope`). Its witness (`retained`) holds N records retained in the
  * process root, and the probe completes a Sub-Process; answering any one of the three by a pass over every record, as the
  * kernel did before the index, measured 1.65, and the kernel before the index 1.92, against 1.00 (2026-12-10).
+ *
+ * A frame, a waiting occurrence's local variables, is idle as long as the occurrence waits, so the idle reports a commit
+ * leaves the next closure leave the frames out (`idleSeedOf`). The witness (`frames`) holds N waiting User Tasks with an
+ * input parameter, and the probe completes another task; starting the closure's idle index from every idle scope
+ * occurrence, as the kernel did before, measured 2.22 per doubling, 149,407 operations against 812 at 1,024 (2026-12-17).
  *
  * Not witnessed: the Multi-Instance run lookup (`lookupRun`). A scan in its place adds one pass over the runs to each
  * lookup, and a probe that looks a run up completes a Multi-Instance instance, whose micro-steps carry about 5,000
@@ -156,6 +161,7 @@ test("a witness process counts the same operations on every run", { timeout: pip
 });
 
 test("the counting map module covers every export of the kernel's map module and wraps each", async () => {
+  // guard-exception(16): harness: the counting map must wrap every export of the kernel's map module, not answer for it.
   const real = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealMap;
   const names = Object.keys(real).sort();
   assert.deepEqual(Object.keys(countingMap).filter((name) => name !== "exportCoverage").sort(), names, "the counting module exports other names than the kernel's");
@@ -185,6 +191,7 @@ test("the counting map module counts a comparator call, a traversal callback and
 
 test("an edit of a built module whose text is not there once fails the load", () => {
   const edit = Object.values(mutants).flatMap((mutant) => mutant.edits)[0]!;
+  // guard-exception(16): harness: a made-up URL of a built module for the mutant loader's text edit; nothing loads it.
   const url = "file:///x/packages/kernel/dist/state/range.js";
   const edits = [{ ...edit, module: /range\.js$/u, from: "needle", to: "(replaced)" }];
   assert.throws(() => editedText(url, edits, "no such stretch"), /matches 0 places, not one/u);

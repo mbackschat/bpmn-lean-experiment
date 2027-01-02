@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_LocalInSubprocess"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:local-in-subprocess">
+  <bpmn:process id="Process_LocalInSubprocess" name="A Script Task in a Sub-Process writes one variable locally and one outward" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="SP" name="SP">
+      <bpmn:startEvent id="SP_Start" />
+      <bpmn:scriptTask id="S" name="Write" scriptFormat="javascript">
+        <bpmn:script>execution.setVariableLocal('x', 1); execution.setVariable('y', 2);</bpmn:script>
+      </bpmn:scriptTask>
+      <bpmn:scriptTask id="Peek" name="Peek" scriptFormat="javascript">
+        <bpmn:script>execution.setVariable('xHere', execution.hasVariableLocal('x')); execution.setVariable('xSeen', execution.getVariable('x'));</bpmn:script>
+      </bpmn:scriptTask>
+      <bpmn:userTask id="U" name="Inspect" />
+      <bpmn:endEvent id="SP_End" />
+      <bpmn:sequenceFlow id="Flow_SP_Start_S" sourceRef="SP_Start" targetRef="S" />
+      <bpmn:sequenceFlow id="Flow_S_Peek" sourceRef="S" targetRef="Peek" />
+      <bpmn:sequenceFlow id="Flow_Peek_U" sourceRef="Peek" targetRef="U" />
+      <bpmn:sequenceFlow id="Flow_U_SP_End" sourceRef="U" targetRef="SP_End" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_SP" sourceRef="Start_Order" targetRef="SP" />
+    <bpmn:sequenceFlow id="Flow_SP_End_Order" sourceRef="SP" targetRef="End_Order" />
+  </bpmn:process>
+</bpmn:definitions>

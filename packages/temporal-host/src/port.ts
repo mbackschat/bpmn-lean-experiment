@@ -4,8 +4,8 @@
  * Views arrive in the JSON the kernel's runner renders for them (`Kernel.Run.hostViewJson`, `requirementsJson`), so
  * every value here is plain JSON: it crosses Temporal payloads and queries as is, and the Lean runner's `--host-view`
  * output is a valid fixture. Program, state and input stay opaque type parameters; only `kernel-port.ts` and
- * `population-port.ts` bind them to the TypeScript kernel, so this module and everything typed by it never imports the
- * kernel.
+ * `population-port.ts` bind them to the TypeScript kernel, so this module never imports the kernel. A host module that
+ * imports it reaches only its published interface (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
 
 export type JsonValue =
@@ -18,13 +18,14 @@ export type JsonValue =
 
 /**
  * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the
- * element's own, so a Multi-Instance body stays apart from its first instance.
+ * element's own, so a Multi-Instance body stays apart from its first instance; its roles are the published reference's
+ * (`scenario.schema.json#/$defs/publishedOccurrenceId`), which scripts/occurrence-role-schema.test.ts holds them to.
  */
 export interface OccurrenceId {
   readonly processInstanceId: string;
   readonly elementId: string;
   readonly activation: number;
-  readonly role?: "multiInstanceBody";
+  readonly role?: "multiInstanceBody" | "job" | "errorExit";
 }
 
 /** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`, always written. */
@@ -60,18 +61,27 @@ export interface IncidentView {
 }
 
 /**
- * One open wait as `Kernel.Run.waitJson` renders it: a detail is present exactly when the wait has it, so the host
- * reads each detail it is about and never classifies waits by kind.
+ * How a wait ends (`Kernel.Run.closingJson`): by a variable write, by a caller's input, or by work of the host's own. The
+ * one source of what the host arms, starts and awaits (`host-machine.ts`, `hostWork`), so a wait whose incident is open,
+ * which a caller's command ends, asks the host for nothing.
+ *
+ * A `timerFire` ends a Timer at its deadline or the job of an asynchronous continuation at its due time, `dueMs`; its
+ * `failures` and `retries` name its attempt as an effect's do.
  */
+export type WaitEnds =
+  | { readonly by: "write" }
+  | { readonly by: "caller"; readonly input: "command" | "deliver" }
+  | { readonly by: "host"; readonly input: "timerFire"; readonly dueMs: number; readonly failures: number; readonly retries: number | null }
+  | { readonly by: "host"; readonly input: "effectResult"; readonly effect: EffectView };
+
+/** One open wait as `Kernel.Run.waitJson` renders it: a detail is present exactly when the wait has it. */
 export interface WaitView {
   readonly id: OccurrenceId;
   readonly definition?: JsonValue;
-  readonly input?: string;
-  readonly deadlineMs?: number;
+  readonly ends: WaitEnds;
   readonly period?: number;
   readonly channel?: JsonValue;
   readonly criteria?: readonly string[];
-  readonly effect?: EffectView;
   readonly incident?: IncidentView;
   readonly userTask?: JsonValue;
 }
@@ -100,6 +110,12 @@ export interface InstanceView {
   readonly caller: OccurrenceKey | null;
 }
 
+/** One firing an interruption overtook (`Kernel.DroppedFact`): consumed, its work cancelled before it began. */
+export interface DroppedView {
+  readonly occurrence: OccurrenceKey;
+  readonly interruptedBy: OccurrenceKey;
+}
+
 export interface EndedView {
   readonly occurrence: OccurrenceKey;
   readonly terminal: string;
@@ -108,7 +124,8 @@ export interface EndedView {
 /**
  * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
  * micro-step leaves in BPMN's Ready state (held, PD2), `activated`, absent when empty, those it moves from Ready to
- * Active (released, BPMN 2.0.2 §10.4.2), and `instances`, absent when empty, the process instances it began.
+ * Active (released, BPMN 2.0.2 §10.4.2), `instances`, absent when empty, the process instances it began, and `dropped`,
+ * absent when empty, the firings it consumed without their work.
  */
 export interface TransitionView {
   readonly cause: CauseView;
@@ -118,6 +135,7 @@ export interface TransitionView {
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
   readonly instances?: readonly InstanceView[];
+  readonly dropped?: readonly DroppedView[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */
@@ -147,6 +165,8 @@ export interface Requirements {
   readonly effects: boolean;
   readonly userTasks: boolean;
   readonly calls: boolean;
+  /** Whether a step can ask the host inside its transaction (`HostRequest`), which this host has no loop for. */
+  readonly requests: boolean;
   readonly maxConcurrentWaits: number | null;
 }
 
@@ -155,6 +175,8 @@ export interface ScriptSource {
   readonly format: string;
   readonly source: string;
   readonly resultVariable: string | null;
+  /** What the program stores of a text the Script completes with (`ProfileOptions.bounds`). */
+  readonly resultBounds: { readonly textBytes: number; readonly canonicalBytes: number };
 }
 
 /** The update an input travels on, one per kernel input kind; `start` travels as the Workflow start. */
@@ -175,9 +197,9 @@ export enum EffectResultKind {
 
 /**
  * What an effect handler observed, the Activity's business result. A technical failure is the CIB-visible failure
- * that the profile turns into a retry or an incident; a transport failure is a thrown error that Temporal retries and
- * the kernel never sees. `unsupported` names a value or behavior the portable domain cannot represent
- * (`EffectOutcome.unsupported`), never a transport or infrastructure failure.
+ * that the profile turns into a retry or an incident; a thrown error is one only when it is the last that the handler has
+ * in one run (`handler-errors.ts`), and the kernel sees no other. `unsupported` names a value or
+ * behavior the portable domain cannot represent (`EffectOutcome.unsupported`), never a transport or infrastructure failure.
  */
 export type EffectResult =
   | { readonly kind: EffectResultKind.Success; readonly outputs: readonly Binding[] }
@@ -190,33 +212,67 @@ export type EffectResult =
   | { readonly kind: EffectResultKind.TechnicalFailure }
   | { readonly kind: EffectResultKind.Unsupported; readonly code: string };
 
+/**
+ * How a Script failed, the message of its technical failure and so its incident's `cause`. CIB keeps an exception's text there; a
+ * code of this form is none (CIB-LIM-0171).
+ */
+export enum ScriptFailure {
+  /** It ended the process it ran in, for no reason the host knows. */
+  Ended = "script-process-ended",
+  /** It lost its process as often as `lostProcessBudget` allows, by no doing of its own that the host knows. */
+  Lost = "script-process-lost",
+  Memory = "script-memory-exceeded",
+  /** A variable it would see has a name JavaScript keeps for itself. */
+  Name = "script-name-unbindable",
+  Threw = "script-error-thrown",
+  Time = "script-time-exceeded",
+}
+
+/** What a Script's evaluation gave. How it failed is the host's own code; a handler's answer has none and is not read with one. */
+export type ScriptResult = EffectResult | { readonly kind: EffectResultKind.TechnicalFailure; readonly scriptFailure: ScriptFailure };
+
 /** One decoded stimulus: its command identifier and the kernel input. */
 export interface DecodedStimulus<I> {
   readonly commandId: string;
   readonly input: I;
 }
 
-/** The kernel's verdict on one input. A rejected input never changes state; `outcome` is the canonical name. */
+/**
+ * The kernel's verdict on one input, or the host's where `capacity` says so. A rejected input never changes state; `outcome`
+ * is the canonical name.
+ */
 export type StepResult<S> =
   | { readonly committed: true; readonly state: S }
-  | { readonly committed: false; readonly rejected: boolean; readonly outcome: string; readonly code: string };
+  | StepRefusal;
+export interface StepRefusal {
+  readonly committed: false;
+  readonly rejected: boolean;
+  readonly outcome: string;
+  readonly code: string;
+  readonly capacity: boolean;
+}
 
-/** Everything the host asks of the kernel. `decode*` throw `TypeError` on malformed input, a harness error. */
+/** Everything the host asks of the kernel but for admission, which a Workflow never runs (`run-verdict.ts`). `decode*` throw `TypeError` on malformed input, a harness error. */
 export interface KernelPort<P, S, I> {
   readonly decodeProgram: (json: JsonValue) => P;
-  /** The admission registry's refusal code, `null` when admitted. */
-  readonly admit: (program: P) => string | null;
   readonly requirements: (program: P) => Requirements;
   readonly capabilities: (program: P) => JsonValue;
   readonly decodeStimulus: (json: JsonValue) => DecodedStimulus<I>;
   readonly route: (input: I) => Route;
   /** The firing of the timer due at `deadlineMs`, applied at logical time `atMs`. */
   readonly timerInput: (timer: OccurrenceId, deadlineMs: number, atMs: number) => I;
-  readonly effectInput: (effect: OccurrenceId, result: EffectResult, atMs: number) => I;
+  /** The effect result of an answer as JSON carries it, a Script's if `ofScript`, its outputs in the kernel's order, or why the kernel cannot read it. */
+  readonly readEffectResult: (answer: unknown, ofScript: boolean) => { readonly result: ScriptResult } | { readonly refusal: string };
+  /** The arrival of `result`, which `readEffectResult` read; any other may throw. */
+  readonly effectInput: (effect: OccurrenceId, result: ScriptResult, atMs: number) => I;
   readonly step: (program: P, before: S | null, input: I) => StepResult<S>;
   readonly hostView: (program: P, state: S) => HostView;
+  /** The logical time `state` was committed at, before which the kernel takes no input. */
+  readonly logicalTimeMs: (state: S) => number;
   /** The canonical state observation (`Kernel.Run.observationJson`). */
   readonly observation: (program: P, state: S) => JsonValue;
+  /** What the open User Task `task` shows under each of `names` that has a value (`Kernel.Run.taskValuesJson`), `null` where no such task is open. */
+  readonly taskValues: (program: P, state: S, task: OccurrenceId, names: readonly string[]) => JsonValue;
   readonly encodeState: (state: S) => JsonValue;
   /** A state `encodeState` wrote for `program`, which the decode checks against that program's identity bound. */
   readonly decodeState: (program: P, json: JsonValue) => S;
@@ -276,6 +332,29 @@ export type FanOutStep =
   | { readonly kind: "snapshot"; readonly address: JsonValue; readonly emission: Wire; readonly emitter: string | null }
   | { readonly kind: "done"; readonly entries: readonly Wire[]; readonly stopped: boolean };
 
+/** What became of a due date of a Timer start that the population was asked to start. */
+export enum TimerVerdictKind {
+  Started = "started",
+  /** The clock that judged it had not reached the date. */
+  TooEarly = "tooEarly",
+  /** It started an instance before, or an earlier one was passed over so long ago that nobody can tell. */
+  Used = "used",
+  /** Another version of the process is current. */
+  Superseded = "superseded",
+  /** The population holds no such deployment, or nobody can read it any more. */
+  Undeployed = "undeployed",
+  /** The population is no more (`population-gone.ts`); whether it took the question before is not known. */
+  Gone = "gone",
+  Refused = "refused",
+  /** Its answer will not come: whether it started an instance is not known. */
+  AnswerLost = "answerLost",
+}
+
+export type TimerVerdict =
+  | { readonly kind: TimerVerdictKind.Started; readonly processInstanceId: string }
+  | { readonly kind: TimerVerdictKind.TooEarly | TimerVerdictKind.Used | TimerVerdictKind.Superseded | TimerVerdictKind.AnswerLost }
+  | { readonly kind: TimerVerdictKind.Undeployed | TimerVerdictKind.Gone | TimerVerdictKind.Refused; readonly code: string };
+
 /** A resolution the driver reached, in parts the binding renders (`Kernel.Run.resolutionJson`). */
 export type ResolutionParts =
   | { readonly kind: "committed"; readonly target: Wire; readonly cascade: readonly Wire[] }
@@ -308,7 +387,14 @@ export type ReachOutcome =
   | { readonly kind: "skipped" }
   | { readonly kind: "passed" }
   | { readonly kind: "committed"; readonly instanceId: string; readonly intents: readonly Wire[] }
-  | { readonly kind: "failed"; readonly failure: Wire };
+  /** `deploymentId` is that of the instance a delivery failed in, which only the instance knows; whoever asks for a start names its own. */
+  | { readonly kind: "failed"; readonly failure: Wire; readonly deploymentId?: number };
+
+/** The canonical bytes of the largest delivery and of the largest start that the population derives of one intent, whoever receives it. */
+export interface DerivedBytes {
+  readonly delivery: number;
+  readonly start: number;
+}
 
 /**
  * Everything the population ingress and the Workflows that answer it ask of the kernel's population layer
@@ -348,6 +434,8 @@ export interface PopulationPort<P, S, M> {
    * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
    */
   readonly registryReads: (candidate: Wire) => { readonly keys: readonly string[]; readonly names: readonly string[] };
+  /** The version a registered summary gives each process of its own document. */
+  readonly summaryVersions: (summary: Wire) => readonly (readonly [string, number])[];
   /** The root process key of a registered summary, whose record a Timer start check reads. */
   readonly summaryKey: (summary: Wire) => string;
   /**
@@ -371,11 +459,22 @@ export interface PopulationPort<P, S, M> {
   /** The ordinal of the deployment current for `key`, `null` when none registered it. */
   readonly currentOf: (registry: Wire, key: string) => number | null;
   /**
-   * A publication's refusal when `publicationFormRefusal` refuses its form, or else `criteriaRefusal` its criteria under
-   * the reading of any registered deployment, decided once for the command before any receiver or start is sought
-   * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
+   * A publication's refusal when `publicationFormRefusal` refuses its form, or else `publicationCriteriaRefusal` its
+   * criteria under the readings of the registered deployments, decided for the command before any receiver or start is sought
+   * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match. The driver
+   * asks again once a look-up found a receiver, since deployments register while a command is in flight.
    */
   readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;
+  /**
+   * A broadcast's refusal when `broadcastFormRefusal` refuses its form, decided before its receivers are scanned
+   * (`Kernel.Population.Signals.broadcast`), else `null`.
+   */
+  readonly broadcastRefusal: (command: Wire) => ResolutionParts | null;
+  /**
+   * A Conditional evaluation's refusal when `evaluationFormRefusal` refuses its form, decided before its scope is read
+   * (`Kernel.Population.Conditions.evaluateConditions`), else `null`.
+   */
+  readonly evaluationRefusal: (command: Wire) => ResolutionParts | null;
   /**
    * A publication's refusal when `startCriteriaRefusal` refuses its criteria under the reading of `summary`, the
    * deployment of its sole start candidate, decided where it falls through to that start, else `null`.
@@ -386,6 +485,8 @@ export interface PopulationPort<P, S, M> {
     consumed: boolean) => string | null;
   readonly startedInstanceId: (commandId: string, deploymentId: number, startEvent: string) => string;
   readonly timerInstanceId: (deploymentId: number, startEvent: string, dueMs: number) => string;
+  /** What the rendered resolution of a `timerStart` command says of its date. */
+  readonly timerVerdict: (resolution: JsonValue) => TimerVerdict;
   /**
    * The next due instant of the registered deployment `summary`'s root Timer start strictly after `afterMs`, its first
    * when `afterMs` is `null`, or `null` when it has none (`timerOccurrences`).
@@ -415,6 +516,22 @@ export interface PopulationPort<P, S, M> {
   /** A machine's wire form, flat whatever its length, which `machineOf` inverts. */
   readonly machineWire: (machine: M) => Wire;
   readonly machineOf: (wire: Wire) => M;
+  /**
+   * What the fan-out has still to do, first item first, each with the canonical bytes `machineWire` writes it in: a
+   * receiver it reaches and the emission that reaches it, `null` for one the command names, or a `null` receiver for an
+   * intent, whose receivers only its snapshot tells.
+   */
+  readonly fanOutAhead: (machine: M) => readonly { readonly receiver: Wire | null; readonly emission: Wire | null; readonly bytes: number }[];
+  /**
+   * The snapshots the fan-out has still to take before a receiver it already holds, in order: those before its next
+   * receiver, or where that comes first, those behind it. The same machine's answers hold the same objects.
+   */
+  readonly fanOutThrown: (machine: M) => readonly Extract<FanOutStep, { readonly kind: "snapshot" }>[];
+  /**
+   * The instances whose Signals a fan-out that stops here has not brought to everybody, the one it stops at first. A caller's
+   * own broadcast is none of theirs: its answer tells the caller.
+   */
+  readonly fanOutCut: (machine: M) => readonly string[];
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
   /** The receivers the fan-out may still reach before it stops at the next. */
@@ -457,13 +574,21 @@ export interface PopulationPort<P, S, M> {
   readonly hostRefusal: (code: string) => Wire;
   /** A host capacity's refusal (`host.capacity.*`) as a kernel failure: `unsupported`, as the fan-out records its own bound. */
   readonly capacityFailure: (code: string) => Wire;
+  /** What the committed `state` hands the population. */
   readonly intentsOf: (program: P, state: S) => readonly Wire[];
+  /**
+   * The bytes of the largest inputs the population derives of `intent`, one of `intentsOf`: for a receiver whose instance
+   * and element identifiers take the most room that the population and the reader admit.
+   */
+  readonly derivedBytes: (intent: Wire) => DerivedBytes;
   readonly instanceIdOf: (state: S) => string;
   readonly failureCode: (failure: Wire) => string;
   // A deployment, over its program.
   readonly signalStartReceivers: (program: P, deploymentId: number, address: Wire, variables: Wire) => readonly Wire[];
   readonly emissionAddress: (emission: Wire) => Wire;
   readonly emissionVariables: (emission: Wire) => Wire;
+  /** The instance whose step threw it, `null` for a broadcast from outside. */
+  readonly emissionThrower: (emission: Wire) => string | null;
   /** The root Message starts `message` reaches, each as `[publicStart, channel]`. */
   readonly messageStartCandidates: (program: P, message: Wire) => readonly (readonly [string, Wire])[];
   readonly refusesSignalVariables: (program: P) => boolean;

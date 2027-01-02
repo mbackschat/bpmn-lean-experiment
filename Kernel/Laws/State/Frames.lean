@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Invariant
+public import Kernel.Laws.State.SlotScopes
 public import Kernel.State.Removal
 
 /-! # Laws of the kernel state: frames
@@ -66,6 +66,9 @@ theorem RenameCovered.extend {before after : State} (covered : RenameCovered bef
   activations occurrence member unit index fresh :=
     let ⟨slot, tabled⟩ := covered.activations occurrence (occurrences occurrence member) unit index fresh
     ⟨slot, table _ _ tabled⟩
+  released occurrence member source named :=
+    let ⟨settled, tabled⟩ := covered.released occurrence (occurrences occurrence member) source named
+    ⟨settled, fun unit index fresh => let ⟨slot, held⟩ := tabled unit index fresh; ⟨slot, table _ _ held⟩⟩
   itemPositions item member unit index fresh := table _ _ (covered.itemPositions item (items item member) unit index fresh)
   items item member := covered.items item (items item member)
   held k v found :=
@@ -117,11 +120,14 @@ position and host keeps `RenameCovered`: no other clause reads the items. -/
 theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : OpenItems}
     (kept : ∀ item ∈ itemList items, ∃ old ∈ itemList s.openItems, old.id = item.id ∧ old.position = item.position ∧
       old.attachedTo = item.attachedTo) (attached : ItemIndex OccurrenceId := s.attached)
-    (elements : ItemIndex String := s.elements) : RenameCovered { s with openItems := items, attached, elements } where
+    (elements : ItemIndex String := s.elements) (reachIn : ReachIndex := s.reachIn)
+    (reporting : List ScopeOccurrenceId := s.reporting) :
+    RenameCovered { s with openItems := items, attached, elements, reachIn, reporting } where
   scopes := covered.scopes
   occurrences := covered.occurrences
   continuations := covered.continuations
   activations := covered.activations
+  released := covered.released
   itemPositions item member unit index fresh := by
     obtain ⟨old, inside, -, ⟨position, -⟩⟩ := kept item member
     exact covered.itemPositions old inside unit index (position ▸ fresh)
@@ -140,7 +146,8 @@ theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : Op
     fun _ _ => id
   committed := covered.committed
 
-/-- An item added under a fresh key whose fresh order position is tabled keeps `RenameCovered`; `State.putItem` changes the item indexes beside the items. -/
+/-- An item added under a fresh key whose fresh order position is tabled keeps `RenameCovered`; `State.putItem` changes the item indexes and
+the draft beside the items. -/
 theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : KeyedBy s.openItems) {item : OpenItem}
     (fresh : ∀ other ∈ itemList s.openItems, other.id ≠ item.id)
     (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
@@ -148,6 +155,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
       ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false)
     {t : State} (same : t = { s with
       openItems := s.openItems.insert item.id item
+      draft := t.draft
       busyCount := t.busyCount
       idled := t.idled
       attached := t.attached
@@ -158,7 +166,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
   rw [same]
   exact {
     scopes := covered.scopes, occurrences := covered.occurrences, continuations := covered.continuations
-    activations := covered.activations
+    activations := covered.activations, released := covered.released
     itemPositions := fun found member unit index isFresh => by
       rcases (mem_itemList_insert_fresh keyed fresh).mp member with old | rfl
       · exact covered.itemPositions found old unit index isFresh
@@ -175,7 +183,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
 
 /-- What `RenameCovered` asks of the feature slots `slots` in the state `s`, the only clauses that read them. -/
 structure SlotsCovered (s : State) (slots : FeatureSlots) : Prop where
-  held : ∀ (k : OccurrenceId) v, slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
+  held : ∀ (k : OccurrenceId) v, slots.heldMap[k]? = some v → v.scope = k.scope ∧ k.scope ∈ standingKeys s ∧
     OccurrenceIssued s k
   bodies : ∀ (k : OccurrenceId) v, slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
     ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k
@@ -361,7 +369,7 @@ theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitte
 the slots. -/
 theorem SlotsCovered.hold {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) {k : OccurrenceId}
     (standing : k.scope ∈ standingKeys s) (issued : OccurrenceIssued s k) :
-    SlotsCovered s { slots with heldMap := slots.heldMap.insert k k.scope } := by
+    SlotsCovered s { slots with heldMap := slots.heldMap.insert k { scope := k.scope } } := by
   refine ⟨fun key v found => ?_, covered.bodies, covered.touched, covered.runsStanding, covered.resumesIssued,
     covered.runTriggers, covered.records, covered.committed⟩
   rw [Std.ExtTreeMap.getElem?_insert] at found
@@ -371,6 +379,20 @@ theorem SlotsCovered.hold {s : State} {slots : FeatureSlots} (covered : SlotsCov
     subst same
     cases found
     exact ⟨rfl, standing, issued⟩
+  · exact covered.held key v found
+
+/-- Rewriting a held entry's start values keeps what `RenameCovered` asks of the slots (`State.holdWrites`, R-24). -/
+theorem SlotsCovered.holdWrites {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) (id : OccurrenceId)
+    (writes : List (String × Value)) :
+    SlotsCovered s { slots with heldMap := slots.heldMap.modify id fun entry => { entry with writes } } := by
+  refine ⟨fun key v found => ?_, covered.bodies, covered.touched, covered.runsStanding, covered.resumesIssued,
+    covered.runTriggers, covered.records, covered.committed⟩
+  rw [Std.ExtTreeMap.getElem?_modify] at found
+  split at found
+  · rename_i same
+    obtain ⟨w, was, rfl⟩ := Option.map_eq_some_iff.mp found
+    cases Std.LawfulEqCmp.eq_of_compare same
+    exact covered.held _ w was
   · exact covered.held key v found
 
 /-- Setting a marked record whose scope occurrence stands below its body's, owned by it, keeps what `RenameCovered`
@@ -429,8 +451,9 @@ theorem ReservationsClaimed.shrink {before after : State} (claimed : Reservation
   named request queued := by
     obtain ⟨nodup, beginnable⟩ := claimed.named request (queued.shrink signals.subset tokens.subset)
     refine ⟨nodup, fun id named => ?_⟩
-    obtain ⟨below, facts⟩ := beginnable id named
-    refine ⟨issued _ below, fun occurrence member same => ?_⟩
+    obtain ⟨⟨below, facts⟩, fits⟩ := beginnable id named
+    refine ⟨⟨issued _ below, fun occurrence member same => ?_⟩,
+      fun found inside same staged => fits found (occurrences found inside) same staged⟩
     obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence (occurrences occurrence member) same
     refine ⟨unbegun, fun item inside => free item (items item inside), fun present => ?_, unjob⟩
     rw [instances _ present, instances _ (housed occurrence member)]
@@ -460,7 +483,7 @@ theorem SlotsWithin.same {before after : State} (same : after.slots = before.slo
 /-- A record a narrower slot set keeps was there before. -/
 theorem SlotsWithin.records {before after : State} (slots : SlotsWithin before after) {k : OccurrenceId}
     {v : MultiInstanceRecord} (found : after.slots.multiInstanceMap[k]? = some v) : before.slots.multiInstanceMap[k]? = some v := by
-  have member := slots.bodies _ (show v.toRun k ∈ multiInstanceList after.slots.multiInstanceMap from
+  have member := slots.bodies _ (show v.asRun k ∈ multiInstanceList after.slots.multiInstanceMap from
     mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found))
   simpa only [run_occurrence, record_run] using mem_multiInstanceList.mp member
 
@@ -518,13 +541,13 @@ issues. -/
 theorem RunPlaced.transport {before after : State} {run : CompensationRun} (placed : RunPlaced before run)
     (grows : ScopeGrows before after)
     (scopes : ∀ entry ∈ after.scopes, entry ∈ before.scopes ∨ ¬ ScopeIssued before entry.id) : RunPlaced after run :=
-  ⟨placed.1, fun context running => by
-    obtain ⟨below, parent⟩ := placed.2 context running
+  fun context running => by
+    obtain ⟨below, parent⟩ := placed context running
     refine ⟨grows.issued below, fun entry member named => ?_⟩
     rcases scopes entry member with old | fresh
     · exact parent entry old named
     · rw [named] at fresh
-      exact absurd below fresh⟩
+      exact absurd below fresh
 
 /-- The slots stay settled through such a change that adds no slot entry, queues no compensation and adds only scope
 occurrences it issues. -/
@@ -544,10 +567,10 @@ theorem SlotsSettled.transport {before after : State} (settled : SlotsSettled be
   placed run member := (settled.placed run (slots.bodies run member)).transport grows scopes
   coherent run member := settled.coherent run (slots.bodies run member)
   runsPlaced run member := (settled.runsPlaced run (slots.runs run member)).transport grows scopes
-  grouped scope activity trigger leave context member :=
-    settled.grouped scope activity trigger leave context (signals _ member)
   raised raised origin host member named :=
     (settled.raised raised origin host (signals _ member) named).transport issued occurrences queued
+  apart body member := (settled.apart body (slots.bodies body member)).shrink slots.runs
+    (fun run inside _ running stands => settled.contextStood scopes (slots.runs run inside) running stands) fun _ => id
 
 /-! ## Process instances
 
@@ -627,17 +650,25 @@ theorem instanceIn_exists {s : State} (formed : WellFormed program s) {x : Scope
         · exact .refl _
         · exact .parent child parent _ member link (within other later)
 
-/-- `Beginnable` reads the issued keys, the occurrences, the items, the scope occurrences and their process instances. -/
-theorem Beginnable.congr {before after : State} {scope : ScopeOccurrenceId} {id : OccurrenceId}
-    (beginnable : Beginnable before scope id) (issued : OccurrenceGrows before after) (occurrences : after.occurrences = before.occurrences)
+/-- `Startable` reads what `Beginnable` does but the continuations. -/
+theorem Startable.congr {before after : State} {scope : ScopeOccurrenceId} {id : OccurrenceId}
+    (beginnable : Startable before scope id) (issued : OccurrenceGrows before after) (occurrences : after.occurrences = before.occurrences)
     (items : itemList after.openItems = itemList before.openItems) (scopes : after.scopes = before.scopes)
-    (instances : ∀ x, after.instanceOf x = before.instanceOf x) : Beginnable after scope id := by
+    (instances : ∀ x, after.instanceOf x = before.instanceOf x) : Startable after scope id := by
   obtain ⟨below, facts⟩ := beginnable
   refine ⟨issued _ below, fun occurrence member same => ?_⟩
   obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence (occurrences ▸ member) same
   refine ⟨unbegun, items ▸ free, fun present => ?_, unjob⟩
   rw [instances, instances]
   exact instance_ (by simpa only [scopeIds, List.mem_map, scopes] using present)
+
+/-- `Beginnable` reads the issued keys, the occurrences, the items, the scope occurrences and their process instances. -/
+theorem Beginnable.congr {before after : State} {scope : ScopeOccurrenceId} {id : OccurrenceId}
+    (beginnable : Beginnable before scope id) (issued : OccurrenceGrows before after) (occurrences : after.occurrences = before.occurrences)
+    (items : itemList after.openItems = itemList before.openItems) (scopes : after.scopes = before.scopes)
+    (instances : ∀ x, after.instanceOf x = before.instanceOf x) : Beginnable after scope id :=
+  ⟨Startable.congr beginnable.1 issued occurrences items scopes instances, fun occurrence member same =>
+    beginnable.2 occurrence (occurrences ▸ member) same⟩
 
 /-! ## What an open item waits on -/
 
@@ -707,11 +738,27 @@ theorem Worked.shrink {before after : State} (worked : Worked before)
   · simpa only [Bool.false_eq_true, flag] using worked item (items item member) working occurrence (occurrences occurrence present flag) named
   · rfl
 
+/-- Where every item stands holds through a change that adds no open item and keeps, unchanged, each occurrence an
+open item waits on. -/
+theorem ItemsSited.transport {program : Program} {before after : State} (sited : ItemsSited program before)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (kept : ∀ item ∈ itemList after.openItems, ∀ occurrence ∈ after.occurrences, occurrence.id = item.id.occurrence →
+      occurrence ∈ before.occurrences) : ItemsSited program after := fun item member =>
+  have ⟨placed, anchored, timed, fits⟩ := sited item (items item member)
+  ⟨placed, fun job found occurrence present named => anchored job found occurrence (kept item member occurrence present named) named,
+    timed, fits⟩
+
+theorem ItemsSited.shrink {program : Program} {before after : State} (sited : ItemsSited program before)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (kept : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : ItemsSited program after :=
+  sited.transport items fun _ _ occurrence present _ => kept occurrence present
+
 /-- An Event's occurrences keep their role through a change each of whose occurrences, an Event's, numbers under the
 element role, or carries the element and role of one before. -/
 theorem EventRoles.transport {program : Program} {before after : State} (roles : EventRoles program before)
     (occurrences : ∀ occurrence ∈ after.occurrences,
-      (((program.element? occurrence.element).bind (·.event?)).isSome = true → occurrence.role = .element) ∨
+      (((program.element? occurrence.element).bind (·.event?)).isSome = true →
+        occurrence.role = .element ∨ occurrence.role = .job) ∨
       ∃ old ∈ before.occurrences, old.element = occurrence.element ∧ old.role = occurrence.role) :
     EventRoles program after := fun occurrence member event => by
   rcases occurrences occurrence member with role | ⟨old, held, element, role⟩
@@ -726,18 +773,14 @@ theorem EventRoles.shrink {program : Program} {before after : State} (roles : Ev
 /-- A body keeps its element's Multi-Instance envelope through a change each of whose bodies is of an element with
 one, or carries the element and role of an occurrence before. -/
 theorem BodyRoles.transport {program : Program} {before after : State} (bodies : BodyRoles program before)
-    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role ≠ .element →
-      ((occurrence.role = .multiInstanceBody →
-        (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) ∧
-      (occurrence.role = .job → ((program.element? occurrence.element).bind (·.start?)).isSome = false)) ∨
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role = .multiInstanceBody →
+      (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∨
       ∃ old ∈ before.occurrences, old.element = occurrence.element ∧ old.role = occurrence.role) :
-    BodyRoles program after := fun occurrence member => by
-  by_cases own : occurrence.role = .element
-  · exact ⟨fun body => absurd (own.symm.trans body) nofun, fun job => absurd (own.symm.trans job) nofun⟩
-  rcases occurrences occurrence member own with fits | ⟨old, held, element, role⟩
+    BodyRoles program after := fun occurrence member body => by
+  rcases occurrences occurrence member body with fits | ⟨old, held, element, role⟩
   · exact fits
-  · rw [← element, ← role]
-    exact bodies old held
+  · rw [← element]
+    exact bodies old held (role.trans body)
 
 theorem BodyRoles.shrink {program : Program} {before after : State} (bodies : BodyRoles program before)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : BodyRoles program after :=
@@ -747,19 +790,20 @@ theorem BodyRoles.shrink {program : Program} {before after : State} (bodies : Bo
 an item waited for before, and each of whose occurrences an item waits for carries the identity and role of one
 before. -/
 theorem ItemRoles.transport {before after : State} (roles : ItemRoles before)
-    (items : ∀ item ∈ itemList after.openItems, ∃ old ∈ itemList before.openItems, old.id.occurrence = item.id.occurrence)
+    (items : ∀ item ∈ itemList after.openItems, ∃ old ∈ itemList before.openItems,
+      old.id.occurrence = item.id.occurrence ∧ old.site.role = item.site.role)
     (occurrences : ∀ item ∈ itemList after.openItems, ∀ occurrence ∈ after.occurrences, occurrence.id = item.id.occurrence →
       ∃ old ∈ before.occurrences, old.id = occurrence.id ∧ old.role = occurrence.role) : ItemRoles after :=
   fun item member occurrence present named => by
     obtain ⟨old, held, same, role⟩ := occurrences item member occurrence present named
-    obtain ⟨waiting, open_, waits⟩ := items item member
-    rw [← role]
+    obtain ⟨waiting, open_, waits, site⟩ := items item member
+    rw [← role, ← site]
     exact roles waiting open_ old held (same.trans (named.trans waits.symm))
 
 theorem ItemRoles.shrink {before after : State} (roles : ItemRoles before)
     (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : ItemRoles after :=
-  roles.transport (fun item member => ⟨item, items item member, rfl⟩)
+  roles.transport (fun item member => ⟨item, items item member, rfl, rfl⟩)
     fun _ _ occurrence present _ => ⟨occurrence, occurrences occurrence present, rfl, rfl⟩
 
 /-- The queued raises stay sound through a change that queues no raise, issues nothing back and adds no unbegun
@@ -771,7 +815,7 @@ theorem RaisesSound.transport {program : Program} {before after : State} (raises
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.begun = false → occurrence ∈ before.occurrences) :
     RaisesSound program after := fun raised origin queued event => by
   obtain ⟨below, thrower, begun⟩ := raises raised origin (signals raised origin queued) event
-  refine ⟨grows.issued below, issued _ thrower, fun occurrence member named => ?_⟩
+  refine ⟨grows.issued below, fun _ named => issued _ (thrower _ named), fun occurrence member named => ?_⟩
   cases flag : occurrence.begun
   · simpa only [Bool.false_eq_true, flag] using begun occurrence (occurrences occurrence member flag) named
   · rfl
@@ -820,6 +864,8 @@ structure SlotsOnly (s t : State) : Prop where
   elements : t.elements = s.elements := by rfl
   calledIn : t.calledIn = s.calledIn := by rfl
   refs : t.refs = s.refs := by rfl
+  /-- The instance slots, which say what a called root declares (`StartsPlaced`), stay. -/
+  instances : t.slots.instances = s.slots.instances := by rfl
 
 /-- `t` with the fields `SlotsOnly` names taken from `s`. -/
 abbrev SlotsOnly.onto (s t : State) : State :=
@@ -841,6 +887,52 @@ theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s
     ← same.owners, ← same.attached, ← same.elements, ← same.calledIn, ← same.refs]
 
 /-! ## Narrowing -/
+
+/-- What a scope occurrence declares reads only the scope map and the instance slots. -/
+theorem declaredAt_congr {s t : State} {program : Program} (scopes : t.scopeMap = s.scopeMap)
+    (instances : t.slots.instances = s.slots.instances) (scope : ScopeOccurrenceId) :
+    declaredAt program t scope = declaredAt program s scope := by
+  unfold declaredAt; rw [scopes, instances]
+
+/-- What `s` declares at `x`, `t` declares there too when it keeps the scope map and instance slots. -/
+theorem declaredAt_kept {s t : State} {program : Program} {x : ScopeOccurrenceId} {child : Element}
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
+    (member : child ∈ declaredAt program s x) : child ∈ declaredAt program t x :=
+  declaredAt_congr scopes instances x ▸ member
+
+/-- `StartsPlaced` holds, with the scope map and instance slots kept, over items each held before or placed. -/
+theorem StartsPlaced.extend {s t : State} {program : Program} (placed : StartsPlaced program s)
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
+    (items : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∨ (item.site = .start →
+      ∃ child ∈ declaredAt program s item.scope,
+        StartsUnder program item.element child.header.id)) :
+    StartsPlaced program t := fun item member site => by
+  rw [declaredAt_congr scopes instances]
+  exact (items item member).elim (fun old => placed item old site) (· site)
+
+/-- `StartsPlaced` holds over fewer items with the scope map and instance slots kept. -/
+theorem StartsPlaced.congr {s t : State} {program : Program} (placed : StartsPlaced program s)
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
+    (items : itemList t.openItems ⊆ itemList s.openItems) : StartsPlaced program t :=
+  placed.extend scopes instances fun _ member => .inl (items member)
+
+/-- `InstancesStand` holds with the scope map and instance slots kept. -/
+theorem InstancesStand.congr {s t : State} (stand : InstancesStand s) (scopes : t.scopeMap = s.scopeMap)
+    (instances : t.slots.instances = s.slots.instances) : InstancesStand t := fun k v found => by
+  have same : scopeIds t = scopeIds s := by simp only [scopeIds, scopes_eq, scopes]
+  exact same ▸ stand k v (instances ▸ found)
+
+/-- What one scope occurrence declares reads only its own scope entry and instance slot. -/
+theorem declaredAt_at {s t : State} {program : Program} {x : ScopeOccurrenceId} (entry : t.scopeMap[x]? = s.scopeMap[x]?)
+    (slot : t.slots.instances[x]? = s.slots.instances[x]?) : declaredAt program t x = declaredAt program s x := by
+  unfold declaredAt; rw [entry, slot]
+
+/-- A scope occurrence that stands in a keyed part of `s`'s scope map keeps its entry there. -/
+theorem scopeEntry_sub {s t : State} (sub : ScopesSub t.scopeMap s.scopeMap) (keyed : ScopesKeyed t.scopeMap)
+    {x : ScopeOccurrenceId} (present : x ∈ scopeIds t) : t.scopeMap[x]? = s.scopeMap[x]? := by
+  obtain ⟨entry, member, rfl⟩ := List.mem_map.mp present
+  have found := (mem_scopeList_keyed keyed).mp (by rw [← scopes_eq]; exact member)
+  rw [found, sub _ _ found]
 
 /-- `after` holds what `before` holds, with no more open items, tokens, queued signals or start facts of the input in
 progress, and no new identifier: the phases that only drop or reorder entries, and, with their variable sets changed
@@ -895,6 +987,9 @@ structure Narrows (before after : State) : Prop where
   /-- The reference index is kept with the occurrence map (`RefsIndexed`); a change that leaves it alone proves it by
   default. -/
   refs : after.refs = before.refs := by rfl
+  /-- The instance slots are kept with the scope map, so what each scope occurrence declares is (`StartsPlaced`); a
+  change that leaves them alone proves it by default. -/
+  instanceSlots : after.slots.instances = before.slots.instances := by rfl
   /-- The token index stays coherent (`TokensIndexed`); a change that leaves the queue and the index alone proves it by
   default. -/
   tokensIn : TokensIndexedBy before.tokensIn before.queuedTokens → TokensIndexedBy after.tokensIn after.queuedTokens := by
@@ -936,22 +1031,19 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
     (fun _ member => narrows.signals.subset member) (fun _ member => .inl (narrows.scopes ▸ member))
   have queue : QueueSound after := {
-    arm := fun host element scope queued => by
-      obtain ⟨host', scope', begun⟩ := formed.queue.arm host element scope (narrows.signals.subset queued)
-      exact ⟨issued _ host', grows.issued scope', narrows.occurrences ▸ begun⟩
-    armScope := fun scope queued => grows.issued (formed.queue.armScope scope (narrows.signals.subset queued))
-    armGateway := fun occurrence gateway scope queued => by
-      obtain ⟨occurrence', scope', begun⟩ := formed.queue.armGateway occurrence gateway scope (narrows.signals.subset queued)
-      exact ⟨issued _ occurrence', grows.issued scope', narrows.occurrences ▸ begun⟩
     ends := fun status failure queued => formed.queue.ends status failure (narrows.signals.subset queued)
     completes := fun id leave writes rule queued =>
-      issued _ (formed.queue.completes id leave writes rule (narrows.signals.subset queued))
+      let ⟨named, unstaged⟩ := formed.queue.completes id leave writes rule (narrows.signals.subset queued)
+      ⟨issued _ named, fun occurrence member => unstaged occurrence (narrows.occurrences ▸ member)⟩
     compensates := fun scope activity trigger leave resume queued =>
       (formed.queue.compensates scope activity trigger leave resume (narrows.signals.subset queued)).keep grows counts
         issued
     cancels := fun raised origin queued =>
       (formed.queue.cancels raised origin (narrows.signals.subset queued)).keep grows counts fun x _ stands =>
-        ⟨by rw [scopeIds, ← narrows.scopes]; exact stands, narrows.instances x⟩ }
+        ⟨by rw [scopeIds, ← narrows.scopes]; exact stands, narrows.instances x⟩
+    fires := fun id fired queued =>
+      let ⟨sound, untimed⟩ := formed.queue.fires id fired (narrows.signals.subset queued)
+      ⟨sound.keep (fun _ _ held => narrows.issued ▸ held) fun _ member _ => .inl (items member), untimed⟩ }
   have rooted : Rooted after := by
     obtain ⟨present, parentless, reach⟩ := formed.rooted
     refine ⟨by simpa only [scopeIds, narrows.scopes, List.mem_map] using present, by simpa only [narrows.scopes, ScopeOccurrence.parent_eq] using parentless, ?_⟩
@@ -1021,6 +1113,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   counted := fun fact started => (formed.counted fact (narrows.starts fact started)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
   occurrencesCounted := ?occurrencesCounted
   ownedBelow := by simpa only [OwnedBelow, narrows.scopes, narrows.occurrences, ScopeOccurrence.parent_eq] using formed.ownedBelow
+  exits := formed.exits.shrink grows (fun _ member => narrows.scopes ▸ member) (fun _ member => narrows.signals.subset member)
+    narrows.slots.runs
   claimed := ?claimed
   settled := settled
   attachedReserved := formed.attachedReserved.shrink (fun _ member => items member) fun _ member _ => narrows.occurrences ▸ member
@@ -1030,7 +1124,11 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   roles := formed.roles.shrink fun _ member => narrows.occurrences ▸ member
   raises := raises
   bodyRoles := formed.bodyRoles.shrink fun _ member => narrows.occurrences ▸ member
-  itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member }
+  itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
+  sited := formed.sited.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
+  stagedItems := formed.stagedItems.shrink (fun _ member => narrows.occurrences ▸ member) items
+  startsPlaced := formed.startsPlaced.congr narrows.scopeMap narrows.instanceSlots items
+  instancesStand := formed.instancesStand.congr narrows.scopeMap narrows.instanceSlots }
   case covered =>
     exact formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
       (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
@@ -1131,7 +1229,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
     WellFormed program after :=
   formed.reshape {
       scopeMap := same.scopeMap, scopeOrdinals := same.scopeOrdinals, occurrenceMap := same.occurrenceMap, activations := same.activations,
-      occurrenceOrdinals := same.occurrenceOrdinals, instances := same.instances,
+      occurrenceOrdinals := same.occurrenceOrdinals, instances := same.instances, instanceSlots := by rw [same.slots],
       recorded := by simp only [FailureRecorded, same.failure, same.status, imp_self],
       items := by rw [same.items, same.ordinals]; exact .refl _, tokens := by rw [same.tokens]; exact .refl _,
       signals := by rw [same.signals]; exact .refl _,
@@ -1147,118 +1245,5 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       elements := fun held => by rw [same.elements, same.items]; exact held
       queues := fun keyed => keyed.ofKept same.queues same.outboxes same.transitions }
     (by simpa only [StartedOnce, starts, same.transitions, same.draft, List.map_append] using formed.startedOnce) located busy reach
-
-/-! ## Where a queued trigger comes from
-
-What a step's hooks are handed about the trigger a queued compensation or Cancel raise names, stated over the fields
-alone so that `Kernel.Laws.Step.HookContract`, the features' records and the frames of the proof lanes read one
-vocabulary: the occurrence a throw raises or compensates from was begun from a state that kept the invariant
-(`BegunFrom`, `RaisesFrom`), a raise or compensation `Step` runs was taken off the head of a queue that kept it
-(`Popped`), and a caught Cancel's compensation takes the trigger of the raise it was taken off (`RollsBack`), through
-search steps that move no trigger (`Steady`). -/
-
-/-- `signal` queues no compensation and no Cancel raise, so it carries no trigger. -/
-def Untriggered (signal : Signal) : Prop :=
-  (∀ scope activity trigger leave resume, signal ≠ .compensate scope activity trigger leave resume) ∧
-    ∀ event origin, signal = .raise event origin → event.isCancel = false
-
-/-- What a raise's search steps keep of what it reads: the occurrences, the scope occurrences, their process instances,
-the activation counters and the queued begins, with no identity issued back, no compensation run added and only
-signals queued that carry no trigger (`Untriggered`). -/
-structure Steady (before after : State) : Prop where
-  occurrences : after.occurrences = before.occurrences
-  scopes : after.scopes = before.scopes
-  issued : OccurrenceGrows before after
-  ordinals : after.scopeOrdinals = before.scopeOrdinals
-  queued : ∀ request, Queued after request → Queued before request
-  instances : ∀ scope, after.instanceOf scope = before.instanceOf scope
-  activations : after.activations = before.activations
-  runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs
-  signals : ∃ more, allSignals after = allSignals before ++ more ∧ ∀ signal ∈ more, Untriggered signal
-  table : TableGrows before after
-
-theorem Steady.refl (state : State) : Steady state state :=
-  ⟨rfl, rfl, .refl _, rfl, fun _ => id, fun _ => rfl, rfl, fun _ => id, ⟨[], by simp only [List.append_nil], by simp only [List.not_mem_nil, false_implies, implies_true]⟩, .refl _⟩
-
-theorem Steady.trans {first second third : State} (one : Steady first second) (two : Steady second third) :
-    Steady first third := by
-  obtain ⟨more, appended, quiet⟩ := one.signals
-  obtain ⟨further, appendedTwo, quietTwo⟩ := two.signals
-  refine ⟨two.occurrences.trans one.occurrences, two.scopes.trans one.scopes, one.issued.trans two.issued,
-    two.ordinals.trans one.ordinals,
-    fun request queued => one.queued request (two.queued request queued), fun scope => (two.instances scope).trans
-      (one.instances scope), two.activations.trans one.activations, fun run inside => one.runs run (two.runs run inside),
-    ⟨more ++ further, by rw [appendedTwo, appended, List.append_assoc], fun signal inside => ?_⟩, one.table.trans two.table⟩
-  rcases List.mem_append.mp inside with early | late
-  · exact quiet signal early
-  · exact quietTwo signal late
-
-/-- A `Steady` step keeps every scope-key history: it keeps the scope occurrences and their counters. -/
-theorem Steady.grows {before after : State} (steady : Steady before after) : ScopeGrows before after :=
-  .of_same (congrArg (List.map (·.id)) steady.scopes) steady.ordinals steady.table
-
-/-- What `Step.begin` establishes of the request it begins from `before`, for the throw its occurrence of the element
-role makes (`Step.roleOf`, `Laws.Step.HookContract.arriveThrow`): the request's scope occurrence stands and the
-reservation it names, if any, is beginnable there, so the begun occurrence is that unbegun reservation or a fresh issue
-under the element's own counter. -/
-structure BeginsThrow (before : State) (request : BeginRequest) (occurrence : Occurrence) : Prop where
-  scope : request.scope ∈ scopeIds before
-  reserved : ∀ id, request.reserved = some id → Beginnable before request.scope id
-  role : occurrence.role = .element
-
-/-- `occurrence` is the one a begin from a state that kept `inv` began, in `state`, for a throw (`BeginsThrow`). -/
-def BegunFrom (inv : State → Prop) (state : State) (occurrence : Occurrence) : Prop :=
-  ∃ before request role sourceType, inv before ∧ BeginsThrow before request occurrence ∧
-    before.beginOccurrence request role sourceType = (state, occurrence)
-
-/-- `state` is where a throw raises from: the state a begin of `occurrence` from a state that kept `inv` left, or that
-state with the occurrence's completion queued. -/
-def RaisesFrom (inv : State → Prop) (occurrence : Occurrence) (state : State) : Prop :=
-  ∃ base, BegunFrom inv base occurrence ∧ (state = base ∨ ∃ leave, state = base.signal (.complete occurrence.id leave [] .outward))
-
-/-- `state` is what taking `signal`, queued under `unit`, off a queue that kept `inv` left. -/
-def Popped (inv : State → Prop) (signal : Signal) (state : State) : Prop :=
-  ∃ queue unit, inv queue ∧ queue.queuedSignals[unit]? = some signal ∧
-    state = { queue with queuedSignals := queue.queuedSignals.erase unit }
-
-/-- `trigger` is the thrower of a Cancel raise taken off a queue that kept `inv` (`Popped`), whose search reached
-`state`, or `state` with a host disarmed, by `Steady` steps: the trigger a caught Cancel's compensation takes
-(`Feature.Propagation.leaveOccurrence`). The raise's scope occurrence stood when it was taken off, since a search from
-a scope occurrence that is gone fails (`Feature.Propagation.searchScopes`, #121). -/
-def RollsBack (inv : State → Prop) (trigger : OccurrenceName) (state : State) : Prop :=
-  ∃ base raised origin searched, Popped inv (.raise raised origin) base ∧ origin.scope ∈ scopeIds base ∧
-    raised.isCancel = true ∧
-    Steady base searched ∧ (state = searched ∨ ∃ host, state = searched.disarm host) ∧
-    trigger = { processInstanceId := searched.instanceOf origin.scope, element := origin.element,
-                activation := origin.activation, role := .element }
-
-section Weaken
-
-variable {inv weaker : State → Prop} (weakens : ∀ t, inv t → weaker t)
-include weakens
-
-theorem BegunFrom.imp {state : State} {occurrence : Occurrence} (begun : BegunFrom inv state occurrence) :
-    BegunFrom weaker state occurrence := by
-  obtain ⟨before, request, rest⟩ := begun
-  obtain ⟨role, sourceType, holds, made⟩ := rest
-  exact ⟨before, request, role, sourceType, weakens _ holds, made⟩
-
-theorem RaisesFrom.imp {occurrence : Occurrence} {state : State} (raises : RaisesFrom inv occurrence state) :
-    RaisesFrom weaker occurrence state := by
-  obtain ⟨base, begun, at_⟩ := raises
-  exact ⟨base, begun.imp weakens, at_⟩
-
-theorem Popped.imp {signal : Signal} {state : State} (popped : Popped inv signal state) : Popped weaker signal state := by
-  obtain ⟨queue, unit, holds, rest₁⟩ := popped
-  obtain ⟨found, same⟩ := rest₁
-  exact ⟨queue, unit, weakens _ holds, found, same⟩
-
-theorem RollsBack.imp {trigger : OccurrenceName} {state : State} (rolls : RollsBack inv trigger state) :
-    RollsBack weaker trigger state := by
-  obtain ⟨base, raised, origin, rest⟩ := rolls
-  obtain ⟨searched, popped, rest⟩ := rest
-  exact ⟨base, raised, origin, searched, popped.imp weakens, rest⟩
-
-end Weaken
 
 end Kernel.Laws.State

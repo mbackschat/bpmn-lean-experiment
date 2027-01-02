@@ -10,10 +10,23 @@ const canonicalPositiveInteger = /^[1-9][0-9]*$/u;
 export const ExecutionPublicationUnavailableMessage =
   "The committed execution publication is unavailable." as const;
 
+/**
+ * The most revisions of a history that local mode shows. Each request for such a history, for a page or the export, reads and
+ * checks all of it, and the server does nothing else meanwhile, so the limit keeps that under two seconds. Longest such time
+ * of one request, a page / the export, measured 2026-12-31 on an Apple M1 (8 cores, 16 GB) with Node 26.14.0 and one record
+ * in each batch: 2,000 revisions 0.19 / 0.21 s, 8,000 0.76 / 0.85 s, 16,000 1.53 / 1.74 s, 20,000 2.26 / 2.25 s.
+ */
+export const localExecutionRevisionLimit = 16_000;
+
+/** Why a local server shows nothing of a longer history. A history only grows, so asking again is of no use. */
+export const LocalExecutionHistoryTooLongMessage =
+  `This history has more than ${localExecutionRevisionLimit.toLocaleString("en-US")} revisions, which local mode does not show. The process instance itself, its tasks and its incidents are not affected. Only processes started on an installation with the shared database have no such limit, and there is no supported way to move this one there.`;
+
 export const ExecutionPublicationApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.ExecutionPublicationUnavailable,
   PublicApiErrorCode.InternalFailure,
@@ -53,6 +66,19 @@ export function executionPublicationExportPath(processInstanceId: string): strin
     processInstanceId,
     "execution publication export processInstanceId",
   ))}/execution/export`;
+}
+
+/** The route that tells why due steps of one instance wait. */
+export function instanceWaitingStepsPath(processInstanceId: string): string {
+  return `/api/v1/process-instances/${encodeURIComponent(requireIdentifier(processInstanceId, "waiting steps processInstanceId"))}/waiting-steps`;
+}
+
+export function matchInstanceWaitingStepsPath(pathAndQuery: string): string | null {
+  const { pathname, query } = split(pathAndQuery, "waiting steps");
+  const segments = pathname.split("/");
+  if (!matchesBaseSegments(segments) || segments.length !== 6 || segments[5] !== "waiting-steps") return null;
+  if (query !== null) throw new TypeError("waiting steps route must not contain a query");
+  return decodeIdentifier(segments[4], "waiting steps processInstanceId");
 }
 
 export function matchExecutionPublicationPath(

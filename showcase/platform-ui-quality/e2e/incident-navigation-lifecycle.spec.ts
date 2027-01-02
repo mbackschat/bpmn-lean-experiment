@@ -109,8 +109,9 @@ function incidentSelection(page: Page, incident: "primary" | "secondary") {
     ? operationsFixtureLabels.process : operationsFixtureLabels.secondProcess;
   const element = incident === "primary"
     ? operationsFixtureLabels.element : operationsFixtureLabels.secondElement;
+  const generation = incident === "primary" ? 1 : 2;
   return page.getByRole("button", {
-    name: `View incident ${process} ${element} activation 1 generation 1`, exact: true,
+    name: `View incident ${process} ${element} activation 1 generation ${generation}`, exact: true,
   });
 }
 

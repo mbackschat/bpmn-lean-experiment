@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ScopeNoOutflowAfter" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:ScopeNoOutflowAfter">
+  <process id="Process_ScopeNoOutflowAfter" name="A Compensation End with asyncAfter after a compensable User Task" isExecutable="true">
+    <startEvent id="Started" />
+    <userTask id="Work" name="Work" />
+    <boundaryEvent id="WorkComp" attachedToRef="Work">
+      <compensateEventDefinition id="WorkComp_Ced" />
+    </boundaryEvent>
+    <userTask id="Undo" name="Undo" isForCompensation="true" />
+    <endEvent id="Throw" name="Throw" camunda:asyncAfter="true">
+      <compensateEventDefinition id="Throw_Ced" />
+    </endEvent>
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Work" />
+    <sequenceFlow id="F2" sourceRef="Work" targetRef="Throw" />
+    <association id="A1" associationDirection="One" sourceRef="WorkComp" targetRef="Undo" />
+  </process>
+</definitions>

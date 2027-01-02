@@ -59,11 +59,13 @@ type DriverQueryResult = Readonly<{
 
 type PoolClientLike = Readonly<{
   query: (text: string, values?: unknown[]) => Promise<DriverQueryResult>;
-  release: () => void;
+  /** With an error the pool throws the connection away. */
+  release: (error?: Error) => void;
+  on: (event: "error", listener: (error: Error) => void) => unknown;
+  off: (event: "error", listener: (error: Error) => void) => unknown;
 }>;
 
 export type PostgresqlPoolLike = Readonly<{
-  query: (text: string, values?: unknown[]) => Promise<DriverQueryResult>;
   connect: () => Promise<PoolClientLike>;
   end: () => Promise<void>;
 }>;
@@ -89,11 +91,15 @@ export function createPostgresqlRuntime(
     lock_timeout: options.lockTimeoutMs,
     idle_in_transaction_session_timeout:
       options.idleInTransactionSessionTimeoutMs,
+    // PostgreSQL compiles a statement to machine code when its estimated, not its real, cost passes a threshold. Product
+    // statements are short, so compiling costs more than it saves: over a handful of rows, the Operate database suite
+    // took 33 to 59 s with it and 5 s without (hosted, PostgreSQL 18.4, 2026-12-27).
+    options: "-c jit=off",
   });
   // pg-pool re-emits an idle connection's error on the pool after it has discarded that client, and an
   // unhandled 'error' event is an uncaught exception: a database restart, failover or forced drop would end
-  // the process. The next query opens a fresh connection, and a checked-out client's error reaches its
-  // caller's query instead, so this event has nothing left to recover.
+  // the process. The next query opens a fresh connection, and the holder of a checked-out client is told of its
+  // error (`withDedicatedSession`), so this event has nothing left to recover.
   pool.on("error", () => undefined);
   return createPostgresqlRuntimeWithPool(pool);
 }
@@ -109,7 +115,9 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   async query<Row extends PostgresqlRow = PostgresqlRow>(
     query: PostgresqlQuery,
   ): Promise<PostgresqlQueryResult<Row>> {
-    return await executeQuery<Row>(this.#pool, query);
+    // The pool's own query throws the connection away with every statement that PostgreSQL refuses, and whoever looks for damaged entries meets
+    // hundreds of refusals: 811 took 6 seconds, each on a new connection (hosted, PostgreSQL 18.4, 2027-01-01).
+    return await this.withDedicatedSession(async (session) => await session.query<Row>(query));
   }
 
   async transaction<Result>(
@@ -125,6 +133,9 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
         try {
           await session.query({ text: "ROLLBACK" });
         } catch (rollbackError: unknown) {
+          // The connection was cut or gave no answer. PostgreSQL rolled the transaction back, unless the cut came during COMMIT: whether that
+          // was done is not known then, and the caller has to find out from what is stored.
+          if (rollbackError === error) throw error;
           throw new AggregateError(
             [error, rollbackError],
             "PostgreSQL transaction and rollback both failed",
@@ -139,15 +150,30 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
     run: (session: PostgresqlSession) => Promise<Result>,
   ): Promise<Result> {
     const client = await this.#pool.connect();
+    // PostgreSQL may cut the connection while its holder computes and no query is under way. The driver then emits the error
+    // on the client, to which the pool does not listen while it is checked out, and an error nobody listens to ends the
+    // process. Its first word is the cause, as that the transaction was idle for too long; later queries only say that it is gone.
+    // A query without an answer, as after the driver's own time limit, counts as a cut too: the next one would wait behind it.
+    let cut: Error | null = null;
+    const onCut = (error: Error): void => { cut ??= error; };
+    client.on("error", onCut);
     try {
       return await run({
         query: async <Row extends PostgresqlRow = PostgresqlRow>(
           query: PostgresqlQuery,
-        ): Promise<PostgresqlQueryResult<Row>> =>
-          await executeQuery<Row>(client, query),
+        ): Promise<PostgresqlQueryResult<Row>> => {
+          if (cut !== null) throw cut;
+          try {
+            return await executeQuery<Row>(client, query);
+          } catch (error: unknown) {
+            if (!isConnectionKept(error)) cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
+            throw error;
+          }
+        },
       });
     } finally {
-      client.release();
+      client.release(cut ?? undefined);
+      client.off("error", onCut);
     }
   }
 
@@ -174,8 +200,28 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   }
 }
 
+/** Whether `error` tells that a statement took longer than its limit: PostgreSQL ended it, or the driver waited no longer, whichever came first. */
+export function tookTooLong(error: unknown): boolean {
+  return sqlStateOf(error) === "57014" || (error instanceof Error && error.message === "Query read timeout");
+}
+
+/** The code with which PostgreSQL answered, `null` for an error of the driver or the network. Each such code has a digit, which no name of a system error with five letters has. */
+export function sqlStateOf(error: unknown): string | null {
+  const code = error instanceof Error && "code" in error ? error.code : null;
+  return typeof code === "string" && /^(?=.*[0-9])[0-9A-Z]{5}$/u.test(code) ? code : null;
+}
+
+/**
+ * Whether PostgreSQL only refused the statement. Without its answer, or where it ends the connection with it (57P, 25P03, 25P04), the next one
+ * would fail as well. So would every change on a connection to a server that is read-only (25006), as the old one is after a switch to another.
+ */
+function isConnectionKept(error: unknown): boolean {
+  const state = sqlStateOf(error);
+  return state !== null && !/^(?:08|57P|25P0[34]|25006)/u.test(state);
+}
+
 async function executeQuery<Row extends PostgresqlRow>(
-  executor: Pick<PostgresqlPoolLike, "query">,
+  executor: Pick<PoolClientLike, "query">,
   query: PostgresqlQuery,
 ): Promise<PostgresqlQueryResult<Row>> {
   const result = await executor.query(query.text, [...(query.values ?? [])]);
@@ -185,10 +231,13 @@ async function executeQuery<Row extends PostgresqlRow>(
   };
 }
 
+/** As many connections one process may hold. */
+export const mostPostgresqlConnections = 64;
+
 function validateOptions(options: PostgresqlRuntimeOptions): void {
   validateNonemptyString(options, "connectionString");
   validateNonemptyString(options, "applicationName");
-  validateBoundedInteger(options, "maxConnections", 64);
+  validateBoundedInteger(options, "maxConnections", mostPostgresqlConnections);
   validateBoundedInteger(options, "connectionTimeoutMs", 2_147_483_647);
   validateBoundedInteger(options, "idleTimeoutMs", 2_147_483_647);
   validateBoundedInteger(options, "queryTimeoutMs", 2_147_483_647);

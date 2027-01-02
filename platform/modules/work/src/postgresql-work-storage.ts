@@ -28,9 +28,11 @@ import {
   snapshotAuditEvent,
 } from "./work-repository-values.js";
 import {
+  claimInForce,
   isStoredClaimAction,
   isStoredReleaseAction,
-  sameAuditLogicalEvent,
+  releaseBinding,
+  isToldBy,
 } from "./work-transition-values.js";
 
 export const claimSelectSql = `
@@ -53,22 +55,25 @@ export async function readRegistration(
   const result = await session.query({
     text: `
       SELECT * FROM bpmn_platform.work_processes
-      WHERE process_instance_id = $1${lock ? " FOR UPDATE" : ""}
+      WHERE process_instance_id = $1 AND observation <> 'deleted'${lock ? " FOR UPDATE" : ""}
     `,
     values: [text(processInstanceId, "processInstanceId")],
   });
   return result.rows[0] === undefined ? null : decodePostgresqlRegistration(result.rows[0]);
 }
 
+/**
+ * An action row is written once and never changes, so it is read without a lock. Locked, it deadlocked identical claims:
+ * a late one held the claim and wanted the row, while a retry held the row it had found and wanted the claim.
+ */
 export async function readAction(
   session: PostgresqlSession,
   actionId: string,
-  lock: boolean,
 ): Promise<StoredWorkClaimReleaseAction | null> {
   const result = await session.query({
     text: `
       SELECT * FROM bpmn_platform.work_actions
-      WHERE action_id = $1${lock ? " FOR UPDATE" : ""}
+      WHERE action_id = $1
     `,
     values: [text(actionId, "actionId")],
   });
@@ -90,9 +95,14 @@ export async function readCompletion(
   return result.rows[0] === undefined ? null : decodePostgresqlCompletion(result.rows[0]);
 }
 
+/**
+ * The claim as it stands until the transaction ends. Where the model names a person and nothing was done with the claim yet, it becomes
+ * theirs here, so that nothing that comes later and knows no name, such as a recovery, takes the task for a free one.
+ */
 export async function lockClaim(
   session: PostgresqlSession,
   task: WorkTaskReference,
+  namedPerson: string | undefined,
 ): Promise<WorkClaimSnapshot> {
   await session.query({
     text: `
@@ -110,7 +120,30 @@ export async function lockClaim(
   });
   const row = result.rows[0];
   if (row === undefined) throw new WorkRepositoryIntegrityError("claim row disappeared");
-  return decodePostgresqlClaim(row);
+  const stored = decodePostgresqlClaim(row);
+  const claim = claimInForce(stored, namedPerson);
+  if (claim !== stored) await writeClaim(session, task, claim.claimGeneration, claim.claim?.actorId ?? null);
+  return claim;
+}
+
+/**
+ * Whether the engine may still act on a completion of this claim, whose values would then meet the next holder's task.
+ * The caller holds the claim's lock, without which no completion of it is sent or decided.
+ */
+export async function mayHaveBeenSent(
+  session: PostgresqlSession,
+  task: WorkTaskReference,
+  claimGeneration: number,
+): Promise<boolean> {
+  const open = await session.query({
+    text: `
+      SELECT 1 FROM bpmn_platform.work_completions
+      WHERE ${taskPredicate(1)} AND claim_generation = $5
+        AND state IN ('submitting', 'indeterminate')
+    `,
+    values: [...taskSqlValues(task), claimGeneration],
+  });
+  return open.rows.length !== 0;
 }
 
 export async function writeClaim(
@@ -179,7 +212,7 @@ export async function applyRetainedClaim(
     await writeOutbox(session, input.audit.conflict);
     return { kind: "conflict" };
   }
-  const current = lockedCurrent ?? await lockClaim(session, task);
+  const current = lockedCurrent ?? await lockClaim(session, task, input.namedPerson);
   const generation = retained.result.claim.generation;
   if (current.claim === null ||
       current.claim.actorId !== retained.binding.actorId ||
@@ -197,14 +230,7 @@ export async function applyRetainedRelease(
   task: WorkTaskReference,
   retained: StoredWorkClaimReleaseAction,
 ): Promise<WorkReleaseTransitionResult> {
-  const expected = {
-    actionId: input.actionId,
-    actorId: input.actorId,
-    task,
-    kind: "release" as const,
-    generation: input.generation,
-  };
-  if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, expected)) {
+  if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, releaseBinding(input, task))) {
     await writeOutbox(session, input.audit.conflict);
     return { kind: "conflict" };
   }
@@ -212,18 +238,18 @@ export async function applyRetainedRelease(
   return { kind: "idempotent", result: retained.result };
 }
 
+/**
+ * Records one event of an action, as the last statement of the caller's transaction.
+ * Every action of every server waits for the one row that numbers them until that transaction has committed, which keeps the numbers in the order of the commits.
+ * So the row is taken only together with the entry, and repeats are looked for before it. Two that meet behind that look are parted by the unique indexes: the later one fails with 23505, for which `retryIdentityRace` begins its transaction again.
+ * A caller without that retry holds the action's own row, so that nobody else can record the same outcome beside it.
+ */
 export async function writeOutbox(
   session: PostgresqlSession,
   event: WorkAuditEvent,
 ): Promise<void> {
   const exact = snapshotAuditEvent(event);
   const encoded = JSON.stringify(exact);
-  await session.query({
-    text: `
-      SELECT head FROM bpmn_platform.work_audit_source_head
-      WHERE singleton = true FOR UPDATE
-    `,
-  });
   const existing = await session.query({
     text: `
       SELECT event_json FROM bpmn_platform.work_audit_outbox
@@ -246,49 +272,52 @@ export async function writeOutbox(
   });
   if (logical.rows[0] !== undefined) {
     const retained = decodeStoredAuditEvent(logical.rows[0].event_json);
-    if (!sameAuditLogicalEvent(retained, exact)) {
+    if (!isToldBy(retained, exact)) {
       throw new WorkRepositoryIntegrityError(
         `audit outcome ${exact.action.actionId}/${exact.action.outcome} conflicts`,
       );
     }
     return;
   }
-  const allocation = await session.query({
+  const numbered = await session.query({
     text: `
-      UPDATE bpmn_platform.work_audit_source_head
-      SET head = head + 1
-      WHERE singleton = true
-      RETURNING head AS ordinal
-    `,
-  });
-  const ordinal = allocation.rows[0]?.ordinal;
-  if (ordinal === undefined) {
-    throw new WorkRepositoryIntegrityError("Work audit source head is missing");
-  }
-  await session.query({
-    text: `
+      WITH allocated AS (
+        UPDATE bpmn_platform.work_audit_source_head
+        SET head = head + 1
+        WHERE singleton = true
+        RETURNING head
+      )
       INSERT INTO bpmn_platform.work_audit_outbox (
-        ordinal, event_id, action_id, action_outcome, event_json, delivered
-      ) VALUES ($1, $2, $3, $4, $5, false)
+        ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+      )
+      SELECT head, $1::bytea, $2::bytea, $3::text, $4::text, false, $5::bytea FROM allocated
     `,
     values: [
-      ordinal,
       text(exact.eventId, "eventId"),
       text(exact.action.actionId, "actionId"),
       exact.action.outcome,
       encoded,
+      text(exact.hostingProcessInstanceId, "hostingProcessInstanceId"),
     ],
   });
+  if (numbered.rowCount !== 1) {
+    throw new WorkRepositoryIntegrityError("Work audit source head is missing");
+  }
 }
 
+/**
+ * Begins `run` again where somebody else stored the same identity meanwhile, which it then finds. That can happen twice: first with the action, and then with
+ * the entry of a second repeat that came between.
+ */
 export async function retryIdentityRace<Result>(
   run: () => Promise<Result>,
 ): Promise<Result> {
-  try {
-    return await run();
-  } catch (error: unknown) {
-    if (postgresqlCode(error) !== "23505") throw error;
-    return await run();
+  for (let races = 0; ; races += 1) {
+    try {
+      return await run();
+    } catch (error: unknown) {
+      if (postgresqlCode(error) !== "23505" || races === 2) throw error;
+    }
   }
 }
 

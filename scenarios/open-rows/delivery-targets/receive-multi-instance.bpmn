@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ReceiveMultiInstance"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:receive-multi-instance">
+  <bpmn:message id="Message_Note" name="note" />
+  <bpmn:process id="Process_ReceiveMultiInstance" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Receive" sourceRef="Start" targetRef="Receive" />
+    <bpmn:receiveTask id="Receive" name="Receive" messageRef="Message_Note">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end" expression="${execution.setVariable('instanceSawL', execution.getVariable('l'))}" />
+        </bpmn:extensionElements>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">1</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:receiveTask>
+    <bpmn:sequenceFlow id="Flow_Receive_After" sourceRef="Receive" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:sequenceFlow id="Flow_After_End" sourceRef="After" targetRef="End" />
+    <bpmn:endEvent id="End" />
+  </bpmn:process>
+</bpmn:definitions>

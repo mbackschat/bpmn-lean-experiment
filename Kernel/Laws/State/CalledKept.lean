@@ -56,15 +56,15 @@ theorem count_lookup_le {κ : Type} [DecidableEq κ] [Ord κ] [Std.TransOrd κ] 
   omega
 
 /-- Entering a scope occurrence, which calls no instance, removes the called instance of the entry it replaces. -/
-theorem enterScope_called {s : State} (indexed : CalledIndexed s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
+theorem enterScope_called {frame : Bool} {s : State} (indexed : CalledIndexed s) (keyed : ScopesKeyed s.scopeMap) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    CalledIndexed (s.enterScope element parent locals occurrence).1 := by
+    CalledIndexed (s.enterScope element parent locals occurrence frame).1 := by
   rw [enterScope_eq]
   refine indexed.shift [] _ (by rw [countMark_nil] <;> rfl) fun x => ?_
   simp only [calledAt_def]
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := parent.child element (.fresh s.issuing s.issueNext))
     (new := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-              position := .fresh s.issuing (s.issueNext + 1), occurrence }) rfl (·.calledInstance.toList) x
+              position := .fresh s.issuing (s.issueNext + 1), occurrence, frame }) rfl (·.calledInstance.toList) x
   simp only [scopeList_toList, values, filterMap_calledInstance, List.count_nil] at *
   simp only [Option.toList_none, List.count_nil] at this
   omega

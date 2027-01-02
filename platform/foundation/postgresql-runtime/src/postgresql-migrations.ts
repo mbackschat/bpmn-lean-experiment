@@ -236,6 +236,8 @@ async function withLockedMigrationSession<Result>(
     lock_timeout: migrationStatementTimeoutMs,
     idle_in_transaction_session_timeout: migrationStatementTimeoutMs,
   });
+  // The driver also tells a cut connection as an event, which ends the process where nobody listens. The next query fails with it.
+  client.on("error", () => undefined);
   try {
     await client.connect();
     await client.query("SELECT pg_advisory_lock($1)", [migrationLockId]);

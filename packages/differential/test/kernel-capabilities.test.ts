@@ -8,13 +8,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ElementTag, EventRoleTag, ThrowTag, type Program } from "@bpmn-lean/kernel";
+import type { Program } from "@bpmn-lean/kernel";
+import { ElementTag, EventRoleTag, ThrowTag } from "../../kernel/test/lean-paired.ts";
 
 import { UnclassifiedProgramError, programCapabilities } from "./kernel-capabilities.ts";
-import { kernelAdmittedProgram, readCaseSource } from "./kernel-program.ts";
+import { catalogProfile, cibCumulativeProfile, kernelAdmittedProgram, readCaseSource } from "./kernel-program.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 
-const cibProfile = "cibseven-2.2.0";
+const cibProfile = cibCumulativeProfile();
 
 const definitions = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
@@ -43,7 +44,7 @@ const retained = (relativePath: string): string => readFileSync(path.join(projec
 // The cibseven profiles refuse the task definition (CIB-LIM-0011), so the configured variant is read under the standards one.
 test("a Task claims its configured variant only with a BPMN Lean task definition, not with any extension", async () => {
   assert.deepEqual(await claimsOf(definitions(`<bpmn:task id="W"><bpmn:extensionElements>
-    <bpmnLean:taskDefinition type="urn:bpmn-lean:task-handler:probe-v1"/></bpmn:extensionElements></bpmn:task>`), "bpmn-2.0.2"),
+    <bpmnLean:taskDefinition type="urn:bpmn-lean:task-handler:probe-v1"/></bpmn:extensionElements></bpmn:task>`), catalogProfile([], ["CIB-LIM-0011"])),
   ["configuredTask", "noneEndEvent", "noneStartEvent", "process", "sequenceFlow"]);
   assert.deepEqual(await claimsOf(definitions(`<bpmn:task id="W"><bpmn:extensionElements><camunda:inputOutput>
     <camunda:outputParameter name="n">one</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements></bpmn:task>`)),

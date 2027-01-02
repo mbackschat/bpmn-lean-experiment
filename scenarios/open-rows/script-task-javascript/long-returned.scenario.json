@@ -1,0 +1,29 @@
+{
+  "kind": "scenario",
+  "id": "script-task-javascript-long-returned",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-task-javascript-script-long-returned-process",
+    "relativePath": "scenarios/open-rows/script-task-javascript/script-long-returned.bpmn",
+    "sha256": "c18d69ef49d7e4237d36f88e3ad4c4c49448c06dcc84bd612847272f9234533c",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/engine/ScriptBindings.java"
+    ]
+  }
+}

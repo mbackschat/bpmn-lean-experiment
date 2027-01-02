@@ -29,7 +29,7 @@ type Json = Record<string, unknown>;
 /** The `service` payload the reader gives `Notify`. */
 async function notifyWork(notify: string): Promise<Json> {
   const result = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml(notify)), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml(notify)), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(result.kind, "read", result.kind === "refused" ? result.code : "");
   if (result.kind !== "read") throw new Error("unreachable");

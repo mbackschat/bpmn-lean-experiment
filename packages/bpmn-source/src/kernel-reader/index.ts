@@ -3,14 +3,19 @@
  * one module per mechanism. The reader chooses no semantics: it refuses only what it cannot read faithfully (parse,
  * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. A profile
  * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`),
- * whether the Activiti namespace reads as Camunda's (`ActivitiAlias`) and whether an empty Error or Escalation code
- * reads as pinned CIB parses it (`EmptyCodeReading`); the reader never reads a profile identifier.
+ * whether the Activiti namespace reads as Camunda's (`ActivitiAlias`), whether an empty Error or Escalation code
+ * reads as pinned CIB parses it (`EmptyCodeReading`) and which data arrows drawn at an Activity are ignored as CIB
+ * ignores them (`drawn-data.ts`); the reader never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { priorities } from "./build.js";
+import { requireAssociationEnds } from "./association-ends.js";
+import { executionListeners } from "./binding.js";
+import { priorities, retryCycleNotices } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
+import { drawnData } from "./drawn-data.js";
+import type { DrawnData } from "./drawn-data.js";
 import { isEventDefinition, readEvent } from "./events.js";
 import { readGateway } from "./flow.js";
 import {
@@ -28,29 +33,45 @@ import {
   optionalId,
   requireId,
   requireInertRoot,
+  shortened,
   targetNamespaceOf,
   text,
 } from "./model.js";
-import type { Built, ModelNode, ReadContext } from "./model.js";
+import type { Built, ModelNode, ReadContext, ReaderNotice } from "./model.js";
 import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
 import type { KernelSource } from "./source.js";
+import { outputCollectionNotices } from "./output-collection.js";
 import { parseJuel } from "./juel.js";
 import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } from "./wire.js";
 import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
 import { calledQName, readActivity } from "./work.js";
-import { readDecisionResource } from "./decision.js";
+import { readDecisionResources } from "./decision.js";
+import { historyTimeToLive, type HistoryTimeToLive } from "./history-time-to-live.js";
 import { readScriptResources } from "./script-resource.js";
 
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
+export type { HistoryTimeToLive } from "./history-time-to-live.js";
+export type { ReaderNotice } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson }>
+  | Readonly<{
+      kind: "read";
+      program: KernelJson;
+      notices: readonly ReaderNotice[];
+      /** Of the Process that the program runs; the program itself does not carry it, since no instance depends on it. */
+      historyTimeToLive: HistoryTimeToLive;
+      /**
+       * By its file, the decision and the value of each `camunda:historyTimeToLive` CIB refuses. The program holds one fact
+       * without an element for them all, which admission judges, since a decision may have the id of a Process.
+       */
+      refusedTimesToLive: ReadonlyArray<Readonly<{ file: string; evidence: string }>>;
+    }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -92,7 +113,7 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
   processes: ReadonlyArray<ElementRecord>, namespaces: ReadonlySet<string | undefined>,
-  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean, scriptResourceNames: Set<string>,
+  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean, scriptResourceNames: Set<string>, drawn: DrawnData,
 ): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string>; standardReadBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
@@ -100,9 +121,13 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
   const flows = scan.flows;
   const tracker = createExtensionTracker(definitions, namespaces);
   const standardRead = new Map<ElementRecord, Set<string>>();
+  const readStandard = (element: ElementRecord, property: string): void => {
+    standardRead.set(element, (standardRead.get(element) ?? new Set<string>()).add(property));
+  };
+  for (const activity of drawn.dropped) readStandard(activity, "properties");
   return {
     ...tracker,
-    readStandard: (element, property) => standardRead.set(element, (standardRead.get(element) ?? new Set<string>()).add(property)),
+    readStandard,
     standardReadBy: (element) => standardRead.get(element) ?? new Set<string>(),
     definitions,
     rootProcess: selectRootProcess(definitions, processes, scan.nodes),
@@ -123,6 +148,9 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
     noteScriptResource: (name) => {
       scriptResourceNames.add(name);
     },
+    dataInputAssociations: (activity) => list(activity, "dataInputAssociations").filter((association) => !drawn.ignored.has(association)),
+    dataOutputAssociations: (activity) => list(activity, "dataOutputAssociations").filter((association) => !drawn.ignored.has(association)),
+    taskProperties: (task) => drawn.properties.get(task) ?? [],
     readsEmptyCodes,
   };
 }
@@ -130,36 +158,59 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
 const stringAttribute = (element: ElementRecord, key: string): string | null =>
   typeof element[key] === "string" ? element[key] : null;
 
+/** What a Process says of its days of history, and as it is `written`, `null` where it says nothing. `beside` is the same of a name that is not read, where one that is read counts. */
+type StatedHistoryDays = Readonly<{ days: HistoryTimeToLive; written: string | null; isNameRead: boolean; beside?: Readonly<{ days: HistoryTimeToLive; written: string }> }>;
+
+/** A text is told shortened, and without half a letter, which a character reference can leave and no store can keep. */
+function statedHistoryDays(ctx: ReadContext, process: ElementRecord): StatedHistoryDays {
+  const told = (text: string): string => shortened(text).toWellFormed();
+  const text = ctx.peekAttribute(process, "historyTimeToLive");
+  const unread = ctx.unreadAttribute(process, "historyTimeToLive");
+  const writtenUnread = unread === null ? "" : `${told(unread.name)}=${JSON.stringify(told(unread.value))}`;
+  // A model of another product may ask to keep its instances so. Taken for a model without days it could lose them to an operator's default.
+  if (text === null && unread !== null) return { days: { kind: "notUnderstood", text: told(unread.value) }, written: writtenUnread, isNameRead: false };
+  const days = historyTimeToLive(text);
+  return { days: days.kind === "notUnderstood" ? { ...days, text: told(days.text) } : days, written: text === null ? null : JSON.stringify(told(text)), isNameRead: true,
+    ...unread === null ? {} : { beside: { days: historyTimeToLive(unread.value), written: writtenUnread } } };
+}
+
+/** How many other Processes of a file the notice about their days names, so that a file with many says it in one line. */
+const namedOtherProcesses = 3;
+
+/**
+ * The notices about days of history, and the fact that the CIB profiles refuse for each Process that CIB deploys whose `camunda:historyTimeToLive`
+ * its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). One under another name is no such fact: CIB does not read it.
+ */
+function historyDaysNotices(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): ReaderNotice[] {
+  const stated = processes.filter((process) => process.isExecutable === true).map((process) => ({ process, ...statedHistoryDays(ctx, process) }));
+  for (const { process, days, isNameRead } of stated) {
+    if (isNameRead && days.kind === "notUnderstood") ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
+  }
+  const element = requireId(ctx.rootProcess);
+  const { days: own } = statedHistoryDays(ctx, ctx.rootProcess);
+  const isSame = (days: HistoryTimeToLive): boolean => days.kind === "days" && own.kind === "days" && days.days === own.days;
+  const besideOf = ({ beside }: StatedHistoryDays): string | null => beside === undefined || isSame(beside.days) ? null : beside.written;
+  const others = stated.flatMap((one) => {
+    const written = one.process === ctx.rootProcess ? null : one.written === null || isSame(one.days) ? besideOf(one) : one.written;
+    return written === null ? [] : [`${shortened(requireId(one.process))} ${written}`];
+  });
+  const more = others.length - namedOtherProcesses;
+  return [
+    ...stated.flatMap(({ process, days, written, isNameRead }): ReaderNotice[] => process !== ctx.rootProcess || days.kind !== "notUnderstood" || written === null ? []
+      : [{ code: isNameRead ? "reader.historyDaysNotUnderstood" : "reader.historyDaysNameNotRead", element, detail: written }]),
+    ...stated.flatMap((one) => one.process === ctx.rootProcess ? besideOf(one) ?? [] : []).map((detail): ReaderNotice => ({ code: "reader.historyDaysNameNotRead", element, detail })),
+    ...others.length === 0 ? [] : [{
+      code: "reader.historyDaysOfOtherProcess" as const, element, detail: new Intl.ListFormat("en").format([...others.slice(0, namedOtherProcesses), ...more > 0 ? [`${String(more)} more`] : []]),
+    }],
+  ];
+}
+
 /**
  * The root declarations CIB refuses deploying although BPMN 2.0.2 allows each, whether or not an Event references it
  * (`BpmnParse.java:454-531`, `:584`): a Signal whose name an earlier named Signal with an identifier has, a Signal, Error
  * or Escalation without an identifier, a Signal without a name, a Message or Signal name no JUEL parse reads, which
  * `JuelExpressionManager#createExpression` rejects, and a second Collaboration.
  */
-/** The largest Java `int`, the bound of `Integer.parseInt`. */
-const javaIntMax = 2n ** 31n - 1n;
-
-/**
- * Whether CIB's `ParseUtil.parseHistoryTimeToLive` (`:37-74`) accepts `text` under `enforceHistoryTimeToLive`: `P<n>D`
- * or `n`, where `n` parses as a Java `int` of 0 or more (an optional sign, leading zeros allowed). Only ASCII digits and no
- * line terminator after `P<n>D` are read, so the further spellings CIB accepts through Unicode digits or Java's `$` are
- * refused as a declared kernel restriction.
- */
-function historyTimeToLiveAccepted(text: string): boolean {
-  const days = /^P([0-9]+)D$/u.exec(text)?.[1] ?? text;
-  if (!/^[+-]?[0-9]+$/u.test(days)) return false;
-  const value = BigInt(days.replace(/^\+/u, ""));
-  return value >= 0n && value <= javaIntMax;
-}
-
-/** A Process CIB deploys whose `camunda:historyTimeToLive` its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). */
-function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): void {
-  for (const process of processes) {
-    const ttl = process.isExecutable === true ? ctx.peekAttribute(process, "historyTimeToLive") : null;
-    if (ttl !== null && !historyTimeToLiveAccepted(ttl)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
-  }
-}
-
 function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: ReadContext["noteDeploymentFact"]): void {
   const signalNames: string[] = [];
   let collaborations = 0;
@@ -258,10 +309,19 @@ function buildProgramElements(ctx: ReadContext): KernelJson[] {
     return !ctx.handlers.has(id) && !inHandler.has(id) && !deferredBoundaries.has(id);
   });
   const built = normal.map((node) => readNode(ctx, node));
+  // A Compensation Event Sub-Process handles the Scope containing it, and a boundary's Association may name it as well: one
+  // handler of two subjects, built once, whose place admission then judges (`compensation.handlerPlacement`).
+  const builtHandlers = new Set<string>();
   for (const entry of ctx.compensation) {
-    const handler = ctx.nodes.get(entry.handler);
-    if (handler !== undefined) built.push(readNode(ctx, handler));
-    built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
+    // A handler inside another handler is among that handler's descendants, as its subject's boundary is, and is built with
+    // them; building it here too would list both twice, which admission refuses as malformed (`il.reference`).
+    if (inHandler.has(entry.handler)) continue;
+    if (!builtHandlers.has(entry.handler)) {
+      builtHandlers.add(entry.handler);
+      const handler = ctx.nodes.get(entry.handler);
+      if (handler !== undefined) built.push(readNode(ctx, handler));
+      built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
+    }
     const boundary = entry.boundary === null ? undefined : ctx.nodes.get(entry.boundary);
     if (boundary !== undefined) built.push(readNode(ctx, boundary));
   }
@@ -293,6 +353,7 @@ function readFlow(ctx: ReadContext, flow: ElementRecord): KernelJson {
     condition: condition === undefined ? null : flowCondition(ctx, condition),
     // BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`): an executable Process reads an absent `isImmediate` as true.
     immediate: flow.isImmediate !== false,
+    listeners: executionListeners(ctx, flow),
   };
 }
 
@@ -314,16 +375,16 @@ function declaredItems(process: ElementRecord): string[] {
 const processDefinition = (key: string, namespace: string | null, versionTag: string | null): KernelJson =>
   ({ key, namespace, version: null, versionTag, deployment: null, tenant: null, sourceSha256: null });
 
-/** The DMN resources deployed with the source, in the order they are bound; the first one refused refuses the source. */
-async function readDecisionResources(source: KernelSource): Promise<KernelJson[]> {
-  const resources: KernelJson[] = [];
-  for (const decisions of source.decisions ?? []) resources.push(await readDecisionResource(decisions, source.limits));
-  return resources;
-}
+/** A notice for each Business Rule Task whose decision states a list of allowed values, which CIB does not check (`decision.ts`). */
+const valueListNotices = (ctx: ReadContext, listed: ReadonlyMap<string, string>): ReaderNotice[] =>
+  [...ctx.nodes.values()].flatMap(({ element }) => {
+    const clause = element.$type === "bpmn:BusinessRuleTask" ? listed.get(ctx.peekAttribute(element, "decisionRef") ?? "") : undefined;
+    return clause === undefined ? [] : [{ code: "reader.valueListIgnored" as const, element: requireId(element), detail: clause }];
+  });
 
 /**
  * Reads one BPMN source to the kernel IL; `options` are copied into the Program, and their relations select here only
- * what counts as readable source (the parser-warning exceptions, the extension namespaces and the empty codes).
+ * what counts as readable source (the parser-warning exceptions, the extension namespaces, the empty codes and the drawn data arrows).
  */
 export async function readKernelProgram(source: KernelSource, options: KernelProfileOptions = defaultKernelProfileOptions): Promise<KernelRead> {
   try {
@@ -338,30 +399,37 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
     const scriptResourceNames = new Set<string>();
+    const drawn = drawnData({ definitions: parsed.definitions, processes, nodes: scan.nodes }, options.relations);
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
-      options.relations.includes(EmptyCodeReading), scriptResourceNames);
+      options.relations.includes(EmptyCodeReading), scriptResourceNames, drawn);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
-    processDeploymentFacts(ctx, processes);
+    const daysNotices = historyDaysNotices(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
     const flows = ctx.flows.map((flow) => readFlow(ctx, flow));
     const versionTag = ctx.attribute(ctx.rootProcess, "versionTag");
     const rootPriorities = priorities(ctx, ctx.rootProcess, true);
+    const rootListeners = executionListeners(ctx, ctx.rootProcess);
     const calledProcesses = processes.filter((process) => process !== ctx.rootProcess)
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
-        declarations: processDeclarations(process), priorities: priorities(ctx, process, true) }));
+        declarations: processDeclarations(ctx, process), priorities: priorities(ctx, process, true),
+        listeners: executionListeners(ctx, process) }));
     const retainedExtensions = requireClassified({
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
       extensionNamespaces,
     });
+    // After the classification, whose refusal of an Activity's Property says more than that of an association into it.
+    requireAssociationEnds(ctx);
     diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
+    const decisions = await readDecisionResources(source, options);
+    if (decisions.refusedTimesToLive.length > 0) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, null);
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
-        deployment: null, version: null, versionTag,
+        deployment: null, version: null, versionTag, tenant: null,
       },
       options,
       elements,
@@ -370,16 +438,20 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       processes: calledProcesses,
       // Table 10.1 `isExecutable`; admission refuses a process not marked executable (`process.notExecutable`).
       executable: ctx.rootProcess.isExecutable === true,
-      decisionResources: await readDecisionResources(source),
+      decisionResources: decisions.resources,
       scriptResources: await readScriptResources(source, scriptResourceNames),
       retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
-      declarations: processDeclarations(ctx.rootProcess),
+      declarations: processDeclarations(ctx, ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
       priorities: rootPriorities,
+      listeners: rootListeners,
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program };
+    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed), ...retryCycleNotices(ctx),
+      ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options), ...daysNotices],
+      historyTimeToLive: statedHistoryDays(ctx, ctx.rootProcess).days,
+      refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;

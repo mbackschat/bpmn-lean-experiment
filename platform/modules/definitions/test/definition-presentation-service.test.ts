@@ -201,7 +201,7 @@ test("unusable source DI and digest-invalid retained sidecars fail closed", asyn
   unusable.adapter.resolution = { kind: "unusable", evidence: "missing edge" };
   await assert.rejects(
     unusable.service.resolve(unusable.reference),
-    /source BPMN DI is unusable: missing edge/u,
+    { name: "DefinitionDrawingUnusableError", message: "source BPMN DI is unusable: missing edge" },
   );
   assert.equal(unusable.adapter.generations, 0);
 
@@ -304,7 +304,7 @@ function fixtureFor(
   const definitions: DefinitionRepository = {
     allocateNext: async () => metadata,
     listLatest: async () => [metadata],
-    listVersions: async () => [metadata],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [metadata],
     get: async (reference) => reference.processId === metadata.processId &&
       reference.version === metadata.version ? structuredClone(metadata) : null,
   };

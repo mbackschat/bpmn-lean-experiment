@@ -36,13 +36,13 @@ const userTask = (id: string, incoming: string[], outgoing: string[], over: Shap
         user: {
           payload: {
             name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
-            followUpDate: null, priority: null, description: null,
+            followUpDate: null, priority: null, description: null, taskListeners: [], properties: [],
           },
         },
       },
       envelope: {
         incoming, outgoing, inputs: over.inputs ?? [], outputs: over.outputs ?? [], boundaries: [], multiInstance: null,
-        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
+        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [],
       },
     },
   },
@@ -56,23 +56,23 @@ function program(shape: Shape): Json {
       ...(slice["options"] as Json), submission: "installsVariables", undeclaredWrite: "atInstanceRoot", conditionOrder: "beforeOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       userTask("Review", ["To_Review"], ["To_A", "To_D"], shape),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } },
           },
         },
       ]),
     ],
     flows: [
-      { id: "To_Review", source: "Start", target: "Review", condition: null, immediate: true },
-      { id: "To_A", source: "Review", target: "A", condition: shape.toA ?? null, immediate: true },
-      { id: "To_D", source: "Review", target: "D", condition: null, immediate: true },
-      ...branches.map((branch) => ({ id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null, immediate: true })),
+      { id: "To_Review", source: "Start", target: "Review", condition: null, immediate: true, listeners: [] },
+      { id: "To_A", source: "Review", target: "A", condition: shape.toA ?? null, immediate: true, listeners: [] },
+      { id: "To_D", source: "Review", target: "D", condition: null, immediate: true, listeners: [] },
+      ...branches.map((branch) => ({ id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null, immediate: true, listeners: [] })),
     ],
   };
 }

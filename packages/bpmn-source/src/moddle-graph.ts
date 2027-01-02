@@ -2,6 +2,10 @@ import { carriesDeclaredDefault } from "./metamodel-defaults.js";
 
 export type ElementRecord = Record<string, unknown>;
 
+/** The local part of a prefixed XML or moddle type name: what follows its first colon, the whole name without one. */
+export const localNameOf = (qualifiedName: string): string =>
+  qualifiedName.includes(":") ? qualifiedName.slice(qualifiedName.indexOf(":") + 1) : qualifiedName;
+
 export function asElement(value: unknown): ElementRecord | undefined {
   return typeof value === "object" && value !== null
     ? (value as ElementRecord)

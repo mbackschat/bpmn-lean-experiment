@@ -93,6 +93,10 @@ const compensable = through(`<bpmn:userTask id="X"/>`) +
   `<bpmn:boundaryEvent id="B" attachedToRef="X"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>`;
 const handler = `<bpmn:manualTask id="H" isForCompensation="true"/>`;
 const association = `<bpmn:association id="A" sourceRef="B" targetRef="H"/>`;
+/** The non-interrupting Timer Event Sub-Process `id`, `${id}S -> ${id}E`, with the attributes `marks`. */
+const timedEventSubProcess = (id: string, marks = ""): string => `<bpmn:subProcess id="${id}" triggeredByEvent="true"${marks}>
+  <bpmn:startEvent id="${id}S" isInterrupting="false">${timer}</bpmn:startEvent><bpmn:endEvent id="${id}E"/>
+  <bpmn:sequenceFlow id="${id}f" sourceRef="${id}S" targetRef="${id}E"/></bpmn:subProcess>`;
 /** A second executable Process `Q` holding `body`. */
 const second = (body: string): string => `<bpmn:process id="Q" isExecutable="true"><bpmn:startEvent id="QS"/><bpmn:endEvent id="QE"/>
   <bpmn:sequenceFlow id="qf" sourceRef="QS" targetRef="QE"/>${body}</bpmn:process>`;
@@ -183,9 +187,12 @@ const cases: ReadonlyArray<Case> = [
     unboundSend, "throw.message.ioMapping", "throw.message.unbound"],
   ["a Message throw with an asynchronous continuation", sending(`<bpmn:messageEventDefinition/>`, "", `camunda:asyncBefore="true"`),
     unboundSend, "throw.message.asynchronous", "throw.message.unbound"],
-  ["a Message throw with an execution listener",
+  ["a Message throw with an execution listener, which is its Event's",
     sending(`<bpmn:messageEventDefinition/>`, `<camunda:executionListener event="start" delegateExpression="\${audit}"/>`), unboundSend,
-    "throw.message.listener", "throw.message.unbound"],
+    "listener.execution.profile", "throw.message.unbound"],
+  ["a Sequence Flow's take listener", { body: `<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>
+      <bpmn:sequenceFlow id="f" sourceRef="S" targetRef="E"><bpmn:extensionElements><camunda:executionListener class="org.example.Take"/></bpmn:extensionElements></bpmn:sequenceFlow>` },
+    { body: `<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="f" sourceRef="S" targetRef="E"/>` }, "listener.execution.profile"],
   ["a compensation Association to a handler in another Process",
     { body: compensable + association, after: second(handler) }, { body: compensable + handler + association, after: second("") },
     "compensation.associationScope"],
@@ -196,6 +203,15 @@ const cases: ReadonlyArray<Case> = [
     { body: compensable + handler + `<bpmn:subProcess id="Y"><bpmn:startEvent id="YS"/><bpmn:endEvent id="YE"/>
       <bpmn:sequenceFlow id="yf" sourceRef="YS" targetRef="YE"/>${association}</bpmn:subProcess>` },
     { body: compensable + handler + association }, "compensation.associationScope"],
+  // BPMN 2.0.2 §10.7.1 and §13.5.5 make an Event Sub-Process a handler only by its Compensation start; the control keeps
+  // the Timer Event Sub-Process unnamed beside an Association to a marked Task.
+  ["a compensation Association to a Timer Event Sub-Process",
+    { body: compensable + timedEventSubProcess("H") + association },
+    { body: compensable + handler + timedEventSubProcess("Z") + association }, "compensation.handlerEventSubProcessStart"],
+  ["a compensation Association to a Timer Event Sub-Process marked isForCompensation",
+    { body: compensable + timedEventSubProcess("H", ` isForCompensation="true"`) + association },
+    { body: compensable + handler + timedEventSubProcess("Z") + association },
+    "compensation.handlerEventSubProcessStart"],
 ];
 
 async function admission(form: Form, profile: string) {

@@ -1,0 +1,56 @@
+{
+  "kind": "scenario",
+  "id": "business-rule-hit-policies-date-any-equal",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "business-rule-hit-policies-date-any-process",
+    "relativePath": "scenarios/open-rows/business-rule-hit-policies/date-any.bpmn",
+    "sha256": "da184cf25daea644b24777bd80cdb59e61afdc201624cd5691cb2d3787f30e2b",
+    "sourceOverlay": null,
+    "decisions": [
+      {
+        "relativePath": "scenarios/open-rows/business-rule-hit-policies/date-any.dmn",
+        "sha256": "ae3a262ddce785668da83b692b97d8f2f39055087377af9120b7fd08284aa419"
+      }
+    ]
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "region",
+          "value": {
+            "kind": "string",
+            "value": "north"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-UserTask_Inspect",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "UserTask_Inspect",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/DmnBusinessRuleTaskActivityBehavior.java",
+      "engine-dmn/engine/src/main/java/org/cibseven/bpm/dmn/engine/impl/type/DateDataTypeTransformer.java"
+    ]
+  }
+}

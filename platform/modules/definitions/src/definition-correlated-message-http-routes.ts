@@ -1,13 +1,18 @@
 import {
+  CallerIdentifierTooLongError,
   CorrelatedMessageApiErrorCodes,
+  correlatedMessagePublicationAnswer,
+  correlatedMessageRetrySeconds,
   decodePutDefinitionCorrelatedMessagePublicationRequest,
   matchDefinitionCorrelatedMessagePublicationPath,
   matchDefinitionCorrelatedMessagesPath,
   parseWireJson,
   PublicApiErrorCode,
   reportInternalFailure,
+  singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionCorrelatedMessagePublication,
   InternalFailureReporter,
   PublicApiErrorResponse,
   PutDefinitionCorrelatedMessagePublicationRequest,
@@ -20,6 +25,7 @@ import {
 import type {
   DefinitionCorrelatedMessageOperations,
 } from "./definition-correlated-message-contracts.js";
+import { populationWords } from "./engine-population-words.js";
 import {
   errorResponse,
   jsonResponse,
@@ -31,20 +37,22 @@ import {
   readBoundedBody,
   requireEmptyRequestBody,
 } from "./http-request.js";
-
-const publicationRequestBodyLimit = 4_096;
+import type { RequestOperator } from "./http-request.js";
 
 /** Fetch-compatible boundary for definition-scoped target-free Message publication. */
 export class DefinitionCorrelatedMessageHttpRoutes {
   readonly #operations: DefinitionCorrelatedMessageOperations;
   readonly #reportInternalFailure: InternalFailureReporter;
+  readonly #operator: RequestOperator;
 
   constructor(
     operations: DefinitionCorrelatedMessageOperations,
     reportInternalFailure: InternalFailureReporter,
+    operator: RequestOperator,
   ) {
     this.#operations = operations;
     this.#reportInternalFailure = reportInternalFailure;
+    this.#operator = operator;
   }
 
   async handle(request: Request): Promise<Response | null> {
@@ -59,7 +67,7 @@ export class DefinitionCorrelatedMessageHttpRoutes {
         return errorResponse(
           400,
           PublicApiErrorCode.InvalidRequest,
-          "The correlated Message route identity is malformed.",
+          error instanceof CallerIdentifierTooLongError ? error.message : "The correlated Message route identity is malformed.",
         );
       }
       throw error;
@@ -79,6 +87,9 @@ export class DefinitionCorrelatedMessageHttpRoutes {
     }
     if (publicationMatch === null) return null;
     if (request.method !== "PUT") return methodNotAllowed("PUT");
+    if (this.#operator() === null) {
+      return errorResponse(403, PublicApiErrorCode.Forbidden, "Only members of the operations group can send a Message to a waiting instance. This request sent nothing.");
+    }
     try {
       requireNoQuery(request, url);
       const input = await readPublicationRequest(request);
@@ -87,13 +98,13 @@ export class DefinitionCorrelatedMessageHttpRoutes {
           processId: publicationMatch.processId,
           version: publicationMatch.version,
         },
-        catchEventId: publicationMatch.catchEventId,
         commandId: publicationMatch.commandId,
-        payload: { ...input.payload },
+        ...input,
       });
       switch (result.status) {
         case DefinitionCorrelatedMessagePublishStatus.Resolved:
-          return jsonResponse(200, result.publication);
+          if ("cause" in result) this.#report(request, result.cause);
+          return publicationResponse(result.publication);
         case DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound:
           return notFound("The definition version was not found.");
         case DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound:
@@ -118,16 +129,42 @@ export class DefinitionCorrelatedMessageHttpRoutes {
     }
     // The engine's refusal code stays server-side: the public code names the condition, not the engine's vocabulary.
     if (error instanceof DefinitionCorrelatedMessageUnavailableError) {
-      return correlationUnavailable();
+      return correlationUnavailable("The deployment does not serve correlated Messages.");
     }
-    reportInternalFailure(
-      this.#reportInternalFailure,
-      "DefinitionCorrelatedMessageHttpRoutes",
-      request,
-      error,
-    );
-    return internalFailure();
+    this.#report(request, error);
+    // Only the engine tells which Messages the called processes of other files wait for.
+    const words = populationWords(error);
+    return words === null ? internalFailure() : correlationUnavailable(`The Messages of this version cannot be told now, and nothing was sent by this request. ${words}`);
   }
+
+  #report(request: Request, error: unknown): void {
+    reportInternalFailure(this.#reportInternalFailure, "DefinitionCorrelatedMessageHttpRoutes", request, error);
+  }
+}
+
+/**
+ * What a publication is told whose request got no answer in time, `null` for any other request. The Message may be on its way still,
+ * as where the engine told that it does not know, so the status is the same.
+ */
+export function unansweredCorrelatedMessage(request: Request): Response | null {
+  if (request.method !== "PUT") return null;
+  try {
+    if (matchDefinitionCorrelatedMessagePublicationPath(new URL(request.url).pathname) === null) return null;
+  } catch {
+    return null;
+  }
+  const body = {
+    error: {
+      code: PublicApiErrorCode.EngineUnanswered,
+      message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice.",
+    },
+  } as const satisfies PublicApiErrorResponse<typeof CorrelatedMessageApiErrorCodes[number]>;
+  return jsonResponse(503, body, { "retry-after": String(correlatedMessageRetrySeconds) });
+}
+
+function publicationResponse(publication: DefinitionCorrelatedMessagePublication): Response {
+  const { status, retryAfterSeconds } = correlatedMessagePublicationAnswer(publication.resolution);
+  return jsonResponse(status, publication, retryAfterSeconds === undefined ? {} : { "retry-after": String(retryAfterSeconds) });
 }
 
 async function readPublicationRequest(
@@ -140,16 +177,16 @@ async function readPublicationRequest(
       "Correlated Message publication requires application/json.",
     );
   }
-  const bytes = await readBoundedBody(request, publicationRequestBodyLimit, {
+  const bytes = await readBoundedBody(request, singleTextBodyByteLimit, {
     empty: "The correlated Message publication body must not be empty.",
-    tooLarge: "The correlated Message publication exceeds 4096 bytes.",
+    tooLarge: `The correlated Message publication exceeds ${singleTextBodyByteLimit} bytes.`,
   });
   let value: unknown;
   try {
     value = parseWireJson(bytes);
   } catch {
     throw invalidRequest(
-      "The correlated Message publication must be valid UTF-8 JSON whose numbers are canonical unsigned safe integers.",
+      "The correlated Message publication must be valid UTF-8 JSON whose numbers are canonical safe integers, negative only as an Integer value.",
     );
   }
   try {
@@ -162,17 +199,14 @@ async function readPublicationRequest(
   }
 }
 
-function correlationUnavailable(): Response {
+function correlationUnavailable(message: string): Response {
   const body = {
     error: {
       code: PublicApiErrorCode.CorrelationUnavailable,
-      message: "The deployment does not serve correlated Messages.",
+      message,
     },
   } as const satisfies PublicApiErrorResponse<typeof CorrelatedMessageApiErrorCodes[number]>;
-  return new Response(JSON.stringify(body), {
-    status: 503,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
+  return jsonResponse(503, body);
 }
 
 function invalidRequest(message: string): HttpRequestFailure {

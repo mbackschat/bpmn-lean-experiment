@@ -1,4 +1,4 @@
-import { DefinitionStartDescriptionStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionStartDescriptionStatus, DefinitionStartReadinessStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -6,14 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import { PostgresqlDefinitionRepository, PostgresqlConfirmedProcessInstanceRepository, ConfirmedProcessInstancePublicationService, DefinitionStartService } from "@bpmn-lean/platform-definitions";
-import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
-import { PostgresqlProcessInstanceRepository, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import { IncidentSnapshotUnavailableError, PostgresqlProcessInstanceRepository, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 import type { DefinitionVersionStarter } from "@bpmn-lean/platform-engine-gateway";
-import { SHARED_PLATFORM_SCHEMA_EPOCH } from "@bpmn-lean/platform-server";
+
+import { storeIncidents } from "../../../../modules/operate/test/support/stored-open-incidents.ts";
+import { storeOpenTasks } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 
 const baseConnectionString = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"].map((owner) => fileURLToPath(new URL(`../../../../${owner}/migrations`, import.meta.url)));
@@ -45,7 +47,7 @@ if (baseConnectionString === undefined) {
     }
   });
 
-  test("upgrades populated epoch 12 and reads retained definitions, starts and completed Work/Operations generations", async () => {
+  test("upgrades populated epoch 12 and reads retained definitions and starts, and both lists once their instances are read anew", async () => {
     const bytes = new TextEncoder().encode("prior public deployment");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const source = { kind: "bpmnSource", id: 'source-🚀\u0000\\literal\\u0000"', sha256, byteLength: bytes.length, declaredEncoding: null, decodedAs: "UTF-8" } as const;
@@ -86,12 +88,15 @@ if (baseConnectionString === undefined) {
       INSERT INTO bpmn_platform.operate_incident_snapshot_generation_items SELECT 1, population_ordinal, process_instance_id, ordinal, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, 'succeeded', clock_timestamp() FROM bpmn_platform.operate_process_instances;
       UPDATE bpmn_platform.operate_incident_snapshot_generations SET observed_after_at = (SELECT min(observed_at) FROM bpmn_platform.operate_incident_snapshot_generation_items), completed_at = clock_timestamp();
     ` });
-    const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60000, maxProcesses: 10, maxTasks: 10 });
-    const operateReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60000, maxProcesses: 10, maxIncidentsPerProcess: 10, maxIncidents: 10 });
+    const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60000, reportUnread: () => undefined });
+    const operateReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs: 60000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => undefined });
     const privateBefore = (await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows;
     await runtime.query({ text: "INSERT INTO bpmn_platform.work_actions (action_id, action_kind, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, input_generation, result_json) VALUES (decode('01','hex'), 'claim', decode('02','hex'), $1, $1, decode('03','hex'), 1, 0, '{\"retained\" : \"historical outcome\"}')", values: [Buffer.from(instance.processInstanceId)] });
     const historyBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows;
+    await runtime.query({ text: "INSERT INTO bpmn_platform.work_completions (action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, binding_json, state, result_json) VALUES (decode('04','hex'), decode('02','hex'), $1, $1, decode('03','hex'), 1, 1, '{\"retained\" : \"open completion\"}', 'submitting', NULL)", values: [Buffer.from(instance.processInstanceId)] });
+    const completionBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_completions" })).rows;
     await assert.rejects(definitions.get(definition));
+    // A server never reads this schema: it refuses to start before the epoch below.
     await assert.rejects(workReader.read());
     await assert.rejects(operateReader.read());
     for (const [mutated, code] of [
@@ -107,6 +112,7 @@ if (baseConnectionString === undefined) {
       assert.deepEqual((await runtime.query({ text: "SELECT public_instance_json FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1", values: [Buffer.from("nested-control")] })).rows, [{ public_instance_json: priorSnapshots.get("nested-control") }]);
       await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = $1", values: [oldInstanceJson] });
     }
+    const upgradeStart = (await runtime.query({ text: "SELECT clock_timestamp()::text AS at" })).rows[0]?.at;
     const applied = await runPostgresqlMigrations({ connectionString, migrationDirectories });
     // The upgrade applies the whole configured catalog after the epoch-12 prefix and reaches the epoch the shared
     // runtime requires, wherever later migrations move it.
@@ -114,32 +120,41 @@ if (baseConnectionString === undefined) {
       .flat().filter((name) => name.endsWith(".sql")).map((name) => name.slice(0, -".sql".length)).toSorted();
     assert.deepEqual(applied.appliedNames, catalog);
     assert.match(applied.appliedNames[12] ?? "", /^0013_definitions-source-overlay__/u);
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: SHARED_PLATFORM_SCHEMA_EPOCH }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: platformSchemaEpoch }]);
     assert.equal((await definitions.get(definition))?.sourceOverlay, null);
     assert.equal((await confirmed.get("reserved-🚀\u0000"))?.instance.definition.sourceOverlay, null);
     for (const [processInstanceId, prior] of priorSnapshots) {
       assert.deepEqual((await runtime.query({ text: "SELECT public_instance_json FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1", values: [Buffer.from(processInstanceId)] })).rows, [{ public_instance_json: prior.slice(0, -2) + ',"sourceOverlay":null}}' }]);
       assert.deepEqual((await confirmed.get(processInstanceId))?.instance, { processInstanceId, definition });
     }
-    assert.equal((await work.listProcessRegistrations())[0]?.instance.definition.sourceOverlay, null);
+    assert.equal((await work.getProcessRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.equal((await operate.getRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
-    assert.deepEqual((await workReader.read()).value, []);
-    assert.deepEqual((await operateReader.read()).value, { incidents: [] });
+    // Nothing of the lists from before is taken over.
+    await assert.rejects(workReader.read(), WorkSnapshotUnavailableError);
+    await assert.rejects(operateReader.read(), IncidentSnapshotUnavailableError);
+    await storeOpenTasks(runtime, instance.processInstanceId, []);
+    await storeIncidents(runtime, instance.processInstanceId, {});
+    assert.deepEqual((await workReader.read()).value.tasks, []);
+    assert.deepEqual((await operateReader.read()).value.incidents, []);
     assert.deepEqual((await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows, privateBefore);
     assert.deepEqual((await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows, historyBefore);
+    // An open completion from before the column counts as begun during the upgrade, so its own process keeps the minute.
+    const [completion] = (await runtime.query({ text: "SELECT *, submission_started_at BETWEEN $1::timestamptz AND clock_timestamp() AS begun_in_upgrade FROM bpmn_platform.work_completions", values: [upgradeStart] })).rows;
+    const { submission_started_at: startedAt, begun_in_upgrade: begunInUpgrade, ...completionAfter } = completion ?? {};
+    assert.notEqual(startedAt, null);
+    assert.equal(begunInUpgrade, true);
+    assert.deepEqual([completionAfter], completionBefore);
     const dispatched: string[] = []; const described: string[] = [];
     const starter: DefinitionVersionStarter = {
       prepareDefinitionVersion: async () => { throw new Error("recovery cannot reprepare"); }, startDefinitionVersion: async () => { throw new Error("recovery cannot allocate a new start"); },
-      startPreparedDefinitionVersion: async (request) => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: definition.processId, semanticProfile: definition.semanticProfile, sourceOverlay: null } }; },
+      readyDefinitionVersionStart: async (request) => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: definition.processId, semanticProfile: definition.semanticProfile, sourceOverlay: null } }; },
+      }),
       describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
     };
-    const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
-    await new DefinitionStartService(starter, artifacts, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication).reconcileAll();
+    const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+    await new DefinitionStartService(starter, artifacts, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication).reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
     assert.deepEqual(dispatched, ["reserved-🚀\u0000"]); assert.deepEqual(described, ["uncertain-🚀\u0000"]);
-    const retainedExpected = (await runtime.query({ text: "SELECT expected_public_instance_json FROM bpmn_platform.work_snapshot_generation_items" })).rows;
-    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = regexp_replace(expected_public_instance_json, ',\"sourceOverlay\":null}}$', '}}')" });
-    await assert.rejects(workReader.read());
-    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = $1", values: [retainedExpected[0]?.expected_public_instance_json] });
-    assert.deepEqual((await workReader.read()).value, []);
   });
 }

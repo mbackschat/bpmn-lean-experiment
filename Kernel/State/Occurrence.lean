@@ -13,14 +13,38 @@ public section
 
 namespace Kernel
 
-/-- Guarded type: `Kernel.Step` owns matching on it. Whom `Step` tells when an occurrence completes. -/
+/-- Guarded type: `Kernel.Step` owns matching on it; every other module reads it through `Continuation.body?` below.
+Whom `Step` tells when an occurrence completes. -/
 inductive Continuation where
   /-- Leave through the outgoing flows. -/
   | flow
   /-- One instance of the Multi-Instance body occurrence `body`. -/
   | multiInstance (body : OccurrenceId)
-  /-- A compensation handler of the run in that scope occurrence. -/
-  | compensation (run : ScopeOccurrenceId)
+  /-- A compensation handler, published in the scope occurrence `home` (`State.publishedIn`), which its context lies in
+  but need not be the context's parent. -/
+  | compensation (home : ScopeOccurrenceId)
+
+/-- The Multi-Instance body occurrence an instance's occurrence completes into, `none` for any other continuation:
+with `home?`, the type's readers outside `Kernel.Step`, kept beside the type so the state's laws read them too
+(guard 1). -/
+def Continuation.body? : Continuation → Option OccurrenceId
+  | .multiInstance body => some body
+  | .flow => none
+  | .compensation _ => none
+
+/-- The scope occurrence a compensation handler is published in, `none` for any other continuation, whose occurrence is
+published where it begins; beside the type as `body?` is. -/
+def Continuation.home? : Continuation → Option ScopeOccurrenceId
+  | .compensation home => some home
+  | .flow => none
+  | .multiInstance _ => none
+
+/-- The occurrence a flow token's source left by it, by its activation and role (`Feature.Flow.leaveSource`): an
+element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that occurrence is gone by the
+time the token arrives, or by an `asyncAfter` job's anchor that persists it (`Occurrence.released`). -/
+structure FlowSource where
+  activation : Issue
+  role : ActivationRole
 
 /-- One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
 process instance under `role`, from 1: a pending issue of the unit that began it (`State.activate`) until the commit
@@ -45,6 +69,10 @@ structure Occurrence where
   continuation : Continuation := .flow
   incoming : Option FlowId := none
   begun : Bool := true
+  /-- The source the token an `asyncAfter` job's anchor leaves by carries (`Feature.Flow.leaveSource`): the element
+  occurrence or Multi-Instance body whose completion opened the job, gone since, persisted across the commit that
+  numbers it (`State.openSubscription`, R-18's A1); `none` for every other occurrence. -/
+  released : Option FlowSource := none
 
 /-- A scope occurrence: the process instance (`element = none`), one activation of a Scope element, the root of a
 called process instance, whose `element` is the Call Activity and `calledInstance` the instance's identifier, a
@@ -62,6 +90,9 @@ structure ScopeOccurrence where
   position : Issue
   occurrence : Option OccurrenceId := none
   calledInstance : Option InstanceName := none
+  /-- Whether it is a frame: its occurrence's local variables and nothing else (`Kernel.Feature.Work.enterInputs`). It
+  ends with that occurrence, so it is idle while the occurrence waits and no idle check completes it (`Step.idleChecks`). -/
+  frame : Bool := false
 
 /-- The occurrences issued and not yet removed, keyed by their structural key (DC21); a value's `id` is its key
 (`State.reserve`, `State.beginOccurrence`). -/

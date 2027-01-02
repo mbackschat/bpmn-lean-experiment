@@ -1,6 +1,6 @@
 /**
  * The host restrictions the Product 2 About page discloses (`model-corpus/host-restrictions.ts`) against their owners:
- * the codes against the host's refused capacity bounds, the engine API's cross-deployment code and the kernel status
+ * the codes against the host's refused capacity bounds, the engine API's codes for a Call it cannot bind and the kernel status
  * map's Host restrictions table, each limit against the host's capacity table, and each issue against the status map.
  * Product 2 cannot import the host, so this is the guard that keeps its restated values from drifting.
  */
@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { engineCrossDeploymentCallCode, engineHostRefusalCodes } from "@bpmn-lean/engine-api";
+import { EngineCallRefusalCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
-  CapacityBound, capacityCode, chainCapacity, configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode,
-  historyBudget, keyShardCapacity, populationCapacity, queueFullCode, registryCapacity,
+  CapacityBound, PopulationGoneError, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode, inputSkippedCode,
+  endsByItself, historyBudget, keyShardCapacity, populationAbsentCode, populationCapacity, populationEndedCode, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
 import { HostLimitTable, HostRestrictionKind, hostRestrictions } from "../../../model-corpus/host-restrictions.ts";
@@ -108,7 +108,7 @@ async function hostCodes(): Promise<HostCodes> {
 
 test("discloses exactly the host codes the packages emit and the status map's host restrictions", async () => {
   const mapCodes = (await statusMapRows()).flatMap(({ codes }) => codes);
-  assert.ok(mapCodes.includes(engineCrossDeploymentCallCode), "the status map lists the engine API's cross-deployment code");
+  assert.ok(mapCodes.includes(EngineCallRefusalCode.Binding), "the status map lists the engine API's code for a Call to a fixed version");
   const codes = hostRestrictions.map(({ code }) => code);
   assert.equal(new Set(codes).size, codes.length, "one row per code");
   assert.deepEqual(codes.toSorted(), [...new Set([...(await hostCodes()).emitted, ...mapCodes])].sort());
@@ -118,7 +118,7 @@ test("discloses exactly the host codes the packages emit and the status map's ho
 test("every host code the packages can emit is disclosed, every disclosed one is still emitted, and none is formed", async () => {
   const { emitted, unreferenced, formed } = await hostCodes();
   assert.ok(emitted.has("host.population.registrationCapacity"), "the scan reads the population's code constants");
-  assert.ok(emitted.has(engineCrossDeploymentCallCode), "the scan reads the engine API");
+  assert.ok(emitted.has(EngineCallRefusalCode.Binding), "the scan reads the engine API");
   const disclosed = new Set(hostRestrictions.map(({ code }) => code));
   assert.deepEqual({
     undisclosed: [...emitted].filter((code) => !disclosed.has(code)).sort(),
@@ -137,6 +137,16 @@ const tables: Readonly<Record<HostLimitTable, Readonly<Record<string, number>>>>
   [HostLimitTable.History]: historyBudget,
 };
 
+test("a new population is offered only to an engine that no version was ever registered with", () => {
+  const told = (code: string): string => hostRestrictions.find((row) => row.code === code)?.restriction ?? "";
+  assert.match(new PopulationGoneError(populationAbsentCode, "p").message, /create-population makes once, before the first version is registered/u);
+  assert.match(told(populationAbsentCode), /If they are right and no version was ever registered, create it once/u);
+  assert.match(told(populationEndedCode), /If they are right and no version was ever registered, set the engine up on another Task Queue/u);
+  for (const code of [populationAbsentCode, populationEndedCode]) {
+    assert.match(told(code), /First check the address, the Namespace and the Task Queue.*Otherwise a new one knows neither the versions nor the instances: put back Temporal together with the database of whatever uses the engine, each from its backup/u);
+  }
+});
+
 test("every disclosed limit equals the host's capacity table", () => {
   for (const { code, limit } of hostRestrictions) {
     if (limit === null) continue;
@@ -145,15 +155,20 @@ test("every disclosed limit equals the host's capacity table", () => {
     assert.equal(limit.value, table[limit.capacity], `${code}: ${limit.table}.${limit.capacity}`);
   }
   // A refused bound's code names its key: `program` reads `programBytes`, `updates` reads `updatesPerRun`.
+  // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing, `handOff`
+  // the bound of the inputs that are derived of what a step throws, `scriptRequest` the one of every effect's request, and
+  // `publicationBatch` the one of all batches of an input: that of a pair cuts them, and refuses a single micro-step alone.
   for (const bound of Object.values(CapacityBound)) {
     const limit = hostRestrictions.find(({ code }) => code === capacityCode(bound))?.limit;
     assert.ok(limit !== null && limit !== undefined, `${bound} must state its limit`);
-    assert.ok(limit.table === HostLimitTable.Chain && [bound, `${bound}Bytes`, `${bound}PerRun`].includes(limit.capacity),
+    const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : bound === CapacityBound.HandOff ? ["stimulusBytes"]
+      : bound === CapacityBound.ScriptRequest ? ["effectRequestBytes"] : bound === CapacityBound.PublicationBatch ? ["inputPublicationBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
+    assert.ok(limit.table === HostLimitTable.Chain && keys.includes(limit.capacity),
       `${bound} must not read ${limit.table}.${limit.capacity}`);
   }
 });
 
-// A caller's error, a refusal that ends on its own or an unconfigured capability is no restriction an issue could lift, so the About page must not
+// A caller's error, a refusal that ends on its own or what an operator did not set up is no restriction an issue could lift, so the About page must not
 // present it as one; a restriction the status map lists names that row's issue, and one it lacks names its own.
 test("every row has a kind, every restriction names its issue, and no other kind names one", async () => {
   const rows = await statusMapRows();
@@ -170,9 +185,24 @@ test("every row has a kind, every restriction names its issue, and no other kind
     if (tracking !== undefined) assert.equal(issue, tracking.issue, code);
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
-  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode,
-    "host.population.instanceIdentityInUse"].sort());
-  assert.deepEqual(codesOf(HostRestrictionKind.Configuration), Object.values(engineHostRefusalCodes).sort());
-  assert.deepEqual(codesOf(HostRestrictionKind.Transient), [handOffsWaitingCode, queueFullCode,
-    capacityCode(CapacityBound.Updates), capacityCode(CapacityBound.UpdatesInFlight)].sort());
+  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [EngineCallRefusalCode.DeploymentLost, EngineCallRefusalCode.Options, configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode, calledOvertakenCode,
+    "host.population.deploymentLost", "host.population.instanceIdentityInUse", "host.population.receiverUnanswered",
+    "host.population.registrationSuperseded"].sort());
+  assert.deepEqual(codesOf(HostRestrictionKind.Configuration), [...Object.values(engineHostRefusalCodes), populationAbsentCode, populationEndedCode].sort());
+});
+
+// Every code the packages emit has a row and a row one kind, so a new code meets this question: does its refusal end by
+// itself, and do the host's clients throw it (`endsByItself`)? The continuation bound is the one code both refusers use,
+// a chain for good and an ingress for the moment. No refuser answers that a chain moved on or that a Worker skipped the
+// input: the client itself throws these two.
+test("the codes disclosed as transient are exactly those whose every refusal the host's clients throw as not taken", () => {
+  const refusers = Object.values(Refuser);
+  const ends = (code: string) => refusers.filter((refuser) => endsByItself(refuser, code));
+  const mixed = capacityCode(CapacityBound.Continuation);
+  assert.deepEqual(ends(mixed), [Refuser.Ingress]);
+  const ofClient = [chainMovedOnCode, inputSkippedCode];
+  assert.deepEqual(ofClient.map(ends), [[], []]);
+  assert.deepEqual(hostRestrictions.filter(({ code }) => ofClient.includes(code) || code !== mixed && ends(code).length > 0).map(({ code }) => code).sort(),
+    hostRestrictions.filter(({ kind }) => kind === HostRestrictionKind.Transient).map(({ code }) => code).sort());
+  assert.equal(hostRestrictions.find(({ code }) => code === mixed)?.kind, HostRestrictionKind.Restriction);
 });

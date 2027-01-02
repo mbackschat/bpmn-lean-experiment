@@ -5,6 +5,8 @@ import type {
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 
+import { mistake, withMistakeAt } from "../../../../contracts/test/support/mistaken-decoder.ts";
+
 export type ProcessRepositoryContractFixture = Readonly<{
   repository: ProcessInstanceRepository;
   dispose: () => Promise<void>;
@@ -41,6 +43,27 @@ export function registerProcessInstanceRepositoryContract(
   label: string,
   create: () => Promise<ProcessRepositoryContractFixture>,
 ): void {
+  test(`${label} marks an instance that was taken up for good, closed where its chain has ended, and no other`, async () => {
+    const fixture = await create();
+    try {
+      const { repository } = fixture;
+      const [runs, ended, own, itself] = ["runs \u0000", "ended", "own", "by itself"].map((id) => processPublication(id));
+      await repository.recordConfirmed(own!);
+      for (const _ of [1, 2]) await repository.takeUp(itself!, true, false);
+      for (const _ of [1, 2]) {
+        await repository.takeUp(runs!, false, true);
+        await repository.takeUp(ended!, true, true);
+      }
+      await repository.recordConfirmed(runs!);
+      await assert.rejects(repository.takeUp({ ...runs!, locator: "changed" }, false, true), { name: "ProcessInstanceIdentityIntegrityError" });
+      assert.deepEqual((await repository.search({ limit: 10 })).map(({ instance, takenUp }) => [instance.processInstanceId, takenUp]),
+        [["ended", true], ["runs \u0000", true], ["by itself", false], ["own", false]]);
+      assert.deepEqual(await Promise.all([runs, ended, own, itself].map(async (one) => (await repository.getRegistration(one!.instance.processInstanceId))?.observation === "closed")), [false, true, false, true]);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   test(`${label} preserves exact retries, conflicts, filters, and stable pages`, async () => {
     const fixture = await create();
     try {
@@ -82,17 +105,27 @@ export function registerProcessInstanceRepositoryContract(
           .definition.source.id,
         first.instance.definition.source.id,
       );
-      assert.deepEqual(
-        (await fixture.repository.listExactDefinitionVersion(first.instance.definition))
-          .map(({ instance }) => instance.processInstanceId),
-        ["instance-\u00001"],
-      );
     } finally {
       await fixture.dispose();
     }
   });
 
-  test(`${label} keeps closed observation absorbing and population cuts bounded`, async () => {
+  test(`${label} passes over one instance alone at a mistake in the program, and fails who asks for it`, async () => {
+    const { repository, dispose } = await create();
+    try {
+      for (const id of ["first", "hit", "last"]) await repository.recordConfirmed(processPublication(id));
+      await withMistakeAt("hit", async () => {
+        const passedOver: unknown[] = [];
+        const found = await repository.search({ limit: 10 }, ({ processInstanceId, cause }) => { passedOver.push([processInstanceId, cause]); });
+        assert.deepEqual([found.map(({ instance }) => instance.processInstanceId), passedOver], [["last", "first"], [["hit", mistake]]]);
+        await assert.rejects(repository.search({ processInstanceId: "hit", limit: 1 }), mistake);
+      });
+    } finally {
+      await dispose();
+    }
+  });
+
+  test(`${label} keeps closed observation absorbing`, async () => {
     const fixture = await create();
     try {
       const publication = processPublication("closed-instance");
@@ -104,7 +137,6 @@ export function registerProcessInstanceRepositoryContract(
         (await fixture.repository.getRegistration("closed-instance"))?.observation,
         "closed",
       );
-      assert.deepEqual(await fixture.repository.listNonclosed(1), []);
       await assert.rejects(
         fixture.repository.recordObservation("unknown-instance", "active"),
         { name: "ProcessInstanceIdentityIntegrityError" },

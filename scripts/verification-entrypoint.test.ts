@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
+
+import { builtTargets } from "./kernel-build-budget.ts";
 
 const verifyScriptPath = fileURLToPath(
   new URL("./verify.sh", import.meta.url),
@@ -153,15 +157,55 @@ async function assertLineOccursOnce(
   );
 }
 
+// A run that stopped at its first failure hid the rest until the next run, most of an hour later.
+test("a verification stage reports every independent failure, and stops only where a build fails", async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "bpmn-verify-stage-"));
+  try {
+    await mkdir(path.join(fixture, "scripts"));
+    await mkdir(path.join(fixture, "scenarios"));
+    const fake = "#!/bin/sh\necho \"RAN $*\"\nfor name in $FAILING; do case \" $* \" in *\" $name \"*) exit 1 ;; esac; done\n";
+    for (const name of ["doctor.sh", "pnpm.sh", "lake.sh", "validate-bpmn-xml.sh", "test-cibseven-oracle.sh"]) await writeFile(path.join(fixture, "scripts", name), fake, { mode: 0o755 });
+    await writeFile(path.join(fixture, "node"), "#!/bin/sh\necho 1\n", { mode: 0o755 });
+    await writeFile(path.join(fixture, "git"), `#!/bin/sh\necho '${fixture}'\n`, { mode: 0o755 });
+    const run = (stage: string, failing: string): { readonly status: number | null; readonly stdout: string; readonly built: boolean } => {
+      const output = path.join(fixture, "github-output");
+      writeFileSync(output, "");
+      const result = spawnSync("bash", [verifyScriptPath, stage], {
+        cwd: fixture, encoding: "utf8", timeout: 10_000,
+        env: { ...process.env, PATH: `${fixture}:${process.env.PATH ?? ""}`, FAILING: failing, GITHUB_OUTPUT: output },
+      });
+      return { status: result.status, stdout: result.stdout, built: readFileSync(output, "utf8") === "built=true\n" };
+    };
+    const green = run("runtime", "");
+    assert.equal(green.status, 0, green.stdout);
+    const ran = (stdout: string): string[] => stdout.split("\n").filter((line) => line.startsWith("RAN "));
+    const red = run("runtime", "test:infrastructure test:kernel");
+    assert.equal(red.status, 1);
+    assert.equal(red.built, true, "the later jobs still get the build");
+    assert.deepEqual(ran(red.stdout), ran(green.stdout), "every other check ran");
+    for (const name of ["test:infrastructure", "test:kernel"]) assert.match(red.stdout, new RegExp(`::error [^\\n]*run ${name}$`, "mu"));
+    assert.deepEqual(ran(run("cib-oracle", "").stdout), ["RAN "], "the oracle lane runs the oracle alone and needs no build");
+    const unbuilt = run("runtime", "build:verification-typescript");
+    assert.equal(unbuilt.status, 1);
+    assert.equal(unbuilt.built, false);
+    assert.equal(ran(unbuilt.stdout).at(-1), "RAN run build:verification-typescript");
+    assert.deepEqual(ran(run("all", "Kernel").stdout).at(-1), "RAN build Kernel kernelRun", "no later stage runs without the library");
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
 test("default verification runs every hosted Temporal gate exactly once, on prepared output, and fails after all of them", async () => {
   const manifest = JSON.parse(
     await readFile(rootPackageManifestPath, "utf8"),
   ) as { scripts?: Record<string, string> };
   // Each gate records its failure instead of exiting, and the stage returns what they recorded.
   await assertLineOccursOnce(verifyScriptPath, 'return "$temporal_status"');
-  for (const gate of ["test:temporal-host:hosted:built", "test:differential:hosted:built", "test:engine-api:hosted:built"]) {
-    await assertLineOccursOnce(verifyScriptPath, `./scripts/pnpm.sh run ${gate} || temporal_status=1`);
-    assert.match(manifest.scripts?.[gate] ?? "", /^node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 --test-timeout=\d+ --test-force-exit packages\/[\w-]+\/test\/\*\.temporal-test\.ts$/u, gate);
+  // The capacity, failing, silent, rebuild and differential suites are stages of their own, so their status is the stage's.
+  for (const [gate, recorded] of [["test:temporal-host:hosted:built", " || temporal_status=1"], ["test:engine-api:hosted:built", " || temporal_status=1"],
+    ["test:temporal-capacity:hosted:built", ""], ["test:temporal-failing:hosted:built", ""], ["test:temporal-silent:hosted:built", ""], ["test:temporal-rebuild:hosted:built", ""], ["test:differential:hosted:built", ""]] as const) {
+    await assertLineOccursOnce(verifyScriptPath, `./scripts/pnpm.sh run ${gate}${recorded}`);
+    assert.match(manifest.scripts?.[gate] ?? "", /^node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 --test-timeout=\d+ --test-force-exit packages\/[\w-]+\/test\/(?:(?:capacity|failing|silent|rebuild)\/)?\*\.temporal-test\.ts$/u, gate);
   }
 });
 
@@ -286,14 +330,31 @@ test("hosted Lean checks consume the completed library output in a separate boun
 });
 
 // Guard 15's timed builds left the executable checks job at 446 s of its 10 minutes on a runner whose reference build ran
-// 1.6 times slower than the run before (Verify run 48574303689, 33.0 s against 20.6 s), so they run in a job of their own.
-test("guard 15's timed builds run in a bounded job of their own that verify-complete requires", async () => {
+// 1.6 times slower than the run before (Verify run 48574303689, 33.0 s against 20.6 s), so they run in jobs of their own.
+// A clean reading beside other timed work held its job past 70% of its 10 minutes once the clean build neared its 300 s
+// bound (Verify run 50432487873), so each of guard 15's two readings is a job that times nothing else.
+test("guard 15's two clean-build readings run in identical bounded jobs that verify-complete requires", async () => {
   const workflow = await readFile(verificationWorkflowPath, "utf8");
   const source = await readFile(verifyScriptPath, "utf8");
-  assert.match(workflow, /verify_lean_budget:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-budget/u);
-  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_budget\n[\s\S]*?test "\$\{\{ needs\.verify_lean_budget\.result \}\}" = "success"/u);
+  // A job's block below its display name, without the comments that introduce the next job.
+  const job = (name: string): string => (workflow.split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[\w-]+:\n)/u)[0] ?? "")
+    .replace(/^ {4}name: [^\n]*\n/u, "").replace(/(?:\n+ {2}#[^\n]*)*\s*$/u, "");
+  const [first, second] = [job("verify_lean_clean_1"), job("verify_lean_clean_2")];
+  assert.match(first, /^ {4}needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-clean\n/u);
+  assert.equal(second, first);
+  for (const name of ["verify_lean_clean_1", "verify_lean_clean_2"]) {
+    assert.match(workflow, new RegExp(`verify-complete:[\\s\\S]*?- ${name}\\n[\\s\\S]*?test "\\$\\{\\{ needs\\.${name}\\.result \\}\\}" = "success"`, "u"));
+  }
+  assert.match(workflow, /run: node scripts\/kernel-build-budget\.ts bound \$\{\{ needs\.verify_lean_clean_1\.outputs\.clean \}\} \$\{\{ needs\.verify_lean_clean_2\.outputs\.clean \}\}\n/u);
   const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
   assert.doesNotMatch(checks, /kernel-build-budget\.ts/u);
+});
+
+test("guard 23's seeded proof runs in the Lean checks lane, apart from guard 15's timed builds", async () => {
+  const [source, budget] = await Promise.all([readFile(verifyScriptPath, "utf8"), readFile(fileURLToPath(new URL("./kernel-build-budget.ts", import.meta.url)), "utf8")]);
+  const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  assert.match(checks, /^  node scripts\/kernel-dispatch-proof\.ts$/mu);
+  assert.doesNotMatch(budget, /proveDispatchScan/u);
 });
 
 // The differential suite held its job at 656 s of its 20 minutes, 806 s on a slower runner (Verify run 48639758713), so the
@@ -313,27 +374,37 @@ test("the differential invariance contracts run in a bounded job of their own th
 
 // `node --test` has no exclusion pattern, so the two lanes are disjoint by suffix: `*.test.ts` runs in the main job and
 // `*.invariance-test.ts` in the invariance job, and a new file lands in exactly one by its ending.
-test("the differential invariance lane holds exactly the two invariance contracts and none of the main lane's files", () => {
+test("the differential invariance lane holds exactly the three invariance contracts and none of the main lane's files", () => {
   const names = readdirSync("packages/differential/test");
   const main = names.filter((name) => /\.test\.ts$/u.test(name));
   const invariance = names.filter((name) => /\.invariance-test\.ts$/u.test(name));
   assert.deepEqual(main.filter((name) => invariance.includes(name)), []);
-  assert.deepEqual(invariance, ["checked-cache.invariance-test.ts", "rename-permutation-invariance.invariance-test.ts"]);
+  assert.deepEqual(invariance, ["checked-cache.invariance-test.ts", "instance-cancellation.invariance-test.ts", "rename-permutation-invariance.invariance-test.ts"]);
   assert.ok(main.length > 0);
 });
 
-test("the growth probe runs in a bounded job of its own that verify-complete requires", async () => {
+test("guard 15's edits and guard 22's growth probe run on the Lean library job's output in a bounded job that verify-complete requires", async () => {
   const workflow = await readFile(verificationWorkflowPath, "utf8");
   const source = await readFile(verifyScriptPath, "utf8");
-  assert.match(workflow, /verify_lean_growth:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-growth/u);
-  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_growth\n[\s\S]*?test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"/u);
-  const budget = source.match(/^verify_lean_budget\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
-  const growth = source.match(/^verify_lean_growth\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
-  assert.doesNotMatch(budget, /kernel-build-budget\.ts growth/u);
-  // Each job calibrates on its own runner before it times a build.
-  for (const [body, mode] of [[budget, "lean"], [growth, "growth"]] as const) {
+  assert.match(
+    workflow,
+    /verify_lean_increments:[\s\S]*?needs:\n      - changes\n      - verify_lean\n[\s\S]*?timeout-minutes: 10[\s\S]*?key: verify-lean-library-\$\{\{ runner\.os \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}[\s\S]*?run: \.\/scripts\/verify\.sh lean-increments\n/u,
+  );
+  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_increments\n[\s\S]*?test "\$\{\{ needs\.verify_lean_increments\.result \}\}" = "success"/u);
+  const clean = source.match(/^verify_lean_clean\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  const increments = source.match(/^verify_lean_increments\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  // Each job calibrates on its own runner before it times a build, and times only its own contract.
+  for (const [body, mode] of [[clean, "clean"], [increments, "increments"]] as const) {
     assert.match(body, new RegExp(`kernel-build-budget\\.ts calibrate\\)[\\s\\S]*?kernel-build-budget\\.ts ${mode}$`, "mu"));
+    assert.equal(body.match(/kernel-build-budget\.ts (?!calibrate)\w+/gu)?.length, 1, mode);
   }
+});
+
+// The increments job copies the Lean library job's tree into a clone of HEAD; a target Lake builds there would charge a
+// base rebuild to guard 15's and guard 22's timings, so the probe fails on any `Built` line before it times anything.
+test("the increments read a built tree as up to date only when Lake built no target of it", () => {
+  assert.deepEqual(builtTargets("⚠ [12/254] Replayed Kernel.Laws.State\nwarning: unused variable\nBuild completed successfully (254 jobs).\n"), []);
+  assert.deepEqual(builtTargets("✔ [3/254] Built Kernel.Step (3.2s)\n✔ [253/254] Built kernelRun:exe (1.1s)\nBuild completed successfully (254 jobs).\n"), ["Kernel.Step", "kernelRun:exe"]);
 });
 
 // Re-running a failed job raises github.run_attempt while the producing job keeps
@@ -359,7 +430,7 @@ test("staged job handoffs restore an earlier attempt of the same run", async () 
 // after `verify-complete` succeeds keeps them for a partial rerun of a failed run.
 /** The staged handoff keys the workflow's jobs save, sorted. */
 function stagedHandoffs(workflow: string): string[] {
-  return [...new Set([...workflow.matchAll(/uses: actions\/cache@\S+[^\n]*\n(?: {8}[^\n]*\n)*? {10}key: (verify-[a-z-]+)-\$\{\{ runner\.os \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/gu)]
+  return [...new Set([...workflow.matchAll(/uses: actions\/cache(?:\/save)?@\S+[^\n]*\n(?: {8}[^\n]*\n)*? {10}key: (verify-[a-z-]+)-\$\{\{ runner\.os \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/gu)]
     .map((match) => match[1]!))].sort();
 }
 
@@ -432,7 +503,7 @@ test("the kernel behavior oracle runs in the restored-output integration lane", 
   ]);
   assert.match(
     manifest,
-    /"test:kernel-behavior-oracle:built": "node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 packages\/differential\/test\/kernel-behavior-oracle\.integration-test\.ts packages\/differential\/test\/row-fixtures\.integration-test\.ts packages\/differential\/test\/closure-reach\.integration-test\.ts packages\/differential\/test\/walk-checker-corpus\.integration-test\.ts packages\/differential\/test\/kernel-unit-pairing\.integration-test\.ts packages\/differential\/test\/opposite-key-order\.integration-test\.ts packages\/differential\/test\/schedule-sweep\.integration-test\.ts"/u,
+    /"test:kernel-behavior-oracle:built": "node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 packages\/differential\/test\/kernel-behavior-oracle\.integration-test\.ts packages\/differential\/test\/row-fixtures\.integration-test\.ts packages\/differential\/test\/closure-reach\.integration-test\.ts packages\/differential\/test\/walk-checker-corpus\.integration-test\.ts packages\/differential\/test\/kernel-unit-pairing\.integration-test\.ts packages\/differential\/test\/opposite-key-order\.integration-test\.ts packages\/differential\/test\/schedule-sweep\.integration-test\.ts packages\/engine-api\/test\/announced-entries\.integration-test\.ts"/u,
   );
   assert.equal(
     verifyScript.split("\n").filter((line) =>
@@ -670,7 +741,10 @@ test("no documented or scripted Lean command bypasses the wrapper", async () => 
       ...executableSurfacePaths(worktreePaths()),
       ...documentedInstructionSurfaces,
     ]),
-  ].sort();
+  ]
+    // The wrapper's own calls run under the lock, the brake and the parallelism the others are sent to it for.
+    .filter((relativePath) => relativePath !== "scripts/lake.sh")
+    .sort();
   const surfaces = await Promise.all(relativePaths.map(async (relativePath) => ({
     relativePath,
     source: await readFile(
@@ -711,5 +785,54 @@ test("every hosted Temporal suite bounds each test, so a hang fails by name inst
     // A timed-out test leaves its await pending, which keeps the file's process alive: the file never reports and the
     // suites after it never run (Verify run 43409989365).
     assert.match(command, /--test-force-exit /u, `${name} ends a file whose timed-out test left work pending`);
+  }
+});
+
+/**
+ * The line of the first top-level await in `source` from the statement on that registers its first test, or `null`. A loop or a
+ * function that registers tests counts as that statement whole, so an await in the loop's head is one too.
+ *
+ * Node's own parser tells: a static block takes every top-level statement but no await outside an async function.
+ */
+function awaitAfterFirstTest(source: string): number | null {
+  const lines = stripTypeScriptTypes(source).split("\n");
+  const registers = lines.findIndex((line) => /^\s*(?:test|it|describe|suite)(?:\.\w+)*\(/u.test(line));
+  assert.ok(registers !== -1, "the file registers a test");
+  const begins = lines.findLastIndex((line, index) => index <= registers && /^[^\s})\]]/u.test(line));
+  const rest = `${"\n".repeat(begins)}class Rest { static { ${lines.slice(begins).join("\n")}\n} }`.replaceAll("import.meta", "importMeta");
+  try {
+    new Script(rest, { filename: "rest" });
+    return null;
+  } catch (error) {
+    assert.ok(error instanceof SyntaxError);
+    assert.equal(error.message, "Unexpected reserved word", "nothing but an await is refused");
+    return Number(/^rest:(\d+)$/mu.exec(error.stack ?? "")?.[1]);
+  }
+}
+
+test("no hosted Temporal test is registered only after an await, as Node ends the file once the tests registered before are done", async () => {
+  // Seen on Node 26.14.0: with `--test-force-exit` such a test never runs and the file is green.
+  const scripts = (JSON.parse(await readFile(rootPackageManifestPath, "utf8")) as { scripts: Record<string, string> }).scripts;
+  const root = path.dirname(rootPackageManifestPath);
+  const files = Object.values(scripts).filter((command) => command.includes("--test-force-exit"))
+    .flatMap((command) => globSync(command.split(" ").filter((word) => word.endsWith(".ts") && !word.startsWith("./")), { cwd: root })).sort();
+  for (const suite of ["differential/test/", "engine-api/test/", "temporal-host/test/", "temporal-host/test/silent/"]) {
+    assert.ok(files.some((file) => path.dirname(file) === path.normalize(`packages/${suite}.`)), `the files of ${suite} are found`);
+  }
+  const found = files.flatMap((file) => {
+    const line = awaitAfterFirstTest(readFileSync(path.join(root, file), "utf8"));
+    return line === null ? [] : [`${file}:${String(line)}`];
+  });
+  assert.deepEqual(found, [], "move the await above the file's first test, or into the test");
+});
+
+test("the guard of a late await finds one wherever it stands between the tests, and none within a function", () => {
+  const first = `const model: object = await read();\ntest("first", async () => { await model; });\n`;
+  for (const late of ["const next = await read();", "await (ready);", "for (const one of await all()) {\n  test(one, run);\n}", "for await (const one of all) test(one, run);", "if (slow) {\n  await ready;\n}"]) {
+    assert.equal(awaitAfterFirstTest(`${first}${late}`), late.startsWith("if") ? 4 : 3, late);
+  }
+  assert.equal(awaitAfterFirstTest("for (const one of [1, 2]) {\n  test(one, run);\n  await ready;\n}"), 3);
+  for (const fine of ["const read = async (id: string) => (await get(id)).value;", "async function read(): Promise<void> {\n  await (ready);\n}", "const url = new URL(\".\", import.meta.url);", "// await nothing\nconst text = `\nawait ready`;"]) {
+    assert.equal(awaitAfterFirstTest(`${first}${fine}`), null, fine);
   }
 });

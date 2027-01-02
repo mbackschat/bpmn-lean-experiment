@@ -1,0 +1,53 @@
+{
+  "kind": "scenario",
+  "id": "conditional-catch-own-input-against-process-value",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "conditional-catch-own-input",
+    "relativePath": "scenarios/open-rows/conditional-catch/own-input.bpmn",
+    "sha256": "0cc8c5520f256edb8d8b33e6f0c5bc91c9d01b3a68bf6d9b21a441ec756766c0",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "stage",
+          "value": {
+            "kind": "string",
+            "value": "draft"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Release",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Release",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 Table 10.95"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/IntermediateConditionalEventBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/ConditionalEventDefinition.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}

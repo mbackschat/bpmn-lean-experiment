@@ -1,5 +1,5 @@
 /**
- * Under `orderInvariant` the ready Parallel joins of one closure are offered in join-slot order
+ * Under `orderInvariant` the Parallel joins ready at one rest fire in one round, in join-slot order
  * (docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md, "ready joins are independent"), so neither their firing order nor the
  * committed state follows the order the model declares its elements in.
  *
@@ -31,7 +31,7 @@ function started(feed: boolean, declaration: Declaration, swapped = false): Stat
   const head = [start("S"), gateway("P", "parallel")];
   const first = [task("X1"), task("Y1"), gateway("J1", "parallel"), activity("U1", userWork()), end("E1")];
   const second = [task("X2"), task("Y2"), task("M"), gateway("J2", "parallel"), activity("U2", userWork()), end("E2")];
-  const feeder = feed ? [task("K"), end("EK")] : [];
+  const feeder = feed ? [task("K")] : [];
   const fan = [flow("s", "S", "P"), flow("p1", "P", "X1"), flow("p2", "P", "Y1"), flow("p3", "P", "X2"), flow("p4", "P", "Y2")];
   const firstFlows = [flow("x1", "X1", "J1"), flow("y1", "Y1", "J1"), flow("j1", "J1", "U1"), flow("u1", "U1", "E1"),
     ...(feed ? [flow("j1k", "J1", "K"), flow("km", "K", "M")] : [])];

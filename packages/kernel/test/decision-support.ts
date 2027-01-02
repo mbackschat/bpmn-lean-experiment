@@ -17,6 +17,8 @@ export const lit = {
   bool: (value: boolean): Json => ({ bool: { value } }),
   num: (coefficient: number | bigint | string, scale = 0): Json => ({ number: { coefficient: String(coefficient), scale } }),
   str: (value: string): Json => ({ string: { value } }),
+  /** `date and time("text")`. */
+  at: (text: string): Json => ({ dateTime: { text } }),
 };
 
 export const eq = (value: Json | string): Json => ({ literal: { value } });
@@ -37,9 +39,10 @@ export const rule = (id: string, inputs: Array<Json | string>, outputs: Array<Js
   ({ id, inputs, outputs: outputs.map((entry) => (entry === "blank" || (typeof entry === "object" && "foreign" in entry) ? entry : out(entry))) });
 export const table = (hitPolicy: string, inputs: Json[], outputs: Json[], rules: Json[], aggregation: string | null = null): Json =>
   ({ table: { value: { hitPolicy, aggregation, inputs, outputs, rules } } });
-export const decision = (id: string, logic: Json, requires: string[] = []): Json => ({ id, logic, requires });
+export const decision = (id: string, logic: Json, requires: string[] = []): Json =>
+  ({ id, logic, requires, version: null, versionTag: null });
 export const resource = (decisions: Json[], over: Json = {}): Json =>
-  ({ sourceSha256: "0".repeat(64), namespace: dmn13, expressionLanguage: null, decisions, ...over });
+  ({ sourceSha256: "0".repeat(64), namespace: dmn13, expressionLanguage: null, decisions, deployment: null, tenant: null, ...over });
 
 /** `< 50`, `[40..70]` and `> 60` on the Integer `score`, the three overlapping rules of the hit-policy witnesses. */
 export function grades(id: string, hitPolicy: string, labels: [string, string, string] = ["low", "mid", "high"]): Json {
@@ -64,12 +67,25 @@ export const s = (value: string): Json => ({ kind: "string", value });
 export const n = (value: number): Json => ({ kind: "integer", value });
 export const b = (value: boolean): Json => ({ kind: "boolean", value });
 export const nil: Json = { kind: "null" };
+export const date = (epochMs: number): Json => ({ kind: "date", epochMs: String(epochMs) });
+export const dec = (coefficient: bigint | number, scale = 0): Json => ({ kind: "decimal", coefficient: String(coefficient), scale });
+/** The Double `value` by its bits; a JavaScript NaN is Java's canonical one. */
+export const dbl = (value: number): Json => ({ kind: "double", bits: String(bitsOf(value)) });
+export const bitsOf = (value: number): bigint => new BigUint64Array(new Float64Array([value]).buffer)[0]!;
 
 /** The outcome of starting `program` with `variables`; the program must be admitted. */
 export function started(program: Json, variables: Record<string, Json>): Outcome {
+  return startedUngated(program, variables, true);
+}
+
+/**
+ * The outcome of starting `program` with `variables` whether or not admission admits it, for a shape a later stage admits
+ * (R-38's decision pins); `admitted` asserts admission first.
+ */
+export function startedUngated(program: Json, variables: Record<string, Json>, admitted = false): Outcome {
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admit(decoded.value), null, "the program is admitted");
+  if (admitted) assert.equal(admit(decoded.value), null, "the program is admitted");
   const stimulus = stimulusFromJson({
     commandId: "start", kind: "start", instanceId: "I",
     variables: Object.entries(variables).map(([name, value]) => ({ name, value })),

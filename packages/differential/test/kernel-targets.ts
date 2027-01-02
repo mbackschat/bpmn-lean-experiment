@@ -5,7 +5,7 @@ import path from "node:path";
 
 import type { KernelJson } from "@bpmn-lean/bpmn-source";
 
-import { nativeLeanDriverBuildTimeoutMs, prepareNativeLeanDriver } from "../../../scripts/lean-native-driver.ts";
+import { nativeLeanDriver, nativeLeanDriverBuildTimeoutMs } from "../../../scripts/lean-native-driver.ts";
 import { leanDriverBatchTimeoutMsFor } from "../../../scripts/pipeline-budget.ts";
 import { parseStrictJson, parseWireJson } from "../../../scripts/strict-json.ts";
 import { runCommand } from "../../../scripts/run-command.ts";
@@ -15,10 +15,10 @@ const kernelDriver = "Kernel/Run.lean";
 
 /**
  * Runs `kernelRun` once with the given arguments, the checkout's build unless `binary` names another (the
- * opposite-key-order build's); the deadline covers execution only, never the build.
+ * opposite-key-order build's); the deadline covers execution only, never the check that the build is fresh.
  */
 async function runKernelDriver(args: ReadonlyArray<string>, caseCount: number, binary?: string): Promise<string> {
-  const driver = binary ?? await prepareNativeLeanDriver(kernelDriver);
+  const driver = binary ?? await nativeLeanDriver(kernelDriver);
   const started = performance.now();
   const execution = await runProcess(driver, args, leanDriverBatchTimeoutMsFor(caseCount), "utf8Fatal");
   const elapsedMs = performance.now() - started;
@@ -47,11 +47,13 @@ const normalKeyOrder = "def keyOrderOpposite : Bool := false";
 /**
  * The opposite-key-order build of `kernelRun` (KD7): the checkout's Lean inputs and `.lake/build` copied to `directory`,
  * `Kernel/State/KeyOrder.lean`'s constant set to `true`, and `kernelRun` built there. The constant's body is hidden from
- * its importers, so Lake rebuilds that module alone and relinks (4 s, 2026-11-24). Resolves to the built executable,
- * after checking that the constant occurred exactly once and that the checkout's build keeps every scope-led key order
- * and this one reverses each (`checkKeyOrientation`), so a build that did not take never reads as agreement.
+ * its importers, so Lake rebuilds that module alone and relinks (4 s, 2026-11-24). The checkout's build has
+ * to be fresh, or the copy would rebuild the whole closure. Resolves to the built executable, after checking that the
+ * constant occurred exactly once and that the checkout's build keeps every scope-led key order and this one reverses each
+ * (`checkKeyOrientation`), so a build that did not take never reads as agreement.
  */
 export async function oppositeKeyOrderKernelRun(directory: string): Promise<string> {
+  await nativeLeanDriver(kernelDriver);
   for (const input of leanInputs) cpSync(path.join(projectRoot, input), path.join(directory, input), { recursive: true });
   // A clone where the file system has one (APFS, Btrfs), else a copy; Lake's traces travel with the build.
   cpSync(path.join(projectRoot, ".lake", "build"), path.join(directory, ".lake", "build"), { recursive: true, mode: constants.COPYFILE_FICLONE });
@@ -91,10 +93,11 @@ export async function runLeanKernelScenario(programPath: string, scenarioPath: s
 
 /**
  * The Lean kernel's host-view run of one single-instance scenario file (`kernelRun --host-view`): its result, the
- * program's host requirements and definition capabilities, and the host view of every committed input.
+ * program's host requirements and definition capabilities, and the host view of every committed input. Its writes and
+ * decisions echo variable values, which may be negative Integers, so it is read as `runLeanKernelBatch`'s answers are.
  */
 export async function runLeanKernelHostView(programPath: string, scenarioPath: string): Promise<unknown> {
-  return parseWireJson(await runKernelDriver(["--host-view", programPath, scenarioPath], 1), scenarioPath);
+  return parseStrictJson(await runKernelDriver(["--host-view", programPath, scenarioPath], 1), scenarioPath);
 }
 
 /**

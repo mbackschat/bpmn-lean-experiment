@@ -89,7 +89,7 @@ test("shows unique, zero, and ambiguous correlation without a Process locator", 
   const responseLoss: {
     publication: DefinitionCorrelatedMessagePublication | undefined;
   } = { publication: undefined };
-  await page.route("**/correlated-messages/**/publications/**", async (route) => {
+  await page.route("**/correlated-messages/publications/**", async (route) => {
     attempts.push({
       pathname: new URL(route.request().url()).pathname,
       body: route.request().postDataJSON(),
@@ -107,7 +107,7 @@ test("shows unique, zero, and ambiguous correlation without a Process locator", 
   });
 
   const commandInput = panel.getByRole("textbox", {
-    name: "Command ID Retry uses this unchanged ID and unchanged Message value.",
+    name: "Command ID The engine keeps its answer to a command: the same ID gives the same answer again, and “New command” takes another one.",
     exact: true,
   });
   const valueInput = panel.getByRole("textbox", {
@@ -171,6 +171,13 @@ test("shows unique, zero, and ambiguous correlation without a Process locator", 
   expect(attempts[1]).toEqual(attempts[0]);
   for (const attempt of attempts) {
     expect(attempt.body).toEqual({
+      channel: {
+        kind: "operationMessage",
+        interfaceId: "Interface_ClearingHouse",
+        interfaceOperationId: "Operation_ConfirmSettlement",
+        messageId: "Message_SettlementConfirmed",
+      },
+      correlationKeyId: "CorrelationKey_SettlementReference",
       payload: {
         kind: "string",
         value: expect.stringMatching(/^settlement-/u),
@@ -207,8 +214,8 @@ async function startExactDefinition(
 ): Promise<PublicProcessInstanceIdentity> {
   await expect(page.getByRole("heading", { name: "Ready to start", exact: true })).toBeVisible();
   const responsePromise = page.waitForResponse((response) =>
-    response.request().method() === "POST" &&
-    new URL(response.url()).pathname.endsWith("/start")
+    response.request().method() === "PUT" &&
+    /\/starts\/[^/]+$/u.test(new URL(response.url()).pathname)
   );
   await page.getByRole("button", { name: /Start version 1/u }).click();
   const response = await responsePromise;
@@ -216,7 +223,7 @@ async function startExactDefinition(
   const result = decodeProcessInstanceStartResult(await response.json());
   expect(result.status).toBe(ProcessInstanceStartStatus.Started);
   if (result.status !== ProcessInstanceStartStatus.Started) {
-    throw new Error(`correlated Message Process was rejected: ${result.failure.evidence}`);
+    throw new Error(`correlated Message Process did not start: ${JSON.stringify(result)}`);
   }
   return result.instance;
 }
@@ -228,7 +235,7 @@ async function beginCommand(
 ): Promise<void> {
   await panel.getByRole("button", { name: "New command", exact: true }).click();
   await panel.getByRole("textbox", {
-    name: "Command ID Retry uses this unchanged ID and unchanged Message value.",
+    name: "Command ID The engine keeps its answer to a command: the same ID gives the same answer again, and “New command” takes another one.",
     exact: true,
   }).fill(commandId);
   await panel.getByRole("textbox", {

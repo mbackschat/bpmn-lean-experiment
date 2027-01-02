@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,11 +9,13 @@ import { test } from "node:test";
 import {
   ArtifactConflictError,
   ArtifactPutStatus,
+  FileArtifactStore,
 } from "@bpmn-lean/platform-artifact-store";
 import type {
   ArtifactPutRequest,
   ArtifactPutResult,
 } from "@bpmn-lean/platform-artifact-store";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   createBpmnEngineGatewayRuntime,
   DefinitionCompilationStatus,
@@ -40,6 +42,9 @@ import type {
 import { registeringEngine } from "./support/engine-registration.ts";
 
 const encoder = new TextEncoder();
+
+/** The reader cannot yet produce a notice, so the compiler stub states one. */
+const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" };
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -77,6 +82,9 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
   readonly #engine = registeringEngine();
   readonly registered = this.#engine.registered;
   readonly registerDefinitionVersion = this.#engine.registerDefinitionVersion;
+  readonly registeredVersions = this.#engine.registeredVersions;
+  readonly recordedVersion = this.#engine.recordedVersion;
+  readonly readDefinitionNotices = this.#engine.readDefinitionNotices;
   readonly #processId: string;
   readonly #gate: Promise<void>;
   readonly #timerStarts: ReadonlyArray<Readonly<{
@@ -115,6 +123,11 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
         decodedAs: "UTF-8",
       },
       diagnostics: [],
+      notices: [ignoredArrow],
+      historyDays: { kind: "none" },
+      timerStartSchedule: null,
+      userTasks: [],
+      resources: [],
       definition: {
       sourceOverlay: null,
         processId: this.#processId,
@@ -167,6 +180,7 @@ test("snapshots bytes and every scalar before the compiler can yield", async () 
     const originalDigest = sha256(originalBytes);
     const request = {
       bytes: originalBytes,
+      decisionFiles: [],
       sourceId: "original-source",
       semanticProfile: "original-profile",
       expectedSha256: originalDigest,
@@ -314,7 +328,7 @@ test("rejects the older definition schema with an actionable reset error", async
       () => new SqliteDefinitionRepository(databaseFile),
       (error: unknown) => {
         assert.ok(error instanceof DefinitionSchemaResetRequiredError);
-        assert.match(error.message, /reset the platform database/u);
+        assert.match(error.message, /keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory/u);
         return true;
       },
     );
@@ -326,18 +340,21 @@ test("rejects the older definition schema with an actionable reset error", async
 test("returns exact engine rejection diagnostics and performs zero writes", async () => {
   await withRepository(async ({ repository }) => {
     const runtime = createBpmnEngineGatewayRuntime({
+      inPersonsTime: withoutPerson,
       maxSourceBytes: 1_024,
-      parserDeadlineMs: 500,
       temporalAddress: "localhost:7233",
+      temporalTls: null,
       temporalNamespace: "default",
       temporalTaskQueue: "unused-test-queue",
       temporalConnectTimeoutMs: 100,
       profileRelations: () => [],
       servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-      effectStartToCloseMs: 1_000,
+      reportFailure: () => undefined,
+      reportRefusedCompletion: () => undefined,
     });
     const rejectedCompilation = await runtime.gateway.compileDefinition({
       bytes: encoder.encode("<not-bpmn>"),
+      resources: [],
       sourceId: "rejected-source",
       semanticProfile: "test-profile",
       expectedSha256: undefined,
@@ -360,6 +377,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
 
     const result = await service.deploy({
       bytes: encoder.encode("ignored by fixed compiler"),
+      decisionFiles: [],
       sourceId: "request-source",
       semanticProfile: "request-profile",
       expectedSha256: undefined,
@@ -370,7 +388,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
     assert.deepEqual(result.diagnostics, rejectedCompilation.diagnostics);
     assert.ok(result.diagnostics.length > 0);
     assert.deepEqual(artifacts.puts, []);
-    assert.deepEqual(await service.listLatestDefinitions(), []);
+    assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
   });
 });
 
@@ -394,6 +412,7 @@ test("a version the engine refuses to register stays stored but unlisted, and th
   await withRepository(async ({ repository }) => {
     const accepted = new AcceptedCompiler("Process_Refused");
     const refusing: DefinitionCompiler & DefinitionVersionRegistrar = {
+      ...registeringEngine(),
       compileDefinition: (request) => accepted.compileDefinition(request),
       registerDefinitionVersion: async () => ({
         status: DefinitionRegistrationStatus.Refused,
@@ -404,7 +423,7 @@ test("a version the engine refuses to register stays stored but unlisted, and th
     await assert.rejects(deployText(service, "x-1"), (error: unknown) =>
       error instanceof DefinitionEngineRegistrationError && error.code === "deployment.messageStartName" &&
       error.definition.processId === "Process_Refused" && error.definition.version === 1);
-    assert.deepEqual(serviceKeys(await service.listLatestDefinitions()), []);
+    assert.deepEqual(serviceKeys((await service.listLatestDefinitions()).definitions), []);
     assert.equal((await service.getDefinitionMetadata({ processId: "Process_Refused", version: 1 }))?.version, 1);
   });
 });
@@ -431,11 +450,11 @@ test("allocates independent positive ordinals within each process", async () => 
 
     assert.deepEqual(versions, [1, 1, 2]);
     assert.deepEqual(
-      serviceKeys(await processA.listLatestDefinitions()),
+      serviceKeys((await processA.listLatestDefinitions()).definitions),
       ["Process_A/2", "Process_B/1"],
     );
     assert.deepEqual(
-      serviceKeys(await processA.listDefinitionVersions("Process_A")),
+      serviceKeys((await processA.listDefinitionVersions("Process_A")).versions),
       ["Process_A/1", "Process_A/2"],
     );
   });
@@ -495,6 +514,37 @@ test("continues a process ordinal after reopening the SQLite file", async () => 
   });
 });
 
+test("a damaged stored file is named to the operator, and deploying the same file again repairs it for every version that has it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-damaged-file-"));
+  try {
+    await withRepository(async ({ repository }) => {
+      const reported: unknown[] = [];
+      const service = new DefinitionDeploymentService(
+        new AcceptedCompiler("Order"), new FileArtifactStore(root), repository, undefined, undefined, undefined, (error) => { reported.push(error); });
+      const source = (await deployText(service, "the model")).definition!.source;
+      await writeFile(join(root, "sha256", source.sha256), "another model");
+
+      const entry = { kind: DamagedEntryKind.DefinitionFile, processId: "Order", version: 1, sha256: source.sha256 };
+      await assert.rejects(service.getDefinitionSource({ processId: "Order", version: 1 }), (error: unknown) => {
+        assert.ok(error instanceof DefinitionArtifactIntegrityError && error instanceof DiagnosedFailure);
+        assert.deepEqual([error.diagnosis, error.entry], [FailureDiagnosis.DefinitionFileDamaged, entry]);
+        return true;
+      });
+      assert.equal(reported.length, 0);
+
+      assert.equal((await deployText(service, "the model")).definition?.version, 2);
+      assert.deepEqual(reported.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.entry]), [
+        [FailureDiagnosis.DefinitionFileRepaired, { kind: DamagedEntryKind.DefinitionFile, processId: "Order", sha256: source.sha256 }],
+      ], "a file that changed by itself may have others beside it");
+      for (const version of [1, 2]) assert.deepEqual(await service.getDefinitionSource({ processId: "Order", version }), encoder.encode("the model"));
+      await deployText(service, "the model");
+      assert.equal(reported.length, 1);
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("aborts metadata insertion when artifact publication conflicts", async () => {
   await withRepository(async ({ repository }) => {
     const bytes = encoder.encode("conflicting-artifact");
@@ -509,13 +559,14 @@ test("aborts metadata insertion when artifact publication conflicts", async () =
     await assert.rejects(
       service.deploy({
         bytes,
+        decisionFiles: [],
         sourceId: "conflict-source",
         semanticProfile: "test-profile",
         expectedSha256: undefined,
       }),
       (error: unknown) => error instanceof ArtifactConflictError,
     );
-    assert.deepEqual(await service.listLatestDefinitions(), []);
+    assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
   });
 });
 
@@ -561,11 +612,11 @@ test("returns fresh metadata and source values from the read boundary", async ()
     const deployed = await deployText(service, "defensive-source");
     assert.ok(deployed.definition !== undefined);
 
-    const firstList = await service.listLatestDefinitions();
+    const { definitions: firstList } = await service.listLatestDefinitions();
     assert.ok(firstList[0] !== undefined);
     Object.assign(firstList[0].source, { id: "mutated-return" });
     assert.equal(
-      (await service.listLatestDefinitions())[0]?.source.id,
+      (await service.listLatestDefinitions()).definitions[0]?.source.id,
       "defensive-source",
     );
 
@@ -585,12 +636,31 @@ test("returns fresh metadata and source values from the read boundary", async ()
   });
 });
 
+test("answers a deployment with the engine's notices and stores none of them", async () => {
+  await withRepository(async ({ repository }) => {
+    const service = new DefinitionDeploymentService(
+      new AcceptedCompiler("Process_Notice"),
+      new MemoryArtifactStore(),
+      repository,
+    );
+    const deployed = await deployText(service, "noticed");
+    assert.equal(deployed.status, DefinitionDeploymentStatus.Deployed);
+    if (deployed.status !== DefinitionDeploymentStatus.Deployed) return;
+    assert.deepEqual(deployed.notices, [ignoredArrow]);
+    assert.equal(Object.hasOwn(deployed.definition, "notices"), false);
+    const stored = await repository.get({ processId: "Process_Notice", version: 1 });
+    assert.ok(stored !== null);
+    assert.equal(Object.hasOwn(stored, "notices"), false);
+  });
+});
+
 async function deployText(
   service: DefinitionDeploymentService,
   text: string,
 ) {
   return await service.deploy({
     bytes: encoder.encode(text),
+    decisionFiles: [],
     sourceId: text,
     semanticProfile: "test-profile",
     expectedSha256: undefined,
@@ -600,7 +670,7 @@ async function deployText(
 function serviceKeys(
   definitions: Awaited<
     ReturnType<DefinitionDeploymentService["listLatestDefinitions"]>
-  >,
+  >["definitions"],
 ): string[] {
   return definitions
     .map(({ processId, version }) => `${processId}/${version}`);

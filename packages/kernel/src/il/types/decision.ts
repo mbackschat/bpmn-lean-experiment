@@ -9,17 +9,14 @@
  * spelling but the six lower-case names CIB registers a transformer for as `foreign`, which admission refuses
  * (`decision.typeRef`).
  */
+// guard-exception(3): DMN's column types, a separate vocabulary from JUEL's values.
 export enum TypeRefTag {
   String = "string",
   Integer = "integer",
   Boolean = "boolean",
-  /** DMN `double`: carried for A3, which converts to `Value` Double; admission refuses it (`decision.typeRef`). */
   Double = "double",
-  /**
-   * DMN `long` and `date` (`LongDataTypeTransformer`, `DateDataTypeTransformer`): carried so a later level converts to a
-   * Java Long Integer and to a Date without another shape; admission refuses both (`decision.typeRef`).
-   */
   Long = "long",
+  /** DMN `date` (`DateDataTypeTransformer`), whose values are Dates. */
   Date = "date",
   Foreign = "foreign",
 }
@@ -47,14 +44,19 @@ export enum FeelLiteralTag {
   Bool = "bool",
   Number = "number",
   String = "string",
+  DateTime = "dateTime",
 }
 
-/** A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale`, exactly as written. */
+/**
+ * A FEEL literal of the unary-test subset. A number is `coefficient × 10^-scale` and a `date and time(…)` its text, both
+ * exactly as written.
+ */
 export type FeelLiteral =
   | { readonly tag: FeelLiteralTag.Null }
   | { readonly tag: FeelLiteralTag.Bool; readonly value: boolean }
   | { readonly tag: FeelLiteralTag.Number; readonly coefficient: bigint; readonly scale: number }
-  | { readonly tag: FeelLiteralTag.String; readonly value: string };
+  | { readonly tag: FeelLiteralTag.String; readonly value: string }
+  | { readonly tag: FeelLiteralTag.DateTime; readonly text: string };
 
 export interface Interval {
   readonly low: FeelLiteral;
@@ -190,21 +192,33 @@ export interface Decision {
   readonly id: string;
   readonly logic: DecisionLogic;
   readonly requires: readonly string[];
+  /** Lean's: the decision definition's version for its key, `null` until a population stamps it, read as 1. */
+  readonly version: number | null;
+  /** Its `camunda:versionTag`. */
+  readonly versionTag: string | null;
 }
 
-/** One DMN resource the program carries, bound by its exact bytes. */
+/**
+ * One DMN resource the program carries, bound by its exact bytes; `deployment` and `tenant` are the deployment that
+ * carries it and its tenant, `null` until a population stamps them, as a carried process's are.
+ */
 export interface DecisionResource {
   readonly sourceSha256: string;
   readonly namespace: string;
   readonly expressionLanguage: string | null;
   readonly decisions: readonly Decision[];
+  readonly deployment: number | null;
+  readonly tenant: string | null;
 }
 
 /**
  * The significant digits of `coefficient`, trailing zeros dropped: at most 15 is exact both as a Decimal128 and as a
- * Java `double` (DECISION-SEMANTICS-SPEC item 4).
+ * Java `double` (DECISION-SEMANTICS-SPEC item 4). The zeros are counted from the end: `/0+$/` tries again from every zero
+ * of a run that ends elsewhere, 16 s for 100,000 of them (Node 26.14, 2026-12-27).
  */
 export function significantDigits(coefficient: bigint): number {
-  const digits = (coefficient < 0n ? -coefficient : coefficient).toString().replace(/0+$/u, "");
-  return Math.max(digits.length, 1);
+  const digits = (coefficient < 0n ? -coefficient : coefficient).toString();
+  let end = digits.length;
+  while (end > 1 && digits.charCodeAt(end - 1) === 0x30) end -= 1;
+  return end;
 }

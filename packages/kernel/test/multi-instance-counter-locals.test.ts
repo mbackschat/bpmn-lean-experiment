@@ -23,7 +23,7 @@ const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
 
 const cib: Json = {
-  evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
   multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };
 
@@ -33,20 +33,20 @@ function program(mode: string, options: Json = cib): Json {
     ...slice,
     options: { ...(slice["options"] as Json), ...options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { activity: { header: header("T", "serviceTask"), payload: {
-        work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } },
+        work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [], connector: null } } },
         envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
           completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null, outputCollection: null,
           asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null,
           inputDataItemName: "item", associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
-        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null } } } } },
+        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [] } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     ],
-    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
+    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true, listeners: [] }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true, listeners: [] }],
   };
 }
 
@@ -124,7 +124,7 @@ test("a Call's input copying a counter by source hands the called instance a Jav
   const program = withOptions({
     ...withFlows(append(looped, startEvent("TS", null, [], "T"), calling, end("TE", "none", "T"), startEvent("QS"), activity("QU", userWork()), end("QE")),
       flow("t0", "TS", "C"), flow("t1", "C", "TE"), flow("q0", "QS", "QU"), flow("q1", "QU", "QE")),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   }, cib);
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
@@ -140,4 +140,43 @@ test("a Call's input copying a counter by source hands the called instance a Jav
     ["seenCounter", { tag: "int", value: 0, carrier: "integer" }], ["seenCounter", { tag: "int", value: 1, carrier: "integer" }],
     ["seenCount", { tag: "int", value: 2, carrier: "integer" }], ["seenCount", { tag: "int", value: 2, carrier: "integer" }],
   ]);
+});
+
+/** Each command's outcome and code after `start`: `loopCounter` is an outer variable of its own there. */
+function commanded(json: Json, ...commands: Json[]): unknown[] {
+  const stimuli = [{ ...start, variables: [...start["variables"] as Json[], { name: "loopCounter", value: { kind: "string", value: "outer" } }] },
+    ...commands.map((command, index) => ({ kind: "command", commandId: `c${String(index)}`, ...command }))];
+  const { trace } = runScenario(json, { kind: "scenario", id: "mi", profile: "p", stimuli }) as { trace: Json[] };
+  return trace.filter((entry) => entry["kind"] === "command").slice(1).map((entry) => entry["code"] ?? entry["outcome"]);
+}
+const at = (elementId: string, activation: number): Json => ({ occurrence: { processInstanceId: "I", elementId, activation } });
+const setting = (...names: string[]): Json => ({ action: { kind: "setVariables", values: names.toSorted().map((name) => ({ name, value: { kind: "integer", value: 0 } })) } });
+/** CIB's rule for a name found nowhere, beside its counters. */
+const open: Json = { ...cib, undeclaredWrite: "atInstanceRoot" };
+const removing = (...names: string[]): Json => ({ action: { kind: "removeVariables", names } });
+
+test("a variable command never changes a counter the loop holds, whatever its value and whatever else it names", () => {
+  // A parallel body takes an activation of its own before its instances.
+  for (const [mode, instance] of [["parallel", 2], ["sequential", 1]] as const) {
+    const json = program(mode, open);
+    // From an instance the search finds its own `loopCounter`, and the counts in the loop's body.
+    for (const name of ["loopCounter", "nrOfInstances", "nrOfActiveInstances", "nrOfCompletedInstances"]) {
+      for (const action of [setting(name), setting("item", name), removing(name), removing("item", name)]) {
+        assert.deepEqual(commanded(json, { ...at("T", instance), ...action }), ["variable-loop-counter"], `${mode} ${JSON.stringify(action)}`);
+      }
+    }
+    assert.deepEqual(commanded(json, { ...at("T", instance), ...setting("item", "fresh") }, { ...at("T", instance), ...removing("item") }), ["committed", "committed"]);
+  }
+});
+
+test("a counter's name is an ordinary variable of a command that finds it outside every loop", () => {
+  const whole = { processInstanceId: "I" };
+  assert.deepEqual(commanded(program("parallel", open), { ...whole, ...setting("loopCounter", "nrOfInstances") }, { ...whole, ...removing("loopCounter") }),
+    ["committed", "committed"]);
+  const plain = task(activity("T", userWork()))(base());
+  const cibPlain = withOptions(plain, open);
+  assert.deepEqual(commanded(wired(cibPlain) as Json, { ...at("T", 1), ...setting("loopCounter", "nrOfInstances") }, { ...at("T", 1), ...removing("loopCounter") }),
+    ["committed", "committed"]);
+  // Where the loop holds no counter, the name found from an instance is the outer variable's.
+  assert.deepEqual(commanded(program("parallel", { ...cib, evaluator: "simpleBoolean", multiInstanceCounters: "none", multiInstanceInputFailure: "hold", multiInstanceCount: "integer" }), { ...at("T", 2), ...removing("loopCounter") }), ["committed"]);
 });

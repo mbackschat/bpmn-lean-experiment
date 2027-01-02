@@ -24,9 +24,12 @@ The Product 2 exact-version start request requires this body:
 
 ```ts
 type DefinitionVersionStartCommand = DeepReadonly<{
+  businessKey?: string;
   initialVariables: VariableBinding[];
 }>;
 ```
+
+`businessKey` gives the instance a [business key](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) of 1 to 255 characters; an instance without one leaves the member out, and an empty key is refused with 422 and a sentence. The key belongs to what a repeated start is compared by: the same `startId` with another key is a conflict, except where the platform found the instance in the engine and [nobody can compare the start data any more](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored): the answer then has `contentCompared: false`. The API keeps a key as it is sent, and the start form leaves out the spaces before and after it. A start without a key has the bytes it had before there were keys, so a start from before is still recognized.
 
 The HTTP decoder is closed and recursively validates the existing Product 1 `VariableValue` variants, safe integers, Unicode wire strings, unique names, and canonical variable-name order. Existing callers send `{ initialVariables: [] }`. Alpha's browser supplies exactly one `stringList` binding named `DataObject_InputItems` with `contract`, `invoice`, and `receipt`; this is the exact retained scenario input, not a new data type or semantic default.
 
@@ -50,7 +53,7 @@ The acceptance package owns an explicit automated preview actor as showcase code
 
 For the natural journey, the actor submits `accepted`, `flagged`, and `archived` in the retained order, querying the public current interaction before each Update without waiting on intermediate browser polling. For the interrupted journey, it submits only the `accepted` Multi-Instance completion and waits for the production deadline scheduler to fire the exact `PT5S` Boundary Timer. After the browser observes the committed `fireTimer`, the actor queries the public current interaction, takes the published escalation-task occurrence identity, and submits its exact empty completion through the ordinary content-bound Product 1 Update. The browser never receives a Workflow ID, Run ID, Task Queue, Event History, Activity attempt, or private locator.
 
-The actor does not claim or complete the tasks through Product 2 Work because the exact source intentionally carries no Human Task metadata. Metadata-free tasks remain hidden from Work, and Alpha does not weaken that authorization and form boundary merely to make the demo interactive.
+The actor does not claim or complete the tasks through Product 2 Work because the exact source intentionally carries no Human Task metadata. Since 2027-01-01 Work shows such a task [to the operations group](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) and to nobody else. Alpha does not build on that, and it does not weaken the authorization and form boundary merely to make the demo interactive.
 
 ## Required user journey
 
@@ -83,7 +86,7 @@ Excluded:
 
 - Parallel Multi-Instance, a generalized start-data editor, new variable kinds, expressions, completion conditions, non-interrupting boundaries, compensation, or another MUE content obligation;
 - changing the exact BPMN source, `PT5S` duration, retained scenario stimuli, output rules, or `openMultiInstances` meaning;
-- showing metadata-free tasks in Work, bypassing claim/form authorization, or presenting the automated actor as a human user;
+- a path of its own by which Work shows metadata-free tasks, bypassing claim/form authorization, or presenting the automated actor as a human user;
 - reconstructing progress or interruption from state differences, task turnover, platform timestamps, CIB history, or Temporal Event History;
 - a new dashboard, primary navigation destination, private showcase HTTP API, mocked semantic response, screenshot-only acceptance, or an MUE-complete claim.
 
@@ -107,13 +110,13 @@ Focused gates are the engine API, engine gateway, platform contracts, Definition
 
 The current producers and consumers are bound by the [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md#the-engine-boundary), [UI design specification](BPM-PLATFORM-UI-DESIGN-SPEC.md), [architecture](ARCHITECTURE.md), [`implementation-status-owner:BPM-PLATFORM`](BPM-PLATFORM-IMPLEMENTATION-MAP.md), [kernel status map](kernel/KERNEL-STATUS-MAP.md), [testing specification](kernel/ENGINEERING-POLICY.md#verification), showcase registry, and web source map. The Sequential Multi-Instance specification changes only if implementation evidence or its already-owned Product 2 consumer statement changes; its semantic rules do not move here.
 
-Reopen this specification if Product 1 changes the start variable domain, `openMultiInstances` shape or presence rule, direct-start recovery protocol, current-state publication boundary, User Task command identity, boundary deadline scheduling, or if Alpha requires a durable snapshot history, a production automated actor, metadata-free Work visibility, or a private API.
+Reopen this specification if Product 1 changes the start variable domain, `openMultiInstances` shape or presence rule, direct-start recovery protocol, current-state publication boundary, User Task command identity, boundary deadline scheduling, or if Alpha requires a durable snapshot history, a production automated actor, or a private API.
 
 ## Closure evidence
 
 The production-backed showcase package and root release graph bind the exact retained source digest. Both browser branches enter through Definitions and Operations, the actor uses only public current state and published interaction identity, and the acceptance owner reads Event History only after both instances terminate to verify exact Update and Timer facts and replay every actual Workflow Run. The natural route publishes `accepted`, `flagged`, `archived` in order; the interrupting route publishes the committed Timer command and escalation interaction and no aggregate output. Exact Temporal CLI 1.8.1, Server 1.31.2, SDK/testing 1.21.0, and UI 2.50.1 remain unchanged.
 
-The implementation adds no durable progress history, interactive metadata-free Work task, private control API, mock semantic response, additional semantic profile, broader Multi-Instance variant, or MUE-complete claim. Browser-session samples remain explicitly transient, and the other seven MUE content IDs remain open.
+The implementation adds no durable progress history, private control API, mock semantic response, additional semantic profile, broader Multi-Instance variant, or MUE-complete claim. Browser-session samples remain explicitly transient, and the other seven MUE content IDs remain open.
 
 The [capsule-cost ledger](https://github.com/mbackschat/bpmn-lean-experiment/blob/404a39d7/docs/CAPSULE-COST-LEDGER.md) owns the reproducible implementation range and comparison. Alpha reuses the closed Sequential Multi-Instance, confirmed-start, execution-publication, Operations, UI-kit, Workflow-chain, and replay mechanisms. Each later breadth slice stays with its named semantic or hosting owner and opens a capsule only for a new proposition, while one Beta integration owner carries the coherent catalog and Product 2 journey.
 

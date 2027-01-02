@@ -59,3 +59,17 @@ test("preserves an existing preset exactly, including non-string legacy values",
     { name: "request", value: "replacement" }, { name: "request", value: "ignored duplicate" },
   ], preset), preset);
 });
+
+test("adds a typed business key without the spaces around it, to a preset as well, and leaves an empty one out", () => {
+  const preset = { initialVariables: [{ name: "legacy", value: { kind: "string", value: "x" } }] } as const;
+  assert.deepEqual(prepareDefinitionStartCommand([], null, "  Order 4711 "), { initialVariables: [], businessKey: "Order 4711" });
+  assert.deepEqual(prepareDefinitionStartCommand([], preset, "4711"), { ...preset, businessKey: "4711" });
+  assert.deepEqual(prepareDefinitionStartCommand([], null, ""), { initialVariables: [] });
+  assert.equal(prepareDefinitionStartCommand([], preset, ""), preset);
+});
+
+test("refuses a business key of spaces alone or of more than 255 characters with a sentence", () => {
+  assert.throws(() => prepareDefinitionStartCommand([], null, "   "), { name: "TypeError", message: "The business key has only spaces. Leave the field empty for an instance without one." });
+  assert.throws(() => prepareDefinitionStartCommand([], null, "K".repeat(256)), /^TypeError: The business key must have 1 to 255 characters\./u);
+  assert.equal(prepareDefinitionStartCommand([], null, "K".repeat(255)).businessKey?.length, 255);
+});

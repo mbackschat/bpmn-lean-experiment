@@ -18,7 +18,7 @@ import type {
   PlatformServerRuntime,
 } from "@bpmn-lean/platform-server";
 import { ProcessClient, ResultKind, processInstanceWorkflowId, workflowType } from "@bpmn-lean/temporal-host/client";
-import { timerFiringWorkflowType } from "@bpmn-lean/temporal-host/host";
+import { ChainState, timerFiringWorkflowType } from "@bpmn-lean/temporal-host/host";
 import { replayHistory } from "@bpmn-lean/temporal-host/worker";
 
 import { showcaseEngineDeploymentEnvironment } from "../../engine-deployment.ts";
@@ -35,10 +35,12 @@ import {
   deleteDefinitionScheduleExpectingConflict,
   deployDefinition,
   getDefinitionSchedule,
+  getTimerStart,
   listDefinitionSchedules,
   listScheduleOccurrences,
   putDefinitionSchedule,
   putDefinitionScheduleExpectingRefusal,
+  withDateAhead,
 } from "./http-support.ts";
 import type {
   CapturedJson,
@@ -54,6 +56,7 @@ import {
   waitForExactScheduleAction,
   waitForOpenUserTask,
   waitForScheduleCleanup,
+  giveUpAfterMs,
 } from "./temporal-support.ts";
 import type { ObservedScheduleAction, TemporalHistory } from "./temporal-support.ts";
 
@@ -66,8 +69,8 @@ const environmentStartupDeadlineMs = 40_000;
  * registration, so it must outlast the steps that run before the Worker leaves.
  */
 const firedTimerDuration = { iso: "PT10S", ms: 10_000 } as const;
-/** The cancelled version's Timer Start only has to outlast the cancellation. */
-const cancelledTimerDuration = { iso: "PT4S", ms: 4_000 } as const;
+/** The Timer Start of the versions whose planned start is cancelled: it repeats, so a date that passes too early is followed by another one. */
+const repeatingTimer = "R/PT1S";
 /** The template's Start Event ID keeps its original spelling whatever duration a version rewrites. */
 const timerStartEventId = "TimerStart_PT1S";
 /** What a due action creates: its firing Workflow and, when the engine accepts the occurrence, the Process. */
@@ -84,8 +87,6 @@ const sourceUrl = new URL(
 
 test("M2 schedules engine occurrences, refuses a superseded version, decides cancellation races, and replays", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-scheduling-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m2-scheduling-service-${process.pid}`,
@@ -94,6 +95,9 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
     environmentStartupDeadlineMs,
     "M2 Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   const namespace = environmentNamespace(environment);
   const client = environment.client;
   let platform: PlatformServerRuntime | undefined;
@@ -119,6 +123,8 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
         .replace(">PT1S<", `>${duration}<`),
       "utf8",
     );
+    const repeatingVersionBytes = (revision: number): Buffer =>
+      Buffer.from(versionBytes(revision, repeatingTimer).toString("utf8").replaceAll("bpmn:timeDuration", "bpmn:timeCycle"), "utf8");
     const publicCaptures: CapturedJson<unknown>[] = [];
 
     const beforeVersionOne = Date.now();
@@ -380,7 +386,7 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
     assert.ok(completedDescription !== null);
     assert.equal(completedDescription.workflowType, workflowType);
     assert.equal(completedDescription.taskQueue, taskQueue);
-    assert.equal(completedDescription.running, false);
+    assert.equal(completedDescription.chain, ChainState.Ended);
 
     const completedHistory = await fetchHistory(handle, "scheduled version-2 Process history");
     assertCompletedTimerStartHistory(completedHistory);
@@ -433,39 +439,32 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
 
     // The third version's occurrence is cancelled before it is due, so its action never exists.
     const versionThree = await deployDefinition(origin, {
-      bytes: versionBytes(3, cancelledTimerDuration.iso),
+      bytes: repeatingVersionBytes(3),
       sourceId: "timer-start-version-3.bpmn",
       semanticProfile: profileId,
     });
     assert.equal(versionThree.value.version, 3);
-    const versionThreeOccurrences = await listScheduleOccurrences(origin, versionThree.value);
-    publicCaptures.push(versionThreeOccurrences);
-    const dueAtThree = onlyOccurrenceDueAt(versionThreeOccurrences, "version 3");
-    const workflowsBeforeCancellation = await listWorkflowIds(client, firedWorkflowTypes);
-    const cancellationScheduleId = `cancel-before-due-${process.pid}`;
-    const cancellationSchedulesBefore = await listScheduleIds(client);
-    const cancellationPut = await putDefinitionSchedule(
-      origin,
-      versionThree.value,
-      cancellationScheduleId,
-      dueAtThree,
-    );
-    publicCaptures.push(cancellationPut);
-    assert.equal(cancellationPut.value.status, "scheduled");
-    const cancellationPrivateId = requireOnlyNewIdentity(
-      cancellationSchedulesBefore,
-      await listScheduleIds(client),
-      "cancellation schedule",
-    );
-    const cancelled = await deleteDefinitionSchedule(
-      origin,
-      versionThree.value,
-      cancellationScheduleId,
-    );
-    publicCaptures.push(cancelled);
-    assert.equal(cancelled.value.status, "cancelled");
-    assert.equal(cancelled.value.instance, null);
-    await waitForScheduleCleanup(client, cancellationPrivateId);
+    const {
+      workflowsBeforeCancellation, cancellationScheduleId, cancellationPut, cancellationPrivateId, cancelled,
+    } = await withDateAhead(origin, versionThree.value, async (dueAt, attempt) => {
+      const workflowsBeforeCancellation = await listWorkflowIds(client, firedWorkflowTypes);
+      const cancellationScheduleId = `cancel-before-due-${process.pid}-${attempt}`;
+      const cancellationSchedulesBefore = await listScheduleIds(client);
+      const cancellationPut = await putDefinitionSchedule(origin, versionThree.value, cancellationScheduleId, dueAt);
+      assert.equal(cancellationPut.value.status, "scheduled");
+      const cancellationPrivateId = requireOnlyNewIdentity(
+        cancellationSchedulesBefore,
+        await listScheduleIds(client),
+        "cancellation schedule",
+      );
+      const cancelled = await deleteDefinitionSchedule(origin, versionThree.value, cancellationScheduleId);
+      assert.deepEqual([cancelled.value.status, cancelled.value.instance], ["cancelled", null]);
+      return { workflowsBeforeCancellation, cancellationScheduleId, cancellationPut, cancellationPrivateId, cancelled };
+    });
+    publicCaptures.push(cancellationPut, cancelled);
+    const describeCancelled = () => withDeadline(
+      client.schedule.getHandle(cancellationPrivateId).describe(), operationDeadlineMs, "cancelled Schedule description");
+    assert.equal((await describeCancelled()).state.paused, true);
 
     await platform.close();
     platform = await startPlatform(
@@ -492,6 +491,42 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
       workflowsBeforeCancellation,
       "a durably cancelled Schedule must start no firing and no Process",
     );
+    // It holds its identifier for two catch-up windows more, so that a create still under way makes none that fires
+    // (docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#exact-temporal-schedule-policy); its deletion after them is
+    // witnessed in packages/engine-api/test/definition-schedule.test.ts.
+    assert.equal((await describeCancelled()).state.paused, true);
+
+    // The fourth version's occurrence is planned, cancelled and planned again: it starts its one instance.
+    const versionFour = await deployDefinition(origin, {
+      bytes: repeatingVersionBytes(4),
+      sourceId: "timer-start-version-4.bpmn",
+      semanticProfile: profileId,
+    });
+    const {
+      processesBeforeReplanning, replannedId, cancelledPlan, replanned, repeatedPlan,
+    } = await withDateAhead(origin, versionFour.value, async (dueAt, attempt) => {
+      const processesBeforeReplanning = await listWorkflowIds(client, [workflowType]);
+      const [cancelledPlanId, replannedId] = [`cancelled-plan-${process.pid}-${attempt}`, `planned-again-${process.pid}-${attempt}`];
+      await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAt);
+      const cancelledPlan = await deleteDefinitionSchedule(origin, versionFour.value, cancelledPlanId);
+      assert.equal(cancelledPlan.value.status, "cancelled");
+      const replanned = await putDefinitionSchedule(origin, versionFour.value, replannedId, dueAt);
+      assert.deepEqual([replanned.status, replanned.value.status], [201, "scheduled"]);
+      const repeatedPlan = await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAt);
+      assert.deepEqual([repeatedPlan.status, repeatedPlan.value], [200, cancelledPlan.value], "the cancelled one stays so");
+      return { processesBeforeReplanning, replannedId, cancelledPlan, replanned, repeatedPlan };
+    });
+    const replannedStart = await waitForScheduleStatus(origin, versionFour.value, replannedId, DefinitionScheduleStatus.Started);
+    assert.deepEqual(
+      (await listDefinitionSchedules(origin, versionFour.value)).value.schedules.filter(({ dueAt }) => dueAt === replanned.value.dueAt),
+      [cancelledPlan.value, replannedStart.value],
+    );
+    assert.deepEqual(
+      (await listWorkflowIds(client, [workflowType])).filter((workflowId) => !processesBeforeReplanning.includes(workflowId)),
+      [processInstanceWorkflowId(taskQueue, replannedStart.value.instance.processInstanceId)],
+      "the date starts exactly one Process",
+    );
+    publicCaptures.push(cancelledPlan, replanned, repeatedPlan, replannedStart);
 
     assertPublicResponsesHidePrivateIdentities(publicCaptures, [
       privateScheduleIdOne,
@@ -525,6 +560,54 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
   }
 });
 
+test("an active timer starts its version by itself over a real Temporal, and a schedule for the same date tells the same instance", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-active-timer-"));
+  const environment = await withDeadline(
+    createCachedLocalEnvironment({ identity: `bpmn-m2-active-timer-service-${process.pid}`, downloadDirectory: temporalCacheDirectory }),
+    environmentStartupDeadlineMs,
+    "active timer Temporal environment startup",
+  );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  let platform: PlatformServerRuntime | undefined;
+  let worker: ShowcaseWorker | undefined;
+  try {
+    worker = await startWorker(environment, "active-timer");
+    platform = await startPlatform(origin, port, dataDirectory, environment.address, environmentNamespace(environment), {
+      fakeActorGroups: ["reviewers", "operators"], timerStartDefault: "active",
+    });
+    const template = await readFile(sourceUrl, "utf8");
+    const { value: version } = await deployDefinition(origin, {
+      bytes: Buffer.from(template.replace(">PT1S<", `>${firedTimerDuration.iso}<`), "utf8"), sourceId: "active-timer.bpmn", semanticProfile: profileId,
+    });
+    const deployed = await getTimerStart(origin, version);
+    assert.deepEqual([deployed.state, deployed.setBy.by, deployed.engineLacks], ["active", "default", null]);
+    const dueAt = onlyOccurrenceDueAt(await listScheduleOccurrences(origin, version), "the active version");
+    const scheduleId = `beside-the-timer-${process.pid}`;
+    await putDefinitionSchedule(origin, version, scheduleId, dueAt);
+    // The platform reads a timer again half a minute after its date passed, in rounds ten seconds apart.
+    const deadlineMs = Date.parse(dueAt) + 90_000;
+    let timer = await getTimerStart(origin, version);
+    while (timer.lastStart === null && Date.now() < deadlineMs) {
+      await delay(500);
+      timer = await getTimerStart(origin, version);
+    }
+    assert.deepEqual([timer.state, timer.pending, timer.lastStart?.dueAt, timer.notMade], ["finished", false, dueAt, []]);
+    const { value: schedule } = await waitForScheduleStatus(origin, version, scheduleId, DefinitionScheduleStatus.Started);
+    assert.equal(schedule.instance.processInstanceId, timer.lastStart?.processInstanceId);
+    assert.equal((await listWorkflowIds(environment.client, [workflowType])).length, 1, "one instance for the date");
+  } finally {
+    const cleanups = [
+      async () => { await worker?.shutdown(); }, async () => { await platform?.close(); },
+      async () => { await environment.teardown(); }, async () => { await rm(dataDirectory, { recursive: true, force: true }); },
+    ];
+    const failures: unknown[] = [];
+    for (const cleanup of cleanups) await cleanup().catch((error: unknown) => { failures.push(error); });
+    if (failures.length > 0) throw new AggregateError(failures, "active timer cleanup failed");
+  }
+});
+
 async function startWorker(
   environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>,
   role: string,
@@ -546,6 +629,8 @@ async function startPlatform(
   dataDirectory: string,
   temporalAddress: string,
   temporalNamespace: string,
+  // The schedule alone starts the occurrence.
+  timers: Readonly<{ fakeActorGroups: readonly string[]; timerStartDefault: "active" | "held" }> = { fakeActorGroups: ["reviewers", "operators"], timerStartDefault: "held" },
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
@@ -554,15 +639,15 @@ async function startPlatform(
     publicOrigin: origin,
     dataDirectory,
     maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 5_000,
     temporalAddress,
+    temporalTls: null,
     temporalNamespace,
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
+    ...timers,
   });
   try {
     assert.equal(await runtime.listen(), origin);
@@ -634,7 +719,7 @@ async function waitForScheduleStatus<Status extends DefinitionSchedule["status"]
   status: Status,
 ): Promise<CapturedJson<Extract<DefinitionSchedule, { status: Status }>>> {
   let latest: CapturedJson<DefinitionSchedule> | undefined;
-  for (let attempt = 0; attempt < 300; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await getDefinitionSchedule(origin, definition, scheduleId);
     if (latest.value.status === status) {
       return latest as CapturedJson<Extract<DefinitionSchedule, { status: Status }>>;

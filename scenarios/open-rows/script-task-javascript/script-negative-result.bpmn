@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_NegativeResult" targetNamespace="urn:bpmn-lean:script-negative-result">
+  <process id="Process_NegativeResult" name="A Script Task whose result is below zero" isExecutable="true">
+    <startEvent id="OrderReceived" name="Order received" />
+    <scriptTask id="Balance" name="Compute balance" scriptFormat="javascript" camunda:resultVariable="balance">
+      <script>parseInt(price, 10) - parseInt(quantity, 10) - 4</script>
+    </scriptTask>
+    <userTask id="Inspect" name="Inspect result" />
+    <endEvent id="OrderClosed" name="Order closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="OrderReceived" targetRef="Balance" />
+    <sequenceFlow id="Flow_Computed" sourceRef="Balance" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="OrderClosed" />
+  </process>
+</definitions>

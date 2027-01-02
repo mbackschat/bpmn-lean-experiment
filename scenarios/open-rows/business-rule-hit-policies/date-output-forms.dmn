@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DateOutputForms" name="DateOutputForms" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="dateOutputForms" name="dateOutputForms">
+    <decisionTable id="DecisionTable_dateOutputForms" hitPolicy="RULE ORDER">
+      <input id="Input_dateOutputForms" label="region">
+        <inputExpression id="InputExpression_dateOutputForms" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_dateOutputForms" name="result" typeRef="date" />
+      <rule id="Rule_dateOutputForms_1">
+        <inputEntry id="InputEntry_dateOutputForms_1"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateOutputForms_1"><text>date and time("1970-01-03T00:00:00Z")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateOutputForms_2">
+        <inputEntry id="InputEntry_dateOutputForms_2"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateOutputForms_2"><text>date and time("1970-01-03T00:00:00+02:00")</text></outputEntry>
+      </rule>
+      <rule id="Rule_dateOutputForms_3">
+        <inputEntry id="InputEntry_dateOutputForms_3"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_dateOutputForms_3"><text>date and time("1970-01-03T00:00:00.250")</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

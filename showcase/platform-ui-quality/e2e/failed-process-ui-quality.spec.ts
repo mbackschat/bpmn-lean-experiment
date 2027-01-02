@@ -84,7 +84,7 @@ test("failed History stays readable with exact export and independent unavailabl
   await page.getByRole("tab", { name: "Operator history", exact: true }).click();
   const audit = page.locator('[data-ui="operator-history"]');
   await expect(audit.getByRole("heading", { name: "Work actions (0)", exact: true })).toBeVisible();
-  await expect(audit.getByRole("heading", { name: "Incident actions (0)", exact: true })).toBeVisible();
+  await expect(audit.getByRole("heading", { name: "Operator actions (0)", exact: true })).toBeVisible();
   await expect(audit.getByRole("alert")).toHaveCount(0);
 });
 

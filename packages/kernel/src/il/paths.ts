@@ -18,6 +18,8 @@ import {
   elementWaitsForInput,
   elementGateway,
   elementHeader,
+  elementIncoming,
+  elementIsCompensationActivity,
   elementOutgoing,
   elementScope,
   elementStart,
@@ -28,6 +30,7 @@ import {
   programElement,
   programSiblings,
   programTarget,
+  scopeKindStart,
   type Element,
   type ElementId,
   type FlowId,
@@ -78,6 +81,74 @@ export function flowReaches(program: Program, sources: readonly ElementId[], tar
     if (next.includes(target)) return true;
     const fresh = [...new Set(next.filter((id) => transits(program, id) && !seen.has(id)))];
     if (fresh.length === 0) return false;
+    for (const id of fresh) seen.add(id);
+    frontier = fresh;
+  }
+  return false;
+}
+
+/**
+ * The ways a token enters `element`, one for each Sequence Flow or Link: the element it comes from, and whether each completion of
+ * that one sends it once, as all do but a non-interrupting boundary Event, which may occur again. A catching Link no flow enters
+ * sends none: its throws stand for it (`onward`). One a flow enters passes that token on too (`LinkCatchInflow.PassesOn`).
+ */
+function waysInto(program: Program, element: Element): ReadonlyArray<readonly [ElementId, boolean]> {
+  const { id } = elementHeader(element);
+  return program.elements.flatMap((source) => {
+    const event = elementEvent(source);
+    const own = event !== null && eventPayloadLinkCatch(event[1]) !== null && elementIncoming(source).length === 0 ? [] : onward(program, source).map((flow) => [flow, true] as const);
+    const caught = (elementEnvelope(source)?.boundaries ?? []).flatMap((boundary) => boundary.outgoing.map((flow) => [flow, boundary.interrupting] as const));
+    return [...own, ...caught].flatMap(([flow, once]) => (programTarget(program, flow) === id ? [[elementHeader(source).id, once] as const] : []));
+  });
+}
+
+/**
+ * What `element` may begin after: each element a token enters it from (`waysInto`), or for an element no flow enters the Scope
+ * around it, whose entry, Event Sub-Process trigger or compensation begins it.
+ */
+function sourcesOf(program: Program, element: Element): readonly ElementId[] {
+  const sources = waysInto(program, element).map(([source]) => source);
+  const { parent } = elementHeader(element);
+  return sources.length > 0 ? sources : parent === null ? [] : [parent];
+}
+
+/**
+ * Whether the flows show that a process instance begins `id` at most once: one way leads to it, from an element that is begun once
+ * itself, or none does and the Scope around it begins it once. An Event Sub-Process, a compensation handler, what lies in a loop's
+ * rounds or instances and what two flows enter may begin again, or are not shown not to. The instances of `id`'s own loop are not
+ * counted: `laterReads` holds all they read.
+ */
+export function beginsOnce(program: Program, id: ElementId): boolean {
+  const go = (fuel: number, at: ElementId): boolean => {
+    const element = fuel === 0 ? null : programElement(program, at);
+    if (element === null) return false;
+    const [first, ...others] = waysInto(program, element);
+    if (first !== undefined) return others.length === 0 && first[1] && go(fuel - 1, first[0]);
+    const scope = elementScope(element), { parent } = elementHeader(element);
+    if (elementIsCompensationActivity(element) || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
+    if (parent === null) return true;
+    const around = programElement(program, parent), envelope = around === null ? null : elementEnvelope(around);
+    return (envelope === null || (envelope.multiInstance === null && envelope.standardLoop === null)) && go(fuel - 1, parent);
+  };
+  return go(program.elements.length + 1, id);
+}
+
+/**
+ * Whether no occurrence of `later` begins in a process instance before one of `first` has: every way to it, back through the
+ * flows that enter it and the Scopes around it (`sourcesOf`), comes by `first`. Each round visits only elements not visited
+ * before, so the element count bounds the walk.
+ */
+export function beginsAfter(program: Program, first: ElementId, later: ElementId): boolean {
+  const seen = new Set<ElementId>([later]);
+  let frontier: readonly ElementId[] = [later];
+  for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
+    const sources = frontier.map((id) => {
+      const element = programElement(program, id);
+      return element === null ? [] : sourcesOf(program, element);
+    });
+    if (sources.some((from) => from.length === 0)) return false;
+    const fresh = [...new Set(sources.flat().filter((id) => id !== first && !seen.has(id)))];
+    if (fresh.length === 0) return true;
     for (const id of fresh) seen.add(id);
     frontier = fresh;
   }

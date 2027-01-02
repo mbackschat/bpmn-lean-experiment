@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import type {
+  HistoryCompleteness,
   IncidentAuditEvent,
+  IncidentAuditPage,
   IncidentAuditRequest,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
@@ -15,6 +17,10 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
+import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
+import { historyRows, joinedHistory } from "./history-rows.ts";
+import type { HistoryRow } from "./history-rows.ts";
 import { LatestRequest } from "./latest-request.ts";
 import {
   beginIncidentAuditLoad,
@@ -26,6 +32,8 @@ import type {
   ResolvedAuditFocus,
 } from "./incident-audit-load.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { recordedEventCountText } from "./recorded-event-count.ts";
+import { isRefusedReading } from "./refused-reading.ts";
 import styles from "./incident-audit-panel.module.css";
 
 export type IncidentAuditPanelProps = Readonly<{
@@ -39,7 +47,8 @@ export function IncidentAuditPanel({
   fixedIncident,
   isActive,
 }: IncidentAuditPanelProps) {
-  const [events, setEvents] = useState<readonly IncidentAuditEvent[]>([]);
+  const [history, setHistory] = useState<Pick<IncidentAuditPage, "events" | "marks">>({ events: [], marks: [] });
+  const [completeness, setCompleteness] = useState<HistoryCompleteness | null>(null);
   const [request, setRequest] = useState<IncidentAuditRequest>(() =>
     fixedIncidentRequest(fixedIncident));
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -62,7 +71,8 @@ export function IncidentAuditPanel({
     try {
       const page = await api.readAudit(exact);
       if (!sequence.current.isCurrent(activeLoad.generation)) return;
-      setEvents((current) => append ? [...current, ...page.events] : page.events);
+      setHistory((current) => append ? joinedHistory(current, page) : { events: page.events, marks: page.marks });
+      setCompleteness(page.completeness);
       setNextCursor(page.nextCursor);
       setSearched(true);
       queueAuditFocus(
@@ -73,6 +83,12 @@ export function IncidentAuditPanel({
       );
     } catch (cause: unknown) {
       if (resolveIncidentAuditFailureFocus(sequence.current, activeLoad) === null) return;
+      if (isRefusedReading(cause)) {
+        setHistory({ events: [], marks: [] });
+        setCompleteness(null);
+        setNextCursor(null);
+        setSearched(false);
+      }
       setError(errorMessage(cause));
     } finally {
       if (sequence.current.isCurrent(activeLoad.generation)) setLoading(false);
@@ -109,6 +125,7 @@ export function IncidentAuditPanel({
     void load({ ...request, cursor: nextCursor, limit: 25 }, true, "firstNew");
   }
 
+  const rows = historyRows(history);
   return (
     <section className={styles.panel} data-ui="incident-audit" aria-labelledby={fixedIncident === undefined ? "incident-audit-heading" : "incident-detail-audit-heading"}>
       <div className={styles.heading}>
@@ -131,15 +148,16 @@ export function IncidentAuditPanel({
       ) : null}
 
       <p ref={status} tabIndex={-1} className={styles.status} role="status">
-        {loading ? "Loading incident action audit…" : searched ? `${events.length} recorded actions shown.` : "Incident action audit is ready."}
+        {loading ? "Loading incident action audit…" : searched ? recordedEventCountText(history.events.length) : "Incident action audit is ready."}
       </p>
+      {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} isFiltered={Object.keys(request).length > 0 && request.hostingProcessInstanceId === undefined} />}
       {error === null ? null : <p role="alert" ref={errorAlert} tabIndex={-1} className={styles.error}>{error}</p>}
-      {!loading && error === null && searched && events.length === 0
+      {!loading && error === null && searched && rows.length === 0
         ? <p className={styles.empty}>No platform incident actions match these filters.</p>
         : null}
-      {events.length === 0 ? null : <IncidentAuditTable events={events} />}
+      {rows.length === 0 ? null : <IncidentAuditTable rows={rows} />}
       {nextCursor === null ? null : (
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           isDisabled={loading}
           onPress={loadNext}
@@ -159,11 +177,11 @@ function AuditFilters({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }>) {
   return (
-    <form className={styles.filters} onSubmit={onSubmit}>
+    <form data-only-shows className={styles.filters} onSubmit={onSubmit}>
       <label>Actor ID<input disabled={disabled} name="actorId" /></label>
       <label>Hosting Process instance<input disabled={disabled} name="hostingProcessInstanceId" /></label>
       <label>Incident Process instance<input disabled={disabled} name="incidentProcessInstanceId" /></label>
-      <label>Service Task element<input disabled={disabled} name="incidentElementId" /></label>
+      <label>Step<input disabled={disabled} name="incidentElementId" /></label>
       <label>Activation<input disabled={disabled} min={1} name="incidentActivation" type="number" /></label>
       <label>Generation<input disabled={disabled} min={1} name="incidentGeneration" type="number" /></label>
       <label>
@@ -171,15 +189,17 @@ function AuditFilters({
         <select disabled={disabled} name="actionKind" defaultValue="">
           <option value="">All actions</option>
           <option value="retryIncident">Retry</option>
-          <option value="cancelIncidentProcess">Cancel Process</option>
+          <option value="cancelIncidentProcess">Cancel Process (incident)</option>
+          <option value="cancelInstance">Cancel Process (instance)</option>
+          <option value="releaseHeldStep">Allow one more attempt</option>
         </select>
       </label>
-      <Button type="submit" isDisabled={disabled}>Apply audit filters</Button>
+      <Button everyPress type="submit" isDisabled={disabled}>Apply audit filters</Button>
     </form>
   );
 }
 
-function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAuditEvent[] }>) {
+function IncidentAuditTable({ rows }: Readonly<{ rows: readonly HistoryRow<IncidentAuditEvent>[] }>) {
   const columns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
     id: "event",
     header: "Event",
@@ -202,28 +222,28 @@ function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAudi
     cell: (event) => <code>{event.hostingProcessInstanceId}</code>,
   }, {
     id: "incident",
-    header: "Incident",
-    responsiveLabel: "Incident",
+    header: "Incident, held step or instance",
+    responsiveLabel: "Incident, held step or instance",
     cardWidth: DataTableCardWidth.Full,
-    cell: (event) => <code>{auditIncidentLabel(event)}</code>,
+    cell: (event) => <code>{auditedSubjectLabel(event)}</code>,
   }, {
     id: "action",
     header: "Action",
     responsiveLabel: "Action",
-    cell: (event) => <><code>{event.actionId}</code><br />{auditActionLabel(event.actionKind)}</>,
+    cell: (event) => <><code>{event.actionId}</code><br />{auditedIncidentActionLabel(event.actionKind)}</>,
   }, {
     id: "outcome",
     header: "Outcome",
     responsiveLabel: "Outcome",
-    cell: (event) => event.outcome,
+    cell: (event) => auditedIncidentOutcomeLabel(event),
   }];
   return (
     <DataTable
       aria-label="Incident action audit"
-      columns={columns}
+      columns={historyColumns(columns, rows)}
       responsiveMode={DataTableResponsiveMode.Cards}
-      rowId={(event) => event.eventId}
-      rows={events}
+      rowId={(row) => row.id}
+      rows={rows}
     />
   );
 }
@@ -248,7 +268,9 @@ export function auditRequestFromForm(form: FormData): IncidentAuditRequest {
   if (
     actionKind !== undefined &&
     actionKind !== "retryIncident" &&
-    actionKind !== "cancelIncidentProcess"
+    actionKind !== "cancelIncidentProcess" &&
+    actionKind !== "cancelInstance" &&
+    actionKind !== "releaseHeldStep"
   ) {
     throw new TypeError("Unknown incident audit action.");
   }
@@ -292,20 +314,6 @@ function optionalPositiveInteger(form: FormData, name: string): number | undefin
     throw new TypeError(`${name} must be a positive integer.`);
   }
   return value;
-}
-
-function auditIncidentLabel(event: IncidentAuditEvent): string {
-  const { effectId } = event.incidentId;
-  return `${effectId.processInstanceId} / ${effectId.elementId} / activation ${effectId.activation} / generation ${event.incidentId.generation}`;
-}
-
-function auditActionLabel(kind: IncidentAuditEvent["actionKind"]): string {
-  switch (kind) {
-    case "retryIncident":
-      return "Retry";
-    case "cancelIncidentProcess":
-      return "Cancel Process";
-  }
 }
 
 function queueAuditFocus(

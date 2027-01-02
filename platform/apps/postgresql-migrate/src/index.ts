@@ -9,3 +9,6 @@ export {
   platformPostgresqlMigrationDirectories,
   runPlatformPostgresqlMigrations,
 } from "./migration-composition.js";
+export {
+  reportPlatformPostgresqlMigrationFailure,
+} from "./migration-failure.js";

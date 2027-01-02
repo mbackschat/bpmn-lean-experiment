@@ -11,7 +11,7 @@ import path from "node:path";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { compareCanonicalStrings, parseWireJsonBytes } from "./strict-json.ts";
+import { compareCanonicalStrings, parseSchemaBytes, parseWireJsonBytes } from "./strict-json.ts";
 
 const populationSuffix = ".population-scenario.json";
 const schemaBaseId = "https://bpmn-lean.local/schemas";
@@ -113,7 +113,7 @@ export async function populationEvidenceValidator(projectRoot: string) {
   const ajv = new Ajv2020({ allErrors: true, strict: true, strictTuples: false });
   for (const name of ["scenario.schema.json", "canonical-result.schema.json", "cibseven-evidence.schema.json",
     "cibseven-population-evidence.schema.json"]) {
-    ajv.addSchema(parseWireJsonBytes(await readFile(path.join(projectRoot, "contracts/schemas", name)), name) as object);
+    ajv.addSchema(parseSchemaBytes(await readFile(path.join(projectRoot, "contracts/schemas", name)), name) as object);
   }
   const validate = ajv.getSchema(`${schemaBaseId}/cibseven-population-evidence.schema.json`);
   if (validate === undefined) throw new Error("population evidence schema is not registered");

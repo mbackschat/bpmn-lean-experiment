@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import {
   platformPostgresqlMigrationDirectories,
   readPlatformPostgresqlMigrationConfig,
+  reportPlatformPostgresqlMigrationFailure,
 } from "@bpmn-lean/platform-postgresql-migrate";
+import { MigrationPrefixMismatchError } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 const projectRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 const executablePath = fileURLToPath(new URL("../dist/main.js", import.meta.url));
@@ -71,19 +73,39 @@ test("binds the six migration owners in exact order without consulting cwd", () 
   assert.ok(Object.isFrozen(before));
 });
 
-test("fails closed without disclosing a rejected credential", () => {
-  const credential = "https://migration-user:do-not-print@database.invalid/platform";
-  const result = spawnSync(process.execPath, [executablePath], {
+const migrateWith = (connectionString: string) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [executablePath], {
     cwd: path.parse(process.cwd()).root,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      PLATFORM_POSTGRESQL_MIGRATION_URL: credential,
-    },
+    env: { ...process.env, PLATFORM_POSTGRESQL_MIGRATION_URL: connectionString },
   });
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  assert.equal(result.stderr, "PostgreSQL migration failed.\n");
-  assert.equal(`${result.stdout}${result.stderr}`.includes(credential), false);
-  assert.equal(`${result.stdout}${result.stderr}`.includes("do-not-print"), false);
+  return { status, stdout, stderr };
+};
+
+test("tells a rejected setting by its name and never by its value", () => {
+  assert.deepEqual(migrateWith("https://migration-user:do-not-print@database.invalid/platform"), {
+    status: 1, stdout: "", stderr: "PLATFORM_POSTGRESQL_MIGRATION_URL must use the postgresql scheme and name a host\n",
+  });
+});
+
+test("tells the class and the code of what kept it from the database, and nothing of the address", () => {
+  const { status, stdout, stderr } = migrateWith("postgresql://migration-user:do-not-print@127.0.0.1:1/platform");
+  const { error, ...facts } = JSON.parse(stderr);
+  assert.deepEqual([status, stdout, facts], [1, "", { event: "migrationFailure", message: "The PostgreSQL migration failed" }]);
+  assert.deepEqual([error.name, error.code, "message" in error], ["Error", "ECONNREFUSED", false]);
+  assert.doesNotMatch(stderr, /do-not-print|migration-user|127\.0\.0\.1/u);
+});
+
+test("tells a migration that refused from one that the database or its release stopped", () => {
+  const told = (error: Error) => {
+    const lines: string[] = [];
+    reportPlatformPostgresqlMigrationFailure(error, (line) => { lines.push(line); });
+    assert.equal(lines.length, 1);
+    assert.doesNotMatch(lines[0]!, /quoted/u);
+    const { name, code } = JSON.parse(lines[0]!).error;
+    return [name, code];
+  };
+  class DatabaseError extends Error { code = "P0001"; }
+  assert.deepEqual(told(new DatabaseError("the instance quoted is stored twice")), ["DatabaseError", "P0001"]);
+  assert.deepEqual(told(new MigrationPrefixMismatchError(["quoted"], [])), ["MigrationPrefixMismatchError", undefined]);
 });

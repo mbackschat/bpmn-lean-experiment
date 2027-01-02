@@ -1,7 +1,6 @@
 import {
-  decodeCanonicalExecutionPublicationExport,
   decodeExecutionPublicationExport,
-  decodeExecutionPublicationPage,
+  decodePublicExecutionPublicationPage,
   decodePublicApiErrorResponse,
   executionPublicationExportFormat,
   executionPublicationExportPath,
@@ -9,14 +8,22 @@ import {
   ExecutionPublicationApiErrorCodes,
   ExecutionPublicationUnavailableMessage,
   parseWireJson,
+  ProjectionFreshnessHttpHeader,
   publicationIdentityForPublicProcessInstance,
+  samePublicationIdentity,
+  serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
 import type {
   CommittedTransitionBatch,
+  ExecutionHistoryGap,
   ExecutionPublicationExport,
+  PublicationIdentity,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { thisInstant, withAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
+import { browserFetch } from "./browser-fetch.ts";
 import { LatestRequest } from "./latest-request.ts";
 
 const publicationPageLimit = 100;
@@ -29,13 +36,18 @@ const movedHeadRereadLimit = 2;
 const jsonMediaType = "application/json";
 
 export type ExecutionPublicationDownload = Readonly<{
-  bytes: Uint8Array;
+  file: Blob;
   filename: string;
 }>;
 
+/** In local mode nobody reads an instance in the background. Such a server does not say how fresh its reading is, and a shared one always does. */
+export type ShownExecution = Aging<ExecutionPublicationExport & Readonly<{ inLocalMode: boolean }>>;
+
 export type ProcessExecutionApi = Readonly<{
-  getComplete(instance: PublicProcessInstanceIdentity): Promise<ExecutionPublicationExport>;
-  getExport(instance: PublicProcessInstanceIdentity): Promise<ExecutionPublicationDownload>;
+  /** `held` is what an earlier reading of the instance answered, which this one reads on from. */
+  getComplete(instance: PublicProcessInstanceIdentity, held?: ShownExecution): Promise<ShownExecution>;
+  /** `end` ends the request, and with it the server's reading, once nobody waits for the file. */
+  getExport(instance: PublicProcessInstanceIdentity, end?: AbortSignal): Promise<ExecutionPublicationDownload>;
   invalidate(): void;
 }>;
 
@@ -52,9 +64,26 @@ export class ProcessExecutionApiError extends Error {
 }
 
 export class ProcessExecutionUnavailableError extends Error {
+  /** `message` is the server's reason, where it gave one. */
   constructor(message: string = ExecutionPublicationUnavailableMessage) {
     super(message);
     this.name = "ProcessExecutionUnavailableError";
+  }
+}
+
+/** An export that began to arrive and did not end. `message` is for the reader of the page. */
+export class ProcessExecutionIncompleteDownloadError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("The file arrived incomplete, so it was not saved. The server's log may say why.", options);
+    this.name = "ProcessExecutionIncompleteDownloadError";
+  }
+}
+
+/** A newer request, or the end of the view, took the place of this one: it says nothing of the publication. */
+export class ProcessExecutionSupersededError extends Error {
+  constructor() {
+    super("The committed execution request was superseded.");
+    this.name = "ProcessExecutionSupersededError";
   }
 }
 
@@ -62,6 +91,14 @@ export class ProcessExecutionProtocolError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "ProcessExecutionProtocolError";
+  }
+}
+
+/** An error that is not the platform's own, as a proxy answers while the server is started anew: it says nothing of the instance. */
+export class ProcessExecutionForeignAnswerError extends ProcessExecutionProtocolError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ProcessExecutionForeignAnswerError";
   }
 }
 
@@ -78,18 +115,36 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
       throw new TypeError("Process execution API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
+  /**
+   * The complete history of the instance. `held` is what an earlier reading answered: only what follows its head is asked for, so
+   * that an instance that did not go on costs one request however long its history is. Where the server refuses that cursor or
+   * answers what does not go on from `held`, as it can after a restore of its database, everything is loaded anew, once.
+   */
   async getComplete(
     requestedInstance: PublicProcessInstanceIdentity,
-  ): Promise<ExecutionPublicationExport> {
+    held?: ShownExecution,
+  ): Promise<ShownExecution> {
     const instance = snapshotInstance(requestedInstance);
     const identity = publicationIdentityForPublicProcessInstance(instance);
     const generation = this.#publicationRequests.begin();
-    const batches: CommittedTransitionBatch[] = [];
-    let afterRevision = 0;
-    let observedHead = 0;
+    if (held !== undefined && samePublicationIdentity(held, identity)) {
+      try {
+        return await this.#readOn(identity, generation, held);
+      } catch (error: unknown) {
+        if (!doesNotGoOn(error)) throw error;
+      }
+    }
+    return await this.#readOn(identity, generation);
+  }
+
+  async #readOn(identity: PublicationIdentity, generation: number, held?: ShownExecution): Promise<ShownExecution> {
+    const batches: CommittedTransitionBatch[] = [...held?.batches ?? []];
+    const gaps: ExecutionHistoryGap[] = [...held?.gaps ?? []];
+    let afterRevision = held?.headRevision ?? 0;
+    let observedHead = afterRevision;
     let movedHeadReads = 0;
 
     while (true) {
@@ -98,13 +153,14 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         afterRevision,
         limit: publicationPageLimit,
       })), { headers: { accept: jsonMediaType } });
+      const cameAt = thisInstant();
       this.#requireCurrent(this.#publicationRequests, generation);
       if (response.status !== 200) await this.#throwApiError(response);
       const value = await readStrictJson(response);
       this.#requireCurrent(this.#publicationRequests, generation);
       let page;
       try {
-        page = decodeExecutionPublicationPage(value, {
+        page = decodePublicExecutionPublicationPage(value, {
           ...identity,
           afterRevision,
           limit: publicationPageLimit,
@@ -125,16 +181,23 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         continue;
       }
       batches.push(...page.batches);
+      gaps.push(...page.gaps);
       if (page.current !== null) {
-        const candidate = {
+        const candidate: ExecutionPublicationExport = {
           format: executionPublicationExportFormat,
           ...identity,
           headRevision: page.headRevision,
           batches,
+          gaps,
           current: page.current,
         };
         try {
-          return decodeExecutionPublicationExport(candidate, identity);
+          return withAge({
+            // What is read on is whole by construction, as each page is checked to begin at the revision asked from. Checking
+            // all of it again at each reading would cost with the length of the history.
+            ...held === undefined ? decodeExecutionPublicationExport(candidate, identity) : candidate,
+            inLocalMode: !response.headers.has(ProjectionFreshnessHttpHeader.ObservedAfterEpochMs),
+          }, response.headers, cameAt);
         } catch (cause: unknown) {
           throw new ProcessExecutionProtocolError(
             "complete execution publication violates the public contract",
@@ -151,28 +214,20 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
 
   async getExport(
     requestedInstance: PublicProcessInstanceIdentity,
+    end?: AbortSignal,
   ): Promise<ExecutionPublicationDownload> {
-    const instance = snapshotInstance(requestedInstance);
-    const identity = publicationIdentityForPublicProcessInstance(instance);
+    const identity = publicationIdentityForPublicProcessInstance(requestedInstance);
     const generation = this.#exportRequests.begin();
     const response = await this.#fetch(this.#url(
       executionPublicationExportPath(identity.processInstanceId),
-    ), { headers: { accept: jsonMediaType } });
+    ), { headers: { accept: jsonMediaType }, signal: end ?? null });
     this.#requireCurrent(this.#exportRequests, generation);
     if (response.status !== 200) await this.#throwApiError(response);
     requireJsonMediaType(response, "execution publication export");
     const filename = requireAttachmentFilename(response.headers.get("content-disposition"));
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const file = await wholeFile(response, identity.processInstanceId);
     this.#requireCurrent(this.#exportRequests, generation);
-    try {
-      decodeCanonicalExecutionPublicationExport(bytes, identity);
-    } catch (cause: unknown) {
-      throw new ProcessExecutionProtocolError(
-        "execution publication export is not the exact canonical representation",
-        { cause },
-      );
-    }
-    return { bytes: bytes.slice(), filename };
+    return { file, filename };
   }
 
   invalidate(): void {
@@ -186,9 +241,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
 
   #requireCurrent(requests: LatestRequest, generation: number): void {
     if (!requests.isCurrent(generation)) {
-      throw new ProcessExecutionUnavailableError(
-        "The committed execution request was superseded.",
-      );
+      throw new ProcessExecutionSupersededError();
     }
   }
 
@@ -200,17 +253,13 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         ExecutionPublicationApiErrorCodes,
       );
     } catch (cause: unknown) {
-      throw new ProcessExecutionProtocolError(
+      throw new ProcessExecutionForeignAnswerError(
         "execution publication API error violates the public contract",
         { cause },
       );
     }
-    if (
-      response.status === 503 &&
-      decoded.error.code === "executionPublicationUnavailable" &&
-      decoded.error.message === ExecutionPublicationUnavailableMessage
-    ) {
-      throw new ProcessExecutionUnavailableError();
+    if (response.status === 503 && decoded.error.code === "executionPublicationUnavailable") {
+      throw new ProcessExecutionUnavailableError(decoded.error.message);
     }
     throw new ProcessExecutionApiError(
       response.status,
@@ -220,13 +269,11 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
   }
 }
 
-/** Starts a browser download without reserializing the already verified canonical bytes. */
+/** Starts a browser download of the file as it arrived. */
 export function downloadExecutionPublication(
   download: ExecutionPublicationDownload,
 ): void {
-  const owned = new ArrayBuffer(download.bytes.byteLength);
-  new Uint8Array(owned).set(download.bytes);
-  const url = URL.createObjectURL(new Blob([owned], { type: jsonMediaType }));
+  const url = URL.createObjectURL(download.file);
   try {
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -237,10 +284,17 @@ export function downloadExecutionPublication(
   }
 }
 
+/** Whether the server refused the cursor or answered what does not go on from what is held. Of an error page that is not the server's neither is known. */
+function doesNotGoOn(error: unknown): boolean {
+  return (error instanceof ProcessExecutionProtocolError && !(error instanceof ProcessExecutionForeignAnswerError)) || (error instanceof ProcessExecutionApiError && error.status === 400);
+}
+
 async function readStrictJson(response: Response): Promise<unknown> {
   requireJsonMediaType(response, "execution publication");
+  // A body that breaks off is no answer, and its error stays what it is: only what came in full can break the contract.
+  const bytes = new Uint8Array(await response.arrayBuffer());
   try {
-    return parseWireJson(new Uint8Array(await response.arrayBuffer()));
+    return parseWireJson(bytes);
   } catch (cause: unknown) {
     throw new ProcessExecutionProtocolError(
       "execution publication API returned malformed JSON",
@@ -255,6 +309,40 @@ function requireJsonMediaType(response: Response, label: string): void {
   if (mediaType !== jsonMediaType) {
     throw new ProcessExecutionProtocolError(`${label} has an unexpected media type`);
   }
+}
+
+/**
+ * The body of an answer, as a file only where all of it came. The page does not read it: the server judges the history that
+ * it sends, part by part, and ends the answer short where it finds a fault too late to refuse.
+ */
+async function wholeFile(response: Response, processInstanceId: string): Promise<Blob> {
+  let file: Blob;
+  try {
+    file = await response.blob();
+  } catch (cause: unknown) {
+    throw new ProcessExecutionIncompleteDownloadError({ cause });
+  }
+  const length = response.headers.get("content-length");
+  // Where a coding is named, the length is that of the coded bytes, and the file holds the decoded ones.
+  if (length !== null && response.headers.get("content-encoding") === null && file.size !== Number(length)) {
+    throw new ProcessExecutionIncompleteDownloadError();
+  }
+  if (!await endsAsWhole(file, processInstanceId)) throw new ProcessExecutionIncompleteDownloadError();
+  return file;
+}
+
+/**
+ * Whether `file` ends as a whole export does. A proxy may drop the length and end an answer by closing the connection, which
+ * looks like the answer's own end. The file is canonical JSON, whose last two members are the head revision and the
+ * instance, and the server writes them after every batch. An occurrence within a batch ends with the instance too, so the
+ * head revision before it is looked for as well.
+ */
+async function endsAsWhole(file: Blob, processInstanceId: string): Promise<boolean> {
+  const named = serializeCanonicalExecutionPublicationValue({ processInstanceId }).subarray(1);
+  // Forty bytes are more than the head revision and its name take.
+  const end = await file.slice(-(named.byteLength + 40)).text();
+  const last = new TextDecoder().decode(named);
+  return end.endsWith(last) && /"headRevision":\d+,$/u.test(end.slice(0, -last.length));
 }
 
 function requireAttachmentFilename(value: string | null): string {

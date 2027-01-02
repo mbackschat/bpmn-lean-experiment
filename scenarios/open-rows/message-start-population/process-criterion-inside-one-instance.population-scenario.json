@@ -1,0 +1,174 @@
+{
+  "kind": "populationScenario",
+  "id": "message-start-population-process-criterion-inside-one-instance",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "invoice-collection",
+      "bpmn": {
+        "id": "message-start-population-invoice-collection",
+        "relativePath": "scenarios/open-rows/message-start-population/invoice-collection.bpmn",
+        "sha256": "28c93858506b876431333cc7af2318cd52bc76b0b59ecd94701aa002e4f2571b",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "payment-arrival",
+      "bpmn": {
+        "id": "message-start-population-payment-arrival",
+        "relativePath": "scenarios/open-rows/message-start-population/payment-arrival.bpmn",
+        "sha256": "4b0b18a67c0dc62b81e6281ae78a7783a7ee4ddfc93deb26467b60665fccf0ed",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "invoice-collection",
+      "instanceId": "Order_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-Order_1",
+        "instanceId": "Order_1",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "invoice-collection",
+      "instanceId": "Order_2",
+      "at": 10,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-Order_2",
+        "instanceId": "Order_2",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "B-2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "invoice-collection",
+      "instanceId": "Order_3",
+      "at": 20,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s03-start-Order_3",
+        "instanceId": "Order_3",
+        "variables": [
+          {
+            "name": "invoice",
+            "value": {
+              "kind": "string",
+              "value": "B-2"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "C-3"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "s04-publish-invoice-of-two-orders",
+      "address": {
+        "name": "paymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "invoice"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "B-2"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 30
+    },
+    {
+      "kind": "publish",
+      "commandId": "s05-publish-invoice-inside-one-order",
+      "address": {
+        "name": "paymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "invoice"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "C-3"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 40
+    },
+    {
+      "kind": "publish",
+      "commandId": "s06-publish-invoice-any",
+      "address": {
+        "name": "paymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "invoice"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "A-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "any",
+      "at": 50
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.4.2",
+      "BPMN 2.0.2 Clause 8.4.11",
+      "BPMN 2.0.2 Clause 10.4.1",
+      "BPMN 2.0.2 Clause 10.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/runtime/DefaultCorrelationHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/MessageCorrelationBuilderImpl.java",
+      "engine/src/main/resources/org/cibseven/bpm/engine/impl/mapping/entity/Execution.xml"
+    ]
+  }
+}

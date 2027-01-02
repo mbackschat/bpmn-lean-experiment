@@ -11,13 +11,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { activity, base, end, flow, gateway, loop, scope, start, withOptions, wired } from "./admission-refusal-support.ts";
+import { activity, base, compensationTrigger, end, eventSubProcess, flow, gateway, loop, scope, start, withOptions, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { chain, compensateAll, handlerTask, parts, userTask } from "./compensation-support.ts";
 import { runScenario } from "./lean-paired.ts";
 
 const counters: Json = {
-  evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
   multiInstanceCounters: "cibLocals", implicitCompensation: "everySubProcess", branchSchedule: "declarationDepthFirst",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };
@@ -77,16 +77,18 @@ test("a compensated Multi-Instance body's context and its first instance's are n
 });
 
 test("two instances of a parallel Multi-Instance Sub-Process restored at once publish two contexts", () => {
-  // Under `orderInvariant` the instance records of one closure are unordered, so both groups begin together (I1 (d)).
-  const program = withOptions(wired({
+  // Under `orderInvariant` the instance records of one closure are unordered, so both instances' handlers begin together
+  // (I1 (d)): the Compensation Event Sub-Process `HT` of each, in the context restored from its instance.
+  const program = wired({
     ...base(), variables: ["items"],
-    elements: [start("S"), scope("M", "embedded", {}, { multiInstance: loop({ mode: "parallel", outputDataItem: null }) }),
-      start("MS", null, [], "M"), scope("N", "embedded", {}, { compensationHandlers: ["HT"] }, "M"), start("NS", null, [], "N"),
-      activity("NT", "manual", {}, "N"), end("NE", "none", "N"), end("ME", "none", "M"), handlerTask("HT", "M"), userTask("X"), end("E", compensateAll)],
-    flows: [flow("sm", "S", "M"), flow("m0", "MS", "N"), flow("m1", "N", "ME"), flow("n0", "NS", "NT"), flow("n1", "NT", "NE"),
-      flow("mx", "M", "X"), flow("xe", "X", "E")],
-  }), { implicitCompensation: "everySubProcess" });
-  const states = publishedStates(program, [begin(items("a", "b")), complete("x", "X"), complete("h1", "HT"), complete("h2", "HT", 2)]);
+    elements: [start("S"), scope("M", "embedded", {}, { compensationHandlers: ["HT"], multiInstance: loop({ mode: "parallel", outputDataItem: null }) }),
+      start("MS", null, [], "M"), activity("N", "manual", {}, "M"), end("ME", "none", "M"), userTask("X"), end("E", compensateAll),
+      scope("HT", eventSubProcess(compensationTrigger, false), {}, {}, "M"), start("HS", compensationTrigger, [], "HT"),
+      userTask("HU", null, "HT"), end("HE", "none", "HT")],
+    flows: [flow("sm", "S", "M"), flow("m0", "MS", "N"), flow("m1", "N", "ME"), flow("mx", "M", "X"), flow("xe", "X", "E"),
+      flow("h0", "HS", "HU"), flow("h1", "HU", "HE")],
+  });
+  const states = publishedStates(program, [begin(items("a", "b")), complete("x", "X"), complete("h1", "HU"), complete("h2", "HU", 2)]);
   assert.deepEqual(contexts(states[1]), ["compensationContext:M:1 item=\"a\"", "compensationContext:M:2 item=\"b\""]);
 });
 

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  MessageStartApiErrorCodes,
   MessageStartPublicationStatus,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -11,11 +13,15 @@ import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 import {
+  HeldStartAddress,
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
+  MessageStartPublicationProgramChangedError,
+  MessageStartPublicationUnregisteredError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationValidationError,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -25,6 +31,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const messageStart = {
   startEventId: "MessageStart_Order",
@@ -87,6 +94,7 @@ test("maps first acceptance, accepted retry, and non-success PUT states exactly"
     assert.deepEqual(fixture.puts, [{
       publicationId: "publication/one",
       request: putBody,
+      actorId: "anna",
     }]);
   }
 });
@@ -104,14 +112,19 @@ test("returns every public GET state as 200 and returns missing as route-owned 4
     publicationRequest("GET"),
   );
   assert.equal(missing?.status, 404);
-  assert.equal(await responseCode(missing), PublicApiErrorCode.NotFound);
+  assert.deepEqual(await responseJson(missing), { error: { code: PublicApiErrorCode.NotFound, message:
+    "The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same PUT again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance." } });
+
+  // Nothing failed, so nothing is reported, which the fixture would refuse.
+  const underWay = await createFixture({ getError: new MessageStartPublicationUnderWayError() }).routes.handle(publicationRequest("GET"));
+  assert.deepEqual([underWay?.status, underWay?.headers.get("retry-after"), await responseCode(underWay)], [503, "5", PublicApiErrorCode.StartUndecided]);
 });
 
 test("rejects an oversized streamed publication body before service entry", async () => {
   const fixture = createFixture();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new Uint8Array(4_097));
+      controller.enqueue(new Uint8Array(7_169));
       controller.close();
     },
   });
@@ -167,7 +180,7 @@ test("rejects malformed, unsupported, and query PUT input before service entry",
       request: publicationRequest("PUT", {
         headers: {
           "content-type": "application/json",
-          "content-length": "4097",
+          "content-length": "7169",
         },
         body: "{}",
       }),
@@ -187,10 +200,29 @@ test("rejects malformed, unsupported, and query PUT input before service entry",
   }
 });
 
+test("a publication takes a business key of 1 to 255 characters and says of any other what is wrong", async () => {
+  // A client that writes JSON in ASCII alone sends such a character as an escape of twelve bytes.
+  const escaped = JSON.stringify({ ...putBody, businessKey: "KEY" }).replace("KEY", "\\ud83d\\ude80".repeat(255));
+  for (const body of [JSON.stringify({ ...putBody, businessKey: " 4711 " }), escaped]) {
+    const fixture = createFixture();
+    assert.equal((await fixture.routes.handle(putRequest(body)))?.status, 201);
+    assert.deepEqual(fixture.puts.map(({ request }) => request), [JSON.parse(body)]);
+  }
+  for (const businessKey of ["", "x".repeat(256), 4711, null]) {
+    const fixture = createFixture();
+    const response = await fixture.routes.handle(putRequest(JSON.stringify({ ...putBody, businessKey })));
+    assert.equal(response?.status, 422);
+    assert.deepEqual(await responseJson(response), { error: {
+      code: PublicApiErrorCode.InvalidRequest, message: "The business key must have 1 to 255 characters. Leave it out for an instance without one.",
+    } });
+    assert.deepEqual(fixture.puts, []);
+  }
+});
+
 test("maps changed-target conflict and all private failures without evidence leakage", async () => {
   const cases = [
     {
-      error: new MessageStartPublicationConflictError("changed Interface Operation"),
+      error: new MessageStartPublicationConflictError(HeldStartAddress.OtherStart),
       status: 409,
       code: PublicApiErrorCode.Conflict,
     },
@@ -205,14 +237,24 @@ test("maps changed-target conflict and all private failures without evidence lea
       code: PublicApiErrorCode.InvalidRequest,
     },
     {
+      error: new MessageStartPublicationProgramChangedError("The version is registered with other files."),
+      status: 422,
+      code: PublicApiErrorCode.InvalidRequest,
+    },
+    {
+      error: new MessageStartPublicationUnregisteredError(),
+      status: 422,
+      code: PublicApiErrorCode.InvalidRequest,
+    },
+    {
       error: new MessageStartPublicationIntegrityError("private Workflow identity drift"),
       status: 500,
       code: PublicApiErrorCode.InternalFailure,
     },
     {
       error: new MessageStartPublicationDeliveryUnavailableError(),
-      status: 500,
-      code: PublicApiErrorCode.InternalFailure,
+      status: 503,
+      code: PublicApiErrorCode.StartUndecided,
     },
     {
       error: new Error("private Temporal connection detail"),
@@ -230,11 +272,26 @@ test("maps changed-target conflict and all private failures without evidence lea
     assert.equal(response?.status, status);
     const body = await response!.text();
     assert.equal((JSON.parse(body) as { error: { code: string } }).error.code, code);
+    assert.equal(/host\.deployment\.programChanged.*registered with other files/u.test(body), error instanceof MessageStartPublicationProgramChangedError);
     assert.doesNotMatch(body, /Temporal|Workflow|admission evidence|identity drift/u);
     assert.deepEqual(
       recorded.reports.map((report) => report.error),
-      code === PublicApiErrorCode.InternalFailure ? [error] : [],
+      status >= 500 ? [error] : [],
     );
+    assert.equal(response?.headers.get("retry-after"), status === 503 ? "5" : null);
+  }
+});
+
+test("a conflict says what the identity names and what to do about it", async () => {
+  for (const [held, told] of [
+    [HeldStartAddress.OtherStart, "This publication ID was already used with different details or by another person. You can't add or change a business key by retrying. This request started nothing. To retry your own start, send its original details. Use a new publication ID only if you want to start another instance."],
+    [HeldStartAddress.OtherDefinition, "This publication ID belongs to a start made when this version number had another file, semantic profile or overlay. This request started nothing. Use a new publication ID only if you want to start another instance."],
+    [HeldStartAddress.OtherPerson, "This publication ID was already used by another person. This request started nothing. The start made with it stays as it is. If it was yours under another name, give the operations group this ID. Use a new publication ID only if you want to start another instance."],
+    [HeldStartAddress.Gone, "This publication ID belongs to an earlier start that the engine no longer keeps. This request started nothing. Use a new publication ID only if you want to start another instance."],
+  ] as const) {
+    const response = await createFixture({ putError: new MessageStartPublicationConflictError(held) }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    assert.equal((JSON.parse(await response!.text()) as { error: { message: string } }).error.message, told);
   }
 });
 
@@ -323,15 +380,17 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
   puts: Array<Readonly<{
     publicationId: string;
     request: PutMessageStartPublicationRequest;
+    actorId: string | null | undefined;
   }>>;
 }> {
   const puts: Array<Readonly<{
     publicationId: string;
     request: PutMessageStartPublicationRequest;
+    actorId: string | null | undefined;
   }>> = [];
-  const routes = new MessageStartPublicationHttpRoutes({
-    put: async (publicationId, request) => {
-      puts.push({ publicationId, request: structuredClone(request) });
+  const routes = withTakenErrors(new MessageStartPublicationHttpRoutes({
+    put: async (publicationId, request, actorId) => {
+      puts.push({ publicationId, request: structuredClone(request), actorId });
       if (options.putError !== undefined) {
         throw options.putError;
       }
@@ -347,7 +406,7 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
         options.getResult === undefined ? accepted : options.getResult,
       );
     },
-  }, options.reportInternalFailure ?? unexpectedInternalFailure);
+  }, options.reportInternalFailure ?? unexpectedInternalFailure, () => "anna"), () => (body) => decodePublicApiErrorResponse(body, MessageStartApiErrorCodes));
   return { routes, puts };
 }
 
@@ -403,3 +462,16 @@ async function responseCode(response: Response | null): Promise<string> {
   const body = await responseJson(response) as { error: { code: string } };
   return body.error.code;
 }
+
+test("a publication is taken under a publicationId of 1,024 bytes, refused under a longer one with a sentence, and read under any", async () => {
+  const under = (publicationId: string) => `http://platform.test/api/v1/message-start-publications/${publicationId}`;
+  const longest = "p".repeat(1_024);
+  const fixture = createFixture();
+  assert.equal((await fixture.routes.handle(putRequest(JSON.stringify(putBody), under(longest))))?.status, 201);
+  const refused = await fixture.routes.handle(putRequest(JSON.stringify(putBody), under(`${longest}p`)));
+  assert.equal(refused?.status, 400);
+  assert.deepEqual(await responseJson(refused), { error: { code: PublicApiErrorCode.InvalidRequest,
+    message: "The publicationId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
+  assert.equal(fixture.puts.length, 1);
+  assert.equal((await fixture.routes.handle(new Request(under(`${longest}p`))))?.status, 200);
+});

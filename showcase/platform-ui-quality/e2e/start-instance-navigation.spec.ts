@@ -4,8 +4,9 @@ import {
   executionPublicationLabels,
   installExecutionPublicationFixtures,
 } from "./execution-publication-fixtures.ts";
+import { noDefinitionCalls } from "./fixtures.ts";
 
-test("diagram leads to explicit start and its exact instance without a search @responsive", async ({ page }) => {
+for (const found of [false, true]) test(`${found ? "a start answered from an instance that the platform found" : "diagram"} leads to explicit start and its exact instance without a search @responsive`, async ({ page }) => {
   await installExecutionPublicationFixtures(page);
   const definition = {
     processId: executionPublicationLabels.processId,
@@ -27,24 +28,34 @@ test("diagram leads to explicit start and its exact instance without a search @r
     definition,
   } as const;
   const versionsPath = `/api/v1/definitions/${encodeURIComponent(definition.processId)}/versions`;
-  const startPath = `${versionsPath}/${definition.version}/start`;
+  const startsPath = `${versionsPath}/${definition.version}/starts/`;
   await page.route("**/api/v1/definitions", (route) =>
     route.fulfill({ json: { definitions: [definition] } }));
   await page.route(`**${versionsPath}`, (route) =>
     route.fulfill({ json: { processId: definition.processId, versions: [definition] } }));
-  await page.route(`**${startPath}`, (route) => {
-    expect(route.request().method()).toBe("POST");
+  await page.route(`**${versionsPath}/${definition.version}/calls`, (route) =>
+    route.fulfill({ json: noDefinitionCalls(definition.processId, definition.version) }));
+  await page.route(`**${startsPath}*`, (route) => {
+    expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({ initialVariables: [] });
-    return route.fulfill({ status: 201, json: { status: "started", instance } });
+    return route.fulfill({ status: found ? 200 : 201, json: { status: "started", contentCompared: !found, instance } });
   });
+  // Nothing led to the instance but its start, so its page asks for it once to tell the operations group who started it.
+  await page.route("**/api/v1/process-instances?*", (route) => new URL(route.request().url()).searchParams.get("processInstanceId") === null
+    ? route.fallback()
+    : route.fulfill({ json: {
+      instances: [instance], takenUp: found ? [instance.processInstanceId] : [], released: [], businessKeys: [], nextCursor: null,
+      startedBy: found ? [] : [{ processInstanceId: instance.processInstanceId, person: "anna" }],
+    } }));
   const executionRequests: string[] = [];
   const searchRequests: string[] = [];
   const startRequests: string[] = [];
   page.on("request", (request) => {
-    const path = new URL(request.url()).pathname;
+    const { pathname: path, searchParams } = new URL(request.url());
     if (path.endsWith("/execution")) executionRequests.push(path);
-    if (path === "/api/v1/process-instances") searchRequests.push(path);
-    if (path.endsWith("/start")) startRequests.push(path);
+    // The page also asks once for one instance, to learn whether the person may see business keys. That is no search.
+    if (path === "/api/v1/process-instances" && searchParams.get("limit") !== "1") searchRequests.push(path);
+    if (path.startsWith(startsPath)) startRequests.push(path);
   });
 
   await page.goto("/");
@@ -76,6 +87,8 @@ test("diagram leads to explicit start and its exact instance without a search @r
     `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`,
   ]);
   expect(searchRequests).toEqual([]);
+  await expect(detail.getByText("The platform found this instance in the engine", { exact: false })).toHaveCount(found ? 1 : 0);
+  await expect(detail.getByText(found ? "Who started it is not known" : "Started by · anna", { exact: true })).toBeVisible();
 
   await detail.getByRole("button", { name: "Back to Process instances", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Process instances", exact: true })).toBeFocused();

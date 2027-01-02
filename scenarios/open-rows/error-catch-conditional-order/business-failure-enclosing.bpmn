@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_business_failure_enclosing" targetNamespace="urn:bpmn-lean:scenario:raise-write-conditional-order:business-failure-enclosing">
+  <error id="Err_E1" name="E1" errorCode="E1" />
+  <process id="Process_business_failure_enclosing" isExecutable="true">
+    <startEvent id="S" />
+    <subProcess id="Q">
+      <startEvent id="QS" />
+      <serviceTask id="W" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="${bpmnLeanEffectHandler}" />
+      <endEvent id="WE" />
+      <sequenceFlow id="q1" sourceRef="QS" targetRef="W" />
+      <sequenceFlow id="q2" sourceRef="W" targetRef="WE" />
+    </subProcess>
+    <boundaryEvent id="QC" attachedToRef="Q"><conditionalEventDefinition id="QC_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="QCE" />
+    <userTask id="QCW" />
+    <sequenceFlow id="c1" sourceRef="QC" targetRef="QCW" />
+    <sequenceFlow id="c2" sourceRef="QCW" targetRef="QCE" />
+    <boundaryEvent id="QB" attachedToRef="Q"><errorEventDefinition id="QB_Def" errorRef="Err_E1" /></boundaryEvent>
+    <endEvent id="QBE" />
+    <sequenceFlow id="b1" sourceRef="QB" targetRef="QBE" />
+    <endEvent id="QE" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="Q" />
+    <sequenceFlow id="f2" sourceRef="Q" targetRef="QE" />
+  </process>
+</definitions>

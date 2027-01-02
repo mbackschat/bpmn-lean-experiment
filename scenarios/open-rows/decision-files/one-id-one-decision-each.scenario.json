@@ -1,0 +1,46 @@
+{
+  "kind": "scenario",
+  "id": "decision-files-one-id-one-decision-each",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "decision-files-bonus-process",
+    "relativePath": "scenarios/open-rows/decision-files/bonus.bpmn",
+    "sha256": "0000e04100c4e1b98b01ce79dc9df27580e492e1d9a88f998394757e5026aa00",
+    "sourceOverlay": null,
+    "decisions": [
+      {
+        "relativePath": "scenarios/open-rows/decision-files/reduced-to-the-table.dmn",
+        "sha256": "36ad3952ec1ab62a8e21fe0b26bd637e83f40eef5360dd4557a8bbc0029e94a3"
+      },
+      {
+        "relativePath": "scenarios/open-rows/decision-files/one-other-decision.dmn",
+        "sha256": "fe78671d935421f9938806b17523883a6efb2730d1217b567ddef6e9f3f18229"
+      }
+    ]
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Customer_1",
+      "variables": [
+        {
+          "name": "customerClass",
+          "value": {
+            "kind": "string",
+            "value": "gold"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/dmn/deployer/DecisionRequirementsDefinitionDeployer.java"
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_esp_outer_code" targetNamespace="urn:bpmn-lean:scenario:error-catch-conditional-order:esp-outer-code">
+  <error id="Err_C" name="C" errorCode="C" />
+  <escalation id="Esc_C" name="C" escalationCode="C" />
+  <process id="Process_esp_outer_code" isExecutable="true">
+    <startEvent id="S" />
+    <subProcess id="O">
+      <startEvent id="OS" />
+    <subProcess id="T">
+      <startEvent id="TS" />
+      <endEvent id="ERR"><errorEventDefinition id="ERR_Def" errorRef="Err_C" /></endEvent>
+      <sequenceFlow id="ts" sourceRef="TS" targetRef="ERR" />
+      <subProcess id="X" triggeredByEvent="true">
+        <startEvent id="XS" isInterrupting="true"><errorEventDefinition id="XS_Def" errorRef="Err_C" camunda:errorCodeVariable="tag" /></startEvent>
+        <userTask id="Handle" />
+        <endEvent id="XE" />
+        <sequenceFlow id="x1" sourceRef="XS" targetRef="Handle" />
+        <sequenceFlow id="x2" sourceRef="Handle" targetRef="XE" />
+      </subProcess>
+    </subProcess>
+      <endEvent id="OE" />
+      <sequenceFlow id="o1" sourceRef="OS" targetRef="T" />
+      <sequenceFlow id="o2" sourceRef="T" targetRef="OE" />
+    </subProcess>
+    <boundaryEvent id="B" attachedToRef="O"><conditionalEventDefinition id="B_Ced" camunda:variableName="tag"><condition xsi:type="tFormalExpression">${tag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="BE" />
+    <endEvent id="E" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="O" />
+    <sequenceFlow id="f2" sourceRef="O" targetRef="E" />
+    <sequenceFlow id="b1" sourceRef="B" targetRef="BE" />
+  </process>
+</definitions>

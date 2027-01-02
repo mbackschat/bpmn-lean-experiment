@@ -4,11 +4,13 @@
  * ([specification](../../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
 import { assertNever, utf8ByteSize, type JobDefinitionKey, type Program, type Value } from "../il/types.js";
+import { derivedInstanceId } from "./instance-names.js";
 import type {
   Binding,
   CorrelationMatch,
   Input,
   Issuer,
+  TransientMark,
   MessageChannel,
   OccurrenceRef,
   RecordedFailure,
@@ -84,6 +86,22 @@ export enum PublicationCardinality {
   All = "all",
 }
 
+export enum TenantSelectorTag {
+  WithoutTenant = "withoutTenant",
+  Tenant = "tenant",
+}
+
+/**
+ * Lean's `TenantSelector`: which tenants a command reaches (R-N2), `withoutTenant` the definitions and instances without
+ * one, `tenant` that tenant's; a command without a selector reaches every tenant's
+ * (`MessageCorrelationBuilderImpl.java:214-228`, `SignalEventReceivedBuilderImpl.java:69-84`,
+ * `ConditionEvaluationBuilderImpl.java:107-118`). The population has one tenant, so every selector is refused until
+ * multi-tenancy lands (CIB-LIM-0033).
+ */
+export type TenantSelector =
+  | { readonly tag: TenantSelectorTag.WithoutTenant }
+  | { readonly tag: TenantSelectorTag.Tenant; readonly id: string };
+
 export interface Publication {
   readonly commandId: string;
   readonly definition: DefinitionSelector | null;
@@ -98,6 +116,10 @@ export interface Publication {
   readonly localVariables: readonly Binding[];
   readonly triggeredScopeVariables: readonly Binding[];
   readonly cardinality: PublicationCardinality;
+  /** The variables the publication marks transient (`TransientMark`), rejected until a profile selects them. */
+  readonly transients?: readonly TransientMark[];
+  /** Absent for every tenant, Lean's `none`. */
+  readonly tenant?: TenantSelector;
 }
 
 export enum ReceiverTag {
@@ -118,6 +140,10 @@ export interface Broadcast {
   readonly order: readonly Receiver[] | null;
   /** The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. */
   readonly issuer: Issuer | null;
+  /** The variables the broadcast marks transient, as `Publication.transients`. */
+  readonly transients?: readonly TransientMark[];
+  /** As `Publication.tenant`. */
+  readonly tenant?: TenantSelector;
 }
 
 export interface ConditionEvaluation {
@@ -128,6 +154,10 @@ export interface ConditionEvaluation {
   readonly order: readonly Receiver[] | null;
   /** The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. */
   readonly issuer: Issuer | null;
+  /** The variables the evaluation marks transient, as `Publication.transients`. */
+  readonly transients?: readonly TransientMark[];
+  /** As `Publication.tenant`. */
+  readonly tenant?: TenantSelector;
 }
 
 /** A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. */
@@ -354,34 +384,46 @@ export interface Result {
   readonly withdrawals: readonly WithdrawalResult[];
 }
 
-/**
- * The identity of the instance a command starts at `startEvent` of a deployment
- * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): each part prefixed by its UTF-8 byte
- * length, as `calledInstanceId`, so a command starts at most one instance per deployment and start Event and a retried
- * command can never start a second one.
- */
-export function startedInstanceId(commandId: string, deploymentId: number, startEvent: string): string {
-  const deployment = String(deploymentId);
-  return `start:${utf8ByteSize(commandId)}:${commandId}:${utf8ByteSize(deployment)}:${deployment}:` +
-    `${utf8ByteSize(startEvent)}:${startEvent}`;
-}
+/** `part` after its UTF-8 byte length, `<len>:<part>`, as `calledInstanceId` writes a part. */
+const lengthPrefixed = (part: string): string => `${utf8ByteSize(part)}:${part}`;
 
 /**
- * The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
- * command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts):
- * `startedInstanceId`'s parts, then the throw's own occurrence `emitter` as one length-prefixed key
- * `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `calledInstanceId` writes an occurrence,
- * and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by absence, so
- * two throws of one cascade never start the same instance.
+ * What started the instance a command starts at `startEvent` of a deployment, spelled out:
+ * `start:<len>:<commandId>:<len>:<deploymentId>:<len>:<startEvent>`.
  */
-/** The suffix a body's identity adds to an emitter's key in `cascadeInstanceId`. */
+const startText = (commandId: string, deploymentId: number, startEvent: string): string =>
+  `start:${lengthPrefixed(commandId)}:${lengthPrefixed(String(deploymentId))}:${lengthPrefixed(startEvent)}`;
+
+/** The suffix a body's identity adds to an emitter's key in `emitterText`. */
 function roleSuffix(role: ActivationRole): string {
   const spelled = activationRoleSpelled(role);
   return spelled === null ? "" : `:${spelled}`;
 }
 
+/**
+ * What a throw adds to `startText`: its own occurrence `emitter` as one length-prefixed key
+ * `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `calledInstanceId` writes an occurrence,
+ * and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by absence.
+ */
+const emitterText = (emitter: OccurrenceRef): string =>
+  `:${lengthPrefixed(`${lengthPrefixed(emitter.processInstanceId)}:${lengthPrefixed(emitter.element)}:${emitter.activation}${roleSuffix(spelledRole(emitter))}`)}`;
+
+/**
+ * The identity of the instance a command starts at `startEvent` of a deployment
+ * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): `startText`, by its digest when it is long
+ * (`derivedInstanceId`), so a command starts at most one instance per deployment and start Event and a retried command can
+ * never start a second one.
+ */
+export function startedInstanceId(commandId: string, deploymentId: number, startEvent: string): string {
+  return derivedInstanceId(startText(commandId, deploymentId, startEvent), deploymentId);
+}
+
+/**
+ * The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
+ * command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startText`, then the
+ * throw's own occurrence (`emitterText`), so two throws of one cascade never start the same instance; by its digest when
+ * it is long (`derivedInstanceId`), so a chain of instances that start one another goes on without end.
+ */
 export function cascadeInstanceId(commandId: string, deploymentId: number, startEvent: string, emitter: OccurrenceRef): string {
-  const key = `${utf8ByteSize(emitter.processInstanceId)}:${emitter.processInstanceId}:` +
-    `${utf8ByteSize(emitter.element)}:${emitter.element}:${emitter.activation}${roleSuffix(spelledRole(emitter))}`;
-  return `${startedInstanceId(commandId, deploymentId, startEvent)}:${utf8ByteSize(key)}:${key}`;
+  return derivedInstanceId(startText(commandId, deploymentId, startEvent) + emitterText(emitter), deploymentId);
 }

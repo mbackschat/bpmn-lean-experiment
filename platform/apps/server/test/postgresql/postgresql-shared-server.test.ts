@@ -1,24 +1,23 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import {
   type PublicWorkTask,
+  processInstancesPath,
   workTaskPath,
 } from "@bpmn-lean/platform-contracts";
 import {
   PostgresqlDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
-import {
-  PostgresqlIncidentSnapshotGeneration,
-} from "@bpmn-lean/platform-operate";
 import type {
   BpmnEngineGatewayRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
 import {
   createPostgresqlRuntime,
+  platformSchemaEpoch,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
@@ -29,26 +28,24 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import {
   checkSharedPlatformServerReadiness,
-  createPlatformServer,
-  createSharedPlatformServer,
-  PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
-import {
-  decodeWorkSnapshotCandidateKey,
-  PostgresqlWorkSnapshotRecoveryStep,
-  PostgresqlWorkSnapshotStepKind,
-  PostgresqlWorkSnapshotGeneration,
-} from "@bpmn-lean/platform-work";
 
+import { lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
+import { storeOpenTasks } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 import {
   createCrossReplicaEngineEvidence,
   createCrossReplicaEngineRuntime,
+  createSharedReplica,
+  engineAnswering,
+  requestJson,
   sharedMessageStartCapability,
   sharedTimerOccurrence,
   sharedTimerStartCapability,
 } from "./shared-server-test-support.ts";
 
 const connectionString = process.env.BPMN_TEST_POSTGRES_URL;
+/** What a server answered for or behind although something failed, which no answer tells. */
+const failures: unknown[] = [];
 
 if (connectionString === undefined) {
   test("shared server PostgreSQL requires the explicit real-database witness", {
@@ -72,29 +69,19 @@ if (connectionString === undefined) {
       connectionString,
       migrationDirectories: migrationDirectories(),
     });
-    assert.deepEqual(
-      await new PostgresqlWorkSnapshotGeneration(preparation)
-        .listCandidateKeys(100, 5_000),
-      [],
-    );
-    assert.deepEqual(
-      await new PostgresqlIncidentSnapshotGeneration(preparation)
-        .listCandidateKeys(100, 5_000),
-      [],
-    );
+    await lookAtList(preparation);
   });
 
   after(async () => {
     await preparation.close();
   });
+  afterEach(() => { assert.deepEqual(failures.splice(0), [], "no server reported a failure"); });
 
   test("two shared API replicas read the same empty complete projections without Product 1 fan-out", async () => {
-    const firstPort = await allocatePort();
-    const secondPort = await allocatePort();
     const firstEngine = fakeEngine();
     const secondEngine = fakeEngine();
-    const first = await createReplica(firstPort, firstEngine);
-    const second = await createReplica(secondPort, secondEngine);
+    const first = await createReplica(firstEngine);
+    const second = await createReplica(secondEngine);
     try {
       const firstOrigin = await first.listen();
       const secondOrigin = await second.listen();
@@ -102,7 +89,7 @@ if (connectionString === undefined) {
         await expectJson(origin, "/api/v1/definitions", 200, { definitions: [] });
         await expectJson(origin, "/api/v1/process-instances", 200, {
           instances: [],
-          nextCursor: null,
+          takenUp: [], released: [], businessKeys: [], startedBy: [], nextCursor: null,
         });
         const work = await expectJson(origin, "/api/v1/work-tasks", 200, {
           tasks: [],
@@ -129,14 +116,10 @@ if (connectionString === undefined) {
       import.meta.url,
     )));
     const evidence = createCrossReplicaEngineEvidence(sourceBytes);
-    const firstPort = await allocatePort();
-    const secondPort = await allocatePort();
     const first = await createReplica(
-      firstPort,
       createCrossReplicaEngineRuntime(evidence, "first"),
     );
     const second = await createReplica(
-      secondPort,
       createCrossReplicaEngineRuntime(evidence, "second"),
     );
     try {
@@ -163,26 +146,30 @@ if (connectionString === undefined) {
         evidence.sourceSha256,
       );
 
-      const started = await requestJson(
-        secondOrigin,
-        `/api/v1/definitions/${deployed.processId}/versions/1/start`,
-        201,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: '{"initialVariables":[]}',
-        },
-      ) as Readonly<{
+      const startPath = `/api/v1/definitions/${deployed.processId}/versions/1/starts/once`;
+      const startRequest = { method: "PUT", headers: { "content-type": "application/json" }, body: '{"initialVariables":[]}' };
+      const started = await requestJson(secondOrigin, startPath, 201, startRequest) as Readonly<{
         status: string;
         instance: Readonly<{ processInstanceId: string }>;
       }>;
       assert.equal(started.status, "started");
-      await completeStructuredWorkSnapshot(
-        preparation,
-        started.instance.processInstanceId,
-        evidence.taskFor(started.instance.processInstanceId),
-      );
+      assert.deepEqual(await requestJson(firstOrigin, startPath, 200, startRequest), started);
+      await requestJson(firstOrigin, startPath, 409, {
+        ...startRequest, body: '{"initialVariables":[{"name":"note","value":{"kind":"string","value":"other"}}]}',
+      });
+      // No recovery Worker has read the instance yet, and its open page asks them to.
+      const wished = async () => (await preparation.query({
+        text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.operate_reading_wishes",
+      })).rows;
+      await requestJson(secondOrigin, `/api/v1/process-instances/${encodeURIComponent(started.instance.processInstanceId)}/execution?afterRevision=0`, 503);
+      for (const from = performance.now(); (await wished()).length === 0 && performance.now() - from < 5_000;) await wait(20);
+      assert.deepEqual(await wished(), [{ id: started.instance.processInstanceId }]);
+
       const task = evidence.taskFor(started.instance.processInstanceId);
+      const definitions = new PostgresqlDefinitionRepository(preparation);
+      await storeOpenTasks(preparation, started.instance.processInstanceId, [task], {
+        catalogs: { readHumanTaskCatalog: async (identity) => await definitions.getHumanTaskCatalog(identity), readCalledDefinition: async () => null },
+      });
       const inbox = await requestJson(secondOrigin, "/api/v1/work-tasks", 200) as {
         tasks: readonly unknown[];
       };
@@ -219,16 +206,47 @@ if (connectionString === undefined) {
           messageStart: sharedMessageStartCapability,
         }),
       });
+      // An accepted publication is answered from its row, so the first server prepares nothing for it.
       assert.deepEqual(await requestJson(firstOrigin, messagePath, 200), published);
+
+      // Behind a gateway each start is that of the person whom its request names, a Message start as one by hand.
+      const secret = "first-secret-0123456789-abcdefghijk";
+      const third = await createSharedReplica({
+        connectionString: connectionString!, engine: createCrossReplicaEngineRuntime(evidence, "second"), reports: failures,
+        gateway: { secrets: [secret], groupsFormat: ",", personHeader: "X-Forwarded-User", groupsHeader: "X-Forwarded-Groups", signOutUrl: null },
+      });
+      try {
+        const thirdOrigin = await third.listen();
+        const from = (person: string, groups: string) => ({ "Bpmn-Gateway-Secret": secret, "X-Forwarded-User": person, "X-Forwarded-Groups": groups });
+        const as = (person: string, body: string) => ({ method: "PUT", body, headers: { "content-type": "application/json", ...from(person, "reviewers") } });
+        const sent = JSON.stringify({ definition: { processId: deployed.processId, version: 1 }, messageStart: sharedMessageStartCapability });
+        await requestJson(thirdOrigin, "/api/v1/message-start-publications/by-anna", 201, as("Anna", sent));
+        await requestJson(thirdOrigin, "/api/v1/message-start-publications/by-anna", 409, as("Bob", sent));
+        await requestJson(thirdOrigin, "/api/v1/message-start-publications/by-anna", 200, as("Anna", sent));
+        await requestJson(thirdOrigin, startPath, 409, as("Anna", startRequest.body));
+        const byHand = await requestJson(thirdOrigin, `/api/v1/definitions/${deployed.processId}/versions/1/starts/by-anna`, 201, as("Anna", startRequest.body)) as typeof started;
+        const { processInstanceId } = byHand.instance;
+        assert.deepEqual((await preparation.query({
+          text: "SELECT starter_kind, convert_from(started_by, 'UTF8') AS person FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = convert_to($1, 'UTF8')",
+          values: [processInstanceId],
+        })).rows, [{ starter_kind: "person", person: "Anna" }]);
+        const listed = async (groups: string) => (await requestJson(thirdOrigin, processInstancesPath({ processInstanceId }), 200, { headers: from("Bob", groups) }) as Readonly<{ startedBy?: unknown }>).startedBy;
+        assert.deepEqual([await listed("operators"), await listed("reviewers")], [[{ processInstanceId, person: "Anna" }], undefined], "only operators see who started it");
+      } finally {
+        await third.close();
+      }
+      assert.deepEqual((await preparation.query({
+        text: "SELECT convert_from(publication_id, 'UTF8') AS id, convert_from(started_by, 'UTF8') AS person FROM bpmn_platform.message_start_publications WHERE convert_from(publication_id, 'UTF8') IN ('by-anna', 'shared-message') ORDER BY id",
+      })).rows, [{ id: "by-anna", person: "Anna" }, { id: "shared-message", person: "demo-user" }]);
 
       assert.deepEqual(new Set(evidence.sourceDigests), new Set([evidence.sourceSha256]));
       assert.deepEqual(new Set(evidence.operations), new Set([
         "first:compile",
         "first:register",
-        "first:message-prepare",
         "first:schedule-create",
         "first:schedule-occurrences",
         "first:schedule-validate",
+        "first:timer-order",
         "first:work-detail",
         "second:direct-prepare",
         "second:direct-start",
@@ -246,7 +264,7 @@ if (connectionString === undefined) {
         evidence: "horizon-1-api-replicas",
         ...await databaseFacts(preparation),
         apiReplicas: 2,
-        projectionMaxAgeMs: 5_000,
+        projectionMaxAgeMs: 30_000,
         wallTimeMs: Math.ceil(performance.now() - startedAt),
       }));
     } finally {
@@ -291,7 +309,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
       WHERE singleton = true
     `,
   });
-  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 15 }]);
+  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: platformSchemaEpoch }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,
     schemaEpoch: result.rows[0]!.schema_epoch,
@@ -336,34 +354,8 @@ async function insertRetainedProcessPopulation(
   });
 }
 
-async function createReplica(port: number, engine: BpmnEngineGatewayRuntime) {
-  const config = {
-    storageMode: PlatformStorageMode.Shared,
-    postgresqlRuntimeUrl: connectionString!,
-    projectionMaxAgeMs: 5_000,
-    host: "127.0.0.1",
-    port,
-    publicOrigin: `http://127.0.0.1:${port}`,
-    dataDirectory: ".data/ignored-shared-test",
-    maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 1_000,
-    temporalAddress: "127.0.0.1:7233",
-    temporalNamespace: "default",
-    temporalTaskQueue: "bpmn-semantic",
-    temporalConnectTimeoutMs: 5_000,
-    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
-    fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers", "operators"],
-    operationsGroupId: "operators",
-    maxWorkProcesses: 100,
-    maxWorkTasks: 1_000,
-  } as const;
-  return await createPlatformServer(config, {
-    createSharedServer: async (validated) => await createSharedPlatformServer(
-      validated,
-      { createEngineRuntime: () => engine },
-    ),
-  });
+async function createReplica(engine: BpmnEngineGatewayRuntime) {
+  return await createSharedReplica({ connectionString: connectionString!, engine, reports: failures });
 }
 
 async function expectJson(
@@ -385,20 +377,17 @@ function assertFresh(response: Response): void {
     response.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms") ?? "",
     /^(?:0|[1-9][0-9]*)$/u,
   );
-  assert.equal(response.headers.get("Bpmn-Projection-Max-Age-Ms"), "5000");
+  assert.equal(response.headers.get("Bpmn-Projection-Max-Age-Ms"), "30000");
 }
 
 function fakeEngine() {
   const events: string[] = [];
-  const noCalls = new Proxy({}, {
-    get: (_target, property) => async () => {
-      throw new Error(`unexpected Product 1 call ${String(property)}`);
-    },
-  });
+  const noCalls = engineAnswering();
   return {
     events,
     gateway: noCalls,
     scheduleHost: noCalls,
+    timerStarts: noCalls,
     messageStartHost: noCalls,
     processOperations: noCalls,
     processExecution: noCalls,
@@ -444,72 +433,12 @@ async function deploySharedDefinition(
   return response.definition;
 }
 
-async function completeStructuredWorkSnapshot(
-  runtime: PostgresqlRuntime,
-  processInstanceId: string,
-  task: PublicWorkTask["task"],
-): Promise<void> {
-  const generation = new PostgresqlWorkSnapshotGeneration(runtime);
-  const keys = await generation.listCandidateKeys(10, 5_000);
-  assert.deepEqual(keys.map(decodeWorkSnapshotCandidateKey), [processInstanceId]);
-  const definitions = new PostgresqlDefinitionRepository(runtime);
-  const prepared = await new PostgresqlWorkSnapshotRecoveryStep({
-    runtime,
-    gateway: {
-      observeOpenWork: async () => ({
-        status: "open",
-        openUserTasks: [structuredClone(task)],
-      }),
-    },
-    catalogs: {
-      readHumanTaskCatalog: async (identity) =>
-        await definitions.getHumanTaskCatalog(identity),
-    },
-    maxTasks: 10,
-  }).prepare(keys[0]!);
-  assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
-  if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) {
-    assert.fail("structured Work snapshot was not prepared");
-  }
-  await runtime.transaction(prepared.apply);
-}
-
-async function requestJson(
-  origin: string,
-  path: string,
-  expectedStatus: number,
-  init: RequestInit = {},
-): Promise<unknown> {
-  const response = await fetch(`${origin}${path}`, {
-    ...init,
-    signal: AbortSignal.timeout(2_000),
-  });
-  assert.equal(response.status, expectedStatus);
-  return await response.json();
-}
-
 async function requestBytes(origin: string, path: string): Promise<Uint8Array> {
   const response = await fetch(`${origin}${path}`, {
     signal: AbortSignal.timeout(2_000),
   });
   assert.equal(response.status, 200);
   return new Uint8Array(await response.arrayBuffer());
-}
-
-async function allocatePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string") {
-    throw new Error("temporary server did not receive a TCP port");
-  }
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => error === undefined ? resolve() : reject(error));
-  });
-  return address.port;
 }
 
 function migrationDirectories(): readonly string[] {

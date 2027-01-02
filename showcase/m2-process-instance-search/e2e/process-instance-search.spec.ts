@@ -125,6 +125,8 @@ test("searches three exact confirmed starts through the global public panel", as
   await assertRenderedIdentity(panel, direct);
   await expect(panel.getByRole("row")).toHaveCount(4);
   await expect(loadMore).toHaveCount(0);
+  await expect(panel.getByText("Started by · demo-user", { exact: true }), "the two that a person started").toHaveCount(2);
+  await expect(panel.getByText("Begun by a date, a Timer, a Signal or a Message", { exact: true }), "the planned one").toHaveCount(1);
 
   await searchBy(panel, {
     processInstanceId: direct.processInstanceId,
@@ -202,8 +204,8 @@ async function assertRenderedIdentity(
     .getByRole("row")
     .filter({ hasText: expected.processInstanceId });
   await expect(row, `Process-instance row ${expected.processInstanceId}`).toHaveCount(1);
-  await expect(row.locator('[data-label="Instance ID"]'), "Process-instance ID rendering")
-    .toHaveText(expected.processInstanceId);
+  await expect(row.locator('[data-label="Instance ID"]').getByText(expected.processInstanceId, { exact: true }), "Process-instance ID rendering")
+    .toHaveCount(1);
   await expect(row.locator('[data-label="Process"]'), "BPMN Process ID rendering")
     .toHaveText(expected.definition.processId);
   await expect(row.locator('[data-label="Definition version"]'), "exact deployed version rendering")
@@ -257,8 +259,8 @@ async function startDefinition(
   request: APIRequestContext,
   definition: DeployedDefinitionVersion,
 ): Promise<PublicProcessInstanceIdentity> {
-  const response = await request.post(new URL(
-    definitionVersionStartPath(definition.processId, definition.version),
+  const response = await request.put(new URL(
+    definitionVersionStartPath(definition.processId, definition.version, crypto.randomUUID()),
     apiOrigin,
   ).toString(), {
     headers: { accept: "application/json", "content-type": "application/json" },
@@ -272,6 +274,9 @@ async function startDefinition(
   }
   return result.instance;
 }
+
+/** A wait without a limit of its own: the test's ends one for what never comes. */
+const untilTheTestEnds = { timeout: 0, intervals: [50] };
 
 async function scheduleDefinitionStart(
   request: APIRequestContext,
@@ -298,16 +303,15 @@ async function scheduleDefinitionStart(
   expect([200, 201]).toContain(put.status());
   expect(decodeDefinitionSchedule(await put.json() as unknown).status)
     .toBe(DefinitionScheduleStatus.Scheduled);
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  let instance: PublicProcessInstanceIdentity | undefined;
+  await expect.poll(async () => {
     const response = await request.get(url, { headers: { accept: "application/json" } });
     expect(response.status()).toBe(200);
     const schedule = decodeDefinitionSchedule(await response.json() as unknown);
-    if (schedule.status === DefinitionScheduleStatus.Started) {
-      return schedule.instance;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("browser setup definition Schedule did not start");
+    if (schedule.status === DefinitionScheduleStatus.Started) instance = schedule.instance;
+    return schedule.status;
+  }, untilTheTestEnds).toBe(DefinitionScheduleStatus.Started);
+  return instance!;
 }
 
 async function publishMessageStart(
@@ -325,16 +329,15 @@ async function publishMessageStart(
     },
   });
   expect([200, 201, 202]).toContain(put.status());
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  let instance: PublicProcessInstanceIdentity | undefined;
+  await expect.poll(async () => {
     const response = await request.get(url, { headers: { accept: "application/json" } });
     expect(response.status()).toBe(200);
     const publication = decodeMessageStartPublication(await response.json() as unknown);
-    if (publication.status === MessageStartPublicationStatus.Accepted) {
-      return publication.instance;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("browser setup Message Start publication was not accepted");
+    if (publication.status === MessageStartPublicationStatus.Accepted) instance = publication.instance;
+    return publication.status;
+  }, untilTheTestEnds).toBe(MessageStartPublicationStatus.Accepted);
+  return instance!;
 }
 
 function requireCapability(

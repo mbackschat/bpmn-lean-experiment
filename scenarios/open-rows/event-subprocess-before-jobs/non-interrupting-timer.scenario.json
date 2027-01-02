@@ -1,0 +1,113 @@
+{
+  "kind": "scenario",
+  "id": "event-subprocess-before-jobs-non-interrupting-timer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "event-subprocess-before-jobs-non-interrupting-timer",
+    "relativePath": "scenarios/open-rows/event-subprocess-before-jobs/non-interrupting-timer.bpmn",
+    "sha256": "72df46ad87702b961c6a241c7e00548c95fd4df92d2179120215a4906922cb93",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-fire-Start_Reminded",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Reminded",
+        "activation": 1
+      },
+      "logicalTimeMs": 3600000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-Remind-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Remind",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 3600000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s04-fire-Start_Reminded-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Reminded",
+        "activation": 2
+      },
+      "logicalTimeMs": 7200000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s05-run-Remind-job-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Remind",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 7200000
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-Nudge",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Nudge",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s07-complete-Nudge-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Nudge",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s08-complete-Register",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerDeclarationImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCreateConcurrentExecution.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

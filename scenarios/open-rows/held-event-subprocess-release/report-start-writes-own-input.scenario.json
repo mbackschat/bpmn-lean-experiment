@@ -1,0 +1,95 @@
+{
+  "kind": "scenario",
+  "id": "held-event-subprocess-release-report-start-writes-own-input",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "held-event-subprocess-release-held-report",
+    "relativePath": "scenarios/open-rows/held-event-subprocess-release/held-report.bpmn",
+    "sha256": "e5243cd193f2c7b879d5441d240871a330994f127a0fc51445a0007a4090cfd9",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_report_start_writes_own_input",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-ReportStart",
+      "occurrence": {
+        "processInstanceId": "Instance_report_start_writes_own_input",
+        "elementId": "ReportStart",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Report"
+        }
+      },
+      "payload": {
+        "kind": "string",
+        "value": "filed"
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Prepare",
+      "occurrence": {
+        "processInstanceId": "Instance_report_start_writes_own_input",
+        "elementId": "Prepare",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "DataOutput_Context",
+            "value": {
+              "kind": "string",
+              "value": "ready"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-ReportTask",
+      "occurrence": {
+        "processInstanceId": "Instance_report_start_writes_own_input",
+        "elementId": "ReportTask",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_report_start_writes_own_input",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 Clause 13.5.4",
+      "BPMN 2.0.2 Clause 10.4.1"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

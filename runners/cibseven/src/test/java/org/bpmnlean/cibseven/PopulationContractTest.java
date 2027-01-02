@@ -64,6 +64,11 @@ public class PopulationContractTest {
         CibSevenCascades.cascadeInstanceId("publish-ä", 2, "Start_Ü", emitter));
     assertEquals("start:3:c-1:1:3:5:Start:29:13:Bestellung-ä:8:Wurf-€:2",
         CibSevenCascades.cascadeInstanceId("c-1", 3, "Start", CibSevenCascades.emitterKey("Bestellung-ä", "Wurf-€", 2)));
+    var longest = "ä".repeat(100) + "I".repeat(18);
+    assertEquals("start:1:c:2:12:1:S:232:218:" + longest + ":5:Throw:1",
+        CibSevenCascades.cascadeInstanceId("c", 12, "S", CibSevenCascades.emitterKey(longest, "Throw", 1)));
+    assertEquals("start:sha256:2b8bdbed830b313d5f661851633de68727e289ec2bcaaa85bd33793148ec730d:2:12",
+        CibSevenCascades.cascadeInstanceId("c", 12, "S", CibSevenCascades.emitterKey(longest + "I", "Throw", 1)));
   }
 
   private static String document(String calledElement, String declarations) {

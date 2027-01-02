@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateSteps" targetNamespace="urn:bpmn-lean:scenarios:human-task-field-expressions:date-steps">
+  <process id="Process_DateSteps" name="Dates counted in steps and chosen" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <parallelGateway id="Gateway_Split" gatewayDirection="Diverging" />
+    <userTask id="Months" name="Due after two months" camunda:dueDate="${dateTime().plusDays(30).plusMonths(1).plusMonths(1).toDate()}" camunda:followUpDate="${dateTime().plusDays(30).plusMonths(2).toDate()}" />
+    <userTask id="Chosen" name="Due by a choice" camunda:dueDate="${express ? dateTime().plusDays(1).toDate() : dateTime().plusDays(5).toDate()}" camunda:followUpDate="${empty due ? dateTime().plusWeeks(1).toDate() : due}" />
+    <endEvent id="End_Months" />
+    <endEvent id="End_Chosen" />
+    <sequenceFlow id="Flow_StartEvent_Start_Gateway_Split" sourceRef="StartEvent_Start" targetRef="Gateway_Split" />
+    <sequenceFlow id="Flow_Gateway_Split_Months" sourceRef="Gateway_Split" targetRef="Months" />
+    <sequenceFlow id="Flow_Months_End_Months" sourceRef="Months" targetRef="End_Months" />
+    <sequenceFlow id="Flow_Gateway_Split_Chosen" sourceRef="Gateway_Split" targetRef="Chosen" />
+    <sequenceFlow id="Flow_Chosen_End_Chosen" sourceRef="Chosen" targetRef="End_Chosen" />
+  </process>
+</definitions>

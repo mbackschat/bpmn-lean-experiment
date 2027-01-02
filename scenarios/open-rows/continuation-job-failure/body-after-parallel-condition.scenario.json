@@ -1,0 +1,55 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-body-after-parallel-condition",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "body-after-parallel-condition",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/body-after-parallel-condition.bpmn",
+    "sha256": "ba73dc087baa4a2752f88483926b29ca71ed9d3a86533d2b516addf2b90966d5",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Finish_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-each",
+      "occurrence": {
+        "processInstanceId": "Finish_1",
+        "elementId": "Each",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-each-job",
+      "occurrence": {
+        "processInstanceId": "Finish_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.7"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java"
+    ]
+  }
+}

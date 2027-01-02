@@ -1,53 +1,49 @@
 /**
- * The host's Activities. An effect handler returns what the effect observed, its business result; it throws only for
- * a transport failure, which Temporal retries and the kernel never sees. A Script is evaluated in the Worker, and its
- * result is recorded like any effect result.
+ * The host's Activities. A Script is evaluated beside the engine's Worker (`script-activity.ts`), and its result is recorded like
+ * any effect result; an effect goes to its handler (`effect-activities.ts`).
  *
  * The population Activities (`population-activities.ts`) reach other Workflows through the Worker's own client.
  */
-import { ApplicationFailure } from "@temporalio/activity";
-
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
-import type { EffectRequest } from "./host-machine.js";
-import type { EffectResult } from "./port.js";
+import { longestScriptMs } from "./activity-retry.js";
+import { createEffectActivities, timeRefusal } from "./effect-activities.js";
+import type { EffectHandler } from "./handler-contract.js";
 import type { HostActivities } from "./protocol.js";
 import { createPopulationActivities } from "./population-activities.js";
-import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
-
-export interface EffectContext {
-  /** Stable across transport retries and Workflow Runs for one effect attempt; a handler with external writes honours it. */
-  readonly idempotencyKey: string;
-}
-
-export type EffectHandler = (request: EffectRequest, context: EffectContext) => Promise<EffectResult>;
+import type { WaitingActivity } from "./population-contract.js";
+import { createScriptActivity } from "./script-activity.js";
 
 export interface HostActivityOptions {
   readonly effects: EffectHandler;
+  /** `EffectRegistration.timeoutMs` of `effects`. */
+  readonly handlerTimeoutMs?: number;
+  /** The bound on one Script's evaluation, at most `longestScriptMs`. */
   readonly scriptTimeoutMs: number;
 }
 
-/**
- * `result` once measured before the Activity returns it: one beyond the effect-result bound fails the Activity for good,
- * and the chain halts with the bound's code, rather than Temporal refusing an oversized payload after the fact.
- */
-function bounded(result: EffectResult): EffectResult {
-  if (canonicalBytes(result) <= chainCapacity.effectResultBytes) return result;
-  const code = capacityCode(CapacityBound.EffectResult);
-  throw ApplicationFailure.nonRetryable(code, code);
+/** The Activities the Worker of the waiting queue serves (`WaitingActivity`). */
+export function createWaitingActivities(): Pick<HostActivities, WaitingActivity> {
+  const { registerPopulation, offerEmit, fireTimerStart, askForTimerDate } = createPopulationActivities();
+  return { registerPopulation, offerEmit, fireTimerStart, askForTimerDate };
 }
 
+/** The Activities the engine's own Worker serves: the population's that wait for nothing scarce, but no effect and no Script. */
+export function createEngineActivities(): Omit<HostActivities, "executeEffect" | "evaluateScript" | WaitingActivity> {
+  const { registerPopulation: _registers, offerEmit: _emits, fireTimerStart: _fires, askForTimerDate: _asks, ...population } = createPopulationActivities();
+  return population;
+}
+
+/** The Activity the Worker of the Scripts' queue serves. */
+export function createScriptActivities({ scriptTimeoutMs }: Pick<HostActivityOptions, "scriptTimeoutMs">): Pick<HostActivities, "evaluateScript"> {
+  if (!Number.isInteger(scriptTimeoutMs) || scriptTimeoutMs < 1 || scriptTimeoutMs > longestScriptMs) {
+    throw new TypeError(`scriptTimeoutMs must be a whole number from 1 to ${String(longestScriptMs)}, not ${String(scriptTimeoutMs)}`);
+  }
+  return createScriptActivity(scriptTimeoutMs);
+}
+
+/** Every Activity of the host in one, for a server that keeps no Task Queues apart; `effects` answers each effect it gets. */
 export function createHostActivities(options: HostActivityOptions): HostActivities {
-  return {
-    ...createPopulationActivities(),
-    executeEffect: async (request) => bounded(await options.effects(request, { idempotencyKey: request.key })),
-    evaluateScript: async (request) => {
-      try {
-        return bounded(evaluateScript(request, { timeoutMs: options.scriptTimeoutMs }));
-      } catch (error) {
-        // A retry cannot help a language the host does not run; the Workflow halts on it.
-        if (error instanceof UnsupportedScriptFormat) throw ApplicationFailure.nonRetryable(error.message, error.name);
-        throw error;
-      }
-    },
-  };
+  const { effects: handler, handlerTimeoutMs: timeoutMs } = options;
+  const refusal = timeRefusal("handlerTimeoutMs", timeoutMs);
+  if (refusal !== null) throw new TypeError(refusal);
+  return { ...createEngineActivities(), ...createScriptActivities(options), ...createWaitingActivities(), ...createEffectActivities({ handler, ...(timeoutMs === undefined ? {} : { timeoutMs }) }) };
 }

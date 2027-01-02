@@ -7,23 +7,31 @@ import {
   requirePositiveSafeInteger,
   requireString,
 } from "./decoder-primitives.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 import {
   ExecutionInputKind,
   ExecutionPublicationResultKind,
   ExecutionRoleKind,
   ProcessStatus,
+  ProcessStop,
+  ProcessStopReason,
   executionPublicationExportFormat,
+  stateOccurrenceRoles,
 } from "./execution-publications.js";
 import type {
   CommittedTransitionBatch,
+  ExecutionHistoryGap,
   ExecutionPublicationDecodeContext,
   ExecutionPublicationExport,
   ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   ExecutionPublicationResult,
   ExecutionState,
+  StateOccurrenceRole,
 } from "./execution-publications.js";
 import { isDenseArray, requirePublicJsonObject } from "./public-json-value.js";
+import { requireGapPublication, requireUnavailablePublication } from "./flow-node-publication-decoder-primitives.js";
 import {
   requirePublicationDefinitionIdentity,
   requirePublicationIdentity,
@@ -35,6 +43,10 @@ const defaultLimit = 50;
 const maximumLimit = 100;
 const inputKinds: ReadonlySet<unknown> = new Set(Object.values(ExecutionInputKind));
 const statuses: ReadonlySet<unknown> = new Set(Object.values(ProcessStatus));
+const processStops: ReadonlySet<unknown> = new Set(Object.values(ProcessStop));
+const processStopReasons: ReadonlySet<unknown> = new Set(Object.values(ProcessStopReason));
+const isProcessStop = (value: unknown): value is ProcessStop => processStops.has(value);
+const isProcessStopReason = (value: unknown): value is ProcessStopReason => processStopReasons.has(value);
 
 export function decodeExecutionPublicationRequest(
   value: unknown,
@@ -58,8 +70,17 @@ export function decodeExecutionPublicationPage(
   context: ExecutionPublicationDecodeContext,
 ): ExecutionPublicationPage {
   requireContext(context);
-  requirePage(value, context, true);
+  requirePage(value, context, true, false);
   return value as ExecutionPublicationPage;
+}
+
+export function decodePublicExecutionPublicationPage(
+  value: unknown,
+  context: ExecutionPublicationDecodeContext,
+): PublicExecutionPublicationPage {
+  requireContext(context);
+  requirePage(value, context, true, true);
+  return value as PublicExecutionPublicationPage;
 }
 
 export function decodeExecutionPublicationResult(
@@ -71,13 +92,17 @@ export function decodeExecutionPublicationResult(
   switch (readOwn(value, "kind")) {
     case ExecutionPublicationResultKind.Available:
       exact(value, "available execution publication result", ["kind", "page"]);
-      requirePage(readOwn(value, "page"), context, true);
+      requirePage(readOwn(value, "page"), context, true, false);
+      return value as ExecutionPublicationResult;
+    case ExecutionPublicationResultKind.Gap:
+      requireGapPublication(value, context.afterRevision, "execution publication result");
       return value as ExecutionPublicationResult;
     case ExecutionPublicationResultKind.NotFound:
-    case ExecutionPublicationResultKind.Unavailable:
-    case ExecutionPublicationResultKind.Gap:
     case ExecutionPublicationResultKind.IntegrityFailure:
       exact(value, "execution publication result", ["kind"]);
+      return value as ExecutionPublicationResult;
+    case ExecutionPublicationResultKind.Unavailable:
+      requireUnavailablePublication(value, "execution publication result");
       return value as ExecutionPublicationResult;
     default:
       throw new TypeError("execution publication result has an unknown kind");
@@ -91,14 +116,10 @@ export function decodeExecutionPublicationExport(
   requirePublicationIdentity(identity, "expected execution publication");
   requireObject(value, "execution publication export");
   exact(value, "execution publication export", [
-    "format", "definition", "processInstanceId", "headRevision", "batches", "current",
+    "format", "definition", "processInstanceId", "headRevision", "batches", "gaps", "current",
   ]);
   if (readOwn(value, "format") !== executionPublicationExportFormat) {
     throw new TypeError("execution publication export has an unknown format");
-  }
-  const batches = readOwn(value, "batches");
-  if (!isDenseArray(batches) || batches.length === 0) {
-    throw new TypeError("execution publication export batches must be nonempty");
   }
   requirePage({
     definition: readOwn(value, "definition"),
@@ -106,9 +127,10 @@ export function decodeExecutionPublicationExport(
     requestedAfterRevision: 0,
     pageThroughRevision: readOwn(value, "headRevision"),
     headRevision: readOwn(value, "headRevision"),
-    batches,
+    batches: readOwn(value, "batches"),
+    gaps: readOwn(value, "gaps"),
     current: readOwn(value, "current"),
-  }, { ...identity, afterRevision: 0 }, false);
+  }, { ...identity, afterRevision: 0 }, false, true);
   if (readOwn(value, "current") === null) {
     throw new TypeError("execution publication export must carry the state committed at its head");
   }
@@ -119,11 +141,12 @@ function requirePage(
   value: unknown,
   context: ExecutionPublicationDecodeContext,
   enforceLimit: boolean,
+  isPublic: boolean,
 ): void {
   requireObject(value, "execution publication page");
   exact(value, "execution publication page", [
     "definition", "processInstanceId", "requestedAfterRevision", "pageThroughRevision", "headRevision",
-    "batches", "current",
+    "batches", "current", ...(isPublic ? ["gaps"] : []),
   ]);
   const definition = requirePublicationDefinitionIdentity(
     readOwn(value, "definition"),
@@ -163,21 +186,47 @@ function requirePage(
   if (enforceLimit && batches.length > limit) {
     throw new TypeError("execution publication page exceeds the requested batch limit");
   }
-  if ((batches.length === 0) !== (requested === through)) {
+  const gaps = isPublic ? requireGaps(readOwn(value, "gaps"), "execution publication page.gaps") : [];
+  if ((batches.length + gaps.length === 0) !== (requested === through)) {
     throw new TypeError("execution publication page batch count contradicts its range");
   }
   let cursor = requested;
+  const missing = [...gaps];
+  const passGaps = (): void => {
+    while (missing[0]?.afterRevision === cursor) cursor = missing.shift()!.throughRevision;
+  };
+  passGaps();
   for (const [index, batch] of batches.entries()) {
     cursor = requireBatch(batch, cursor, `execution publication page.batches[${index}]`).throughRevision;
+    passGaps();
   }
+  if (missing.length > 0) throw new TypeError("execution publication page.gaps do not lie between its batches");
   if (cursor !== through) {
     throw new TypeError("execution publication page batches do not reach pageThroughRevision");
   }
   const current = readOwn(value, "current");
   if (current !== null) {
     if (through !== head) throw new TypeError("execution publication current appears before the head");
-    requireCurrent(current, context.processInstanceId, head);
+    requireCurrent(current, context.processInstanceId, head, isPublic);
   }
+}
+
+function requireGaps(value: unknown, label: string): readonly ExecutionHistoryGap[] {
+  if (!isDenseArray(value)) throw new TypeError(`${label} must be a dense array`);
+  return value.map((gap, index) => requireGap(gap, `${label}[${String(index)}]`));
+}
+
+function requireGap(value: unknown, label: string): ExecutionHistoryGap {
+  requireObject(value, label);
+  const early = Object.hasOwn(value, "early");
+  exact(value, label, ["afterRevision", "throughRevision", "noticedAtEpochMs", ...(early ? ["early"] : [])]);
+  const after = requireNonnegativeSafeInteger(readOwn(value, "afterRevision"), `${label}.afterRevision`);
+  if (requirePositiveSafeInteger(readOwn(value, "throughRevision"), `${label}.throughRevision`) <= after) {
+    throw new TypeError(`${label} leaves nothing out`);
+  }
+  requireNonnegativeSafeInteger(readOwn(value, "noticedAtEpochMs"), `${label}.noticedAtEpochMs`);
+  if (early && readOwn(value, "early") !== true) throw new TypeError(`${label}.early is true or left out`);
+  return value as ExecutionHistoryGap;
 }
 
 function requireBatch(value: unknown, expectedFrom: number, label: string): CommittedTransitionBatch {
@@ -240,13 +289,29 @@ function requireRole(value: unknown, label: string): void {
   }
 }
 
-function requireCurrent(value: unknown, processInstanceId: string, head: number): void {
+/** How an instance stopped without a BPMN end; only one that the engine stopped has a reason. */
+export function decodeProcessStop(stopped: unknown, stopReason: unknown, label: string): Readonly<{ stopped: ProcessStop; stopReason?: ProcessStopReason }> {
+  if (!isProcessStop(stopped)) throw new UndecodableValueError(`${label}.stopped is no reason of a running state`);
+  if (stopReason === undefined) return { stopped };
+  if (stopped !== ProcessStop.StoppedByEngine || !isProcessStopReason(stopReason)) throw new UndecodableValueError(`${label}.stopReason is no reason of the engine's`);
+  return { stopped, stopReason };
+}
+
+function requireCurrent(value: unknown, processInstanceId: string, head: number, isPublic: boolean): void {
   requireObject(value, "execution publication current");
-  exact(value, "execution publication current", ["revision", "state"]);
+  const stopped = Object.hasOwn(value, "stopped");
+  const released = isPublic && Object.hasOwn(value, "released");
+  const stopReason = Object.hasOwn(value, "stopReason");
+  exact(value, "execution publication current", ["revision", "state", ...(stopped ? ["stopped"] : []), ...(stopReason ? ["stopReason"] : []), ...(released ? ["released"] : [])]);
   if (readOwn(value, "revision") !== head) {
     throw new TypeError("execution publication current revision does not equal head");
   }
-  requireState(readOwn(value, "state"), processInstanceId, "execution publication current.state");
+  const { status } = requireState(readOwn(value, "state"), processInstanceId, "execution publication current.state");
+  if (stopped && status !== ProcessStatus.Running) throw new TypeError("execution publication current.stopped is no reason of a running state");
+  if (stopped || stopReason) decodeProcessStop(readOwn(value, "stopped"), stopReason ? readOwn(value, "stopReason") : undefined, "execution publication current");
+  if (released && (stopped || status !== ProcessStatus.Running || readOwn(value, "released") !== true)) {
+    throw new TypeError("execution publication current.released belongs to a running state alone");
+  }
 }
 
 function requireState(value: unknown, processInstanceId: string, label: string): ExecutionState {
@@ -274,7 +339,7 @@ function requireState(value: unknown, processInstanceId: string, label: string):
     exact(wait, itemLabel, ["id", "definition", "input", "detail"]);
     requireOccurrenceId(readOwn(wait, "id"), `${itemLabel}.id`);
     const definition = readOwn(wait, "definition");
-    if (definition !== null) requirePublicJsonObject(definition, `${itemLabel}.definition`);
+    if (definition !== null) requireNonemptyString(readOwn(requirePublicJsonObject(definition, `${itemLabel}.definition`), "key"), `${itemLabel}.definition.key`);
     const input = readOwn(wait, "input");
     if (input !== null) requireNonemptyString(input, `${itemLabel}.input`);
     requireKinded(readOwn(wait, "detail"), `${itemLabel}.detail`);
@@ -296,7 +361,7 @@ function requireBinding(value: unknown, label: string): void {
   requireKinded(readOwn(value, "value"), `${label}.value`);
 }
 
-/** `scenario.schema.json#/$defs/occurrenceId`, whose `role` is absent for the element's own counter. */
+/** `scenario.schema.json#/$defs/publishedOccurrenceId`, whose `role` is absent for the element's own counter. */
 function requireOccurrenceId(value: unknown, label: string): void {
   requireObject(value, label);
   const role = Object.hasOwn(value, "role");
@@ -304,7 +369,9 @@ function requireOccurrenceId(value: unknown, label: string): void {
   requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`);
   requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`);
   requirePositiveSafeInteger(readOwn(value, "activation"), `${label}.activation`);
-  if (role && readOwn(value, "role") !== "multiInstanceBody") throw new TypeError(`${label}.role must be multiInstanceBody`);
+  if (role && !stateOccurrenceRoles.includes(readOwn(value, "role") as StateOccurrenceRole)) {
+    throw new TypeError(`${label}.role must be one of ${JSON.stringify(stateOccurrenceRoles)}`);
+  }
 }
 
 /** `canonical-result.schema.json#/$defs/instanceFailure`: the failure's code, message, failed and related occurrences. */

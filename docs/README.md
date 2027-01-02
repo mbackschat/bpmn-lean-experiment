@@ -10,10 +10,13 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | Change the kernel's design, a guardrail or the build shape | [kernel architecture](kernel/ARCHITECTURE-SPEC.md) |
 | Work on a coverage row | its row in the [coverage target](PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), the [row traceability map](kernel/ROW-TRACEABILITY-MAP.md), the [kernel status map](kernel/KERNEL-STATUS-MAP.md) and the semantics document of its feature |
 | Change what a BPMN construct means, or a CIB relation | the [semantics documents](#kernel), the [CIB–BPMN relation register](CIB-BPMN-RELATION-REGISTER.md) and the [requirement ledger](BPMN-REQUIREMENT-LEDGER.md) |
+| Resume K5b on any computer | the [K5b opening record](kernel/k5b/README.md) and [PLAN's resume point](PLAN.md#exact-resume-point) |
 | Review, verify, write documentation or code, set up a machine | [engineering rules](kernel/ENGINEERING-POLICY.md) and the [contributor setup guide](CONTRIBUTOR-SETUP-GUIDE.md) |
 | Change BPMN import or source preservation | [XML ingestion decision](BPMN-XML-INGESTION-DECISION.md), [interchange admission](INTERCHANGE-ADMISSION-SPEC.md), [preserve-only admission](PRESERVE-ONLY-ADMISSION-SPEC.md) |
 | Change Temporal hosting | [Temporal lifecycle](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md), [Temporal defects ledger](TEMPORAL-DEFECTS-LEDGER.md) |
+| Learn why something is as it is, and what was not chosen | [decision records](adr/README.md) |
 | Work on Product 2 | [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md), [platform implementation map](BPM-PLATFORM-IMPLEMENTATION-MAP.md), [UI design specification](BPM-PLATFORM-UI-DESIGN-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Run the product: what a code, a setting, a log line or a wait means | [operations reference](OPERATIONS-REFERENCE-GUIDE.md), [backup guide](BACKUP-AND-RESTORE-GUIDE.md), [sign-in guide](SIGN-IN-GUIDE.md) |
 | Inspect external source provenance | [SOURCES.md](SOURCES.md) |
 
 ## Registry
@@ -28,6 +31,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [PRACTICAL-CIB7-COVERAGE-TARGET.md](PRACTICAL-CIB7-COVERAGE-TARGET.md) | Owner and contributors; the accepted milestone toward Product 2: per row its outcome with decisive acceptance, prerequisites and state |
 | [THIRD-PARTY-MODEL-CENSUS-LEDGER.md](THIRD-PARTY-MODEL-CENSUS-LEDGER.md) | Owner and the root; the goal's 109-model census: its pinned input, method and each model's classification at the last stage closure |
 | [shape-ledger/README.md](shape-ledger/README.md) | The root and stage S reviewers; the shape completeness ledger: every item of CIB's parser reads, persisted state, jobs and operations, public API and the BPMN schema, classified against the kernel's shape, with its guard |
+| [adr/README.md](adr/README.md) | Everybody who wants to change something; the architecture decision records: each relevant decision of the owner or the root with its reason, the alternatives not taken and its consequences. The records are listed there and not here |
 | [PROJECT-DESIGN.md](PROJECT-DESIGN.md) | Contributors and stakeholders; mission, layering, authority and assurance roles, scope and milestones |
 | [BPMN-CONFORMANCE-TARGET.md](BPMN-CONFORMANCE-TARGET.md) | Semantic contributors and stakeholders; the OMG conformance goal and the normative clauses it requires |
 | [BPMN-REQUIREMENT-LEDGER.md](BPMN-REQUIREMENT-LEDGER.md) | Semantic contributors and stakeholders; reviewed BPMN Process Execution requirements and their dispositions |
@@ -41,9 +45,23 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [kernel/ARCHITECTURE-SPEC.md](kernel/ARCHITECTURE-SPEC.md) | Kernel contributors and reviewers; kernel design, contracts, Lean assurance lane, Temporal hosting, guardrails, review points and the definition of done for a row |
 | [kernel/IL-SPEC.md](kernel/IL-SPEC.md) | Kernel and boundary contributors; the kernel IL wire shape and the refusal-by-field rule for forward-compatible restrictions |
 | [kernel/CONFORMANCE-RISK-REGISTER.md](kernel/CONFORMANCE-RISK-REGISTER.md) | Root, kernel contributors and owner; rewrite-risk assessment of every BPMN 2.0.2 and CIB feature not explicitly out, its design and its placement before or after K5b |
+| [kernel/HUB-CLASSES-REGISTER.md](kernel/HUB-CLASSES-REGISTER.md) | Root, design-spike agents and owner; the shapes a hub can take beyond the hub census's three forms, why hubs escaped detection, and the checks a design runs against every class |
+| [kernel/INVARIANT-CHECK-REGISTER.md](kernel/INVARIANT-CHECK-REGISTER.md) | Root, design-spike agents and owner; every runtime invariant check of the Lean kernel with its class (proved, owner fact, State or Step fact, other features' premises), kept in step by guard 25 |
 | [kernel/ROW-TRACEABILITY-MAP.md](kernel/ROW-TRACEABILITY-MAP.md) | Kernel contributors and reviewers; guard 21 data mapping every coverage row onto the kernel shape, with the rule basis of each kernel rule |
 | [kernel/KERNEL-STATUS-MAP.md](kernel/KERNEL-STATUS-MAP.md) | Owner, contributors and reviewers; per row what the kernel implements and what is absent, open proof lanes, assurance and adoption state |
 | [kernel/ENGINEERING-POLICY.md](kernel/ENGINEERING-POLICY.md) | Contributors and agents; review, verification, documentation, code style and setup procedure |
+| [kernel/k5b/README.md](kernel/k5b/README.md) | Root and K5b agents on any computer; K5b's working state between PLAN checkpoints: external review findings, statement decisions, calibration results, branches, next steps and open work |
+| [kernel/k5b/METERED-CAPACITY-DECISION.md](kernel/k5b/METERED-CAPACITY-DECISION.md) | K5b agents; the metered refinement of the closure relation that K5b's capacity statement uses, its elaborated statements, hub check, price and the root's decisions |
+| [kernel/k5b/REBASE-INVENTORY-LEDGER.md](kernel/k5b/REBASE-INVENTORY-LEDGER.md) | K5b agents; every K5b draft statement classified against the base (ports, new obligations, contradictions), with the root's decisions |
+| [kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md](kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md) | K5b agents; calibration of compose-existing-fact invariant checks and the queue-order invariant found a hub |
+| [kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md](kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md) | K5b agents; calibration of invariant checks needing a new well-formedness clause |
+| [kernel/k5b/CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md](kernel/k5b/CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md) | K5b agents; the split-clause design for the occurrence element check, stopped as a hub |
+| [kernel/k5b/CALIBRATION-CROSS-BATCH-EXPERIMENT.md](kernel/k5b/CALIBRATION-CROSS-BATCH-EXPERIMENT.md) | K5b agents; cross-batch preservation (M1): probes, the proved lemmas, the group-root merge gap and the price with uniform fuel |
+| [kernel/k5b/ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md](kernel/k5b/ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md) | Kernel contributors; CIB oracle probes of when an Error catch's variables reach Conditional subscriptions |
+| [kernel/k5b/LAW-FIELD-ARGUMENTS-LEDGER.md](kernel/k5b/LAW-FIELD-ARGUMENTS-LEDGER.md) | Root and proof authors; which law fields leave an argument open that Step fixes, and the decision per group |
+| [kernel/k5b/PILOT-FINDINGS-LEDGER.md](kernel/k5b/PILOT-FINDINGS-LEDGER.md) | K5b agents and the owner; what the K5b pilot proved, refuted or found empty, with the evidence, the consequence and the forecast |
+| [kernel/k5b/STANDING-TOGETHER-SEARCH-EXPERIMENT.md](kernel/k5b/STANDING-TOGETHER-SEARCH-EXPERIMENT.md) | K5b agents; the search for a counterexample to a statement about the places of pending work: its repaired form, the shapes searched and not searched, and the share of models it covers |
+| [kernel/k5b/REVIEW-MISSES-LEDGER.md](kernel/k5b/REVIEW-MISSES-LEDGER.md) | Root and reviewers; why our reviews missed the 2026-12-20 external review's findings, and the countermeasures |
 | [kernel/semantics/FLOW-SEMANTICS-SPEC.md](kernel/semantics/FLOW-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; meaning, CIB relations and restrictions of the Flow feature (sequence flow, gateways, Link events) |
 | [kernel/semantics/DATA-SEMANTICS-SPEC.md](kernel/semantics/DATA-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; meaning, CIB relations and restrictions of the Data feature (values, variables, mappings, expressions) |
 | [kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md](kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; JUEL levels: which text is JUEL, grammar, evaluation, failure outcomes and admission refusals |
@@ -93,10 +111,16 @@ The sole documentation registry. Every maintained document under `docs/` is list
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Platform and engine contributors; repository layout, module ownership, dependency direction, deployment composition and the frontend recommendation preflight |
 | [BPM-PLATFORM-PROPOSAL.md](BPM-PLATFORM-PROPOSAL.md) | Platform contributors and owner; Product 2's contract, engine boundary, surfaces, stack and exclusions |
+| [CIB-SEVEN-MIGRATION-GUIDE.md](CIB-SEVEN-MIGRATION-GUIDE.md) | Whoever deploys a model that ran on CIB Seven; every difference in behaviour of an accepted model and what to check in it |
+| [OPERATIONS-SPEC.md](OPERATIONS-SPEC.md) | Whoever operates Product 2 and the engine; by what they see or plan: what it means, what goes on by itself, what to do and not to do, with the sizes, times and guarantees known today and how long things are kept |
+| [BACKUP-AND-RESTORE-GUIDE.md](BACKUP-AND-RESTORE-GUIDE.md) | Whoever operates Product 2; what to back up, what may be put back together, and what to do after a restore. After a change of its commands for Compose, or of the server's quick start, dispatch the evaluation distribution workflow, which else runs only at a version tag |
+| [SIGN-IN-GUIDE.md](SIGN-IN-GUIDE.md) | Whoever operates Product 2; how people sign in at a web server in front of it, what that server must do, how to check it, and what goes wrong where one line is missing |
+| [OPERATIONS-REFERENCE-GUIDE.md](OPERATIONS-REFERENCE-GUIDE.md) | Whoever operates Product 2; every limit, code, setting, log line and time they can meet, what it means and what to do, and what is removed when. The operations guard keeps it complete |
+| [OPERATIONS-LEFT-OUT-REGISTER.md](OPERATIONS-LEFT-OUT-REGISTER.md) | Contributors and reviewers; the entries of the same sets that the operations reference leaves out, each with its reason |
 | [BPM-PLATFORM-IMPLEMENTATION-MAP.md](BPM-PLATFORM-IMPLEMENTATION-MAP.md) | Product 2 contributors; modules, persistence, HTTP, UI, deployment, browser evidence and platform exclusions |
 | [BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md](BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md) | Platform contributors and owner; navigation, workspace boundaries, collection-to-detail flows and responsive composition |
 | [BPM-PLATFORM-UI-DESIGN-SPEC.md](BPM-PLATFORM-UI-DESIGN-SPEC.md) | Platform contributors and owner; visual language, component patterns and the source-grounded design preflight |
-| [BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md) | Platform and host contributors; exact-version Timer Start scheduling |
+| [BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md) | Platform and host contributors; Timer starts: timers that start instances by themselves, held or active, and planned single starts |
 | [BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md) | Platform and host contributors; exact-version Message Start publication and correlated ingress |
 | [BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md) | Platform contributors; identity-only, cursor-paged discovery of Process starts |
 | [BPM-PLATFORM-HUMAN-WORK-SPEC.md](BPM-PLATFORM-HUMAN-WORK-SPEC.md) | Platform contributors and owner; task inbox, claims, typed form, retry-safe completion and audit |

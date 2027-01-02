@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -13,6 +14,7 @@ import type {
   MessageStartPublicationRecord,
   NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("round-trips an immutable exact-definition publication snapshot", async () => {
   await withRepository(async (repository) => {
@@ -41,6 +43,18 @@ test("round-trips an immutable exact-definition publication snapshot", async () 
   });
 });
 
+test("keeps the business key exactly, also through a take-over, and none where there is none", async () => {
+  await withRepository(async (repository) => {
+    const businessKey = "\u0000 A 1 \u{1F680}";
+    const { record: reserved } = await repository.reserve({ ...record("publication-1", 1), businessKey });
+    assert.equal(reserved.businessKey, businessKey);
+    assert.equal((await repository.compareAndSet(reserved, MessageStartPublicationState.Starting))?.businessKey, businessKey);
+    const { record: without } = await repository.reserve(record("publication-2", 2));
+    assert.equal(Object.hasOwn(without, "businessKey"), false);
+    assert.equal((await repository.takeOver(without, { ...record("publication-2", 2), businessKey: "4711" }))?.businessKey, "4711");
+  });
+});
+
 test("enforces independent uniqueness for every generated private identity", async () => {
   await withRepository(async (repository) => {
     await repository.reserve(record("first", 1));
@@ -66,54 +80,68 @@ test("persists the closed lifecycle and refuses stale or dispatch-restoring CAS"
     await repository.reserve(record("lifecycle", 1));
     assert.equal(
       await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Starting,
+        await judgedIn(MessageStartPublicationState.Starting, repository.get("lifecycle")),
         MessageStartPublicationState.Accepted,
       ),
       null,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Reserved,
+        await judgedIn(MessageStartPublicationState.Reserved, repository.get("lifecycle")),
         MessageStartPublicationState.Starting,
       ))?.state,
       MessageStartPublicationState.Starting,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Starting,
+        await judgedIn(MessageStartPublicationState.Starting, repository.get("lifecycle")),
         MessageStartPublicationState.Indeterminate,
       ))?.state,
       MessageStartPublicationState.Indeterminate,
     );
     await assert.rejects(
       repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Indeterminate,
+        await judgedIn(MessageStartPublicationState.Indeterminate, repository.get("lifecycle")),
         MessageStartPublicationState.Reserved,
       ),
       /illegal Message Start publication transition/u,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Indeterminate,
+        await judgedIn(MessageStartPublicationState.Indeterminate, repository.get("lifecycle")),
         MessageStartPublicationState.Accepted,
       ))?.state,
       MessageStartPublicationState.Accepted,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Accepted,
+        await judgedIn(MessageStartPublicationState.Accepted, repository.get("lifecycle")),
         MessageStartPublicationState.IntegrityFailure,
       ))?.state,
       MessageStartPublicationState.IntegrityFailure,
     );
-    assert.deepEqual(await repository.listForReconciliation(), []);
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), []);
   });
+});
+
+test("a row that does not decode is found by its identity for recovery", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-publication-undecodable-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  try {
+    await repository.reserve(record("broken", 1));
+    await repository.reserve(record("sound", 2));
+    database.prepare("UPDATE message_start_publications SET start_capabilities_json = '[]' WHERE publication_id = 'broken'").run();
+
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), ["broken", "sound"]);
+    await assert.rejects(repository.get("broken"));
+    assert.equal((await repository.get("sound"))?.state, MessageStartPublicationState.Reserved);
+  } finally {
+    database.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("reopen preserves starting and indeterminate rows without making them dispatchable", async () => {
@@ -123,19 +151,16 @@ test("reopen preserves starting and indeterminate rows without making them dispa
     const first = new SqliteMessageStartPublicationRepository(databaseFile);
     await first.reserve(record("starting", 1));
     await first.compareAndSet(
-      "starting",
-      MessageStartPublicationState.Reserved,
+      await judgedIn(MessageStartPublicationState.Reserved, first.get("starting")),
       MessageStartPublicationState.Starting,
     );
     await first.reserve(record("indeterminate", 2));
     await first.compareAndSet(
-      "indeterminate",
-      MessageStartPublicationState.Reserved,
+      await judgedIn(MessageStartPublicationState.Reserved, first.get("indeterminate")),
       MessageStartPublicationState.Starting,
     );
     await first.compareAndSet(
-      "indeterminate",
-      MessageStartPublicationState.Starting,
+      await judgedIn(MessageStartPublicationState.Starting, first.get("indeterminate")),
       MessageStartPublicationState.Indeterminate,
     );
     first.close();
@@ -143,10 +168,10 @@ test("reopen preserves starting and indeterminate rows without making them dispa
     const reopened = new SqliteMessageStartPublicationRepository(databaseFile);
     try {
       assert.deepEqual(
-        (await reopened.listForReconciliation()).map(({ publicationId, state }) => ({
+        await Promise.all((await reopened.listForReconciliation((error) => { throw error; })).map(async (publicationId) => ({
           publicationId,
-          state,
-        })),
+          state: (await reopened.get(publicationId))?.state,
+        }))),
         [
           { publicationId: "indeterminate", state: MessageStartPublicationState.Indeterminate },
           { publicationId: "starting", state: MessageStartPublicationState.Starting },
@@ -154,8 +179,7 @@ test("reopen preserves starting and indeterminate rows without making them dispa
       );
       assert.equal(
         await reopened.compareAndSet(
-          "starting",
-          MessageStartPublicationState.Reserved,
+          await judgedIn(MessageStartPublicationState.Reserved, reopened.get("starting")),
           MessageStartPublicationState.Starting,
         ),
         null,

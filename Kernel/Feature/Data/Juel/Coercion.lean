@@ -14,12 +14,17 @@ public section
 namespace Kernel.Feature.Data.Juel
 
 /-- A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any
-scale. Java's `null` carries no type, so a typed null evaluates as `null`. -/
+scale, a Double of any bits, `-0.0` included, which no portable value has. Java's `null` carries no type, so a typed null
+evaluates as `null`. -/
 inductive JVal where
   | null
   | bool (value : Bool)
   | int (value : Int) (carrier : IntClass)
   | decimal (coefficient scale : Int)
+  | double (bits : UInt64)
+  /-- A Java `Date`. A Joda `DateTime` is one here too: admission lets a `dateTime()` chain only reach its next call, and
+  its end only through `toDate()` (`expression.juel.dateTime`), so no rule below ever meets one. -/
+  | date (epochMs : Int)
   | string (value : String)
   | list (items : List Value)
   | map (entries : List (String × Value))
@@ -47,8 +52,6 @@ def wrap32 (value : Int) : Int := (value + 2147483648) % 4294967296 - 2147483648
 def wrap16 (value : Int) : Int := (value + 32768) % 65536 - 32768
 def long (value : Int) : JVal := .int (wrap64 value) .long
 def integer (value : Int) : JVal := .int value .integer
-/-- Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. -/
-def scaleBound : Int := 4096
 
 /-! ## UTF-16 -/
 
@@ -93,95 +96,100 @@ def replaceUnits (target replacement : List Nat) : List Nat → List Nat
   termination_by units => units.length
   decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
 
-/-- Java `String.trim`: strip characters up to U+0020 at both ends. -/
-def javaTrim (chars : List Char) : List Char :=
-  let blank (char : Char) : Bool := char.toNat ≤ 0x20
-  ((chars.dropWhile blank).reverse.dropWhile blank).reverse
+/-- The matches `replaceUnits` replaces. -/
+def matchCount (target : List Nat) : List Nat → Nat
+  | [] => 0
+  | unit :: rest =>
+    if target.isPrefixOf (unit :: rest) then matchCount target (rest.drop (target.length - 1)) + 1
+    else matchCount target rest
+  termination_by units => units.length
+  decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
+
+/-- The longest text an expression computes, in UTF-16 code units (owner decision 2026-12-28). It bounds the time of one
+evaluation: a host that gives a step a few seconds repeats one that takes longer, so an instance would never pass it. It is
+a figure of its own, not derived from the longest text the value domain stores (`Bounds.textBytes`): four texts of that
+length joined reach it, and one `replace` over stored texts can pass it. -/
+def textCapacity : Nat := 32768
+
+/-- The computed text of `length` code units that `build` makes, refused before it is built where it is longer than
+`textCapacity`: every rule that can lengthen a text, `concat`, `replace` and a composite text, builds it here. -/
+def computedText {α : Type} (length : Nat) (build : Unit → Eval α) : Eval α :=
+  -- dynamic-only(capacity CIB-LIM-0209): the length depends on the run's data.
+  if length ≤ textCapacity then build () else limit "juel.textCapacity"
+
+/-- `left` followed by `right`. -/
+def joinText (left right : String) : Eval String :=
+  computedText ((utf16 left).length + (utf16 right).length) fun _ => .ok (left ++ right)
 
 /-! ## Numeric text -/
-
-/-- Digits, then the rest. -/
-def digitRun (chars : List Char) (digit : Char → Bool) : List Char × List Char :=
-  (chars.takeWhile digit, chars.dropWhile digit)
-
-/-- An optional point and its digits, then the rest. -/
-def fractionRun (chars : List Char) (digit : Char → Bool) : List Char × List Char :=
-  match chars with
-  | '.' :: rest => digitRun rest digit
-  | rest => ([], rest)
-
-def isHex (char : Char) : Bool := char.isDigit || ('a' ≤ char && char ≤ 'f') || ('A' ≤ char && char ≤ 'F')
-
-/-- An exponent marker in `markers`, an optional sign and digits, and nothing else. -/
-def exponentOnly (markers : List Char) : List Char → Bool
-  | marker :: rest => markers.contains marker && (signedDigits? rest).isSome
-  | [] => false
-
-def decimalFloat (chars : List Char) : Bool :=
-  let (whole, afterWhole) := digitRun chars Char.isDigit
-  let (fraction, rest) := fractionRun afterWhole Char.isDigit
-  (!whole.isEmpty || !fraction.isEmpty) && (rest.isEmpty || exponentOnly ['e', 'E'] rest)
-
-def hexFloat : List Char → Bool
-  | '0' :: marker :: chars =>
-    let (whole, afterWhole) := digitRun chars isHex
-    let (fraction, rest) := fractionRun afterWhole isHex
-    (marker == 'x' || marker == 'X') && (!whole.isEmpty || !fraction.isEmpty) && exponentOnly ['p', 'P'] rest
-  | _ => false
-
-/-- `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. -/
-def doubleText (text : String) : Bool :=
-  let (_, body) := unsign (javaTrim text.toList)
-  let numeral := match body.getLast? with
-    | some suffix => if ['f', 'F', 'd', 'D'].contains suffix then body.dropLast else body
-    | none => body
-  body == "NaN".toList || body == "Infinity".toList || decimalFloat numeral || hexFloat numeral
 
 /-- `new BigDecimal(String)`: sign, digits with at most one point and at least one digit, an optional exponent. -/
 def decimalText (text : String) : Eval (Int × Int) :=
   let (negative, body) := unsign text.toList
-  let (whole, afterWhole) := digitRun body Char.isDigit
-  let (fraction, rest) := fractionRun afterWhole Char.isDigit
-  let exponent? : Option Int := match rest with
-    | [] => some 0
-    | marker :: tail => if marker == 'e' || marker == 'E' then signedDigits? tail else none
-  match exponent? with
+  match decimalNumeral? body with
   | none => fail elError
-  | some exponent =>
-    let scale : Int := fraction.length - exponent
-    if whole.isEmpty && fraction.isEmpty then fail elError
+  | some (digits, exponent) =>
+    let scale := -exponent
+    -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+    if digits.length > Double.decimalBound then limit "juel.decimalRange"
     else if scale < -2147483648 || scale > 2147483647 then fail elError
     -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
-    else if scale > scaleBound || scale < -scaleBound then limit "juel.decimalRange"
+    else if scale > Double.decimalBound || scale < -Double.decimalBound then limit "juel.decimalRange"
     else
-      let magnitude : Int := (whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
+      let magnitude : Int := decimalNumber digits
       .ok (if negative then -magnitude else magnitude, scale)
 
 /-! ## Values -/
 
+mutual
+/-- Whether `value` is or holds an opaque value at any depth. -/
+def holdsOpaque : Value → Bool
+  | .opaque _ => true
+  | .list items => itemsHoldOpaque items
+  | .map entries => entriesHoldOpaque entries
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ => false
+
+def itemsHoldOpaque : List Value → Bool
+  | [] => false
+  | item :: items => holdsOpaque item || itemsHoldOpaque items
+
+def entriesHoldOpaque : List (String × Value) → Bool
+  | [] => false
+  | (_, value) :: entries => holdsOpaque value || entriesHoldOpaque entries
+end
+
 /-- A context value as Java sees it: an Integer of the class it was stored with, a typed null as Java's `null`, a
-`stringList` as the ArrayList of Strings it is in CIB. -/
+`stringList` as the ArrayList of Strings it is in CIB. An opaque value, and a List or Map holding one at any depth, is
+refused: a member read, `equals` and `contains` would read the content of the Java object CIB deserializes, which the
+host holds, so JUEL never holds an opaque value. -/
 def fromValue : Value → Eval JVal
   | .null _ => .ok .null
   | .bool value => .ok (.bool value)
   | .int value carrier => .ok (.int value carrier)
   | .decimal coefficient scale => .ok (.decimal coefficient scale)
-  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-  | .double _ | .date _ => limit "value-kind"
+  | .double value => .ok (.double value.bits)
+  | .date epochMs => .ok (.date epochMs)
   | .string value => .ok (.string value)
   | .stringList items => .ok (.list (items.map Value.string))
-  | .list items => .ok (.list items)
-  | .map entries => .ok (.map entries)
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+  | .list items => if itemsHoldOpaque items then limit "value-opaque" else .ok (.list items)
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+  | .map entries => if entriesHoldOpaque entries then limit "value-opaque" else .ok (.map entries)
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+  | .opaque _ => limit "value-opaque"
 
 /-- A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
 ±(2^53−1), the bound the TypeScript kernel's numbers share, of the class it evaluated to as `portable` keeps it, and a
-Decimal at any scale, a negative one rescaled to 0. -/
+Decimal at any scale, a negative one rescaled to 0. A Double is its exact Decimal: a count reads the same number, negative
+zero as 0, and no Decimal is a collection either. An infinity or a NaN has none. -/
 def siteValue : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value carrier => if value.natAbs ≤ 9007199254740991 then some (.int value carrier) else none
+  | .int value carrier => if portableInteger value then some (.int value carrier) else none
   | .decimal coefficient scale =>
     some (if scale < 0 then .decimal (coefficient * 10 ^ scale.natAbs) 0 else .decimal coefficient scale.toNat)
+  | .double bits => (Double.decimalOfDouble? bits).map fun (coefficient, scale) => .decimal coefficient scale.toNat
+  | .date epochMs => some (.date epochMs)
   | .string value => some (.string value)
   | .list items => some (.list items)
   | .map entries => some (.map entries)
@@ -194,17 +202,26 @@ serializer is chosen by its class (`PrimitiveValueSerializer.java:52-56`). -/
 def portable (bounds : Bounds) : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value carrier => if 0 ≤ value && value ≤ integerBound then some (.int value carrier) else none
+  | .int value carrier => if portableInteger value then some (.int value carrier) else none
   | .decimal coefficient scale =>
     if canonicalDecimal coefficient scale then some (.decimal coefficient scale.toNat) else none
+  -- `-0.0` alone has no kept form here, as every computed NaN is Java's canonical one (CIB-LIM-0014).
+  | .double bits => (KeptDouble.of? bits).map .double
+  | .date epochMs => some (.date epochMs)
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some (.string value) else none
   | .list items => some (.list items)
   | .map entries => some (.map entries)
 
+/-- `Number.intValue` of a Double whose whole part is an `int`, none for every other: Java makes 0 of a NaN and an `int`'s
+bound of a number beyond it, so the index or argument would be another number than the model computed. -/
+def intOfDouble? (bits : UInt64) : Option Int :=
+  let whole := Double.wholeOfDouble bits (2 ^ 63)
+  if Double.finiteDouble bits && wrap32 whole == whole then some whole else none
+
 def isBlank : JVal → Bool
   | .null => true
   | .string value => value.isEmpty
-  | .bool _ | .int _ _ | .decimal _ _ | .list _ | .map _ => false
+  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => false
 
 /-! ## Coercions (`TypeConverterImpl`; EL §1.18) -/
 
@@ -213,7 +230,7 @@ def toBool (value : JVal) : Eval Bool :=
   else match value with
     | .bool value => .ok value
     | .string value => .ok (isAscii value && value.toLower == "true")
-    | .null | .int _ _ | .decimal _ _ | .list _ | .map _ => fail elError
+    | .null | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => fail elError
 
 /-- `coefficient × 10^-scale` truncated toward zero. -/
 def truncated (coefficient scale : Int) : Int :=
@@ -224,36 +241,46 @@ def toLong (value : JVal) : Eval Int :=
   else match value with
     | .int value _ => .ok value
     | .decimal coefficient scale => .ok (wrap64 (truncated coefficient scale))
+    | .double bits => .ok (Double.wholeOfDouble bits (2 ^ 63))
     | .string text =>
       -- dynamic-only(extension CIB-LIM-0010): `Long.valueOf` reads Unicode digits the kernel does not model.
       if !isAscii text then limit "juel.nonAsciiText"
       else match parseJavaLong? text with
         | some parsed => .ok parsed
         | none => fail elError
-    | .null | .bool _ | .list _ | .map _ => fail elError
+    | .null | .bool _ | .date _ | .list _ | .map _ => fail elError
+
+/-- `new BigDecimal(double)`; an infinity or a NaN is a `NumberFormatException`. -/
+def exactDecimal (bits : UInt64) : Eval (Int × Int) :=
+  match Double.decimalOfDouble? bits with
+  | some exact => .ok exact
+  | none => fail elError
 
 def toDecimal (value : JVal) : Eval (Int × Int) :=
   if isBlank value then .ok (0, 0)
   else match value with
     | .decimal coefficient scale => .ok (coefficient, scale)
-    -- dynamic-only(mechanism PLAN:A3): `new BigDecimal(double)` first rounds an Integer beyond 2^53 to a double.
-    | .int value _ => if value.natAbs ≤ 9007199254740992 then .ok (value, 0) else limit "juel.double"
+    -- `new BigDecimal(value.doubleValue())` rounds an Integer beyond 2^53 first (`TypeConverterImpl.java:69-71`).
+    | .int value _ => exactDecimal (Double.doubleOfDecimal value 0)
+    | .double bits => exactDecimal bits
     | .string text =>
       -- dynamic-only(extension CIB-LIM-0010): `new BigDecimal(String)` reads Unicode digits the kernel does not model.
       if !isAscii text then limit "juel.nonAsciiText" else decimalText text
-    | .null | .bool _ | .list _ | .map _ => fail elError
+    | .null | .bool _ | .date _ | .list _ | .map _ => fail elError
 
-def convertsToDouble (value : JVal) : Bool :=
-  if isBlank value then true
+/-- The bits of `value` as a Double (`TypeConverterImpl.coerceToDouble`). -/
+def toDouble (value : JVal) : Eval UInt64 :=
+  if isBlank value then .ok 0
   else match value with
-    | .int _ _ | .decimal _ _ => true
-    | .string text => doubleText text
-    | .null | .bool _ | .list _ | .map _ => false
-
-/-- A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. -/
-def double (left right : JVal) : Eval JVal :=
-  -- dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
-  if convertsToDouble left && convertsToDouble right then limit "juel.double" else fail elError
+    | .int value _ => .ok (Double.doubleOfDecimal value 0)
+    | .decimal coefficient scale => .ok (Double.doubleOfDecimal coefficient scale)
+    | .double bits => .ok bits
+    | .string text =>
+      match Double.doubleNumeral? text with
+      | none => fail elError
+      -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+      | some numeral => if numeral.digitCount > Double.decimalBound then limit "juel.decimalRange" else .ok numeral.nearest
+    | .null | .bool _ | .date _ | .list _ | .map _ => fail elError
 
 /-- `BigDecimal.toString`: plain notation unless the scale is negative or the adjusted exponent is below −6. -/
 def decimalString (coefficient scale : Int) : String :=
@@ -278,14 +305,17 @@ def toText : JVal → Eval String
   | .bool value => .ok (if value then "true" else "false")
   | .int value _ => .ok (toString value)
   | .decimal coefficient scale => .ok (decimalString coefficient scale)
+  | .double bits => .ok (Double.textOfDouble bits)
   | .string value => .ok value
+  -- dynamic-only(interpretation CIB-LIM-0211): `Date.toString` reads the JVM's zone and drops the milliseconds.
+  | .date _ => limit "juel.dateText"
   -- dynamic-only(extension CIB-LIM-0010): Java renders a collection by its host class.
   | .list _ | .map _ => limit "juel.collectionText"
 
 /-- A String with `.`, `e` or `E` (`NumberOperations.isDotEe`). -/
 def dotEe : JVal → Bool
   | .string value => value.any fun char => char == '.' || char == 'e' || char == 'E'
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .list _ | .map _ => false
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .list _ | .map _ => false
 
 /-! ## Operand classes
 
@@ -298,18 +328,18 @@ def deciding {α : Type} (rank : α → Nat) (left right : α) : α := if rank l
 
 def isNull : JVal → Bool
   | .null => true
-  | .bool _ | .int _ _ | .decimal _ _ | .string _ | .list _ | .map _ => false
+  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
 
 def isList : JVal → Bool
   | .list _ => true
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .string _ | .map _ => false
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .map _ => false
 
 def isMap : JVal → Bool
   | .map _ => true
-  | .null | .bool _ | .int _ _ | .decimal _ _ | .string _ | .list _ => false
+  | .null | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ => false
 
-/-- What decides `NumberOperations.add`, `sub`, `mul` and `mod`: a BigDecimal, then a String in floating notation (a
-Double, `isDotEe`), then a Long; two nulls make 0. -/
+/-- What decides `NumberOperations.add`, `sub`, `mul`, `div` and `mod`: a BigDecimal, then a Double or a String in
+floating notation (`isDotEe`), then a Long; two nulls make 0. -/
 inductive NumberClass where
   | absent
   | long
@@ -326,57 +356,67 @@ def numberClass (value : JVal) : NumberClass :=
   match value with
   | .null => .absent
   | .decimal _ _ => .bigDecimal
+  | .double _ => .double
   | .string _ => if dotEe value then .double else .long
-  | .bool _ | .int _ _ | .list _ | .map _ => .long
+  | .bool _ | .int _ _ | .date _ | .list _ | .map _ => .long
 
-/-- What decides `BooleanOperations.lt0`: a BigDecimal, then a Long, then a String; two Booleans compare, and anything
-else is no `Comparable`. -/
+/-- What decides `BooleanOperations.lt0`: a BigDecimal, then a Double, then a Long, then a String; two Booleans or
+two Dates compare, and anything else is no `Comparable`. -/
 inductive OrderClass where
   | incomparable
   | boolean (value : Bool)
+  | date (epochMs : Int)
   | text
   | long
+  | double
   | bigDecimal
 
 def OrderClass.rank : OrderClass → Nat
   | .incomparable => 0
-  | .boolean _ => 1
+  | .boolean _ | .date _ => 1
   | .text => 2
   | .long => 3
-  | .bigDecimal => 4
+  | .double => 4
+  | .bigDecimal => 5
 
 def orderClass : JVal → OrderClass
   | .decimal _ _ => .bigDecimal
+  | .double _ => .double
   | .int _ _ => .long
   | .string _ => .text
   | .bool value => .boolean value
+  | .date epochMs => .date epochMs
   | .null | .list _ | .map _ => .incomparable
 
-/-- What decides `BooleanOperations.eq`: a null, then a BigDecimal, a Long, a Boolean and a String; two collections
-are compared by `equals`, which reads the right one as the context value it is. -/
+/-- What decides `BooleanOperations.eq`: a null, then a BigDecimal, a Double, a Long, a Boolean and a String; two
+collections or Dates are compared by `equals`, which reads the right one as the context value it is. -/
 inductive EqualClass where
-  | collection (value : Value)
+  | byEquals (value : Value)
   | text
   | boolean
   | long
+  | double
   | bigDecimal
   | absent
 
 def EqualClass.rank : EqualClass → Nat
-  | .collection _ => 0
+  | .byEquals _ => 0
   | .text => 1
   | .boolean => 2
   | .long => 3
-  | .bigDecimal => 4
-  | .absent => 5
+  | .double => 4
+  | .bigDecimal => 5
+  | .absent => 6
 
 def equalClass : JVal → EqualClass
   | .null => .absent
   | .decimal _ _ => .bigDecimal
+  | .double _ => .double
   | .int _ _ => .long
   | .bool _ => .boolean
   | .string _ => .text
-  | .list items => .collection (.list items)
-  | .map entries => .collection (.map entries)
+  | .date epochMs => .byEquals (.date epochMs)
+  | .list items => .byEquals (.list items)
+  | .map entries => .byEquals (.map entries)
 
 end Kernel.Feature.Data.Juel

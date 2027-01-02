@@ -2,6 +2,17 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import type {
+  RecoveryCandidatePage,
+  RecoveryCandidatePopulation,
+} from "@bpmn-lean/platform-recovery-runtime";
+
+import type { DefinitionReference } from "./contracts.js";
+import type { DefinitionScheduleReference } from "./definition-schedule-contracts.js";
+import { dueTimerProcessesSql } from "./postgresql-definition-timer-start-repository.js";
+import { unreadHistoryDaysSql } from "./postgresql-history-days.js";
 
 export const DefinitionsRecoveryFamily = {
   /** A process with versions whose engine registration has no recorded answer, registered in version order. */
@@ -10,6 +21,10 @@ export const DefinitionsRecoveryFamily = {
   DirectStart: "definitions.direct-start",
   Schedule: "definitions.schedule",
   MessageStart: "definitions.message-start",
+  /** A process with a timer that the engine is to be told or asked of. */
+  TimerStart: "definitions.timer-start",
+  /** A version whose file nobody has read for its days of history. */
+  HistoryDays: "definitions.history-days",
 } as const;
 
 export type DefinitionsRecoveryFamily =
@@ -17,7 +32,7 @@ export type DefinitionsRecoveryFamily =
 
 export type DefinitionsRecoveryCandidate =
   | Readonly<{
-      family: typeof DefinitionsRecoveryFamily.EngineRegistration;
+      family: typeof DefinitionsRecoveryFamily.EngineRegistration | typeof DefinitionsRecoveryFamily.TimerStart;
       processId: string;
     }>
   | Readonly<{
@@ -39,16 +54,20 @@ export type DefinitionsRecoveryCandidate =
   | Readonly<{
       family: typeof DefinitionsRecoveryFamily.MessageStart;
       publicationId: string;
+    }>
+  | Readonly<{
+      family: typeof DefinitionsRecoveryFamily.HistoryDays;
+      reference: DefinitionReference;
     }>;
 
 const candidateLimit = 10_000;
 const itemKeyByteLimit = 4_096;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
 
-/** Bounded, read-only candidate discovery for shared Definitions recovery. */
+/** Bounded, read-only candidate discovery for shared Definitions recovery; one source keeps the place of every family. */
 export class PostgresqlDefinitionsRecoveryCandidateSource {
   readonly #runtime: PostgresqlRuntime;
+  readonly #pager = new RecoveryCandidatePager();
 
   constructor(runtime: PostgresqlRuntime) {
     this.#runtime = runtime;
@@ -57,100 +76,115 @@ export class PostgresqlDefinitionsRecoveryCandidateSource {
   async listCandidateKeys(
     family: DefinitionsRecoveryFamily,
     limit: number,
-  ): Promise<readonly Uint8Array[]> {
+  ): Promise<RecoveryCandidatePage> {
     requireLimit(limit);
-    const rows = await this.#query(family, limit);
-    return rows.map((row) => encodeDefinitionsRecoveryCandidateKey(
-      decodeCandidateRow(family, row),
-    ));
+    return await this.#pager.page(this.#runtime, {
+      ...recoveryPopulation(family),
+      family,
+      itemKey: (row) => encodeDefinitionsRecoveryCandidateKey(decodeCandidateRow(family, row)),
+    }, limit);
   }
+}
 
-  async #query(
-    family: DefinitionsRecoveryFamily,
-    limit: number,
-  ): Promise<readonly PostgresqlRow[]> {
-    switch (family) {
-      case DefinitionsRecoveryFamily.EngineRegistration:
-        return (await this.#runtime.query({
-          text: `
-            SELECT DISTINCT definition.process_id
-            FROM bpmn_platform.definition_versions AS definition
-            WHERE NOT EXISTS (
-              SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
-              WHERE registration.process_id = definition.process_id
-                AND registration.version = definition.version
+/**
+ * A schedule the engine keeps and nobody cancels has nothing to report before it is due, so asking at every poll would
+ * only load the engine. It is a candidate again ten seconds early, for a database clock behind the engine's, so its
+ * instance is shown as soon as it starts. The engine keeps a cancelled one until two minutes after its instant, so it is
+ * asked to delete it only then. Both instants are canonical UTC text, whose order in "C" is that of time: a
+ * cast would let one corrupt row fail the page of them all.
+ */
+const waitingSchedule = `
+  schedule.state IN ('scheduled', 'cancelled')
+  AND schedule.due_at COLLATE "C" > to_char(
+    (clock_timestamp() + CASE schedule.state WHEN 'scheduled' THEN interval '10 seconds' ELSE interval '-2 minutes' END)
+      AT TIME ZONE 'UTC',
+    'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+  )
+`;
+
+function recoveryPopulation(
+  family: DefinitionsRecoveryFamily,
+): Pick<RecoveryCandidatePopulation, "text" | "key"> {
+  switch (family) {
+    case DefinitionsRecoveryFamily.EngineRegistration:
+      return {
+        text: `
+          SELECT DISTINCT definition.process_id
+          FROM bpmn_platform.definition_versions AS definition
+          WHERE NOT EXISTS (
+            SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
+            WHERE registration.process_id = definition.process_id
+              AND registration.version = definition.version
+          )
+        `,
+        key: columnKey("process_id"),
+      };
+    case DefinitionsRecoveryFamily.ConfirmedRegistration:
+      return {
+        text: `
+          SELECT process_instance_id
+          FROM bpmn_platform.confirmed_process_instances
+          WHERE state = 'confirmed' AND (operate_pending OR work_pending)
+        `,
+        key: columnKey("process_instance_id"),
+      };
+    case DefinitionsRecoveryFamily.DirectStart:
+      return {
+        text: `
+          SELECT process_instance_id
+          FROM bpmn_platform.confirmed_process_instances
+          WHERE state IN ('reserved', 'starting', 'indeterminate')
+        `,
+        key: columnKey("process_instance_id"),
+      };
+    case DefinitionsRecoveryFamily.Schedule:
+      return {
+        text: `
+          SELECT schedule.process_id, schedule.version, schedule.schedule_id
+          FROM bpmn_platform.definition_schedules AS schedule
+          WHERE (
+            schedule.state IN ('creating', 'creatingHost', 'scheduled', 'cancelling')
+            OR NOT schedule.cleanup_complete
+            OR (
+              schedule.state = 'started'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM bpmn_platform.confirmed_process_instances AS confirmed
+                WHERE confirmed.process_instance_id = schedule.process_instance_id
+                  AND confirmed.state IN ('confirmed', 'deleted')
+              )
             )
-            ORDER BY definition.process_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.ConfirmedRegistration:
-        return (await this.#runtime.query({
-          text: `
-            SELECT process_instance_id
-            FROM bpmn_platform.confirmed_process_instances
-            WHERE state = 'confirmed' AND (operate_pending OR work_pending)
-            ORDER BY process_instance_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.DirectStart:
-        return (await this.#runtime.query({
-          text: `
-            SELECT process_instance_id
-            FROM bpmn_platform.confirmed_process_instances
-            WHERE state IN ('reserved', 'starting', 'indeterminate')
-            ORDER BY process_instance_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.Schedule:
-        return (await this.#runtime.query({
-          text: `
-            SELECT schedule.process_id, schedule.version, schedule.schedule_id
-            FROM bpmn_platform.definition_schedules AS schedule
-            WHERE schedule.state IN ('creating', 'creatingHost', 'scheduled', 'cancelling')
-              OR NOT schedule.cleanup_complete
-              OR (
-                schedule.state = 'started'
-                AND NOT EXISTS (
-                  SELECT 1
-                  FROM bpmn_platform.confirmed_process_instances AS confirmed
-                  WHERE confirmed.process_instance_id = schedule.process_instance_id
-                    AND confirmed.state = 'confirmed'
-                )
-              )
-            ORDER BY schedule.process_id ASC, schedule.version ASC, schedule.schedule_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.MessageStart:
-        return (await this.#runtime.query({
-          text: `
-            SELECT publication.publication_id
-            FROM bpmn_platform.message_start_publications AS publication
-            WHERE publication.state IN ('reserved', 'starting', 'indeterminate')
-              OR (
-                publication.state = 'accepted'
-                AND NOT EXISTS (
-                  SELECT 1
-                  FROM bpmn_platform.confirmed_process_instances AS confirmed
-                  WHERE confirmed.process_instance_id = publication.process_instance_id
-                    AND confirmed.state = 'confirmed'
-                )
-              )
-            ORDER BY publication.publication_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      default:
-        return assertNever(family);
-    }
+          )
+          AND NOT (${waitingSchedule})
+        `,
+        key: {
+          columns: "process_id, version, schedule_id",
+          place: "$2, $3, $4",
+          of: (row) => [row.process_id, row.version, row.schedule_id],
+        },
+      };
+    case DefinitionsRecoveryFamily.MessageStart:
+      return {
+        text: `
+          SELECT publication.publication_id
+          FROM bpmn_platform.message_start_publications AS publication
+          WHERE publication.state IN ('reserved', 'starting', 'indeterminate')
+            OR (publication.state = 'accepted' AND NOT publication.confirmation_stored)
+        `,
+        key: columnKey("publication_id"),
+      };
+    case DefinitionsRecoveryFamily.TimerStart:
+      return {
+        text: dueTimerProcessesSql("floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint"),
+        key: columnKey("process_id"),
+      };
+    case DefinitionsRecoveryFamily.HistoryDays:
+      return {
+        text: unreadHistoryDaysSql,
+        key: { columns: "process_id, version", place: "$2, $3", of: (row) => [row.process_id, row.version] },
+      };
+    default:
+      return assertNever(family);
   }
 }
 
@@ -158,9 +192,24 @@ export class PostgresqlDefinitionsRecoveryCandidateSource {
 export function encodeDefinitionsRecoveryCandidateKey(
   candidate: DefinitionsRecoveryCandidate,
 ): Uint8Array {
+  const encoded = candidateKeyBytes(candidate);
+  if (encoded.byteLength > itemKeyByteLimit) {
+    throw new TypeError("Definitions recovery candidate key exceeds 4096 bytes");
+  }
+  return encoded;
+}
+
+/** The lease key of a schedule; `null` for one whose key is longer than a lease key may be, which no Worker ever recovers. */
+export function definitionScheduleLeaseKey(reference: DefinitionScheduleReference): Uint8Array | null {
+  const encoded = candidateKeyBytes({ family: DefinitionsRecoveryFamily.Schedule, reference });
+  return encoded.byteLength > itemKeyByteLimit ? null : encoded;
+}
+
+function candidateKeyBytes(candidate: DefinitionsRecoveryCandidate): Uint8Array {
   let value: readonly unknown[];
   switch (candidate.family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
+    case DefinitionsRecoveryFamily.TimerStart:
       requireIdentity(candidate.processId, "processId");
       value = [candidate.processId];
       break;
@@ -183,14 +232,15 @@ export function encodeDefinitionsRecoveryCandidateKey(
       requireIdentity(candidate.publicationId, "publicationId");
       value = [candidate.publicationId];
       break;
+    case DefinitionsRecoveryFamily.HistoryDays:
+      requireIdentity(candidate.reference.processId, "processId");
+      requireVersion(candidate.reference.version);
+      value = [candidate.reference.processId, candidate.reference.version];
+      break;
     default:
       return assertNever(candidate);
   }
-  const encoded = encoder.encode(JSON.stringify(value));
-  if (encoded.byteLength > itemKeyByteLimit) {
-    throw new TypeError("Definitions recovery candidate key exceeds 4096 bytes");
-  }
-  return encoded;
+  return encoder.encode(JSON.stringify(value));
 }
 
 /** Decodes only the exact canonical form for the supplied closed family. */
@@ -206,7 +256,7 @@ export function decodeDefinitionsRecoveryCandidateKey(
   }
   let value: unknown;
   try {
-    value = JSON.parse(decoder.decode(itemKey));
+    value = JSON.parse(decodeExactText(itemKey));
   } catch (cause: unknown) {
     throw new TypeError("Definitions recovery candidate key is not UTF-8 JSON", {
       cause,
@@ -218,6 +268,7 @@ export function decodeDefinitionsRecoveryCandidateKey(
   let candidate: DefinitionsRecoveryCandidate;
   switch (family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
+    case DefinitionsRecoveryFamily.TimerStart:
       requireArrayLength(value, 1);
       requireIdentity(value[0], "processId");
       candidate = { family, processId: value[0] };
@@ -247,6 +298,12 @@ export function decodeDefinitionsRecoveryCandidateKey(
       requireIdentity(value[0], "publicationId");
       candidate = { family, publicationId: value[0] };
       break;
+    case DefinitionsRecoveryFamily.HistoryDays:
+      requireArrayLength(value, 2);
+      requireIdentity(value[0], "processId");
+      requireVersion(value[1]);
+      candidate = { family, reference: { processId: value[0], version: value[1] } };
+      break;
     default:
       return assertNever(family);
   }
@@ -262,6 +319,7 @@ function decodeCandidateRow(
 ): DefinitionsRecoveryCandidate {
   switch (family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
+    case DefinitionsRecoveryFamily.TimerStart:
       return { family, processId: decodeByteText(row.process_id) };
     case DefinitionsRecoveryFamily.ConfirmedRegistration:
     case DefinitionsRecoveryFamily.DirectStart:
@@ -283,6 +341,8 @@ function decodeCandidateRow(
         family,
         publicationId: decodeByteText(row.publication_id),
       };
+    case DefinitionsRecoveryFamily.HistoryDays:
+      return { family, reference: { processId: decodeByteText(row.process_id), version: decodeVersion(row.version) } };
     default:
       return assertNever(family);
   }
@@ -292,7 +352,7 @@ function decodeByteText(value: unknown): string {
   if (!(value instanceof Uint8Array)) {
     throw new TypeError("PostgreSQL Definitions recovery identity must be bytea");
   }
-  const decoded = decoder.decode(value);
+  const decoded = decodeExactText(value);
   requireIdentity(decoded, "PostgreSQL recovery identity");
   return decoded;
 }

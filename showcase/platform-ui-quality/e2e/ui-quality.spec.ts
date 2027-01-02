@@ -50,6 +50,7 @@ test("task collection remains usable and contained at the declared viewport @res
   await expect(taskCollection.getByRole("row")).toHaveCount(5);
   await expect(taskCollection).toContainText(fixtureLabels.task);
   await expect(taskCollection).toContainText(fixtureLabels.process);
+  await expect(taskCollection).toContainText(fixtureLabels.occurrence);
   await expect(taskCollection).toContainText(fixtureLabels.actor);
   await expect(taskCollection).toContainText(fixtureLabels.group);
   await expect(taskCollection.locator("tbody td").evaluateAll((cells) =>
@@ -119,6 +120,7 @@ test("selected task form preserves keyboard navigation and focus return @respons
   await assertNoOverflow(page.getByRole("tabpanel"), "selected form");
   await assertOwnedActionsFit(page.getByRole("tabpanel"));
 
+  page.once("dialog", (question) => { void question.accept(); });
   await page.getByRole("button", { name: "Back to tasks" }).click();
   await expect(taskButton).toBeFocused();
 });
@@ -273,6 +275,47 @@ test("loading task snapshots are explicit", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
 });
 
+test("a task that cannot be shown is told with its step and reason, and the inbox is not called empty @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Unsupported });
+  const notices = page.getByRole("table", { name: "Open tasks that cannot be shown here" });
+  await expect(notices).toContainText("It has several candidate groups");
+  await expect(page.getByText("No current tasks.")).toHaveCount(0);
+});
+
+test("an incomplete inbox says so above its tasks without naming the instance @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Incomplete });
+  const note = page.getByRole("region", { name: "This list is incomplete" });
+  await expect(note).toContainText("1 Process instance does not answer, since");
+  await expect(note.getByRole("table")).toHaveCount(0);
+  const tasks = page.getByRole("table", { name: "Current tasks" });
+  await expect(tasks).toBeVisible();
+  expect((await note.boundingBox())!.y).toBeLessThan((await tasks.boundingBox())!.y);
+});
+
+test("a new instance is told in a line behind the tasks, which goes by itself once its task is there @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.NewInstance });
+  const line = page.getByText("Updating 1 Process instance. Some entries may have changed.");
+  const tasks = page.getByRole("table", { name: "Current tasks" });
+  await expect(line).toBeVisible();
+  await expect(tasks).not.toContainText(fixtureLabels.task);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await line.boundingBox())!.y).toBeGreaterThan((await tasks.boundingBox())!.y);
+  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  await expect(tasks).toContainText(fixtureLabels.task);
+});
+
+test("a task beside one that was just answered says that it may be over, and stays usable @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Reviewed });
+  const tasks = page.getByRole("table", { name: "Current tasks" });
+  // The row's filter looks for the mark inside the row, so the mark must not be sought in the table.
+  const mark = page.getByText("This task may no longer be open. The platform checks that when you select Edit task.");
+  await expect(mark).toHaveCount(1);
+  await expect(tasks.getByRole("row").filter({ has: mark })).toContainText(fixtureLabels.task);
+  await expect(tasks.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeEnabled();
+  await expect(page.locator('[data-ui="new-instances"]')).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("empty task snapshots keep Refresh content-sized in narrow containers @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.Empty });
   await expect(page.getByText("No current tasks.", { exact: true })).toBeVisible();
@@ -318,14 +361,34 @@ test("task snapshot errors are explicit", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("The current Work snapshot is unavailable.");
 });
 
-test("incompatible form data remains non-editable", async ({ page }) => {
+test("an old and long inbox says so above its tasks, which stay usable @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Aged });
+  const age = page.locator('[data-ui="aged-readings"]');
+  const table = page.getByRole("table", { name: "Current tasks" });
+  await expect(age).toContainText("30 of 512 open Process instances were read some time ago, the oldest at");
+  await expect(page.locator('[data-ui="omitted-entries"]')).toContainText("4 of 16 tasks are shown.");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await age.boundingBox())!.y).toBeLessThan((await table.boundingBox())!.y);
+  await expect(table.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeEnabled();
+});
+
+test("an inbox that no longer gets readings says since when", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Silent });
+  await expect(page.getByRole("status")).toContainText("Nothing has been read from the engine since");
+  await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
+});
+
+test("a stored value that the generated form cannot show is told beside an empty choice and can be left", async ({ page }) => {
   await openFixture(page, { taskDetail: FixtureTaskDetailState.Incompatible });
   await page.getByRole("button", { name: `Edit task: ${fixtureLabels.task}` }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "The current value does not match the declared field type.",
-  );
-  await expect(page.getByRole("button", { name: "Complete task" })).toHaveCount(0);
-  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(page.getByRole("note")).toContainText("Stored here: “false”, which is neither true nor false. If you enter nothing, it stays.");
+  await expect(page.getByRole("radio", { name: "True", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("radio", { name: "False", exact: true })).not.toBeChecked();
+  await page.getByRole("button", { name: "Remove the stored value" }).click();
+  await expect(page.getByRole("note")).toContainText("It is removed if you submit.");
+  await page.getByRole("button", { name: "Keep the stored value" }).click();
+  await expect(page.getByRole("note")).toContainText("it stays.");
+  await expect(page.getByRole("button", { name: "Complete task" })).toBeEnabled();
 });
 
 test("source diagram provenance remains truthful", async ({ page }) => {
@@ -341,6 +404,20 @@ test("unavailable diagrams remain truthful", async ({ page }) => {
 test("rendering failures remain truthful", async ({ page }) => {
   await openDefinitionDiagram(page, FixturePresentationState.RenderingFailure);
   await expect(page.getByRole("alert")).toContainText("Diagram view is unavailable");
+});
+
+test("a diagram that failed is drawn by another try, which takes the focus", async ({ page }) => {
+  await openFixture(page, { presentation: FixturePresentationState.Generated });
+  let isAway = true;
+  await page.route(/\/presentation$/u, (route) => isAway ? route.abort("connectionfailed") : route.fallback());
+  await page.getByRole("link", { name: "Definitions" }).click();
+  await expect(page.getByRole("alert")).toContainText("Diagram view is unavailable");
+  isAway = false;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  const surface = page.locator('[data-ui="definition-diagram-surface"]');
+  await expect(surface).toBeFocused();
+  await expect(surface).toHaveAttribute("data-diagram-status", "ready");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("called Process task diagrams remain honestly unavailable", async ({ page }) => {
@@ -372,12 +449,12 @@ test("completion retry keeps its exact operation and returns focus to the collec
   await expect(retry).toBeFocused();
   await retry.click();
   await expect(page.getByText(
-    "Completion is indeterminate. Retry the exact completion request.",
+    "The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself, at the latest after its next start at which the engine answers. Ask again how it stands: nothing is done twice.",
     { exact: true },
   )).toBeVisible();
-  const indeterminateRetry = page.getByRole("button", { name: "Retry completion" });
-  await expect(indeterminateRetry).toBeFocused();
-  await indeterminateRetry.click();
+  const askAgain = page.getByRole("button", { name: "Ask again", exact: true });
+  await expect(askAgain).toBeFocused();
+  await askAgain.click();
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeFocused();
 });
 
@@ -387,9 +464,9 @@ test("known completion conflicts are not presented as unknown delivery", async (
   await page.getByRole("button", { name: "Complete task" }).click();
 
   await expect(page.getByRole("alert")).toHaveText(
-    "Completion was not accepted because the task claim is no longer current.",
+    "Completion was not accepted because the task claim is no longer current. The task may be done, or an operator may have freed it. What you entered is still on this page.",
   );
-  await expect(page.getByRole("button", { name: "Retry completion" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u })).toHaveCount(0);
   await expect(page.getByText(/delivery is unknown/iu)).toHaveCount(0);
 });
 
@@ -402,6 +479,7 @@ test("rejected completion focuses its alert and missing work returns focus to th
   await page.getByRole("button", { name: "Complete task" }).click();
   const rejection = page.getByRole("alert");
   await expect(rejection).toBeFocused();
+  page.once("dialog", (question) => { void question.accept(); });
   await page.getByRole("button", { name: "Back to tasks" }).click();
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeFocused();
 });

@@ -32,7 +32,7 @@ inductive CallBinds (program : Program) (source : Element) (call : ElementId) : 
       program.element? call = some callElement → callElement.activity? = some (header, payload) →
       payload.work.call? = some work →
       (∀ bound ∈ program.calledProcessFor program.options.calledElementResolution
-        (program.callerDeployment callElement.header) work,
+        (program.caller callElement.header) work,
         (program.processOf source.header).map (·.definition) = some bound.definition) →
       CallBinds program source call
 
@@ -91,7 +91,7 @@ theorem calls_of {program : Program} {callElement : Element} {header : Header} {
     {work : CallWork} {process bound : CalledProcess} (activity : callElement.activity? = some (header, payload))
     (works : payload.work.call? = some work)
     (bound_mem : bound ∈ program.calledProcessFor program.options.calledElementResolution
-      (program.callerDeployment callElement.header) work) (same : bound.definition = process.definition) :
+      (program.caller callElement.header) work) (same : bound.definition = process.definition) :
     Calls program callElement process :=
   ⟨header, payload, work, ⟨activity, works, ⟨bound, bound_mem, same⟩⟩⟩
 
@@ -109,7 +109,7 @@ theorem levelOf_call {program : Program} {region : Region} {source : Element} {c
     (found : program.element? call = some callElement) (activity : callElement.activity? = some (header, payload))
     (works : payload.work.call? = some work)
     (bound_mem : bound ∈ program.calledProcessFor program.options.calledElementResolution
-      (program.callerDeployment callElement.header) work) (same : bound.definition = process.definition)
+      (program.caller callElement.header) work) (same : bound.definition = process.definition)
     (here : program.element? id = some element) (processOf : program.processOf element.header = some process) :
     Removes program region id := by
   cases binds with

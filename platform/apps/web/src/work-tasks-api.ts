@@ -5,8 +5,6 @@ import {
   decodeWorkTaskSnapshot,
   workAuditPath,
   workTaskClaimPath,
-  workTaskCompletionPath,
-  workTaskPath,
   workTaskReleasePath,
   workTasksPath,
   parseWireJson,
@@ -22,10 +20,16 @@ import type {
   WorkClaimResult,
   WorkCompletionRequest,
   WorkCompletionResult,
+  WorkFreeRequest,
   WorkReleaseRequest,
   WorkReleaseResult,
   WorkTaskSnapshot,
+  WirePosition,
 } from "@bpmn-lean/platform-contracts";
+
+import { thisInstant, withAge } from "./answer-age.ts";
+import type { Aging, Instant } from "./answer-age.ts";
+import { browserFetch } from "./browser-fetch.ts";
 
 export class WorkApiError extends Error {
   readonly status: number;
@@ -53,10 +57,23 @@ export class WorkProtocolError extends Error {
   }
 }
 
+/** How a call from a file of its own, as `work-task-calls.ts`, goes to the platform. */
+export type WorkApiWay = Readonly<{
+  read: (path: string) => Promise<Response>;
+  put: (path: string, body: unknown) => Promise<Response>;
+  /** Throws what an answer says that is an error. */
+  fail: (response: Response) => Promise<never>;
+}>;
+
 /** Same-origin HTTP-only client for the complete public human-work contract. */
 export class WorkApiClient {
   readonly #origin: string;
   readonly #fetch: typeof fetch;
+  readonly #way: WorkApiWay = {
+    read: (path) => this.#fetch(this.#url(path), { headers: { accept: "application/json" } }),
+    put: (path, body) => this.#json(path, "PUT", body),
+    fail: (response) => this.#throwApiError(response),
+  };
 
   constructor(baseUrl: string | URL, fetcher?: typeof fetch) {
     const url = new URL(baseUrl);
@@ -64,23 +81,15 @@ export class WorkApiClient {
       throw new TypeError("Work API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
-  listTasks(): Promise<WorkTaskSnapshot> {
-    return this.#get(workTasksPath(), decodeWorkTaskSnapshot, "Work task snapshot");
+  async listTasks(find?: string): Promise<Aging<WorkTaskSnapshot>> {
+    return await this.#get(workTasksPath(find), (value, headers, cameAt) => withAge(decodeWorkTaskSnapshot(value), headers, cameAt), "Work task snapshot");
   }
 
   async getTask(taskId: PublicWorkTaskId): Promise<PublicTaskDetail> {
-    const expected = structuredClone(taskId);
-    const response = await this.#fetch(this.#url(workTaskPath(expected)), {
-      headers: { accept: "application/json" },
-    });
-    if (response.status !== 200) return this.#throwApiError(response);
-    const { decodePublicTaskDetail } = await import("@bpmn-lean/platform-contracts");
-    const detail = await decodeJson(response, decodePublicTaskDetail, "Work task detail");
-    requireTaskIdentity(detail.workTask.task.id, expected);
-    return detail;
+    return await (await import("./work-task-calls.ts")).readWorkTask(this.#way, taskId);
   }
 
   async claim(taskId: PublicWorkTaskId, request: WorkClaimRequest): Promise<WorkClaimResult> {
@@ -105,22 +114,15 @@ export class WorkApiClient {
   }
 
   async complete(actionId: string, request: WorkCompletionRequest): Promise<WorkCompletionResult> {
-    const {
-      decodeWorkCompletionRequest,
-      decodeWorkCompletionResult,
-    } = await import("@bpmn-lean/platform-contracts");
-    const exact = decodeWorkCompletionRequest(structuredClone(request));
-    const response = await this.#json(workTaskCompletionPath(actionId), "PUT", exact);
-    if (response.status !== 200 && response.status !== 202) return this.#throwApiError(response);
-    const result = await decodeJson(response, decodeWorkCompletionResult, "Work completion result");
-    if (result.actionId !== actionId) {
-      throw new WorkProtocolError("Work completion response action identity drifted");
-    }
-    requireTaskIdentity(result.taskId, exact.taskId);
-    if ((response.status === 202) !== (result.state === "indeterminate")) {
-      throw new WorkProtocolError("Work completion HTTP status disagrees with its result state");
-    }
-    return result;
+    return await (await import("./work-task-calls.ts")).completeWorkTask(this.#way, actionId, request);
+  }
+
+  async listClaimedTasks(find?: string): Promise<Aging<WorkTaskSnapshot>> {
+    return await (await import("./claimed-task-calls.ts")).readClaimedTasks(this.#way, find);
+  }
+
+  async freeTask(actionId: string, request: WorkFreeRequest): Promise<WorkReleaseResult> {
+    return await (await import("./claimed-task-calls.ts")).freeClaimedTask(this.#way, actionId, request);
   }
 
   readAudit(request: WorkAuditRequest = {}): Promise<WorkAuditPage> {
@@ -129,14 +131,13 @@ export class WorkApiClient {
 
   async #get<Result>(
     path: string,
-    decoder: (value: unknown) => Result,
+    decoder: (value: unknown, headers: Headers, cameAt: Instant) => Result,
     label: string,
   ): Promise<Result> {
-    const response = await this.#fetch(this.#url(path), {
-      headers: { accept: "application/json" },
-    });
+    const response = await this.#way.read(path);
+    const cameAt = thisInstant();
     if (response.status !== 200) return this.#throwApiError(response);
-    return decodeJson(response, decoder, label);
+    return decodeJson(response, (value) => decoder(value, response.headers, cameAt), label);
   }
 
   #json(path: string, method: "PUT", body: unknown): Promise<Response> {
@@ -167,10 +168,11 @@ export class WorkApiClient {
   }
 }
 
-async function decodeJson<Result>(
+export async function decodeJson<Result>(
   response: Response,
   decoder: (value: unknown) => Result,
   label: string,
+  signedPositions: readonly WirePosition[] = [],
 ): Promise<Result> {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
@@ -178,14 +180,14 @@ async function decodeJson<Result>(
   }
   try {
     const bytes = new Uint8Array(await response.arrayBuffer());
-    return decoder(parseWireJson(bytes));
+    return decoder(parseWireJson(bytes, signedPositions));
   } catch (cause: unknown) {
     if (cause instanceof WorkProtocolError) throw cause;
     throw new WorkProtocolError(`${label} violates the public contract`, { cause });
   }
 }
 
-function requireTaskIdentity(actual: PublicWorkTaskId, expected: PublicWorkTaskId): void {
+export function requireTaskIdentity(actual: PublicWorkTaskId, expected: PublicWorkTaskId): void {
   if (
     actual.processInstanceId !== expected.processInstanceId ||
     actual.elementId !== expected.elementId ||

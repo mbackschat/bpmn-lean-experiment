@@ -103,7 +103,7 @@ export async function prepareLiveDemo(
     beforeStart: async () => {
       await run({ command: "docker", args: [...composePrefix, "build"], environment });
       await run({ command: "docker", args: [...composePrefix, "up", "--no-build", "--wait", "temporal"], environment });
-      await run({ command: "docker", args: [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "86400"], environment });
+      await run({ command: "docker", args: [...composePrefix, "run", "--rm", "--no-deps", "bpmn-worker", "initialize-fresh-namespace", "--retention-seconds", "604800"], environment });
     },
     upArgs: [...composePrefix, "up", "--no-build", "--wait"],
     cleanupArgs: [...composePrefix, "down", "--volumes", "--remove-orphans"],
@@ -265,6 +265,8 @@ function liveDemoSession(
 function liveDemoEnvironment(session: LiveDemoSession): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    // The session names this address alone, whatever the terminal says for a stack of its own.
+    BPMN_EVALUATION_ADDRESS: "127.0.0.1",
     BPMN_EVALUATION_ORIGIN: session.origin,
     BPMN_EVALUATION_PORT: String(session.port),
     BPMN_EVALUATION_NAMESPACE: "bpmn-evaluation",

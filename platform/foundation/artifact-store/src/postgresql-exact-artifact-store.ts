@@ -28,8 +28,8 @@ export class PostgresqlExactArtifactStore {
   }
 
   /**
-   * Inserts one verified caller-owned byte snapshot without replacing an occupied digest. An exact
-   * occupied row is idempotent; any divergent or corrupt occupied row fails closed.
+   * Inserts one verified caller-owned byte snapshot. An exact occupied row is idempotent, and one whose bytes do not fit
+   * their own digest gets these. A row in a damaged page cannot be repaired so: PostgreSQL refuses to read it.
    */
   async put(request: ArtifactPutRequest): Promise<ArtifactPutResult> {
     const { sha256, bytes: snapshot } = snapshotVerifiedArtifact(request);
@@ -50,8 +50,17 @@ export class PostgresqlExactArtifactStore {
       throw new ArtifactConflictError(sha256);
     }
 
-    const occupied = await this.#readRow(sha256);
-    verifyStoredRow(sha256, occupied, snapshot);
+    if (isWhole(sha256, await this.#readRow(sha256), snapshot)) return { status: ArtifactPutStatus.AlreadyPresent };
+    // The condition is asked of the row as it is then, so of two at once the second finds it repaired.
+    const repair = await this.#database.query({
+      text: `
+        UPDATE bpmn_platform.exact_artifacts SET byte_length = $2, bytes = $3
+        WHERE sha256 = $1 AND encode(sha256(bytes), 'hex') <> $1
+      `,
+      values: [sha256, snapshot.byteLength, Buffer.from(snapshot)],
+    });
+    if (repair.rowCount === 1) return { status: ArtifactPutStatus.Repaired };
+    verifyStoredRow(sha256, await this.#readRow(sha256), snapshot);
     return { status: ArtifactPutStatus.AlreadyPresent };
   }
 
@@ -78,6 +87,16 @@ export class PostgresqlExactArtifactStore {
       throw new ArtifactConflictError(sha256);
     }
     return result.rows[0] ?? null;
+  }
+}
+
+function isWhole(sha256: string, row: ArtifactRow | null, expectedBytes: Uint8Array): boolean {
+  try {
+    verifyStoredRow(sha256, row, expectedBytes);
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof ArtifactConflictError) return false;
+    throw error;
   }
 }
 

@@ -1,10 +1,12 @@
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
 import {
+  UndecodableValueError,
   decodeCanonicalHumanTaskCatalogV1,
   serializeHumanTaskCatalogV1,
 } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import type {
   DefinitionMetadata,
@@ -18,7 +20,6 @@ import {
 
 const sha256Pattern = /^[0-9a-f]{64}$/u;
 const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 export function snapshotNewDefinitionMetadata(
   metadata: NewDefinitionMetadata,
@@ -72,7 +73,7 @@ export function decodeDefinitionMetadata(
     sourceKind !== "bpmnSource" ||
     (decodedAs !== null && decodedAs !== "UTF-8")
   ) {
-    throw new TypeError("PostgreSQL definition value has invalid source identity");
+    throw new UndecodableValueError("PostgreSQL definition value has invalid source identity");
   }
   return {
     processId: requireByteText(row, "process_id"),
@@ -93,6 +94,14 @@ export function decodeDefinitionMetadata(
   };
 }
 
+export function decodeEngineName(row: PostgresqlRow): Readonly<{ source: Pick<DefinitionMetadata["source"], "sha256"> }> & Pick<DefinitionMetadata, "semanticProfile" | "sourceOverlay"> {
+  return {
+    source: { sha256: requireSha256(row, "source_sha256") },
+    semanticProfile: requireByteText(row, "semantic_profile"),
+    sourceOverlay: decodeStoredSourceOverlayIdentity(requireNullableByteText(row, "source_overlay_id"), requireNullableString(row, "source_overlay_sha256")),
+  };
+}
+
 export function decodeNonemptyDefinitionMetadata(
   row: PostgresqlRow,
 ): DefinitionMetadata {
@@ -103,7 +112,7 @@ export function decodeNonemptyDefinitionMetadata(
     ["semantic_profile", metadata.semanticProfile],
   ] as const) {
     if (value.length === 0) {
-      throw new TypeError(`PostgreSQL stored value has invalid ${label}`);
+      throw new UndecodableValueError(`PostgreSQL stored value has invalid ${label}`);
     }
   }
   return metadata;
@@ -121,7 +130,7 @@ export function encodeBoundHumanTaskCatalog(
   ) {
     throw new TypeError("Human Task catalog identity does not match its definition");
   }
-  return utf8Decoder.decode(serializeHumanTaskCatalogV1(catalog));
+  return decodeExactText(serializeHumanTaskCatalogV1(catalog));
 }
 
 export function decodeBoundHumanTaskCatalog(
@@ -131,14 +140,14 @@ export function decodeBoundHumanTaskCatalog(
   const encoded = requireNullableString(row, "human_task_catalog_json");
   if (encoded === null) return null;
   const catalog = decodeCanonicalHumanTaskCatalogV1(utf8Encoder.encode(encoded));
-  const canonical = utf8Decoder.decode(serializeHumanTaskCatalogV1(catalog));
+  const canonical = decodeExactText(serializeHumanTaskCatalogV1(catalog));
   if (
     canonical !== encoded ||
     catalog.processId !== reference.processId ||
     catalog.semanticProfile !== requireNonemptyByteText(row, "semantic_profile") ||
     catalog.sourceSha256 !== requireSha256(row, "source_sha256")
   ) {
-    throw new TypeError("PostgreSQL Human Task catalog definition identity drifted");
+    throw new UndecodableValueError("PostgreSQL Human Task catalog definition identity drifted");
   }
   return catalog;
 }
@@ -163,7 +172,7 @@ export function metadataSqlValues(
 export function requireString(row: PostgresqlRow, field: string): string {
   const value = row[field];
   if (typeof value !== "string") {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -174,7 +183,7 @@ export function requireNonemptyString(
 ): string {
   const value = requireString(row, field);
   if (value.length === 0 || !value.isWellFormed()) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -193,12 +202,12 @@ export function encodeNullablePostgresqlText(value: string | null): Buffer | nul
 export function requireByteText(row: PostgresqlRow, field: string): string {
   const value = row[field];
   if (!(value instanceof Uint8Array)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   try {
-    return utf8Decoder.decode(value);
+    return decodeExactText(value);
   } catch (error: unknown) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`, {
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`, {
       cause: error,
     });
   }
@@ -210,7 +219,7 @@ export function requireNonemptyByteText(
 ): string {
   const value = requireByteText(row, field);
   if (value.length === 0 || !value.isWellFormed()) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -228,7 +237,7 @@ export function requireNullableString(
 ): string | null {
   const value = row[field];
   if (value !== null && typeof value !== "string") {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -239,7 +248,7 @@ export function requirePositiveSafeInteger(
 ): number {
   const value = requireSafeInteger(row, field);
   if (value <= 0) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -250,7 +259,7 @@ export function requireNonnegativeSafeInteger(
 ): number {
   const value = requireSafeInteger(row, field);
   if (value < 0) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -258,7 +267,7 @@ export function requireNonnegativeSafeInteger(
 export function requireBoolean(row: PostgresqlRow, field: string): boolean {
   const value = row[field];
   if (typeof value !== "boolean") {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -266,7 +275,7 @@ export function requireBoolean(row: PostgresqlRow, field: string): boolean {
 export function requireSha256(row: PostgresqlRow, field: string): string {
   const value = requireString(row, field);
   if (!sha256Pattern.test(value)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }
@@ -283,7 +292,7 @@ function requireSafeInteger(row: PostgresqlRow, field: string): number {
     ? Number(raw)
     : raw;
   if (typeof value !== "number" || !Number.isSafeInteger(value)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }

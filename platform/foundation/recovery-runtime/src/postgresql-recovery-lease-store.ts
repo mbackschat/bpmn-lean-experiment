@@ -4,39 +4,71 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { leaseDueAtSql } from "./lease-due.js";
 import {
   LeaseMutationResult,
   RecoveryLeaseIntegrityError,
 } from "./recovery-contracts.js";
 import type {
-  ClaimCandidatesInput,
+  ClaimFirstInput,
+  EnqueueCandidatesInput,
   FailLeaseInput,
   RecoveryDatabaseApply,
   RecoveryLease,
   RecoveryLeaseStore,
   RetryLeaseInput,
+  WaitingCandidate,
 } from "./recovery-contracts.js";
 import {
-  snapshotClaimCandidates,
+  snapshotCandidates,
+  snapshotClaim,
   snapshotFailure,
   snapshotLease,
   snapshotRetry,
-  validateLeaseToken,
 } from "./recovery-values.js";
 
-type SelectedRow = PostgresqlRow & Readonly<{
+type WaitingRow = PostgresqlRow & Readonly<{
   item_key: Uint8Array;
+  attempt_count: string | number;
+  due_in_ms: string | number;
 }>;
 
 type ClaimedRow = PostgresqlRow & Readonly<{
+  item_key: Uint8Array;
   lease_expires_at_epoch_ms: string | number;
   attempt_count: string | number;
+  left_behind: boolean;
 }>;
 
 type LockedLeaseRow = PostgresqlRow & Readonly<{
   state: string;
   lease_token: string | null;
 }>;
+
+/**
+ * Deletes a family's rows that nobody has worked on for a day after they were due: an item decided elsewhere, as by its
+ * user, is no candidate any more, so no claim would ever reach its row. An item that is a candidate after all gets a new
+ * row and loses its count of attempts. The supplied candidates keep theirs, which are their places in the queue, and a
+ * row another claim holds is left alone. The limit keeps the statement short after a long outage; `now()` is stable, so
+ * the index bounds the search, which `clock_timestamp()` would not allow.
+ */
+const deleteAbandonedRows = `
+  WITH abandoned AS MATERIALIZED (
+    SELECT item_key
+    FROM bpmn_platform.recovery_leases
+    WHERE family = $1
+      AND (
+        (state = 'ready' AND next_attempt_at < now() - interval '1 day')
+        OR (state = 'leased' AND lease_expires_at < now() - interval '1 day')
+      )
+      AND item_key <> ALL($2::bytea[])
+    LIMIT 1000
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM bpmn_platform.recovery_leases AS lease
+  USING abandoned
+  WHERE lease.family = $1 AND lease.item_key = abandoned.item_key
+`;
 
 /** PostgreSQL lease adapter over a caller-owned runtime. */
 export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
@@ -46,101 +78,111 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
     this.#runtime = runtime;
   }
 
-  /** Claims a stable supplied-order batch in one committed `READ COMMITTED` transaction. */
-  async claimCandidates(
-    input: ClaimCandidatesInput,
-  ): Promise<readonly RecoveryLease[]> {
-    const snapshot = snapshotClaimCandidates(input);
-    if (snapshot.candidateKeys.length === 0) {
-      return [];
-    }
+  /**
+   * The items due longest come first (`leaseDueAtSql`), items due alike in the supplied order. A completed item that is supplied again is due anew
+   * from then, so it waits behind every item that a batch left out; in the supplied order alone the first items would take every
+   * batch. One transaction adds the rows that are missing, reads the order and then deletes the family's abandoned rows, unless they are to be spared. It
+   * deletes last: another Worker's insert may wait for a row deleted here, and this transaction must then wait for nothing itself.
+   */
+  async enqueueCandidates(input: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
+    const { family, candidateKeys, sparesAbandoned, longestWaitMs } = snapshotCandidates(input);
+    if (candidateKeys.length === 0) return [];
+    const keys = candidateKeys.map((key) => Buffer.from(key));
     return await this.#runtime.transaction(async (session) => {
-      const candidateBuffers = snapshot.candidateKeys.map((key) => Buffer.from(key));
+      // In one order, so that two Workers which find the same new items never wait for each other in a circle; and all due at the same time, so
+      // that this order does not replace the supplied one.
       await session.query({
         text: `
           INSERT INTO bpmn_platform.recovery_leases (
             family, item_key, state, next_attempt_at, attempt_count
           )
-          SELECT $1, candidate.item_key, 'ready', clock_timestamp(), 0
+          SELECT $1, candidate.item_key, 'ready', statement_timestamp(), 0
           FROM unnest($2::bytea[]) AS candidate(item_key)
+          ORDER BY candidate.item_key
           ON CONFLICT (family, item_key) DO NOTHING
         `,
-        values: [snapshot.family, candidateBuffers],
+        values: [family, keys],
       });
-      const selected = await session.query<SelectedRow>({
+      const waiting = await session.query<WaitingRow>({
         text: `
-          /* recovery:select-candidates */
-          WITH candidates AS (
-            SELECT candidate.item_key, candidate.supplied_order
-            FROM unnest($2::bytea[]) WITH ORDINALITY
-              AS candidate(item_key, supplied_order)
-          )
-          SELECT lease.item_key
-          FROM candidates
+          /* recovery:waiting-candidates */
+          SELECT
+            lease.item_key,
+            lease.attempt_count,
+            greatest(0, ceil(extract(epoch FROM due.at - clock_timestamp()) * 1000))::bigint
+              AS due_in_ms
+          FROM unnest($2::bytea[]) WITH ORDINALITY AS candidate(item_key, supplied_order)
           JOIN bpmn_platform.recovery_leases AS lease
-            ON lease.family = $1 AND lease.item_key = candidates.item_key
-          WHERE
-            (lease.state = 'ready' AND lease.next_attempt_at <= clock_timestamp())
-            OR (lease.state = 'leased' AND lease.lease_expires_at <= clock_timestamp())
-          ORDER BY candidates.supplied_order
-          LIMIT $3
-          FOR UPDATE OF lease SKIP LOCKED
+            ON lease.family = $1 AND lease.item_key = candidate.item_key
+          CROSS JOIN LATERAL (SELECT ${leaseDueAtSql("lease", "$3 * interval '1 millisecond'", "clock_timestamp()")} AS at) AS due
+          WHERE lease.state <> 'failed'
+          ORDER BY due.at, candidate.supplied_order
         `,
-        values: [snapshot.family, candidateBuffers, snapshot.batchSize],
+        values: [family, keys, longestWaitMs],
       });
-      const usedTokens = new Set<string>();
-      const leases: RecoveryLease[] = [];
-      for (const row of selected.rows) {
-        const itemKey = decodeBytes(row.item_key, "item_key");
-        const leaseToken = snapshot.createLeaseToken();
-        validateLeaseToken(leaseToken);
-        if (usedTokens.has(leaseToken)) {
-          throw new RecoveryLeaseIntegrityError(
-            "lease token factory returned a duplicate token in one claim batch",
-          );
-        }
-        usedTokens.add(leaseToken);
-        const claimed = await session.query<ClaimedRow>({
-          text: `
-            UPDATE bpmn_platform.recovery_leases
-            SET
-              state = 'leased',
-              lease_token = $3::uuid,
-              worker_id = $4,
-              lease_expires_at = clock_timestamp() + ($5 * interval '1 millisecond'),
-              next_attempt_at = NULL,
-              attempt_count = attempt_count + 1,
-              failure_code = NULL,
-              failure_evidence = NULL
-            WHERE family = $1 AND item_key = $2
-            RETURNING
-              floor(extract(epoch FROM lease_expires_at) * 1000)::bigint
-                AS lease_expires_at_epoch_ms,
-              attempt_count
-          `,
-          values: [
-            snapshot.family,
-            Buffer.from(itemKey),
-            leaseToken,
-            Buffer.from(snapshot.workerId),
-            snapshot.leaseDurationMs,
-          ],
-        });
-        const result = exactlyOne(claimed.rows, "claim update");
-        leases.push({
-          family: snapshot.family,
-          itemKey: Uint8Array.from(itemKey),
-          leaseToken,
-          workerId: Uint8Array.from(snapshot.workerId),
-          leaseExpiresAtEpochMs: decodeSafeInteger(
-            result.lease_expires_at_epoch_ms,
-            "lease_expires_at_epoch_ms",
-          ),
-          attempt: decodePositiveSafeInteger(result.attempt_count, "attempt_count"),
-        });
-      }
-      return leases;
+      if (!sparesAbandoned) await session.query({ text: deleteAbandonedRows, values: [family, keys] });
+      return waiting.rows.map((row) => ({
+        itemKey: Uint8Array.from(decodeBytes(row.item_key, "item_key")),
+        dueInMs: decodeSafeInteger(row.due_in_ms, "due_in_ms"),
+        attempts: decodeSafeInteger(row.attempt_count, "attempt_count"),
+      }));
     });
+  }
+
+  /**
+   * One committed statement at `READ COMMITTED`. A row that another transaction holds is skipped and never waited for, since
+   * whoever holds it takes or settles its item. The CTE is materialized because a plan that ran it again for each row of the
+   * outer table would lease more than one item.
+   */
+  async claimFirst(input: ClaimFirstInput): Promise<RecoveryLease | null> {
+    const { family, itemKeys, firstAttempt, leaseToken, workerId, leaseDurationMs, longestWaitMs } = snapshotClaim(input);
+    const claimed = await this.#runtime.query<ClaimedRow>({
+      text: `
+        /* recovery:claim-first */
+        WITH first AS MATERIALIZED (
+          SELECT waiting.item_key, waiting.state = 'leased' AS left_behind
+          FROM unnest($2::bytea[]) WITH ORDINALITY AS offered(item_key, place)
+          JOIN bpmn_platform.recovery_leases AS waiting
+            ON waiting.family = $1 AND waiting.item_key = offered.item_key
+          WHERE (NOT $3::boolean OR waiting.attempt_count = 0)
+            AND waiting.state <> 'failed'
+            AND ${leaseDueAtSql("waiting", "$7 * interval '1 millisecond'", "clock_timestamp()")} <= clock_timestamp()
+          ORDER BY offered.place
+          LIMIT 1
+          FOR UPDATE OF waiting SKIP LOCKED
+        )
+        UPDATE bpmn_platform.recovery_leases AS lease
+        SET
+          state = 'leased',
+          lease_token = $4::uuid,
+          worker_id = $5,
+          lease_expires_at = clock_timestamp() + ($6 * interval '1 millisecond'),
+          next_attempt_at = NULL,
+          attempt_count = lease.attempt_count + 1,
+          failure_code = NULL,
+          failure_evidence = NULL
+        FROM first
+        WHERE lease.family = $1 AND lease.item_key = first.item_key
+        RETURNING
+          lease.item_key,
+          floor(extract(epoch FROM lease.lease_expires_at) * 1000)::bigint
+            AS lease_expires_at_epoch_ms,
+          lease.attempt_count,
+          first.left_behind
+      `,
+      values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs, longestWaitMs],
+    });
+    if (claimed.rows.length === 0) return null;
+    const row = exactlyOne(claimed.rows, "claim");
+    return {
+      family,
+      itemKey: Uint8Array.from(decodeBytes(row.item_key, "item_key")),
+      leaseToken,
+      workerId,
+      leaseExpiresAtEpochMs: decodeSafeInteger(row.lease_expires_at_epoch_ms, "lease_expires_at_epoch_ms"),
+      attempt: decodePositiveSafeInteger(row.attempt_count, "attempt_count"),
+      ...(row.left_behind === true ? { leftBehind: true } : {}),
+    };
   }
 
   /** Applies database-only domain work while retaining the exact current lease unchanged. */
@@ -188,7 +230,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
     });
   }
 
-  /** Makes the current lease eligible after a database-clock delay. */
+  /** Applies the item's domain work, if any, and makes its lease eligible after a database-clock delay, atomically. */
   async retry(
     lease: RecoveryLease,
     input: RetryLeaseInput,
@@ -199,6 +241,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
       if (!(await ownsLease(session, snapshot))) {
         return LeaseMutationResult.LeaseLost;
       }
+      await retry.apply?.(session);
       const updated = await session.query({
         text: `
           UPDATE bpmn_platform.recovery_leases

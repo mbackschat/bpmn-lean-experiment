@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import {
   SqliteWorkRepository,
   WorkRepositoryStoredValueError,
@@ -98,9 +99,14 @@ test("rejects semantically equal noncanonical JSON in every Work storage family"
     try {
       await context.test("registration", async () => {
         await assert.rejects(
-          reopened.listProcessRegistrations(),
+          reopened.getProcessRegistration("host-1"),
           WorkRepositoryStoredValueError,
         );
+        // The list does not fail for one damaged row: it leaves it out of what it shows and names it beside.
+        assert.deepEqual(await reopened.listNonclosed(10), []);
+        const [damaged, ...others] = await reopened.listUnreadable();
+        assert.ok(damaged?.cause instanceof WorkRepositoryStoredValueError);
+        assert.deepEqual([damaged.processInstanceId, others], ["host-1", []]);
       });
       await context.test("claim or release action", async () => {
         await assert.rejects(
@@ -117,7 +123,7 @@ test("rejects semantically equal noncanonical JSON in every Work storage family"
       await context.test("audit outbox", async () => {
         await assert.rejects(
           reopened.listUndeliveredAuditEvents(),
-          WorkRepositoryStoredValueError,
+          ({ diagnosis, cause }: DiagnosedFailure) => diagnosis === FailureDiagnosis.AuditEventDamaged && cause instanceof WorkRepositoryStoredValueError,
         );
       });
     } finally {

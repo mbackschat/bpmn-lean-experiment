@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
+import { engineListMaximumMembers, engineTextMaximumBytes } from "./engine-value-bounds.js";
 import {
   humanTaskCatalogSchemaVersion,
   ResolutionActionIntent,
@@ -11,6 +12,8 @@ import type {
   StructuredFieldV1,
   StructuredFormDefinitionV1,
 } from "./human-task-catalog.js";
+import type { WirePosition } from "./strict-json.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 export const HumanTaskCatalogMaximumCanonicalBytes = 524_288;
 export const StructuredFormMaximumFields = 32;
@@ -19,9 +22,9 @@ export const StructuredFormMaximumOptions = 256;
 
 const identifierMaximumBytes = 256;
 const displayTextMaximumBytes = 4_096;
-const processStringMaximumBytes = 8_192;
+/** A form declares no text that the engine could not store: its lengths count characters, of which each takes a byte or more. */
+const processStringMaximumBytes = engineTextMaximumBytes;
 const maximumChoiceOptions = 64;
-const maximumMultipleChoiceItems = 32;
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
@@ -61,6 +64,11 @@ const processString = wellFormedString.refine(
 const boundedNonnegativeInteger = z.number().refine(
   (value) => Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0),
   "must be a nonnegative safe integer other than negative zero",
+);
+
+const formInteger = z.number().refine(
+  (value) => Number.isSafeInteger(value) && !Object.is(value, -0),
+  "must be a safe integer other than negative zero",
 );
 
 const calendarDateString = processString.refine(
@@ -105,9 +113,9 @@ const booleanFieldSchema = z.object({
 const integerFieldSchema = z.object({
   ...fieldBase,
   kind: z.literal("integer"),
-  defaultValue: boundedNonnegativeInteger.nullable(),
-  minimum: boundedNonnegativeInteger,
-  maximum: boundedNonnegativeInteger,
+  defaultValue: formInteger.nullable(),
+  minimum: formInteger,
+  maximum: formInteger,
 }).strict();
 
 const dateFieldSchema = z.object({
@@ -128,7 +136,7 @@ const multipleChoiceFieldSchema = z.object({
   kind: z.literal("multipleChoice"),
   defaultValue: z.array(identifier).nullable(),
   options: z.array(choiceOptionSchema).min(1).max(maximumChoiceOptions),
-  maxItems: boundedNonnegativeInteger.max(maximumMultipleChoiceItems),
+  maxItems: boundedNonnegativeInteger.max(engineListMaximumMembers),
 }).strict();
 
 const structuredFieldSchema = z.discriminatedUnion("kind", [
@@ -190,11 +198,17 @@ export function decodeStructuredFormDefinitionV1(
   return deepFreeze(structuredFormSchema.parse(value));
 }
 
+/** The Integers a structured form at `form` states for its own fields, which may lie below zero (`parseWireJson`). */
+export function structuredFormSignedPositions(form: WirePosition): readonly WirePosition[] {
+  return ["defaultValue", "minimum", "maximum"].map((member) => [...form, "fields", null, member]);
+}
+
 /** Strictly decodes a complete source-bound catalog and enforces its canonical byte ceiling. */
 export function decodeHumanTaskCatalogV1(value: unknown): HumanTaskCatalogV1 {
-  const catalog = humanTaskCatalogSchema.parse(value);
+  const { data: catalog, error } = humanTaskCatalogSchema.safeParse(value);
+  if (catalog === undefined) throw new UndecodableValueError("Human Task catalog is invalid", { cause: error });
   if (serializeCanonicalJsonValue(catalog).length > HumanTaskCatalogMaximumCanonicalBytes) {
-    throw new TypeError("Human Task catalog exceeds its canonical byte ceiling");
+    throw new UndecodableValueError("Human Task catalog exceeds its canonical byte ceiling");
   }
   return deepFreeze(catalog);
 }
@@ -279,7 +293,7 @@ function validateField(
       return field.options.length;
     case "multipleChoice":
       validateChoiceOptions(field.options, fieldIndex, context);
-      if (field.maxItems > Math.min(field.options.length, maximumMultipleChoiceItems)) {
+      if (field.maxItems > Math.min(field.options.length, engineListMaximumMembers)) {
         addIssue(context, ["fields", fieldIndex, "maxItems"], "maxItems exceeds the option or catalog limit");
       }
       if (field.defaultValue !== null) {

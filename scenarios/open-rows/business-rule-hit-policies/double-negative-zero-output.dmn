@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_DoubleNegativeZeroOutput" name="DoubleNegativeZeroOutput" namespace="urn:bpmn-lean:business-rule-hit-policies">
+  <decision id="doubleTests" name="doubleTests">
+    <decisionTable id="DecisionTable_doubleTests" hitPolicy="COLLECT">
+      <input id="Input_doubleTests" label="amount">
+        <inputExpression id="InputExpression_doubleTests" typeRef="double"><text>amount</text></inputExpression>
+      </input>
+      <output id="Output_doubleTests" name="result" typeRef="string" />
+      <rule id="Rule_doubleTests_1">
+        <inputEntry id="InputEntry_doubleTests_1"><text>0.1</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_1"><text>"tenth"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_2">
+        <inputEntry id="InputEntry_doubleTests_2"><text>0.3</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_2"><text>"threeTenths"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_3">
+        <inputEntry id="InputEntry_doubleTests_3"><text>&gt; 0.3</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_3"><text>"aboveThreeTenths"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_4">
+        <inputEntry id="InputEntry_doubleTests_4"><text>2.5</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_4"><text>"twoAndHalf"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_5">
+        <inputEntry id="InputEntry_doubleTests_5"><text>3</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_5"><text>"three"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_6">
+        <inputEntry id="InputEntry_doubleTests_6"><text>3.0</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_6"><text>"threePointZero"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_7">
+        <inputEntry id="InputEntry_doubleTests_7"><text>1000</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_7"><text>"thousand"</text></outputEntry>
+      </rule>
+      <rule id="Rule_doubleTests_8">
+        <inputEntry id="InputEntry_doubleTests_8"><text>null</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleTests_8"><text>"none"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <decision id="doubleOutputs" name="doubleOutputs">
+    <decisionTable id="DecisionTable_doubleOutputs" hitPolicy="UNIQUE">
+      <input id="Input_doubleOutputs" label="region">
+        <inputExpression id="InputExpression_doubleOutputs" typeRef="string"><text>region</text></inputExpression>
+      </input>
+      <output id="Output_doubleOutputs" name="result" typeRef="double" />
+      <rule id="Rule_doubleOutputs_1">
+        <inputEntry id="InputEntry_doubleOutputs_1"><text>"north"</text></inputEntry>
+        <outputEntry id="OutputEntry_doubleOutputs_1"><text>"-0.0"</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

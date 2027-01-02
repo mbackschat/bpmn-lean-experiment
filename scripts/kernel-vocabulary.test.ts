@@ -68,6 +68,8 @@ test("the scenario schema's stimulus kinds are the vocabulary's", () => {
   assert.deepEqual(sorted(kindsOf(scenario, defs["stimulus"]!)), sorted(values("inputKind")));
   assert.deepEqual(sorted(kindsOf(scenario, defs["startTrigger"]!)), sorted(values("startTrigger")));
   assert.deepEqual(sorted(kindsOf(scenario, defs["commandAction"]!)), sorted(values("commandAction")));
+  assert.deepEqual(sorted(kindsOf(scenario, defs["modifyInstruction"]!)), sorted(values("modifyInstruction")));
+  assert.deepEqual(sorted(kindsOf(scenario, defs["placementSite"]!)), sorted(values("placementSite")));
   assert.deepEqual(sorted(kindsOf(scenario, defs["deliveryTrigger"]!)), sorted(values("deliveryTrigger")));
   assert.deepEqual(sorted(kindsOf(scenario, defs["effectOutcome"]!)), sorted(values("effectOutcome")));
   const target = (defs["correlationMatch"]?.["properties"] as Record<string, Schema>)["target"]!;

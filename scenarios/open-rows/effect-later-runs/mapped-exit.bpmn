@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MappedExit"
+  targetNamespace="urn:bpmn-lean:scenarios:effect-later-runs:mapped-exit">
+  <bpmn:process id="Process_MappedExit" name="A mapped input copied out again when the task leaves" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge the order"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}"
+      camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="k">${x}</camunda:inputParameter>
+          <camunda:outputParameter name="y">${k}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="UserTask_Close" name="Close the order" />
+    <bpmn:endEvent id="EndEvent_Closed" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Charge" sourceRef="StartEvent_Ordered" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Charge_Close" sourceRef="ServiceTask_Charge" targetRef="UserTask_Close" />
+    <bpmn:sequenceFlow id="Flow_Close_Closed" sourceRef="UserTask_Close" targetRef="EndEvent_Closed" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -10,7 +10,7 @@
     "Unlicense"
   ],
   "licenseOverrides": {
-    "bpmn-js@18.22.1": {
+    "bpmn-js@18.33.1": {
       "declaredLicense": "SEE LICENSE IN LICENSE",
       "effectiveLicense": "LicenseRef-bpmn.io",
       "licenseFile": "LICENSE",

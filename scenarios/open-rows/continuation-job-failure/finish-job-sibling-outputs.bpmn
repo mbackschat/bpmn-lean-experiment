@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationJobFinishSiblingOutputs" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:finish-job-sibling-outputs">
+  <process id="Process_ContinuationJobFinishSiblingOutputs" name="An asyncAfter User Task with no outgoing flow beside a root sibling with an output parameter and no outgoing flow" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <parallelGateway id="Fork" name="Fork" />
+    <userTask id="Review" name="Review" camunda:asyncAfter="true" />
+    <userTask id="Approve" name="Approve">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="approved">yes</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="Flow_Review" sourceRef="Fork" targetRef="Review" />
+    <sequenceFlow id="Flow_Approve" sourceRef="Fork" targetRef="Approve" />
+  </process>
+</definitions>

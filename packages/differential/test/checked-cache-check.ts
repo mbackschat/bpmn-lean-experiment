@@ -356,7 +356,8 @@ export const indexRows: readonly IndexRow[] = [
     law: (state) => {
       const weights: Weights = new Map();
       for (const [key, item] of entriesOf(state.openItems)) {
-        const host = (item as { attachedTo: unknown }).attachedTo;
+        const site = (item as { site: { host?: unknown; gateway?: unknown } }).site;
+        const host = site.host ?? site.gateway ?? null;
         if (host !== null) add(weights, `${keyText(host)}|${keyText(key)}`, 1);
       }
       return weights;
@@ -388,17 +389,22 @@ export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.MultiInstanceRecord.begun", read: (state) => state.slots.multiInstances,
     index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.begun]]),
-    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), slots.runIndexes(slots.iterationList(run)).begun]]),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), kernel.runIndexes(kernel.iterationList(run)).begun]]),
   },
   {
     lean: "Kernel.MultiInstanceRecord.completed", read: (state) => state.slots.multiInstances,
     index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.completed]]),
-    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), slots.runIndexes(slots.iterationList(run)).completed]]),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), kernel.runIndexes(kernel.iterationList(run)).completed]]),
+  },
+  {
+    lean: "Kernel.MultiInstanceRecord.terminated", read: (state) => state.slots.multiInstances,
+    index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.terminated]]),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), kernel.runIndexes(kernel.iterationList(run)).terminated]]),
   },
   {
     lean: "Kernel.MultiInstanceRecord.active", read: (state) => state.slots.multiInstances,
     index: (runs) => runWeights(runs, (run) => activeTuples(run.occurrence, run.active)),
-    law: (state) => runWeights(state.slots.multiInstances, (run) => activeTuples(run.occurrence, slots.runIndexes(slots.iterationList(run)).active)),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => activeTuples(run.occurrence, kernel.runIndexes(kernel.iterationList(run)).active)),
   },
   {
     lean: "Kernel.Compensations.holders", read: (state) => state.slots.compensation.holders, index: pairWeights,

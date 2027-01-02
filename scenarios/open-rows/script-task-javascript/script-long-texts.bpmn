@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_LongTexts" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-long-texts">
+  <process id="Process_LongTexts" name="Script Tasks beside nine long texts, selected by the start variable probe" isExecutable="true">
+    <startEvent id="OrderReceived" name="Order received" />
+    <userTask id="Enter" name="Enter the remaining texts" />
+    <exclusiveGateway id="Select" name="Select probe" gatewayDirection="Diverging" default="Flow_NoProbe" />
+    <scriptTask id="NameOne" name="Name one text" scriptFormat="javascript" camunda:resultVariable="found">
+      <script>text9.charAt(3999) + ' ' + text9.length</script>
+    </scriptTask>
+    <manualTask id="Prepare" name="Prepare order" camunda:asyncAfter="true" />
+    <scriptTask id="NameOneInJob" name="Name one text in a job" scriptFormat="javascript" camunda:resultVariable="found">
+      <script>text1.charAt(3999) + ' ' + text1.length</script>
+    </scriptTask>
+    <scriptTask id="NameAll" name="Name every text" scriptFormat="javascript" camunda:resultVariable="found">
+      <script>text1.charAt(3999) + text2.charAt(3999) + text3.charAt(3999) + text4.charAt(3999) + text5.charAt(3999) + text6.charAt(3999) + text7.charAt(3999) + text8.charAt(3999) + text9.charAt(3999) + ' ' + (text1.length + text2.length + text3.length + text4.length + text5.length + text6.length + text7.length + text8.length + text9.length)</script>
+    </scriptTask>
+    <exclusiveGateway id="Merge" name="Merge" gatewayDirection="Converging" />
+    <userTask id="Inspect" name="Inspect result" />
+    <endEvent id="OrderClosed" name="Order closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="OrderReceived" targetRef="Enter" />
+    <sequenceFlow id="Flow_Entered" sourceRef="Enter" targetRef="Select" />
+    <sequenceFlow id="Flow_ToOne" sourceRef="Select" targetRef="NameOne">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'one'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ToJob" sourceRef="Select" targetRef="Prepare">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'job'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ToAll" sourceRef="Select" targetRef="NameAll">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'all'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_NoProbe" sourceRef="Select" targetRef="Merge" />
+    <sequenceFlow id="Flow_Prepared" sourceRef="Prepare" targetRef="NameOneInJob" />
+    <sequenceFlow id="Flow_OneDone" sourceRef="NameOne" targetRef="Merge" />
+    <sequenceFlow id="Flow_OneInJobDone" sourceRef="NameOneInJob" targetRef="Merge" />
+    <sequenceFlow id="Flow_AllDone" sourceRef="NameAll" targetRef="Merge" />
+    <sequenceFlow id="Flow_Merged" sourceRef="Merge" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="OrderClosed" />
+  </process>
+</definitions>

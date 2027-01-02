@@ -1,0 +1,14 @@
+{
+  "name": "@bpmn-lean/example-effect-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@bpmn-lean/effect-handlers": "workspace:*"
+  }
+}

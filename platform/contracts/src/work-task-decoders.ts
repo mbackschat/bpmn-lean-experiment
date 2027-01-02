@@ -6,6 +6,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { withinIdentifierLimit } from "./caller-identifier.js";
 import { decodePublicWorkTaskId } from "./work-task-snapshot-decoders.js";
 import type {
   WorkAuditAction,
@@ -13,17 +14,26 @@ import type {
   WorkAuditPage,
   WorkClaimRequest,
   WorkClaimResult,
+  WorkFreeRequest,
   WorkReleaseResult,
 } from "./work-tasks.js";
+import { decodeMarkedHistory } from "./history-marks.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 export {
   decodeWorkApiErrorResponse,
   decodeWorkCompletionRequest,
   decodeWorkCompletionResult,
+  workCompletionRequestSignedPositions,
 } from "./work-completion-decoders.js";
 export {
+  decodeCatalogIdentity,
   decodePublicFormValue,
+  decodeValueVersions,
   decodePublicTaskDetail,
+  isFormOfTask,
+  isPublicStringList,
+  publicTaskDetailSignedPositions,
 } from "./work-task-form-decoders.js";
 export {
   decodePublicWorkTask,
@@ -39,7 +49,7 @@ export function decodeWorkClaimRequest(value: unknown): WorkClaimRequest {
   requireObject(value, "Work claim request");
   requireExactKeys(value, "Work claim request", ["actionId", "expectedGeneration"]);
   return {
-    actionId: requireNonemptyString(readOwn(value, "actionId"), "Work claim request.actionId"),
+    actionId: withinIdentifierLimit(requireNonemptyString(readOwn(value, "actionId"), "Work claim request.actionId"), "actionId"),
     expectedGeneration: requireNonnegativeSafeInteger(
       readOwn(value, "expectedGeneration"),
       "Work claim request.expectedGeneration",
@@ -68,15 +78,26 @@ export function decodeWorkClaimResult(value: unknown): WorkClaimResult {
   };
 }
 
+export function decodeWorkFreeRequest(value: unknown): WorkFreeRequest {
+  requireObject(value, "Work free request");
+  requireExactKeys(value, "Work free request", ["generation", "heldBy", "taskId"]);
+  return {
+    taskId: decodePublicWorkTaskId(readOwn(value, "taskId"), "Work free request.taskId"),
+    heldBy: requireNonemptyString(readOwn(value, "heldBy"), "Work free request.heldBy"),
+    generation: requirePositiveSafeInteger(readOwn(value, "generation"), "Work free request.generation"),
+  };
+}
+
 export function decodeWorkReleaseResult(value: unknown): WorkReleaseResult {
   requireObject(value, "Work release result");
   requireExactKeys(value, "Work release result", [
     "claimGeneration",
+    ...(Object.hasOwn(value, "heldBy") ? ["heldBy"] : []),
     "released",
     "taskId",
   ]);
   if (readOwn(value, "released") !== true) {
-    throw new TypeError("Work release result.released must be true");
+    throw new UndecodableValueError("Work release result.released must be true");
   }
   return {
     taskId: decodePublicWorkTaskId(readOwn(value, "taskId"), "Work release result.taskId"),
@@ -85,21 +106,22 @@ export function decodeWorkReleaseResult(value: unknown): WorkReleaseResult {
       "Work release result.claimGeneration",
     ),
     released: true,
+    ...decodeHeldBy(value, "Work release result"),
   };
 }
 
 export function decodeWorkAuditPage(value: unknown): WorkAuditPage {
   requireObject(value, "Work audit page");
-  requireExactKeys(value, "Work audit page", ["events", "nextCursor"]);
+  requireExactKeys(value, "Work audit page", ["completeness", "events", "marks", "nextCursor"]);
   const eventsValue = readOwn(value, "events");
   if (!Array.isArray(eventsValue)) {
-    throw new TypeError("Work audit page.events must be an array");
+    throw new UndecodableValueError("Work audit page.events must be an array");
   }
   const events = eventsValue.map((event, index) =>
     decodeWorkAuditEvent(event, `Work audit page.events[${index}]`)
   );
   if (new Set(events.map(({ eventId }) => eventId)).size !== events.length) {
-    throw new TypeError("Work audit page.events must not repeat an event identity");
+    throw new UndecodableValueError("Work audit page.events must not repeat an event identity");
   }
   const nextCursor = readOwn(value, "nextCursor");
   return {
@@ -107,6 +129,7 @@ export function decodeWorkAuditPage(value: unknown): WorkAuditPage {
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueWorkAuditCursor(nextCursor, "Work audit page.nextCursor"),
+    ...decodeMarkedHistory(value, "Work audit page", events.length, decodeWorkAuditEvent),
   };
 }
 
@@ -145,7 +168,7 @@ export function decodeOpaqueWorkAuditCursor(
   label = "Work audit cursor",
 ): string {
   if (typeof value !== "string" || !opaqueAuditCursor.test(value)) {
-    throw new TypeError(`${label} must be a nonempty unpadded v1 base64url cursor`);
+    throw new UndecodableValueError(`${label} must be a nonempty unpadded v1 base64url cursor`);
   }
   return value;
 }
@@ -160,16 +183,20 @@ export function decodeCanonicalWorkAuditTimestamp(
     !Number.isFinite(Date.parse(value)) ||
     new Date(value).toISOString() !== value
   ) {
-    throw new TypeError(`${label} must be a canonical millisecond UTC instant`);
+    throw new UndecodableValueError(`${label} must be a canonical millisecond UTC instant`);
   }
   return value;
 }
 
+function decodeHeldBy(value: object, label: string): Readonly<{ heldBy?: string }> {
+  return Object.hasOwn(value, "heldBy") ? { heldBy: requireNonemptyString(readOwn(value, "heldBy"), `${label}.heldBy`) } : {};
+}
+
 function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
   requireObject(value, label);
-  requireExactKeys(value, label, ["actionId", "kind", "outcome"]);
-  const actionId = requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`);
   const kind = readOwn(value, "kind");
+  requireExactKeys(value, label, ["actionId", ...(kind === "release" && Object.hasOwn(value, "heldBy") ? ["heldBy"] : []), "kind", "outcome"]);
+  const actionId = requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`);
   const outcome = readOwn(value, "outcome");
   switch (kind) {
     case "claim":
@@ -179,16 +206,16 @@ function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
         case "conflict":
           return { kind, actionId, outcome };
         default:
-          throw new TypeError(`${label}.outcome is not a claim outcome`);
+          throw new UndecodableValueError(`${label}.outcome is not a claim outcome`);
       }
     case "release":
       switch (outcome) {
         case "released":
         case "idempotent":
         case "conflict":
-          return { kind, actionId, outcome };
+          return { kind, actionId, outcome, ...decodeHeldBy(value, label) };
         default:
-          throw new TypeError(`${label}.outcome is not a release outcome`);
+          throw new UndecodableValueError(`${label}.outcome is not a release outcome`);
       }
     case "completion":
       switch (outcome) {
@@ -198,9 +225,9 @@ function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
         case "indeterminate":
           return { kind, actionId, outcome };
         default:
-          throw new TypeError(`${label}.outcome is not a completion outcome`);
+          throw new UndecodableValueError(`${label}.outcome is not a completion outcome`);
       }
     default:
-      throw new TypeError(`${label}.kind is not a public audit action kind`);
+      throw new UndecodableValueError(`${label}.kind is not a public audit action kind`);
   }
 }

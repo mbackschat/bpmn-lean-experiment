@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.Opens
 public import Kernel.Laws.State.RemovalCommutes
 
 /-! # Laws of the kernel state: what removing an occurrence keeps
@@ -85,7 +85,23 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       occurrencesSublist := by rw [shape]; exact cleared.occurrencesSublist,
       openItemsSub := by rw [shape]; exact cleared.openItemsSub, ordinals := by rw [shape]; exact cleared.ordinals,
       tokensSublist := by rw [shape]; exact cleared.tokensSublist,
-      instances := fun x member => ?_, activations := by rw [shape]; exact cleared.activations,
+      instances := fun x member => ?_,
+      instanceSlots := fun x member => by
+        obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+        obtain ⟨old, outside⟩ := (scopes entry).mp inside
+        have other : scope ≠ entry.id := fun same => outside (same ▸ .refl _)
+        rw [leaveScope_slots_eq]
+        simp only [Std.ExtTreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq, other, ↓reduceIte]
+        exact cleared.instanceSlots _ (List.mem_map.mpr ⟨entry, (cleared.scopes entry).mpr ⟨old, fun strict => outside strict.1⟩, rfl⟩),
+      instanceKeys := fun k v found => by
+        rw [leaveScope_slots_eq] at found
+        simp only [Std.ExtTreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq] at found
+        split at found
+        · cases found
+        · rename_i other
+          obtain ⟨was, notStrict⟩ := cleared.instanceKeys k v found
+          exact ⟨was, fun within => notStrict ⟨within, fun same => other same.symm⟩⟩,
+      activations := by rw [shape]; exact cleared.activations,
       issued := by rw [shape]; exact cleared.issued, issuing := by rw [shape]; exact cleared.issuing,
       issueNext := by rw [shape]; exact cleared.issueNext,
       nextOrder := by rw [shape]; exact cleared.nextOrder,
@@ -496,6 +512,26 @@ theorem draftEnds_wellFormed {s : State} (formed : WellFormed program s) (ended 
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
     rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
+/-- Marking an occurrence whose end listeners raised keeps a state well-formed: no invariant reads `State.endRaised`. -/
+theorem markEndRaised_wellFormed {s : State} (formed : WellFormed program s) (occurrence : OccurrenceId) :
+    WellFormed program (s.markEndRaised occurrence) := by
+  rw [markEndRaised_eq]
+  exact formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
+      recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
+      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
+/-- Rewriting the removed frames keeps a state well-formed: no invariant reads `Draft.frames`. -/
+theorem rewriteFrames_wellFormed {s : State} (formed : WellFormed program s) (chain : List RemovedFrame) :
+    WellFormed program (s.rewriteFrames chain) := by
+  rw [rewriteFrames_eq]
+  exact formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
+      recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
+      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
 /-- Cancelling an occurrence keeps a state well-formed: its items and the subscriptions on it are withdrawn first, so
 its record goes with nothing left waiting for it or hanging on it. -/
 theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : OccurrenceId) : WellFormed program (s.cancelOccurrence le id) := by
@@ -594,6 +630,7 @@ structure ItemsWithdrawn (before after : State) : Prop where
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   draft : after.draft = before.draft
+  writes : after.writes = before.writes
 
 theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (second : ItemsWithdrawn b c) :
     ItemsWithdrawn a c where
@@ -613,9 +650,10 @@ theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (secon
   transitions := second.transitions.trans first.transitions
   offerRounds := second.offerRounds.trans first.offerRounds
   draft := second.draft.trans first.draft
+  writes := second.writes.trans first.writes
 
 theorem ItemsWithdrawn.refl (t : State) : ItemsWithdrawn t t :=
-  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ItemsWithdrawn.scopes {before after : State} (kept : ItemsWithdrawn before after) : after.scopes = before.scopes :=
   scopes_congr kept.scopeMap
@@ -634,7 +672,7 @@ theorem ItemsWithdrawn.allQueuedTokens {before after : State} (kept : ItemsWithd
 
 theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
   rw [withdrawInside_eq]
-  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨k, found⟩ := mem_itemList.mp inside
   exact mem_itemList.mpr ⟨k, ItemsSub.filter _ _ k _ found⟩
 

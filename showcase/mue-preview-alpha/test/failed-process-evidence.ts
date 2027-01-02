@@ -42,7 +42,7 @@ export async function collectCompensationPublication(
       const state = await processes.observation(workflowId);
       const publication = decodeExecutionPublicationExport({
         ...identity, format: executionPublicationExportFormat,
-        headRevision: page.headRevision, batches, current: { revision: page.headRevision, state },
+        headRevision: page.headRevision, batches, gaps: [], current: { revision: page.headRevision, state },
       }, identity);
       assert.equal(terminal.revision, page.headRevision);
       assert.equal(publication.current.state.status, failed ? "failed" : "completed");

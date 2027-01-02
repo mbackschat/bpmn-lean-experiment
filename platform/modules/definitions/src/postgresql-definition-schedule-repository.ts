@@ -1,12 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
+
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems, removeRecoveryItem } from "@bpmn-lean/platform-recovery-runtime";
 
+import { DamagedEntryKind, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { DefinitionReference } from "./contracts.js";
 import {
-  DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
@@ -19,7 +23,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt } from "./definition-schedule-values.js";
+import { dateHeld, isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -34,6 +38,10 @@ import {
   requirePositiveSafeInteger,
   snapshotDefinitionMetadata,
 } from "./postgresql-definition-values.js";
+import { DefinitionsRecoveryFamily, definitionScheduleLeaseKey } from "./postgresql-definitions-recovery-candidate-source.js";
+
+/** How often a reservation is tried whose date or ID was held, and was free by the time its holder was looked up. */
+const reservationAttempts = 3;
 
 /** Shared immutable Schedule intents and compare-and-set lifecycle storage. */
 export class PostgresqlDefinitionScheduleRepository
@@ -48,63 +56,61 @@ export class PostgresqlDefinitionScheduleRepository
     record: NewDefinitionScheduleRecord,
   ): Promise<DefinitionScheduleReservation> {
     const exact = snapshotNewRecord(record);
-    try {
-      const result = await this.#runtime.query({
-        text: `
-          INSERT INTO bpmn_platform.definition_schedules (
-            process_id, version, schedule_id, source_kind, source_id,
-            source_sha256, source_byte_length, source_declared_encoding,
-            source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
-            timer_start_event_id, timer_duration_ms, due_at,
-            process_instance_id, host_schedule_id,
-            state, cleanup_complete, cancellation_origin,
-            process_locator, refusal_code
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'creating', false, NULL, NULL, NULL)
-          ON CONFLICT (process_id, version, schedule_id) DO NOTHING
-          RETURNING *
-        `,
-        values: [
-          encodePostgresqlText(exact.reference.processId),
-          exact.reference.version,
-          encodePostgresqlText(exact.reference.scheduleId),
-          ...metadataSqlValues(exact.definition),
-          encodePostgresqlText(exact.timerStart.startEventId),
-          exact.timerStart.durationMs,
-          exact.dueAt,
-          encodePostgresqlText(exact.identity.processInstanceId),
-          encodePostgresqlText(exact.identity.hostScheduleId),
-        ],
-      });
-      const inserted = result.rows[0];
-      if (inserted !== undefined) {
-        return { inserted: true, record: decodeRecord(inserted) };
-      }
-      const existing = await this.get(exact.reference);
-      if (existing === null) {
-        throw new DefinitionScheduleIntegrityError(
-          "schedule conflict winner disappeared",
-        );
-      }
-      return { inserted: false, record: existing };
-    } catch (error: unknown) {
-      if (hasPostgresqlCode(error, "23505")) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.#insertOrFind(exact);
+      } catch (error: unknown) {
+        if (!hasPostgresqlCode(error, "23505")) throw error;
         const holder = await this.#holderOf(exact.identity.processInstanceId);
-        if (
-          holder !== null &&
-          (holder.reference.processId !== exact.reference.processId ||
-            holder.reference.version !== exact.reference.version ||
-            holder.reference.scheduleId !== exact.reference.scheduleId)
-        ) {
-          throw new DefinitionScheduleConflictError(
-            "the occurrence's process instance already belongs to another schedule",
+        if (holder !== null && !isDeepStrictEqual(holder.reference, exact.reference)) throw dateHeld(exact.reference, holder.reference, holder.state);
+        // None holds the date: its holder was cancelled or removed in between, or it is the other private identity that is in use.
+        if (attempt === reservationAttempts) {
+          throw new DefinitionScheduleIntegrityError(
+            "schedule private identity collides with another durable schedule",
           );
         }
-        throw new DefinitionScheduleIntegrityError(
-          "schedule private identity collides with another durable schedule",
-        );
       }
-      throw error;
     }
+  }
+
+  async #insertOrFind(exact: NewDefinitionScheduleRecord): Promise<DefinitionScheduleReservation> {
+    const result = await this.#runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.definition_schedules (
+          process_id, version, schedule_id, source_kind, source_id,
+          source_sha256, source_byte_length, source_declared_encoding,
+          source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
+          timer_start_event_id, timer_duration_ms, due_at,
+          process_instance_id, host_schedule_id,
+          state, cleanup_complete, cancellation_origin,
+          process_locator, refusal_code
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'creating', false, NULL, NULL, NULL)
+        ON CONFLICT (process_id, version, schedule_id) DO NOTHING
+        RETURNING *
+      `,
+      values: [
+        encodePostgresqlText(exact.reference.processId),
+        exact.reference.version,
+        encodePostgresqlText(exact.reference.scheduleId),
+        ...metadataSqlValues(exact.definition),
+        encodePostgresqlText(exact.timerStart.startEventId),
+        exact.timerStart.durationMs,
+        exact.dueAt,
+        encodePostgresqlText(exact.identity.processInstanceId),
+        encodePostgresqlText(exact.identity.hostScheduleId),
+      ],
+    });
+    const inserted = result.rows[0];
+    if (inserted !== undefined) {
+      return { inserted: true, record: requireOwnSchedule(exact.reference, decodeRecord(inserted)) };
+    }
+    const existing = await this.get(exact.reference);
+    if (existing === null) {
+      throw new DefinitionScheduleIntegrityError(
+        "schedule conflict winner disappeared",
+      );
+    }
+    return { inserted: false, record: existing };
   }
 
   async get(
@@ -117,7 +123,7 @@ export class PostgresqlDefinitionScheduleRepository
     const result = await this.#runtime.query({
       text: `
         SELECT * FROM bpmn_platform.definition_schedules
-        WHERE process_instance_id = $1
+        WHERE process_instance_id = $1 AND state <> 'cancelled'
       `,
       values: [encodePostgresqlText(processInstanceId)],
     });
@@ -127,6 +133,7 @@ export class PostgresqlDefinitionScheduleRepository
 
   async listForDefinition(
     reference: DefinitionReference,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
     const result = await this.#runtime.query({
       text: `
@@ -136,53 +143,55 @@ export class PostgresqlDefinitionScheduleRepository
       `,
       values: [encodePostgresqlText(reference.processId), reference.version],
     });
-    return result.rows.map(decodeRecord);
+    return readableEntries(DamagedEntryKind.PlannedStart, result.rows, (row) => {
+      const record = decodeRecord(row);
+      return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
+    }, passOver);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT * FROM bpmn_platform.definition_schedules
+        SELECT process_id, version, schedule_id FROM bpmn_platform.definition_schedules
         WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
           OR NOT cleanup_complete
         ORDER BY process_id ASC, version ASC, schedule_id ASC
       `,
     });
-    return result.rows.map(decodeRecord);
+    return readableItems(result.rows, decodeReference, reportUnreadable);
   }
 
   async compareAndSet(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
-    const current = await this.get(reference);
-    if (current === null || current.state !== expected) return null;
-    const next = applyTransition(current, transition);
-    requireLegalTransition(current, next);
-    const result = await this.#runtime.query({
-      text: `
-        UPDATE bpmn_platform.definition_schedules
-        SET state = $1, cleanup_complete = $2, cancellation_origin = $3,
-          process_locator = $4, refusal_code = $5
-        WHERE process_id = $6 AND version = $7 AND schedule_id = $8
-          AND state = $9
-        RETURNING *
-      `,
-      values: [
-        next.state,
-        next.cleanupComplete,
-        next.cancellationOrigin,
-        encodeNullablePostgresqlText(next.processLocator),
-        next.refusalCode,
-        encodePostgresqlText(reference.processId),
-        reference.version,
-        encodePostgresqlText(reference.scheduleId),
-        expected,
-      ],
+    const { reference } = judged;
+    const next = applyTransition(judged, transition);
+    requireLegalTransition(judged, next);
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, reference, true), judged)) return null;
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.definition_schedules
+          SET state = $1, cleanup_complete = $2, cancellation_origin = $3,
+            process_locator = $4, refusal_code = $5
+          WHERE process_id = $6 AND version = $7 AND schedule_id = $8
+          RETURNING *
+        `,
+        values: [
+          next.state,
+          next.cleanupComplete,
+          next.cancellationOrigin,
+          encodeNullablePostgresqlText(next.processLocator),
+          next.refusalCode,
+          encodePostgresqlText(reference.processId),
+          reference.version,
+          encodePostgresqlText(reference.scheduleId),
+        ],
+      });
+      const row = result.rows[0];
+      return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
     });
-    const row = result.rows[0];
-    return row === undefined ? null : decodeRecord(row);
   }
 
   async requestCancellation(
@@ -219,20 +228,24 @@ export class PostgresqlDefinitionScheduleRepository
           "locked schedule changed inside its cancellation transaction",
         );
       }
-      return decodeRecord(row);
+      return requireOwnSchedule(reference, decodeRecord(row));
     });
   }
 
-  async markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
-  ): Promise<DefinitionScheduleRecord | null> {
-    const current = await this.get(reference);
-    if (current === null || current.state !== expected) return null;
-    if (current.cleanupComplete) return current;
-    return await this.compareAndSet(reference, expected, {
-      state: expected,
-      cleanupComplete: true,
+  async remove(judged: DefinitionScheduleRecord): Promise<boolean> {
+    requireRemovableSchedule(judged);
+    const { reference } = judged;
+    const itemKey = definitionScheduleLeaseKey(reference);
+    return await this.#runtime.transaction(async (session) => {
+      const remove = async (): Promise<boolean> => {
+        if (!isDeepStrictEqual(await getRecord(session, reference, true), judged)) return false;
+        await session.query({
+          text: "DELETE FROM bpmn_platform.definition_schedules WHERE process_id = $1 AND version = $2 AND schedule_id = $3",
+          values: [encodePostgresqlText(reference.processId), reference.version, encodePostgresqlText(reference.scheduleId)],
+        });
+        return true;
+      };
+      return itemKey === null ? await remove() : await removeRecoveryItem(session, { family: DefinitionsRecoveryFamily.Schedule, itemKey }, remove);
     });
   }
 }
@@ -255,7 +268,7 @@ async function getRecord(
     ],
   });
   const row = result.rows[0];
-  return row === undefined ? null : decodeRecord(row);
+  return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
 }
 
 function snapshotNewRecord(
@@ -286,6 +299,14 @@ function snapshotNewRecord(
   };
 }
 
+function decodeReference(row: PostgresqlRow): DefinitionScheduleReference {
+  return {
+    processId: requireNonemptyByteText(row, "process_id"),
+    version: requirePositiveSafeInteger(row, "version"),
+    scheduleId: requireNonemptyByteText(row, "schedule_id"),
+  };
+}
+
 export function decodePostgresqlDefinitionScheduleRecord(
   row: PostgresqlRow,
 ): DefinitionScheduleRecord {
@@ -300,8 +321,8 @@ export function decodePostgresqlDefinitionScheduleRecord(
     definition.startCapabilities.timerStarts.length !== 1 ||
     definition.startCapabilities.timerStarts[0]?.startEventId !== timerStart.startEventId ||
     definition.startCapabilities.timerStarts[0]?.durationMs !== timerStart.durationMs
-  ) throw new TypeError("PostgreSQL schedule has divergent Timer Start capability");
-  const dueAt = requireCanonicalDueAt(requireNonemptyString(row, "due_at"));
+  ) throw new UndecodableValueError("PostgreSQL schedule has divergent Timer Start capability");
+  const dueAt = storedDueAt(requireNonemptyString(row, "due_at"));
   const state = decodeState(requireNonemptyString(row, "state"));
   const cancellationOrigin = decodeCancellationOrigin(
     requireNullableString(row, "cancellation_origin"),
@@ -310,15 +331,11 @@ export function decodePostgresqlDefinitionScheduleRecord(
   const refusalCode = requireNullableString(row, "refusal_code");
   requireStateFields(state, cancellationOrigin, processLocator, refusalCode);
   const cleanupComplete = requireBoolean(row, "cleanup_complete");
-  if (!isTerminal(state) && cleanupComplete) {
-    throw new TypeError("PostgreSQL schedule cleaned a nonterminal Schedule");
+  if (!isTerminalSchedule(state) && cleanupComplete) {
+    throw new UndecodableValueError("PostgreSQL schedule cleaned a nonterminal Schedule");
   }
   return {
-    reference: {
-      processId: definition.processId,
-      version: definition.version,
-      scheduleId: requireNonemptyByteText(row, "schedule_id"),
-    },
+    reference: decodeReference(row),
     definition,
     timerStart,
     dueAt,
@@ -386,7 +403,7 @@ function requireLegalTransition(
   next: DefinitionScheduleRecord,
 ): void {
   const legal = current.state === next.state
-    ? isTerminal(current.state) && !current.cleanupComplete && next.cleanupComplete
+    ? isTerminalSchedule(current.state) && !current.cleanupComplete && next.cleanupComplete
     : legalNextStates(current.state).includes(next.state);
   if (!legal) {
     throw new DefinitionScheduleIntegrityError(
@@ -446,20 +463,20 @@ function requireStateFields(
   refusalCode: string | null,
 ): void {
   if ((state === DefinitionScheduleState.Cancelling) !== (origin !== null)) {
-    throw new TypeError("PostgreSQL schedule has invalid cancellation origin");
+    throw new UndecodableValueError("PostgreSQL schedule has invalid cancellation origin");
   }
   if ((state === DefinitionScheduleState.Started) !==
       (processLocator !== null)) {
-    throw new TypeError("PostgreSQL schedule has invalid Process locator");
+    throw new UndecodableValueError("PostgreSQL schedule has invalid Process locator");
   }
   if (processLocator !== null && !isNonemptyWellFormed(processLocator)) {
-    throw new TypeError("PostgreSQL schedule has malformed Process locator");
+    throw new UndecodableValueError("PostgreSQL schedule has malformed Process locator");
   }
   if ((state === DefinitionScheduleState.Refused) !== (refusalCode !== null)) {
-    throw new TypeError("PostgreSQL schedule has invalid refusal code");
+    throw new UndecodableValueError("PostgreSQL schedule has invalid refusal code");
   }
   if (refusalCode !== null && !isNonemptyWellFormed(refusalCode)) {
-    throw new TypeError("PostgreSQL schedule has malformed refusal code");
+    throw new UndecodableValueError("PostgreSQL schedule has malformed refusal code");
   }
 }
 
@@ -467,7 +484,7 @@ function decodeState(value: string): DefinitionScheduleState {
   if (Object.values(DefinitionScheduleState).includes(value as DefinitionScheduleState)) {
     return value as DefinitionScheduleState;
   }
-  throw new TypeError("PostgreSQL schedule has invalid state");
+  throw new UndecodableValueError("PostgreSQL schedule has invalid state");
 }
 
 function decodeCancellationOrigin(
@@ -475,14 +492,7 @@ function decodeCancellationOrigin(
 ): DefinitionScheduleCancellationOrigin | null {
   if (value === null || value === DefinitionScheduleState.CreatingHost ||
       value === DefinitionScheduleState.Scheduled) return value;
-  throw new TypeError("PostgreSQL schedule has invalid cancellation origin");
-}
-
-function isTerminal(state: DefinitionScheduleState): boolean {
-  return state === DefinitionScheduleState.Started ||
-    state === DefinitionScheduleState.Refused ||
-    state === DefinitionScheduleState.Missed ||
-    state === DefinitionScheduleState.Cancelled;
+  throw new UndecodableValueError("PostgreSQL schedule has invalid cancellation origin");
 }
 
 function requireInputString(value: string, label: string): void {

@@ -27,7 +27,9 @@ import {
   type Compensable,
   type CompensationRun,
   type ItemKey,
+  type Binding,
   type Occurrence,
+  type OccurrenceId,
   type OccurrenceName,
   type OpenKind,
   type Parked,
@@ -50,6 +52,7 @@ import {
   compareItemKey,
   reachMark,
   reachUnmark,
+  openItemReach,
   tokenReach,
   parkedReach,
   heldReach,
@@ -96,10 +99,18 @@ export function tokensOf(state: State, scope: ScopeOccurrenceId): readonly Token
 
 /**
  * Lean's `State.rekindItem`: replace the kind of the open item `id`, keeping its identity, its scope occurrence and its
- * attachments, as the item under its key, one lookup and one write (DC21).
+ * attachments, as the item under its key, one lookup and one write (DC21). The kind can move the item's reach key
+ * (`openItemReachKey`), so the reach index moves with it and reports its scope occurrence (`reachReported`).
  */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
-  return { ...state, openItems: orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind })) };
+  const item = orderedGet(state.openItems, id, compareItemKey);
+  const old = openItemReach(item);
+  const fresh = openItemReach(item === undefined ? undefined : { ...item, kind });
+  return {
+    ...state, openItems: orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind })),
+    reachIn: reachUnmark(reachMark(state.reachIn, fresh), old),
+    reporting: reachReported(state, () => [...fresh, ...old].map(([at]) => at)),
+  };
 }
 
 /**
@@ -163,13 +174,22 @@ export function putHeld(state: State, occurrence: Occurrence): State {
   const replaced = held === undefined ? [] : [held.scope];
   return {
     ...state,
-    slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },
+    slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope, writes: [] }) },
     busyCount: busyUnmark(busyMark(state.busyCount, [occurrence.scope]), replaced),
     reachIn: reachUnmark(reachMark(state.reachIn, heldReach({ occurrence: occurrence.id, scope: occurrence.scope })), heldReach(held)),
     reporting: reachReported(state, () =>
       [...heldReach({ occurrence: occurrence.id, scope: occurrence.scope }), ...heldReach(held)].map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), replaced),
   };
+}
+
+/**
+ * Lean's `State.holdWrites`: keep the start values `writes` with the held Event Sub-Process `id` (`HeldEntry.writes`),
+ * which its release writes (R-24, `step/begin.ts#scopeEntry`); nothing where `id` is not held.
+ */
+export function holdWrites(state: State, id: OccurrenceId, writes: readonly Binding[]): State {
+  const held = orderedGet(state.slots.held, id, compareOccurrenceId);
+  return held === undefined ? state : { ...state, slots: { ...state.slots, held: insertHeld(state.slots.held, { ...held, writes }) } };
 }
 
 /**

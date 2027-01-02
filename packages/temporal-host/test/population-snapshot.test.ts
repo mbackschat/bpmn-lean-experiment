@@ -3,11 +3,13 @@
  * whole snapshot reaches: its linearization is a prefix of the whole read's, holding at least one receiver more than the
  * cascade's remaining reach, so the fan-out records the same entries from either. The populations spread chains over
  * shards so that shard order and identity order differ, with equal identities in one shard and across shards, chains
- * of several receivers, chains that reach none, and starts.
+ * of several receivers, chains that reach none, and starts. About half of the receivers wait in an instance their chain
+ * called, whose identity (`call:…`) sorts elsewhere than the chain's, by which the registry orders its pages.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { nothingBeside } from "./fixtures/scanned-population.ts";
 import {
   FanOutEntryTag, FanOutNextTag, PendingTag, ReceiverTag, SignalAddressTag, fanOutBegin, fanOutNext, fanOutRecord, fanOutSnapshot,
   linearizeReceivers, type FanOutEntry, type Receiver,
@@ -20,8 +22,11 @@ const address = await import(new URL("../dist/population-address.js", import.met
 const scan = await import(new URL("../dist/population-scan.js", import.meta.url).href) as typeof import("../src/population-scan.ts");
 const snapshot = await import(new URL("../dist/population-snapshot.js", import.meta.url).href) as
   typeof import("../src/population-snapshot.ts");
-const { registrationCapacityCode, populationCapacity } = await import(new URL("../dist/population.js", import.meta.url).href) as
-  typeof import("../src/population.ts");
+const closing = await import(new URL("../dist/population-closing.js", import.meta.url).href) as typeof import("../src/population-closing.ts");
+const history = await import(new URL("../dist/population-history.js", import.meta.url).href) as typeof import("../src/population-history.ts");
+const { populationCapacity } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const { registrationCapacityCode } = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 
 type Ref = Readonly<{ processInstanceId: string; element: string; activation: number }>;
 interface Chain {
@@ -61,7 +66,7 @@ function population(seed: number, count: number, padding = 0) {
     const [state, registered] = registry.shardRegister({ population: "P", shard: chain.shard }, states[chain.shard]!, address.keyedRegistration({
       workflowId: chain.workflowId, processInstanceId: chain.instanceId, deploymentId: 1, revision: 1, addresses: [{ signal }],
     }), true, registrationCapacityCode, populationCapacity.addressKeys);
-    assert.equal(registered.refused, null);
+    assert.equal(registered.verdict.kind, "current");
     states[chain.shard] = state;
   }
   const starts = new Map([6, 2, 4, 1, 5, 3].map((deploymentId) => [deploymentId, next() < 0.5 ? Math.floor(next() * 3) : 0] as const));
@@ -69,9 +74,16 @@ function population(seed: number, count: number, padding = 0) {
 }
 
 type Population = ReturnType<typeof population>;
-/** A chain's receivers; `padding` widens their element identifiers, so a page holds few chains and the reads resume from cursors. */
-const refsOf = (chain: Chain, padding: number): Ref[] => Array.from({ length: chain.receivers }, (_, index) =>
-  ({ processInstanceId: chain.instanceId, element: `E${chain.workflowId}${"x".repeat(padding)}`, activation: index + 1 }));
+/** The identity of the instance the Call `C` of the chain's root entered. */
+const calledBy = (instanceId: string): string => `call:${String(Buffer.byteLength(instanceId))}:${instanceId}:1:C:1`;
+/**
+ * A chain's receivers, in its called instance and in its root by turns, which of them first by the chain's number;
+ * `padding` widens their element identifiers, so a page holds few chains and the reads resume from cursors.
+ */
+const refsOf = (chain: Chain, padding: number): Ref[] => Array.from({ length: chain.receivers }, (_, index) => ({
+  processInstanceId: (Number(chain.workflowId.slice(1)) + index) % 2 === 0 ? calledBy(chain.instanceId) : chain.instanceId,
+  element: `E${chain.workflowId}${"x".repeat(padding)}`, activation: index + 1,
+}));
 const startsOf = (deploymentId: number, count: number): Receiver[] =>
   Array.from({ length: count }, (_, index) => ({ tag: ReceiverTag.Start, deploymentId, startEvent: `S${String(index)}` }));
 
@@ -88,10 +100,13 @@ function readers(world: Population): import("../src/population-snapshot.ts").Sna
     },
     deployment: async (deploymentId) => ({ deploymentId, receivers: startsOf(deploymentId, world.starts.get(deploymentId) ?? 0) as never,
       refusesVariables: false, summary: null }),
+    ranOut: () => false,
+    awaits: () => false,
+    passesOver: () => undefined,
   };
 }
 
-/** The whole snapshot linearized, its chains in the whole read's order: shard by shard, each in sequence order. */
+/** The whole snapshot linearized, its chains in the whole read's order: shard by shard, each by Workflow ID. */
 function whole(world: Population): readonly Receiver[] {
   const keyed = address.keyedLookup({ kind: "signal", address: signal });
   const byId = new Map(world.chains.map((chain) => [chain.workflowId, chain] as const));
@@ -153,7 +168,7 @@ test("a snapshot read lazily in identity order is a prefix of the whole read's l
     const all = whole(world);
     const shardOrder = world.states.flatMap((state) => state.registrations.map((entry) => entry.instanceId));
     if (text(shardOrder) !== text([...shardOrder].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)))) differing += 1;
-    for (const reach of [0, 1, 2, 3, 5, 8, 13, all.length, all.length + 3]) {
+    for (let reach = 0; reach <= all.length + 1; reach += 1) {
       const read = await lazy(world, reach + 1);
       assert.equal(text(read), text(all.slice(0, read.length)), `seed ${String(seed)}, reach ${String(reach)}: a prefix of the whole`);
       assert.ok(read.length >= Math.min(reach + 1, all.length), `seed ${String(seed)}, reach ${String(reach)}: ${String(read.length)} receivers`);
@@ -190,10 +205,61 @@ test("chains of one identity keep the whole read's order across shards and withi
   }
   const all = whole(world);
   assert.equal(text(all.map((receiver) => receiver.tag === ReceiverTag.Occurrence ? receiver.ref.element : "start")),
-    text(["EW3", "EW3", "EW1", "EW1", "EW2", "EW2", "EW5", "EW5", "EW4", "EW4", "start"]), "by shard, then by registration");
+    text(["EW3", "EW3", "EW1", "EW1", "EW2", "EW2", "EW4", "EW4", "EW5", "EW5", "start"]), "by shard, then by Workflow ID");
   for (let reach = 0; reach <= all.length; reach += 1) {
     const read = await lazy(world, reach + 1);
     assert.equal(text(read), text(all.slice(0, read.length)));
     assert.equal(text(fannedOut(read, reach)), text(fannedOut(all, reach)));
+  }
+});
+
+/** A population of one chain per root identity, each waiting once, `called` naming those whose wait is in the instance they called. */
+function rooted(instanceIds: readonly string[], called: ReadonlySet<string>): readonly [Population, import("../src/population-snapshot.ts").SnapshotReaders] {
+  const states = Array.from({ length: shards }, () => registry.emptyShard);
+  // An even number waits in the called instance (`refsOf`).
+  const chains = instanceIds.map((instanceId, index): Chain =>
+    ({ workflowId: `W${String(2 * index + (called.has(instanceId) ? 0 : 1))}`, instanceId, shard: index % shards, receivers: 1 }));
+  for (const chain of chains) {
+    [states[chain.shard]] = registry.shardRegister({ population: "P", shard: chain.shard }, states[chain.shard]!, address.keyedRegistration({
+      workflowId: chain.workflowId, processInstanceId: chain.instanceId, deploymentId: 1, revision: 1, addresses: [{ signal }] }),
+    true, registrationCapacityCode, populationCapacity.addressKeys);
+  }
+  const world: Population = { chains, states, starts: new Map([[1, 1]]), padding: 0 };
+  return [world, readers(world)];
+}
+const reachedIn = (receivers: readonly Receiver[]): string[] =>
+  receivers.map((receiver) => receiver.tag === ReceiverTag.Occurrence ? receiver.ref.processInstanceId : "start");
+
+test("a receiver in a called instance takes its root's place in a page, and every budget stops at the receiver the whole order names", async () => {
+  const [world] = rooted(["z", "d", "e"], new Set(["z"]));
+  const all = whole(world);
+  assert.deepEqual(reachedIn(all), ["d", "e", calledBy("z"), "start"]);
+  for (let reach = 0; reach <= all.length; reach += 1) {
+    const read = await lazy(world, reach + 1);
+    assert.equal(text(read), text(all.slice(0, Math.min(reach + 1, all.length))), `reach ${String(reach)}`);
+    assert.equal(text(fannedOut(read, reach)), text(fannedOut(all, reach)), `reach ${String(reach)}`);
+  }
+});
+
+// The stop of a cascade whose snapshot passed the Run's history budget names the first receiver of what this read returns.
+test("past the history budget the snapshot's fallback holds the receiver the whole order reaches first, called instances included", async () => {
+  for (const [instanceIds, called, first] of [
+    [["z", "d", "e"], ["z"], "d"], [["z", "d"], ["d"], calledBy("d")], [["é", "d"], ["é"], "d"], [["z"], ["z"], calledBy("z")], [[], [], "start"],
+  ] as const) {
+    const [world, read] = rooted(instanceIds, new Set(called));
+    const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [...world.starts.keys()], address: signal,
+      variables: [], emitter: null, reach: 5 } as const;
+    const answer = await history.budgetedScan("P", action, { ...nothingBeside, room: () => false, mayRoll: () => false, ahead: () => [action] }, {
+      page: async () => { throw new Error("a snapshot reads no scan page"); },
+      snapshot: async () => { throw new Error("no page fits the budget"); },
+      closing: async (request) => closing.firstReceiver(request, (asks, from) => snapshot.snapshotPage(read, asks.deployments, from, 1), { left: null, leave: () => undefined, note: () => undefined }),
+    });
+    assert.ok(answer?.kind === "closed" && answer.first !== null);
+    const held = scan.unpackScanAnswer(answer.first);
+    assert.ok(held.kind === "signalScan");
+    const least = linearizeReceivers(held.chains.map((chain) => [chain.instanceId!, chain.receivers] as const) as never,
+      held.starts.map((start) => [start.deploymentId, start.receivers] as const) as never);
+    assert.deepEqual(reachedIn(least).slice(0, 1), [first]);
+    assert.equal(text(least[0]), text(whole(world)[0]));
   }
 });

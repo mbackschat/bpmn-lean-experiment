@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TakeMultiInstanceRaise"
+  targetNamespace="urn:bpmn-lean:scenarios:take-listeners:take-multi-instance-raise">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_TakeMultiInstanceRaise" name="A take listener raises a BPMN Error on the flow a Multi-Instance Human Task leaves by" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Region">
+      <bpmn:startEvent id="Region_Start" />
+      <bpmn:userTask id="Work" name="Do the work twice">
+        <bpmn:multiInstanceLoopCharacteristics isSequential="true">
+          <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>
+        </bpmn:multiInstanceLoopCharacteristics>
+      </bpmn:userTask>
+      <bpmn:userTask id="Next" name="Do the next step" />
+      <bpmn:endEvent id="Region_End" />
+      <bpmn:sequenceFlow id="Flow_Region_Start_Work" sourceRef="Region_Start" targetRef="Work" />
+      <bpmn:boundaryEvent id="Caught_Work" name="Raised error caught at the source" attachedToRef="Work">
+        <bpmn:errorEventDefinition id="ED_Caught_Work" errorRef="Error_Raised" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="Handler_Work" name="Handle it at the source" />
+      <bpmn:endEvent id="End_Caught_Work" />
+      <bpmn:sequenceFlow id="Flow_Caught_Work_Handler_Work" sourceRef="Caught_Work" targetRef="Handler_Work" />
+      <bpmn:sequenceFlow id="Flow_Handler_Work_End_Caught_Work" sourceRef="Handler_Work" targetRef="End_Caught_Work" />
+      <bpmn:sequenceFlow id="Flow_Work_Next" sourceRef="Work" targetRef="Next">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="take">
+            <camunda:script scriptFormat="javascript">throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the take listener');</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Next_Region_End" sourceRef="Next" targetRef="Region_End" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Caught_Region" name="Raised error caught outside" attachedToRef="Region">
+      <bpmn:errorEventDefinition id="ED_Caught_Region" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:userTask id="Handler_Region" name="Handle it outside" />
+    <bpmn:endEvent id="End_Caught_Region" />
+    <bpmn:sequenceFlow id="Flow_Caught_Region_Handler_Region" sourceRef="Caught_Region" targetRef="Handler_Region" />
+    <bpmn:sequenceFlow id="Flow_Handler_Region_End_Caught_Region" sourceRef="Handler_Region" targetRef="End_Caught_Region" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_After" sourceRef="Region" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+  </bpmn:process>
+</bpmn:definitions>

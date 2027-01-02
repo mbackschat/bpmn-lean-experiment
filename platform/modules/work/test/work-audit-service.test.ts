@@ -10,6 +10,7 @@ import {
   WorkAuditForbiddenError,
   WorkAuditService,
 } from "@bpmn-lean/platform-work";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 test("reconciles pending audit before a self-only read", async () => {
   const calls: string[] = [];
@@ -18,6 +19,7 @@ test("reconciles pending audit before a self-only read", async () => {
   assert.deepEqual(await service.search({ actionKind: "claim", limit: 50 }), {
     events: [],
     nextCursor: null,
+    ...wholeHistory,
   });
   assert.deepEqual(calls, ["reconcile", "search:demo-user:claim"]);
 });
@@ -36,12 +38,12 @@ test("forbids another actor before repository search", async () => {
 function createService(calls: string[]): WorkAuditService {
   return new WorkAuditService({
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
-    authorization: new TaskAuthorizationPolicy(),
+    authorization: new TaskAuthorizationPolicy("operators"),
     outbox: { reconcileAll: async () => { calls.push("reconcile"); } },
     audit: {
       search: async (request) => {
         calls.push(`search:${request.actorId}:${request.actionKind ?? "all"}`);
-        return { events: [], nextCursor: null };
+        return { events: [], nextCursor: null, ...wholeHistory };
       },
     },
   });

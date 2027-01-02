@@ -56,7 +56,7 @@ import {
 import { projectRoot, scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
-import { classifyFinalState, FinalState, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
+import { classifyFinalState, FinalState, undeclaredWaits, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 import { DiscoveredKind, discoverScenarios, kernelProgramFor, scenarioKernelInput } from "./scenario-discovery.ts";
 import type { CanonicalResult, DiscoveredScenario, ScenarioDocument } from "./scenario-discovery.ts";
 
@@ -86,7 +86,11 @@ const label = (scenario: DiscoveredScenario): string => `${scenario.document.id}
 /** A `--host-view` run: its `result` is the plain run's, so the host view costs one process, not a second one. */
 type HostViewRun = Readonly<{
   result: CanonicalResult;
-  hostViews: ReadonlyArray<Readonly<{ addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>> }>>;
+  hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
+  hostViews: ReadonlyArray<Readonly<{
+    openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string; ends: Readonly<{ input?: string }> }>>;
+    addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>>;
+  }>>;
 }>;
 
 test("the Lean and TypeScript kernels agree on every discovered scenario, and the kernel on every retained CIB result", {
@@ -106,6 +110,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   let evidenceCount = 0;
   let messageAddresses = 0;
   let signalAddresses = 0;
+  let firedJobs = 0;
   try {
     for (const [index, scenario] of scenarios.entries()) {
       const scenarioPath = path.join(projectRoot, scenario.relativePath);
@@ -161,6 +166,8 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
             });
             if (final.kind === FinalState.Unstable) unstable.push(`${label(scenario)}: ${final.reason}`);
             if (final.kind === FinalState.Leftover) leftovers += 1;
+            unstable.push(...[lean, hosted].flatMap((run) => [...unnamedFirings(run.hostViews), ...undeclaredWaits(run)]).map((why) => `${label(scenario)}: ${why}`));
+            firedJobs += lean.hostViews.flatMap(({ openWaits }) => openWaits).filter(({ id, ends }) => id.role === "job" && ends.input === "timerFire").length;
             const difference = compared(label(scenario), lean, hosted);
             if (difference !== null) kernelDisagreements.push(difference);
             for (const address of lean.hostViews.flatMap((view) => view.addresses ?? [])) {
@@ -174,7 +181,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
           const comparison = compareTargetResults(
             { target: DifferentialTarget.RetainedCibEvidence, result: scenario.evidence.result },
             [{ target: DifferentialTarget.KernelTs, result: foldSynchronousEffects(typeScript, scenario.evidence.result, {
-              synchronousAfter: scenario.evidence.synchronousAfter,
+              delegateRuns: scenario.evidence.delegateRuns,
               effectInputs: effectInputsOf(document),
             }) }],
           );
@@ -197,6 +204,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   assert.ok(scenarios.length > populationCount && populationCount > 0, "discovery found no scenarios of a required kind");
   assert.ok(evidenceCount > 0, "discovery found no retained CIB evidence");
   assert.ok(messageAddresses > 0 && signalAddresses > 0, "the host views registered no Message or no Signal address");
+  assert.ok(firedJobs > 0, "no host view held a job that waits to be fired");
   // The stable-state check reached its leftover rule: a renamed host-view field would otherwise pass every scenario.
   assert.ok(leftovers > 0, "no final state ended running with a stable leftover");
   const violations = ledgerViolations(
@@ -285,12 +293,16 @@ test("the Lean and TypeScript kernels refuse the same malformed inputs with the 
     ["negative Integer value", programText, valueStart({ kind: "integer", value: -1 }), "accepted"],
     ["Decimal value at scale 7", programText, valueStart({ kind: "decimal", coefficient: "1", scale: 7 }), "accepted"],
     ["Integer value at 2^53 − 1", programText, valueStart({ kind: "integer", value: 9007199254740991 }), "accepted"],
-    ["Integer value at 2^53", programText, valueStart({ kind: "integer", value: 9007199254740992 }), "codec.malformed"],
+    ["Integer value at 2^53", programText, valueStart({ kind: "integer", value: 9007199254740992 }), "codec.valueOutsideDomain"],
+    // The text is spliced in, since writing the number out again would lose its spelling.
+    ...["9007199254740992.0", "9007199254740992.5", "1e400", "-9007199254740993"].map((spelled) =>
+      [`Integer value spelled ${spelled}`, programText, valueStart({ kind: "integer", value: 9007199254740991 }).replace("9007199254740991", spelled),
+        "codec.valueOutsideDomain"] as const),
     ["Decimal scale at 2^53", programText, valueStart({ kind: "decimal", coefficient: "1", scale: 9007199254740992 }),
       "codec.malformed"],
     ["mistyped Integer value", programText, valueStart({ kind: "integer", value: "1" }), "codec.malformed"],
-    ...[{ kind: "integer", value: "1" }, { kind: "integer", value: 9007199254740992 }].flatMap((value) =>
-      atSurfaces(value).map(([surface, text]) => [`${surface} Integer ${JSON.stringify(value.value)}`, programText, text, "codec.malformed"] as const)),
+    ...([[{ kind: "integer", value: "1" }, "codec.malformed"], [{ kind: "integer", value: 9007199254740992 }, "codec.valueOutsideDomain"]] as const).flatMap(([value, code]) =>
+      atSurfaces(value).map(([surface, text]) => [`${surface} Integer ${JSON.stringify(value.value)}`, programText, text, code] as const)),
   ];
   const directory = await mkdtemp(path.join(tmpdir(), "bpmn-kernel-strict-"));
   try {

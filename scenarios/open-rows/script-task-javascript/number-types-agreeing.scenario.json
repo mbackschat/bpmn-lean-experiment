@@ -1,0 +1,76 @@
+{
+  "kind": "scenario",
+  "id": "script-task-javascript-number-types-agreeing",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-number-types-agreeing",
+    "relativePath": "scenarios/open-rows/script-task-javascript/script-number-types-agreeing.bpmn",
+    "sha256": "27230d56e2e9bfeed15b7c25140da9c2425c41f2fe2e2c413e9c8297f70c85c6",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "integers",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "integer",
+                "value": 3,
+                "carrier": "integer"
+              },
+              {
+                "kind": "integer",
+                "value": 4,
+                "carrier": "integer"
+              },
+              {
+                "kind": "integer",
+                "value": 5,
+                "carrier": "integer"
+              },
+              {
+                "kind": "integer",
+                "value": 10,
+                "carrier": "integer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "nine",
+          "value": {
+            "kind": "integer",
+            "value": 9,
+            "carrier": "integer"
+          }
+        },
+        {
+          "name": "ten",
+          "value": {
+            "kind": "integer",
+            "value": 10,
+            "carrier": "integer"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/engine/ScriptBindings.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/TypeConverterImpl.java"
+    ]
+  }
+}

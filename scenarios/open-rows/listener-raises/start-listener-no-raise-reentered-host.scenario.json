@@ -1,0 +1,82 @@
+{
+  "kind": "scenario",
+  "id": "listener-raises-start-listener-no-raise-reentered-host",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-raises-start-listener-raise-reentered-host",
+    "relativePath": "scenarios/open-rows/listener-raises/start-listener-raise-reentered-host.bpmn",
+    "sha256": "ef6c746235052768f7a52f23dac532a122b7f6cb8e4ffa4af20e77e0d255ab93",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "again",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        },
+        {
+          "name": "raised",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Inner_Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Inner_Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Inner_Work-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Inner_Work",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "again",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §10.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/SourceExecutableScript.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/executionlistener/ExecutionListenerTest.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerDeclarationImpl.java"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateObjectUnconverted" targetNamespace="urn:bpmn-lean:scenarios:timer-data-derived:date-object-unconverted">
+  <process id="Process_DateObjectUnconverted" name="A Timer date left as a Joda object" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <intermediateCatchEvent id="Catch_Date" name="Wait until a date">
+      <timerEventDefinition>
+        <timeDate xsi:type="tFormalExpression">${dateTime().plusDays(2)}</timeDate>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <endEvent id="EndEvent_Done" />
+    <sequenceFlow id="Flow_StartEvent_Start_Catch_Date" sourceRef="StartEvent_Start" targetRef="Catch_Date" />
+    <sequenceFlow id="Flow_Catch_Date_EndEvent_Done" sourceRef="Catch_Date" targetRef="EndEvent_Done" />
+  </process>
+</definitions>

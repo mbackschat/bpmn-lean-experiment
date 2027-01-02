@@ -76,7 +76,7 @@ test("serves available exact-version metrics and maps absence to 404", async () 
     kind: "available" as const,
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence" as const },
+      population: { processInstances: 0, label: "allRetainedEvidence" as const, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 },
       flowNodes: [],
     },
   };
@@ -109,7 +109,7 @@ test("adds shared freshness only to successful metrics responses", async () => {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence" },
+      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 },
       flowNodes: [],
     },
   };
@@ -119,7 +119,7 @@ test("adds shared freshness only to successful metrics responses", async () => {
     aggregation: {
       get: async () => ({
         value: result,
-        freshness: { observedAfterEpochMs: 8_388_001, maxAgeMs: 5_000 },
+        freshness: { observedAfterEpochMs: 8_388_001, nowEpochMs: 8_388_500, maxAgeMs: 5_000 },
       }),
     },
     reportInternalFailure: unexpectedInternalFailure,
@@ -171,6 +171,31 @@ test("reports the caught error, route, method and pathname for each unexpected f
     assert.equal(recorded.reports[0]!.path, new URL(route).pathname);
     assert.equal(reported(recorded.reports[0]!.error), true);
   }
+});
+
+test("reports the failure behind an unavailable aggregate and keeps it from the caller", async () => {
+  const cause = new Error("PRIVATE cause");
+  for (const [answer, reported] of [
+    [{ kind: "unavailable", reason: "flowNodeMetricsUnavailable", cause }, [cause]],
+    [{ kind: "unavailable", reason: "flowNodeMetricsUnavailable" }, []],
+  ] as const) {
+    const recorded = recordingInternalFailures();
+    const response = await new FlowNodeMetricsHttpRoutes({
+      actors: { resolveActor: () => ({ id: "operator", groups: ["operators"] }) },
+      authorization: { decide: () => OperationsAuthorizationDecision.Permitted },
+      aggregation: { get: async () => answer },
+      reportInternalFailure: recorded.reporter,
+    }).handle(new Request(route));
+    assert.equal(response?.status, 503);
+    assert.doesNotMatch(await response!.text(), /PRIVATE/u);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), reported);
+  }
+});
+
+test("says why there are no metrics where the platform knows it", async () => {
+  const routes = permittedRoutes(async () => ({ kind: "unavailable", reason: "flowNodeMetricsUnavailable", why: "There are too many." }));
+  const response = await routes.handle(new Request(route));
+  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "flowNodeMetricsUnavailable", message: "There are too many." } }]);
 });
 
 test("admits only bodyless GET on the canonical route", async () => {

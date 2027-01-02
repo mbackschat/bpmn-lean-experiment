@@ -1,0 +1,129 @@
+{
+  "kind": "populationScenario",
+  "id": "message-start-population-criteria-select-one-of-two-receive-tasks",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "embedded-payment",
+      "bpmn": {
+        "id": "receive-embedded-payment",
+        "relativePath": "scenarios/open-rows/receive-task-payload-correlation/embedded-payment.bpmn",
+        "sha256": "ff543341d0faf34cdd0259e79e4541d1ddaa4349280bb3db32d16bcdc53b198d",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "embedded-payment",
+      "instanceId": "Order_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-Order_1",
+        "instanceId": "Order_1",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "embedded-payment",
+      "instanceId": "Order_2",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-Order_2",
+        "instanceId": "Order_2",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "B-2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "s03-publish-payment-unselected",
+      "address": {
+        "name": "paymentReceived"
+      },
+      "criteria": [],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 10
+    },
+    {
+      "kind": "publish",
+      "commandId": "s04-publish-payment-other-order",
+      "address": {
+        "name": "paymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "orderId"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "Z-9"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 20
+    },
+    {
+      "kind": "publish",
+      "commandId": "s05-publish-payment-order-2",
+      "address": {
+        "name": "paymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "orderId"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "B-2"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 30
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.4.11",
+      "BPMN 2.0.2 Table 8.48",
+      "BPMN 2.0.2 Clause 10.3.3",
+      "BPMN 2.0.2 Table 10.10",
+      "BPMN 2.0.2 Clause 13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/runtime/DefaultCorrelationHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/MessageCorrelationBuilderImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/CorrelateMessageCmd.java"
+    ]
+  }
+}

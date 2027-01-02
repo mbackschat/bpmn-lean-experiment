@@ -2,15 +2,26 @@ name: bpmn-lean-evaluation
 
 x-project-build: &project-build
   context: .
+  args:
+    BPMN_EVALUATION_SOURCE_REVISION: ${BPMN_EVALUATION_SOURCE_REVISION:-unbound}
+    BPMN_EVALUATION_SOURCE_TREE_SHA256: ${BPMN_EVALUATION_SOURCE_TREE_SHA256:-unbound}
   labels:
     org.opencontainers.image.revision: ${BPMN_EVALUATION_SOURCE_REVISION:-unbound}
     io.bpmn-lean.evaluation.source-tree-sha256: ${BPMN_EVALUATION_SOURCE_TREE_SHA256:-unbound}
 
-x-engine-deployment: &engine-deployment '{"profiles":{"bpmn-2.0.2":["CIB-AGR-0001","CIB-AGR-0002","CIB-AGR-0003","CIB-AGR-0004","CIB-AGR-0006","CIB-AGR-0007","CIB-AGR-0021","CIB-AGR-0025","CIB-AGR-0026","CIB-AGR-0034","CIB-AGR-0035","CIB-AGR-0036","CIB-AGR-0037","CIB-AGR-0038","CIB-CFG-0001","CIB-CFG-0013","CIB-CFG-0014","CIB-DEV-0001","CIB-DEV-0002","CIB-EXT-0011","CIB-INT-0001","CIB-INT-0008","CIB-INT-0012","CIB-INT-0015","CIB-INT-0016","CIB-INT-0025","CIB-INT-0026","CIB-INT-0029","CIB-INT-0030","CIB-INT-0031","CIB-INT-0032","CIB-LIM-0002","CIB-LIM-0003","CIB-LIM-0066","CIB-LIM-0071","CIB-OP-0001"],"cibseven-2.2.0":["CIB-AGR-0001","CIB-AGR-0002","CIB-AGR-0003","CIB-AGR-0004","CIB-AGR-0006","CIB-AGR-0007","CIB-AGR-0008","CIB-AGR-0009","CIB-AGR-0010","CIB-AGR-0012","CIB-AGR-0013","CIB-AGR-0014","CIB-AGR-0015","CIB-AGR-0016","CIB-AGR-0017","CIB-AGR-0018","CIB-AGR-0019","CIB-AGR-0020","CIB-AGR-0021","CIB-AGR-0022","CIB-AGR-0023","CIB-AGR-0024","CIB-AGR-0025","CIB-AGR-0026","CIB-AGR-0034","CIB-AGR-0035","CIB-AGR-0036","CIB-AGR-0037","CIB-AGR-0038","CIB-CFG-0001","CIB-CFG-0002","CIB-CFG-0006","CIB-CFG-0007","CIB-CFG-0008","CIB-CFG-0009","CIB-CFG-0010","CIB-CFG-0011","CIB-CFG-0013","CIB-CFG-0014","CIB-CFG-0015","CIB-CFG-0022","CIB-DEV-0001","CIB-DEV-0002","CIB-EXT-0001","CIB-EXT-0004","CIB-EXT-0005","CIB-EXT-0006","CIB-EXT-0007","CIB-EXT-0008","CIB-EXT-0009","CIB-EXT-0010","CIB-EXT-0011","CIB-EXT-0012","CIB-EXT-0013","CIB-EXT-0014","CIB-EXT-0015","CIB-EXT-0016","CIB-EXT-0019","CIB-EXT-0021","CIB-EXT-0022","CIB-EXT-0023","CIB-EXT-0025","CIB-EXT-0026","CIB-EXT-0028","CIB-EXT-0030","CIB-EXT-0031","CIB-EXT-0032","CIB-EXT-0033","CIB-EXT-0034","CIB-EXT-0035","CIB-EXT-0036","CIB-EXT-0038","CIB-EXT-0039","CIB-EXT-0040","CIB-EXT-0041","CIB-EXT-0042","CIB-EXT-0043","CIB-EXT-0044","CIB-EXT-0045","CIB-EXT-0047","CIB-EXT-0048","CIB-EXT-0049","CIB-EXT-0050","CIB-EXT-0051","CIB-EXT-0053","CIB-EXT-0054","CIB-EXT-0055","CIB-EXT-0056","CIB-EXT-0057","CIB-EXT-0058","CIB-EXT-0059","CIB-EXT-0060","CIB-EXT-0061","CIB-EXT-0062","CIB-EXT-0063","CIB-EXT-0064","CIB-INT-0001","CIB-INT-0003","CIB-INT-0004","CIB-INT-0005","CIB-INT-0007","CIB-INT-0008","CIB-INT-0009","CIB-INT-0011","CIB-INT-0012","CIB-INT-0013","CIB-INT-0014","CIB-INT-0015","CIB-INT-0016","CIB-INT-0017","CIB-INT-0018","CIB-INT-0019","CIB-INT-0020","CIB-INT-0023","CIB-INT-0024","CIB-INT-0025","CIB-INT-0026","CIB-INT-0027","CIB-INT-0028","CIB-INT-0029","CIB-INT-0030","CIB-INT-0031","CIB-INT-0032","CIB-INT-0036","CIB-INT-0038","CIB-INT-0039","CIB-INT-0043","CIB-INT-0097","CIB-LIM-0001","CIB-LIM-0002","CIB-LIM-0003","CIB-LIM-0006","CIB-LIM-0007","CIB-LIM-0008","CIB-LIM-0009","CIB-LIM-0010","CIB-LIM-0011","CIB-LIM-0014","CIB-LIM-0015","CIB-LIM-0016","CIB-LIM-0017","CIB-LIM-0022","CIB-LIM-0024","CIB-LIM-0026","CIB-LIM-0027","CIB-LIM-0028","CIB-LIM-0052","CIB-LIM-0054","CIB-LIM-0075","CIB-LIM-0084","CIB-LIM-0085","CIB-LIM-0097","CIB-LIM-0120","CIB-OP-0001","CIB-OP-0005","CIB-OP-0006","CIB-OP-0007","CIB-OP-0008","CIB-OP-0009","CIB-OP-0010","CIB-OP-0011","CIB-OP-0016","CIB-OP-0019"],"cibseven-2.2.0-scope-chain":["CIB-AGR-0001","CIB-AGR-0002","CIB-AGR-0003","CIB-AGR-0004","CIB-AGR-0006","CIB-AGR-0007","CIB-AGR-0008","CIB-AGR-0009","CIB-AGR-0010","CIB-AGR-0012","CIB-AGR-0013","CIB-AGR-0014","CIB-AGR-0015","CIB-AGR-0016","CIB-AGR-0017","CIB-AGR-0018","CIB-AGR-0019","CIB-AGR-0020","CIB-AGR-0021","CIB-AGR-0022","CIB-AGR-0023","CIB-AGR-0024","CIB-AGR-0025","CIB-AGR-0026","CIB-AGR-0034","CIB-AGR-0035","CIB-AGR-0036","CIB-AGR-0037","CIB-AGR-0038","CIB-CFG-0001","CIB-CFG-0002","CIB-CFG-0006","CIB-CFG-0007","CIB-CFG-0008","CIB-CFG-0009","CIB-CFG-0010","CIB-CFG-0011","CIB-CFG-0013","CIB-CFG-0014","CIB-CFG-0015","CIB-CFG-0022","CIB-DEV-0001","CIB-DEV-0002","CIB-EXT-0001","CIB-EXT-0004","CIB-EXT-0005","CIB-EXT-0006","CIB-EXT-0007","CIB-EXT-0008","CIB-EXT-0009","CIB-EXT-0010","CIB-EXT-0011","CIB-EXT-0012","CIB-EXT-0013","CIB-EXT-0014","CIB-EXT-0015","CIB-EXT-0016","CIB-EXT-0019","CIB-EXT-0020","CIB-EXT-0021","CIB-EXT-0022","CIB-EXT-0023","CIB-EXT-0025","CIB-EXT-0026","CIB-EXT-0028","CIB-EXT-0030","CIB-EXT-0031","CIB-EXT-0032","CIB-EXT-0033","CIB-EXT-0034","CIB-EXT-0035","CIB-EXT-0036","CIB-EXT-0038","CIB-EXT-0039","CIB-EXT-0040","CIB-EXT-0041","CIB-EXT-0042","CIB-EXT-0043","CIB-EXT-0044","CIB-EXT-0045","CIB-EXT-0047","CIB-EXT-0048","CIB-EXT-0049","CIB-EXT-0050","CIB-EXT-0051","CIB-EXT-0053","CIB-EXT-0054","CIB-EXT-0055","CIB-EXT-0056","CIB-EXT-0057","CIB-EXT-0058","CIB-EXT-0059","CIB-EXT-0060","CIB-EXT-0061","CIB-EXT-0062","CIB-EXT-0063","CIB-EXT-0064","CIB-INT-0001","CIB-INT-0003","CIB-INT-0004","CIB-INT-0005","CIB-INT-0007","CIB-INT-0008","CIB-INT-0009","CIB-INT-0011","CIB-INT-0012","CIB-INT-0013","CIB-INT-0014","CIB-INT-0015","CIB-INT-0016","CIB-INT-0017","CIB-INT-0018","CIB-INT-0019","CIB-INT-0020","CIB-INT-0023","CIB-INT-0024","CIB-INT-0025","CIB-INT-0026","CIB-INT-0027","CIB-INT-0028","CIB-INT-0029","CIB-INT-0030","CIB-INT-0031","CIB-INT-0032","CIB-INT-0036","CIB-INT-0038","CIB-INT-0039","CIB-INT-0043","CIB-INT-0097","CIB-LIM-0001","CIB-LIM-0002","CIB-LIM-0003","CIB-LIM-0006","CIB-LIM-0007","CIB-LIM-0008","CIB-LIM-0009","CIB-LIM-0010","CIB-LIM-0011","CIB-LIM-0014","CIB-LIM-0015","CIB-LIM-0016","CIB-LIM-0017","CIB-LIM-0022","CIB-LIM-0024","CIB-LIM-0026","CIB-LIM-0027","CIB-LIM-0028","CIB-LIM-0052","CIB-LIM-0054","CIB-LIM-0075","CIB-LIM-0084","CIB-LIM-0085","CIB-LIM-0097","CIB-LIM-0120","CIB-OP-0001","CIB-OP-0005","CIB-OP-0006","CIB-OP-0007","CIB-OP-0008","CIB-OP-0009","CIB-OP-0010","CIB-OP-0011","CIB-OP-0016","CIB-OP-0019"]},"servedRequirements":{"timers":true,"messages":true,"effects":true,"userTasks":true,"calls":true},"effectStartToCloseMs":30000}'
+# Docker's own default keeps every line for ever, on the disk that PostgreSQL and Temporal write to as well
+# (https://docs.docker.com/engine/logging/configure/, read on 2026-12-29).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+x-engine-deployment: &engine-deployment '{"profiles":{"bpmn-2.0.2":["CIB-AGR-0001","CIB-AGR-0002","CIB-AGR-0003","CIB-AGR-0004","CIB-AGR-0006","CIB-AGR-0007","CIB-AGR-0021","CIB-AGR-0025","CIB-AGR-0026","CIB-AGR-0034","CIB-AGR-0035","CIB-AGR-0036","CIB-AGR-0037","CIB-AGR-0038","CIB-CFG-0001","CIB-CFG-0013","CIB-CFG-0014","CIB-DEV-0001","CIB-DEV-0002","CIB-EXT-0011","CIB-INT-0001","CIB-INT-0008","CIB-INT-0012","CIB-INT-0015","CIB-INT-0016","CIB-INT-0025","CIB-INT-0026","CIB-INT-0029","CIB-INT-0030","CIB-INT-0031","CIB-INT-0032","CIB-LIM-0002","CIB-LIM-0003","CIB-LIM-0066","CIB-LIM-0071","CIB-OP-0001"],"cibseven-2.2.0":["CIB-AGR-0001","CIB-AGR-0002","CIB-AGR-0003","CIB-AGR-0004","CIB-AGR-0006","CIB-AGR-0007","CIB-AGR-0008","CIB-AGR-0009","CIB-AGR-0010","CIB-AGR-0012","CIB-AGR-0013","CIB-AGR-0014","CIB-AGR-0015","CIB-AGR-0016","CIB-AGR-0017","CIB-AGR-0018","CIB-AGR-0019","CIB-AGR-0020","CIB-AGR-0021","CIB-AGR-0022","CIB-AGR-0023","CIB-AGR-0024","CIB-AGR-0025","CIB-AGR-0026","CIB-AGR-0034","CIB-AGR-0035","CIB-AGR-0036","CIB-AGR-0037","CIB-AGR-0038","CIB-CFG-0001","CIB-CFG-0002","CIB-CFG-0006","CIB-CFG-0007","CIB-CFG-0008","CIB-CFG-0009","CIB-CFG-0010","CIB-CFG-0011","CIB-CFG-0013","CIB-CFG-0014","CIB-CFG-0015","CIB-CFG-0022","CIB-DEV-0001","CIB-DEV-0002","CIB-EXT-0001","CIB-EXT-0004","CIB-EXT-0005","CIB-EXT-0006","CIB-EXT-0007","CIB-EXT-0008","CIB-EXT-0009","CIB-EXT-0010","CIB-EXT-0011","CIB-EXT-0012","CIB-EXT-0013","CIB-EXT-0014","CIB-EXT-0015","CIB-EXT-0016","CIB-EXT-0019","CIB-EXT-0021","CIB-EXT-0022","CIB-EXT-0023","CIB-EXT-0025","CIB-EXT-0026","CIB-EXT-0028","CIB-EXT-0030","CIB-EXT-0031","CIB-EXT-0032","CIB-EXT-0033","CIB-EXT-0034","CIB-EXT-0035","CIB-EXT-0036","CIB-EXT-0038","CIB-EXT-0039","CIB-EXT-0040","CIB-EXT-0041","CIB-EXT-0042","CIB-EXT-0043","CIB-EXT-0044","CIB-EXT-0045","CIB-EXT-0047","CIB-EXT-0048","CIB-EXT-0049","CIB-EXT-0050","CIB-EXT-0051","CIB-EXT-0053","CIB-EXT-0054","CIB-EXT-0055","CIB-EXT-0056","CIB-EXT-0057","CIB-EXT-0058","CIB-EXT-0059","CIB-EXT-0060","CIB-EXT-0061","CIB-EXT-0062","CIB-EXT-0063","CIB-EXT-0064","CIB-EXT-0065","CIB-EXT-0066","CIB-EXT-0078","CIB-INT-0001","CIB-INT-0003","CIB-INT-0004","CIB-INT-0005","CIB-INT-0007","CIB-INT-0008","CIB-INT-0009","CIB-INT-0011","CIB-INT-0012","CIB-INT-0013","CIB-INT-0014","CIB-INT-0015","CIB-INT-0016","CIB-INT-0017","CIB-INT-0018","CIB-INT-0019","CIB-INT-0020","CIB-INT-0023","CIB-INT-0024","CIB-INT-0025","CIB-INT-0026","CIB-INT-0027","CIB-INT-0028","CIB-INT-0029","CIB-INT-0030","CIB-INT-0031","CIB-INT-0032","CIB-INT-0036","CIB-INT-0038","CIB-INT-0039","CIB-INT-0043","CIB-INT-0048","CIB-INT-0097","CIB-INT-0099","CIB-LIM-0001","CIB-LIM-0002","CIB-LIM-0003","CIB-LIM-0006","CIB-LIM-0007","CIB-LIM-0008","CIB-LIM-0009","CIB-LIM-0010","CIB-LIM-0011","CIB-LIM-0014","CIB-LIM-0015","CIB-LIM-0016","CIB-LIM-0017","CIB-LIM-0022","CIB-LIM-0024","CIB-LIM-0026","CIB-LIM-0027","CIB-LIM-0028","CIB-LIM-0052","CIB-LIM-0054","CIB-LIM-0075","CIB-LIM-0084","CIB-LIM-0085","CIB-LIM-0097","CIB-LIM-0120","CIB-LIM-0202","CIB-LIM-0203","CIB-LIM-0204","CIB-OP-0001","CIB-OP-0005","CIB-OP-0006","CIB-OP-0007","CIB-OP-0008","CIB-OP-0009","CIB-OP-0010","CIB-OP-0011","CIB-OP-0016","CIB-OP-0019"],"cibseven-2.2.0-scope-chain":["CIB-AGR-0001","CIB-AGR-0002","CIB-AGR-0003","CIB-AGR-0004","CIB-AGR-0006","CIB-AGR-0007","CIB-AGR-0008","CIB-AGR-0009","CIB-AGR-0010","CIB-AGR-0012","CIB-AGR-0013","CIB-AGR-0014","CIB-AGR-0015","CIB-AGR-0016","CIB-AGR-0017","CIB-AGR-0018","CIB-AGR-0019","CIB-AGR-0020","CIB-AGR-0021","CIB-AGR-0022","CIB-AGR-0023","CIB-AGR-0024","CIB-AGR-0025","CIB-AGR-0026","CIB-AGR-0034","CIB-AGR-0035","CIB-AGR-0036","CIB-AGR-0037","CIB-AGR-0038","CIB-CFG-0001","CIB-CFG-0002","CIB-CFG-0006","CIB-CFG-0007","CIB-CFG-0008","CIB-CFG-0009","CIB-CFG-0010","CIB-CFG-0011","CIB-CFG-0013","CIB-CFG-0014","CIB-CFG-0015","CIB-CFG-0022","CIB-DEV-0001","CIB-DEV-0002","CIB-EXT-0001","CIB-EXT-0004","CIB-EXT-0005","CIB-EXT-0006","CIB-EXT-0007","CIB-EXT-0008","CIB-EXT-0009","CIB-EXT-0010","CIB-EXT-0011","CIB-EXT-0012","CIB-EXT-0013","CIB-EXT-0014","CIB-EXT-0015","CIB-EXT-0016","CIB-EXT-0019","CIB-EXT-0020","CIB-EXT-0021","CIB-EXT-0022","CIB-EXT-0023","CIB-EXT-0025","CIB-EXT-0026","CIB-EXT-0028","CIB-EXT-0030","CIB-EXT-0031","CIB-EXT-0032","CIB-EXT-0033","CIB-EXT-0034","CIB-EXT-0035","CIB-EXT-0036","CIB-EXT-0038","CIB-EXT-0039","CIB-EXT-0040","CIB-EXT-0041","CIB-EXT-0042","CIB-EXT-0043","CIB-EXT-0044","CIB-EXT-0045","CIB-EXT-0047","CIB-EXT-0048","CIB-EXT-0049","CIB-EXT-0050","CIB-EXT-0051","CIB-EXT-0053","CIB-EXT-0054","CIB-EXT-0055","CIB-EXT-0056","CIB-EXT-0057","CIB-EXT-0058","CIB-EXT-0059","CIB-EXT-0060","CIB-EXT-0061","CIB-EXT-0062","CIB-EXT-0063","CIB-EXT-0064","CIB-EXT-0065","CIB-EXT-0066","CIB-EXT-0078","CIB-INT-0001","CIB-INT-0003","CIB-INT-0004","CIB-INT-0005","CIB-INT-0007","CIB-INT-0008","CIB-INT-0009","CIB-INT-0011","CIB-INT-0012","CIB-INT-0013","CIB-INT-0014","CIB-INT-0015","CIB-INT-0016","CIB-INT-0017","CIB-INT-0018","CIB-INT-0019","CIB-INT-0020","CIB-INT-0023","CIB-INT-0024","CIB-INT-0025","CIB-INT-0026","CIB-INT-0027","CIB-INT-0028","CIB-INT-0029","CIB-INT-0030","CIB-INT-0031","CIB-INT-0032","CIB-INT-0036","CIB-INT-0038","CIB-INT-0039","CIB-INT-0043","CIB-INT-0048","CIB-INT-0097","CIB-INT-0099","CIB-LIM-0001","CIB-LIM-0002","CIB-LIM-0003","CIB-LIM-0006","CIB-LIM-0007","CIB-LIM-0008","CIB-LIM-0009","CIB-LIM-0010","CIB-LIM-0011","CIB-LIM-0014","CIB-LIM-0015","CIB-LIM-0016","CIB-LIM-0017","CIB-LIM-0022","CIB-LIM-0024","CIB-LIM-0026","CIB-LIM-0027","CIB-LIM-0028","CIB-LIM-0052","CIB-LIM-0054","CIB-LIM-0075","CIB-LIM-0084","CIB-LIM-0085","CIB-LIM-0097","CIB-LIM-0120","CIB-LIM-0202","CIB-LIM-0203","CIB-LIM-0204","CIB-OP-0001","CIB-OP-0005","CIB-OP-0006","CIB-OP-0007","CIB-OP-0008","CIB-OP-0009","CIB-OP-0010","CIB-OP-0011","CIB-OP-0016","CIB-OP-0019"]},"servedRequirements":{"timers":true,"messages":true,"effects":true,"userTasks":true,"calls":true}}'
 
 services:
   postgresql:
-    image: postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382
+    image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
     environment:
       POSTGRES_DB: bpmn_platform
       POSTGRES_PASSWORD: bpmn-admin-evaluation
@@ -19,10 +30,14 @@ services:
       - postgresql-data:/var/lib/postgresql
       - ./deploy/evaluation/postgresql/001_roles.sql:/docker-entrypoint-initdb.d/001_roles.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bpmn_admin -d bpmn_platform"]
+      # Without a shell, and with an end before Docker's own. A renaming of the database keeps new connections waiting, and when
+      # Docker ended the shell, the pg_isready it left behind became a child of PostgreSQL's first process, which takes an unknown
+      # child that fails for a crash and restarts the server (hosted run of 2026-12-31).
+      test: ["CMD", "pg_isready", "--timeout=2", "--username=bpmn_admin", "--dbname=postgres"]
       interval: 2s
       timeout: 3s
       retries: 30
+    logging: *logging
     restart: unless-stopped
 
   temporal:
@@ -42,6 +57,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+    logging: *logging
     restart: unless-stopped
 
   platform-migrate:
@@ -54,6 +70,7 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
+    logging: *logging
     restart: "no"
 
   bpmn-worker:
@@ -61,16 +78,23 @@ services:
     build:
       <<: *project-build
       target: bpmn-worker
+    # A Worker that hangs ends itself (docs/ARCHITECTURE.md, An engine Worker that hangs), which the first process of a container
+    # cannot. So Docker's own small init is the first, which hands on the signal to stop.
+    init: true
     environment:
+      # The development server above offers no TLS; it is reached on this project's own network alone.
+      # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       BPMN_TEMPORAL_ADDRESS: temporal:7233
-      BPMN_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-default}
+      BPMN_TEMPORAL_TLS: "off"
+      # Not the server's own `default`, which exists from its first start on, so that `initialize-fresh-namespace` would refuse it.
+      BPMN_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       BPMN_TEMPORAL_TASK_QUEUE: bpmn-semantic
       # One handler per effect descriptor that a model this distribution advertises binds; the platform test derives
       # that set from the showcase catalog, the published bundle and the walkthrough, and holds each result to its
       # neutral configuration in `examples/temporal-mvp`. The probe of `scenarios/service-task-effect` reports one
       # incident and succeeds once an operator retries it, as the walkthrough's incident section needs. The mapped and
       # compensation operations serve catalog models whose guided preparation this host disables. A model uploaded
-      # with any other descriptor is refused here, and its Process stays open at that effect.
+      # with any other descriptor waits at that effect until a Worker serves it.
       BPMN_WORKER_EFFECTS_JSON: '[{"protocol":"urn:bpmn-lean:effect-protocol:activity-v1","operation":"urn:bpmn-lean:effect-operation:probe-v1","technicalFailures":1,"result":{"kind":"success","localPatch":[]}},{"protocol":"urn:bpmn-lean:effect-protocol:activity-v1","operation":"urn:bpmn-lean:effect-operation:mapped-success-v1","result":{"kind":"success","localPatch":[{"name":"result","value":{"kind":"string","value":"example-result"}}]}},{"protocol":"urn:bpmn-lean:effect-protocol:activity-v1","operation":"urn:bpmn-lean:effect-operation:compensation-single-effect-v1","result":{"kind":"success","localPatch":[]}}]'
       BPMN_WORKER_HEALTH_PORT: "8080"
       BPMN_WORKER_IDENTITY: evaluation-bpmn-worker
@@ -87,10 +111,13 @@ services:
       # cores, Node 26.10.0) took 1.5 to 1.7 s, 1.8 to 2.2 s with the module import, at a peak of 365 MiB resident.
       # 30 s is about 13 times the slowest, for a 4-vCPU hosted runner, and failures inside it do not count as retries.
       start_period: 30s
+    logging: *logging
     restart: unless-stopped
 
   platform-api:
     image: bpmn-lean/evaluation-platform-api:local
+    # Longer than a request may wait for the engine (30 s), which the server lets end before it closes.
+    stop_grace_period: 45s
     build:
       <<: *project-build
       target: platform-api
@@ -98,18 +125,25 @@ services:
       PLATFORM_ENGINE_DEPLOYMENT_JSON: *engine-deployment
       PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]'
       PLATFORM_HOST: 0.0.0.0
+      # Everybody who reaches the page acts as the same person. docs/SIGN-IN-GUIDE.md says how people sign in instead.
+      PLATFORM_IDENTITY: singleUser
       PLATFORM_PORT: "3000"
       PLATFORM_POSTGRESQL_RUNTIME_URL: postgresql://bpmn_runtime:bpmn-runtime-evaluation@postgresql:5432/bpmn_platform
       PLATFORM_PROJECTION_MAX_AGE_MS: ${BPMN_EVALUATION_PROJECTION_MAX_AGE_MS:-30000}
       PLATFORM_PUBLIC_ORIGIN: ${BPMN_EVALUATION_ORIGIN:-http://localhost:3000}
       PLATFORM_STORAGE_MODE: shared
+      # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
-      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-default}
+      PLATFORM_TEMPORAL_TLS: "off"
+      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
+      PLATFORM_TIMER_START_DEFAULT: ${BPMN_EVALUATION_TIMER_START_DEFAULT:-active}
       PLATFORM_WEB_ASSET_DIRECTORY: /app/platform-web
     depends_on:
+      # Not until it is healthy: the pages are what tells why it is not. The dependency itself has this service stop first,
+      # so that its last requests still find the engine.
       bpmn-worker:
-        condition: service_healthy
+        condition: service_started
       platform-migrate:
         condition: service_completed_successfully
       postgresql:
@@ -117,12 +151,14 @@ services:
       temporal:
         condition: service_healthy
     ports:
-      - "${BPMN_EVALUATION_PORT:-3000}:3000"
+      # On this computer alone, because nobody has to sign in: how others reach it on purpose is in README.md, Open the page to other computers.
+      - "${BPMN_EVALUATION_ADDRESS:-127.0.0.1}:${BPMN_EVALUATION_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/definitions').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 2s
       timeout: 3s
       retries: 30
+    logging: *logging
     restart: unless-stopped
 
   platform-recovery-worker:
@@ -130,14 +166,21 @@ services:
     build:
       <<: *project-build
       target: platform-recovery-worker
+    # As for bpmn-worker.
+    init: true
+    # Longer than its attempts, the writing of what became of them and its closing may take while the database answers (35 s), or an update would cut them off.
+    stop_grace_period: 40s
     environment:
       PLATFORM_ENGINE_DEPLOYMENT_JSON: *engine-deployment
       PLATFORM_POSTGRESQL_RUNTIME_URL: postgresql://bpmn_runtime:bpmn-runtime-evaluation@postgresql:5432/bpmn_platform
       # Refresh before the API's 30-second acceptance boundary leaves stale or unavailable reads.
       PLATFORM_PROJECTION_REFRESH_AFTER_MS: ${BPMN_EVALUATION_PROJECTION_REFRESH_AFTER_MS:-5000}
       PLATFORM_RECOVERY_WORKER_ID: evaluation-recovery-worker
+      PLATFORM_RECOVERY_WORKER_HEALTH_FILE: /tmp/recovery-worker-health
+      # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
       PLATFORM_TEMPORAL_ADDRESS: temporal:7233
-      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-default}
+      PLATFORM_TEMPORAL_TLS: "off"
+      PLATFORM_TEMPORAL_NAMESPACE: ${BPMN_EVALUATION_NAMESPACE:-bpmn-evaluation}
       PLATFORM_TEMPORAL_TASK_QUEUE: bpmn-semantic
     depends_on:
       platform-migrate:
@@ -147,10 +190,12 @@ services:
       temporal:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "try{process.kill(1,0)}catch{process.exit(1)}"]
+      # The file is there once the start succeeded, and names the families that cannot work. It says nothing of a Worker that hangs, which ends itself.
+      test: ["CMD", "node", "-e", "const failing=require('node:fs').readFileSync(process.env.PLATFORM_RECOVERY_WORKER_HEALTH_FILE,'utf8');if(failing){console.log(failing);process.exit(1)}"]
       interval: 2s
       timeout: 3s
       retries: 30
+    logging: *logging
     restart: unless-stopped
 
 volumes:

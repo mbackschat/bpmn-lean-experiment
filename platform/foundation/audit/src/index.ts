@@ -20,8 +20,13 @@ export type {
 export { AuditSearchService } from "./audit-search-service.js";
 export { AuditEventFactory } from "./audit-event-factory.js";
 export type { WorkAuditEventSeed } from "./audit-event-factory.js";
-export { SqliteAuditRepository } from "./sqlite-audit-repository.js";
+export { SqliteAuditRepository, workAuditSqliteStore } from "./sqlite-audit-repository.js";
 export { PostgresqlAuditRepository } from "./postgresql-audit-repository.js";
+export type { AuditDeliveryWait } from "./postgresql-audit-stream.js";
+export { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "./postgresql-history-check.js";
+export type { ActionHistoryCheckResult } from "./postgresql-history-check.js";
+export { historyFailure, markedEvents } from "./history-entry.js";
+export type { HistoryDamageReport, HistoryEntry, HistoryReading } from "./history-entry.js";
 export {
   IncidentAuditEventIntegrityError,
   IncidentAuditSchemaResetRequiredError,
@@ -34,12 +39,8 @@ export type {
   NormalizedIncidentAuditSearchRequest,
   StoredIncidentAuditEvent,
 } from "./incident-audit-contracts.js";
-export {
-  decodeIncidentAuditCursor,
-  encodeIncidentAuditCursor,
-} from "./incident-audit-cursor.js";
 export { IncidentAuditEventFactory } from "./incident-audit-event-factory.js";
 export type { IncidentAuditEventSeed } from "./incident-audit-event-factory.js";
 export { IncidentAuditSearchService } from "./incident-audit-search-service.js";
-export { SqliteIncidentAuditRepository } from "./sqlite-incident-audit-repository.js";
+export { SqliteIncidentAuditRepository, incidentAuditSqliteStore } from "./sqlite-incident-audit-repository.js";
 export { PostgresqlIncidentAuditRepository } from "./postgresql-incident-audit-repository.js";

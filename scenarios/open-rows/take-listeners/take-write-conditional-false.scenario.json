@@ -1,0 +1,92 @@
+{
+  "kind": "scenario",
+  "id": "take-listeners-take-write-conditional-false",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "take-listeners-take-write-conditional",
+    "relativePath": "scenarios/open-rows/take-listeners/take-write-conditional.bpmn",
+    "sha256": "b3e16fcdaf09b701a9e04b76686c52241caa0e2c6266b928d69348e1713aaf2e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "entered",
+          "value": {
+            "kind": "string",
+            "value": "no"
+          }
+        },
+        {
+          "name": "flag",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "go",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Handler_Ready",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Ready",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Next",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Next",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.4",
+      "BPMN 2.0.2 §8.4.13"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/event/conditional/ConditionalEventTriggeredByExecutionListenerTest.java"
+    ]
+  }
+}

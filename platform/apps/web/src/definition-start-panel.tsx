@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ProcessInstanceStartStatus } from "@bpmn-lean/platform-contracts";
 import type {
@@ -10,58 +10,82 @@ import { Button, ButtonVariant, InlineDisclosure } from "@bpmn-lean/platform-ui-
 
 import type { DefinitionApiClient } from "./definitions-api";
 import styles from "./definition-start-panel.module.css";
+import { startBesideTimerText } from "./timer-start-texts.ts";
 import { resolveMuePreviewAlphaStart } from "./mue-preview-alpha-start";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
-import { prepareDefinitionStartCommand } from "./definition-start-input.ts";
+import { refusedStartMessage } from "./start-refusal.ts";
+import { stillAsking } from "./definition-start-attempt.ts";
+import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
+import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
+import { OpenRequestNotice } from "./open-request-notice.tsx";
+import { OpenRequestKind } from "./open-requests.ts";
+import { typedEntries } from "./typed-entries.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
   api: DefinitionApiClient;
+  /** The page's starts, which outlive this panel: another version gets another panel. */
+  attempts: DefinitionStartAttempts;
   definition: DeployedDefinitionVersion;
-  onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
+  /** `found` tells that the start was answered from an instance that the platform found in the engine. */
+  onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
 export function DefinitionStartPanel({
   api,
+  attempts,
   definition,
   onOpenInstance,
 }: DefinitionStartPanelProps) {
   const [result, setResult] = useState<ProcessInstanceStartResult | null>(null);
   const [starting, setStarting] = useState(false);
+  const [undecided, setUndecided] = useState(false);
+  const [isRepeat, setRepeat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
+  const [businessKey, setBusinessKey] = useState("");
+  const businessKeyHelp = useId();
   const nextInputId = useRef(0);
+  const besideTimer = useId();
+  const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
+  const businessKeyField = useRef<HTMLInputElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
+  /** This mounting of the panel, which stays the same while the panel is only hidden. */
+  const [panel] = useState(() => ({}));
+  useEffect(() => { attempts.requests.show(OpenRequestKind.Start, panel); }, [attempts, panel]);
   const alphaStart = resolveMuePreviewAlphaStart(definition);
   const showcase = findProcessShowcase(definition);
   const preset = showcase?.showcase?.start ?? alphaStart?.command ?? null;
 
   async function start(): Promise<void> {
+    // No second start while one is under way, also for a press that arrives before the button is drawn as pending.
     if (startPending.current) return;
     startPending.current = true;
     const navigationGeneration = automaticNavigation.current.begin();
     setStarting(true);
     setError(null);
     setResult(null);
+    setRepeat(false);
+    const sent = typedEntries.sending(businessKeyField.current);
     try {
-      const started = await api.start(
-        definition,
-        prepareDefinitionStartCommand(inputs, preset),
-      );
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); }, () => { setRepeat(true); });
       setResult(started);
-      if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
+      if (started.status === ProcessInstanceStartStatus.Started) sent();
+      // An instance whose start data could not be verified is not opened by itself: its warning stands here.
+      if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
-        onOpenInstance?.(started.instance);
+        onOpenInstance?.(started.instance, false);
       }
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Unknown platform failure");
     } finally {
       startPending.current = false;
       setStarting(false);
+      setUndecided(false);
     }
   }
 
@@ -72,19 +96,28 @@ export function DefinitionStartPanel({
           <h2 id="start-heading" tabIndex={-1}>Ready to start</h2>
           <p>
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
-            {" "}Each start creates a separate instance.
           </p>
         </div>
-        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} onPress={() => { void start(); }}>
+        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onPress={() => { void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
+      </div>
+      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} />
+      {undecided ? <p role="status">{stillAsking}</p> : null}
+      {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
+      <div className={styles.businessKey}>
+        <label>
+          Business key (optional)
+          <input ref={businessKeyField} type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
+        </label>
+        <p id={businessKeyHelp}>{businessKeyHelpText}</p>
       </div>
       {preset === null ? (
         <div className={styles.inputs}>
           <h3>Start inputs</h3>
           <p>Add named String values when this definition requires initial data. Values are supplied exactly as entered.</p>
           {inputs.map((input, index) => (
-            <fieldset className={styles.inputRow} key={input.id} disabled={starting}>
+            <fieldset key={input.id} className={styles.inputRow} disabled={starting}>
               <legend>Input {index + 1} · String</legend>
               <label>
                 Name
@@ -106,7 +139,7 @@ export function DefinitionStartPanel({
               }}>Remove input</Button>
             </fieldset>
           ))}
-          <Button ref={addInputButton} variant={ButtonVariant.Secondary} isDisabled={starting} onPress={() => {
+          <Button everyPress ref={addInputButton} variant={ButtonVariant.Secondary} isDisabled={starting} onPress={() => {
             const id = nextInputId.current++;
             setInputs((rows) => [...rows, { id, name: "", value: "" }]);
           }}>Add input</Button>
@@ -132,7 +165,7 @@ export function DefinitionStartPanel({
         </div>
       )}
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      <StartResult result={result} />
+      <StartResult result={result} isRepeat={isRepeat} />
       {result?.status === ProcessInstanceStartStatus.Started ? (
         <div className={styles.nextSteps}>
           <h3>What happens next</h3>
@@ -141,14 +174,15 @@ export function DefinitionStartPanel({
           ) : (
             <p>{showcase?.showcase?.mode === "guided" ? "The showcase host supplies simulated participants and services. " : ""}Open this instance to see its current state, diagram and History.</p>
           )}
-          {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance)}>View instance in Operations</Button>}
+          {onOpenInstance === undefined ? null : <Button everyPress onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
         </div>
       ) : null}
     </section>
   );
 }
 
-function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult | null }>) {
+/** What became of the start; an instance whose own start data the platform does not know is told as such. */
+export function StartResult({ result, isRepeat = false }: Readonly<{ result: ProcessInstanceStartResult | null; isRepeat?: boolean }>) {
   if (result === null) {
     return null;
   }
@@ -156,20 +190,30 @@ function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult |
     case ProcessInstanceStartStatus.Started:
       return (
         <div className={`${styles.result} ${styles.accepted}`} aria-live="polite">
-          <strong>Process instance started</strong>
+          <strong>{result.contentCompared ? "Process instance started" : "This instance already exists"}</strong>
           <span data-testid="started-instance-definition">
             {result.instance.definition.processId}, version {result.instance.definition.version}
           </span>
           <code data-testid="started-instance-id">{result.instance.processInstanceId}</code>
+          {result.contentCompared ? null : <p>An earlier request of this start began it. The platform could not verify its original business key or starting values. Check the instance ID against your records before you go on.</p>}
         </div>
       );
     case ProcessInstanceStartStatus.Rejected:
       return (
         <div className={`${styles.result} ${styles.rejected}`} aria-live="polite">
-          <strong>Process instance not started</strong>
+          <strong>{isRepeat ? "This repeat started nothing" : "Process instance not started"}</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
           <code>{result.failure.code}</code>
           <p>{result.failure.evidence}</p>
+        </div>
+      );
+    case ProcessInstanceStartStatus.Refused:
+      return (
+        <div className={`${styles.result} ${styles.rejected}`} aria-live="polite">
+          <strong>Process instance not started</strong>
+          <span>{result.definition.processId}, version {result.definition.version}</span>
+          {result.refusal?.code == null ? null : <code>{result.refusal.code}</code>}
+          <p>{refusedStartMessage(result.refusal, "values")}</p>
         </div>
       );
     default:

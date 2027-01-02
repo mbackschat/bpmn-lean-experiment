@@ -6,6 +6,7 @@ public import Kernel.Laws.State.Chain
 public import Kernel.Laws.State.Variables
 public import Kernel.Laws.Data
 public import Kernel.Laws.Population
+public import Kernel.Laws.State.Writes
 
 /-! # Proofs: the state invariant (P2)
 
@@ -88,15 +89,14 @@ theorem stateFacts : Laws.Step.StateFacts where
     obtain ⟨scope, scopes, element, slots⟩ := facts
     exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element, by rw [slots]⟩
   closeOwnItems state id keyed := by
-    obtain ⟨scopes, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
-    exact ⟨⟨Laws.State.scopes_congr scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ _ kept => by
-      rwa [Laws.State.closeOwnItems_def] at kept⟩, free⟩
+    obtain ⟨-, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
+    exact ⟨⟨fun occurrence member _ => occurrences ▸ member, fewer, Laws.State.closeOwnItems_keptOutside state id⟩, free⟩
   recordEnd state key terminal := ⟨Laws.State.recordEnd_scopes state key terminal, by rw [Laws.State.recordEnd_eq]⟩
   reserve state element scope := by
     have reserves := Laws.State.reserve_reserves state element scope
     exact ⟨fun _ member => reserves.mem_occurrences member, reserves.kind, reserves.placed,
       fun fresh standing => reserves.fresh fresh (by rw [reserves.placed]; exact standing), reserves.scopes,
-      by rw [Laws.State.reserve_slots]⟩
+      by rw [Laws.State.reserve_slots], reserves.continued⟩
   removeOccurrence state le id := by
     rw [Laws.State.removeOccurrence_def]
     obtain ⟨scopes, instances⟩ := leaveAll_kept (le := le) _ (State.withoutRecord state id)
@@ -106,6 +106,8 @@ theorem stateFacts : Laws.Step.StateFacts where
     exact ⟨scopes, instances⟩
   setVariable := Laws.State.setVariable_frame
   removeVariable := Laws.State.removeVariable_frame
+  recordWrites _ _ := by rw [Laws.State.recordWrites_eq]; exact ⟨rfl, rfl, rfl⟩
+  holdTransient _ _ _ := by rw [Laws.State.holdTransient_eq]; exact ⟨rfl, rfl, rfl⟩
   declaring _ _ _ _ found := Laws.State.declaring?_stands found
   owner _ _ _ _ found := Laws.State.owner?_holds found
   localScope _ _ _ found := Laws.State.localScope?_stands found
@@ -123,7 +125,13 @@ theorem operations : Laws.Step.Operations WellFormed where
   setVariable _ _ _ _ _ formed stands := by
     obtain ⟨entry, inside, same⟩ := stands
     exact Laws.State.setVariable_wellFormed formed (List.mem_map.mpr ⟨entry, inside, same⟩)
+  setUnoffered _ _ _ _ _ formed stands := by
+    obtain ⟨entry, inside, same⟩ := stands
+    exact Laws.State.setUnoffered_wellFormed formed (List.mem_map.mpr ⟨entry, inside, same⟩)
   removeVariable _ _ _ _ formed := Laws.State.removeVariable_wellFormed formed
+  recordWrites _ _ facts formed := Laws.State.recordWrites_wellFormed formed facts
+  holdTransient _ _ target name formed := Laws.State.holdTransient_wellFormed formed target name
+  rewriteFrames _ _ chain formed := Laws.State.rewriteFrames_wellFormed formed chain
 
 /-- `Step.endInstance` keeps `WellFormed` (`Laws.Step.Phases.endInstance`). -/
 theorem endInstance_wellFormed {program : Program} {le : Issue → Issue → Bool} {state : State} {status : InstanceStatus}
@@ -137,29 +145,27 @@ abbrev KeysAux (start : State) (program : Program) (s : State) : Prop :=
   WellFormed program s ∧ Laws.State.CountersFrom start s ∧
     ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope
 
-/-- A start's fresh instance with its root's Event Sub-Process starts queued for arming holds no issue, no transition
-and no occurrence, as every fresh instance (`Laws.State.initial_committed`). -/
+/-- A start's fresh instance holds no issue, no transition and no occurrence, as every fresh instance (`Laws.State.initial_committed`). -/
 theorem initial_between (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Laws.Step.Between
-      (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
-      ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
+      ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) ∧
+      ∀ occurrence ∈ ((State.initial instanceId variables businessKey).queueBatch
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope := by
   have committed := Laws.State.initial_committed instanceId variables businessKey
-  rw [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq]
+  rw [Laws.State.queueBatch_grouped_eq]
   exact ⟨⟨fun _ => by simp [committed.issued], by simp [committed.closed], committed.seeded⟩, committed.keyed⟩
 
 /-- `Step.step` keeps `inv`, an invariant beside `WellFormed`, for hooks that keep their contract, from a committed
-before-state that keeps it, or, for a start, when a fresh instance with its root's Event Sub-Process starts queued for
-arming keeps it, and commits: the walk of `Laws.Step.step_keeps`, with the closure's start relative to `KeysAux`. -/
-theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+before-state that keeps it, or, for a start, when a fresh instance keeps it, and commits: the walk of `Laws.Step.step_keeps`, with the closure's start relative to `KeysAux`. -/
+theorem step_keeps {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
     (phases : Laws.Step.Phases inv) (pipeline : Laws.Step.PipelineKeeps hooks inv)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s)
     (reset : ∀ program state, inv program state → Laws.State.Committed state →
       inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder })
     {program : Program}
     (initial : ∀ instanceId variables businessKey,
-      inv program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
+      inv program (State.initial instanceId variables businessKey))
     {before : Option State} {input : Input} {after : State}
     (held : ∀ state, before = some state →
       inv program state ∧ Laws.State.Committed state ∧ Laws.Step.Rested hooks program state)
@@ -173,9 +179,9 @@ theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract 
 /-- `Step.step` on a running instance keeps `inv`, an invariant beside `WellFormed`, for hooks that keep their contract,
 from a committed before-state whose input start keeps it, and leaves a committed state: the walk of
 `Laws.Step.running_keeps`, with the closure's start relative to `KeysAux`. -/
-theorem running_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+theorem running_keeps {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
     (phases : Laws.Step.Phases inv) (pipeline : Laws.Step.PipelineKeeps hooks inv)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s) {program : Program} {before : State} {input : Input}
     {after : State} (committed : Laws.State.Committed before) (rested : Laws.Step.Rested hooks program before)
     (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
@@ -189,9 +195,9 @@ theorem running_keeps {hooks : Hooks} {inv : Program → State → Prop} (contra
 /-- The composition of the state-invariant lane: hooks that keep their contract (`Laws.Step.HookContract`) and the
 phases of `Step` (`Laws.Step.Phases`, `Laws.Step.PipelinePhases`) keep `WellFormed` through every committed input, with
 the issuer resets (`Laws.Step.Framing`) and what the commit compacts under (`KeysAux`). -/
-theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hooks WellFormed)
+theorem stepKeepsWellFormed {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites WellFormed)
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux) :
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux) :
     StepKeepsWellFormed hooks :=
   fun _ _ _ _ rest ran =>
     let ⟨formed, committed, rested⟩ := running_keeps contract phases
@@ -199,13 +205,12 @@ theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract h
       rest.committed rest.rested (Laws.State.reset_wellFormed rest.formed rest.committed) ran
     ⟨formed, committed, rested⟩
 
-/-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance with its
-root's Event Sub-Process starts queued for arming. -/
-theorem startIsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hooks WellFormed)
+/-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance. -/
+theorem startIsWellFormed {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites WellFormed)
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
-    (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
+    (framing : Laws.Step.Framing hooks hookWrites WellFormed) (counters : Laws.Step.StartKeeps hooks hookWrites KeysAux)
     (initial : ∀ program instanceId variables businessKey,
-      WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root))) :
+      WellFormed program (State.initial instanceId variables businessKey)) :
     StartIsWellFormed hooks :=
   fun program _ _ ran =>
     let ⟨formed, committed, rested⟩ := step_keeps contract phases (Laws.Step.complete_keeps contract phases.toBodyPhases

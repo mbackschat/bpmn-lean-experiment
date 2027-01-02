@@ -11,15 +11,9 @@ import type { ImportedBpmnGraph } from "../src/moddle-adapter.ts";
 
 export type ModdleElement = Readonly<Record<string, unknown>>;
 
-type ImportBpmnGraph = (
-  xml: string,
-  deadlineMs: number,
-) => Promise<ImportedBpmnGraph>;
+type ImportBpmnGraph = (xml: string) => Promise<ImportedBpmnGraph>;
 
-export async function importCompiledBpmnGraph(
-  xml: string,
-  deadlineMs: number,
-): Promise<ImportedBpmnGraph> {
+export async function importCompiledBpmnGraph(xml: string): Promise<ImportedBpmnGraph> {
   const specifier = new URL("../dist/moddle-adapter.js", import.meta.url).href;
   const loaded: unknown = await import(specifier);
   if (
@@ -32,7 +26,7 @@ export async function importCompiledBpmnGraph(
       "the compiled moddle adapter does not export importBpmnGraph",
     );
   }
-  return (loaded.importBpmnGraph as ImportBpmnGraph)(xml, deadlineMs);
+  return (loaded.importBpmnGraph as ImportBpmnGraph)(xml);
 }
 
 export function moddleElement(value: unknown, label: string): ModdleElement {

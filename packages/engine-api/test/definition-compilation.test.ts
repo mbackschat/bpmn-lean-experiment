@@ -9,13 +9,48 @@ import {
   EngineDefinitionCompilationStatus,
   compileBpmnDefinition,
   engineHostRefusal,
+  engineRequestLoopCode,
+  readDefinitionNotices,
   type EngineTimerSchedule,
 } from "@bpmn-lean/engine-api";
 
-import { limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
+import { cibProfile, limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
 
 const { engineDefinitionCapabilitiesFromJson, engineTimerScheduleFromJson } =
   await import(new URL("../dist/definition-capabilities.js", import.meta.url).href) as typeof import("../src/definition-capabilities.ts");
+
+test("an accepted compilation carries the reader's notices, in order and unchanged", async () => {
+  const unnoticed = await compileBpmnDefinition({
+    bytes: await scenarioBytes("user-task-preserved-notation/process.bpmn"), sourceId: "approval", profile: standardProfile, limits });
+  assert.equal(unnoticed.status, EngineDefinitionCompilationStatus.Accepted);
+  if (unnoticed.status !== EngineDefinitionCompilationStatus.Accepted) return;
+  assert.deepEqual(unnoticed.notices, []);
+
+  // CIB-LIM-0202: each data arrow Camunda Modeler draws into a User Task is ignored and named by its source.
+  const drawn = await compileBpmnDefinition({
+    bytes: await scenarioBytes("open-rows/drawn-data-arrows/two-input-arrows.bpmn"), sourceId: "review", profile: await cibProfile(), limits });
+  assert.equal(drawn.status, EngineDefinitionCompilationStatus.Accepted, JSON.stringify(drawn));
+  if (drawn.status !== EngineDefinitionCompilationStatus.Accepted) return;
+  assert.deepEqual(drawn.notices, [
+    { code: "reader.dataArrowIgnored", element: "Review", detail: "DataObjectReference_1" },
+    { code: "reader.dataArrowIgnored", element: "Review", detail: "DataObjectReference_2" },
+  ]);
+});
+
+test("the compilation and the later reading of a source publish what its Process says of the days of history", async () => {
+  const stated = (attribute: string): Uint8Array => new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t"><process id="P" isExecutable="true"${attribute}><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`);
+  for (const [attribute, expected] of [
+    [` camunda:historyTimeToLive="P180D"`, { kind: "days", days: 180 }], ["", { kind: "none" }], [` camunda:historyTimeToLive="P1Y"`, { kind: "notUnderstood", text: "P1Y" }],
+  ] as const) {
+    // The one profile that admits an unreadable value, which the CIB profiles refuse (CIB-LIM-0081).
+    const request = { bytes: stated(attribute), sourceId: "s", profile: { id: "bpmn-2.0.2", relations: ["CIB-AGR-0034"] }, limits };
+    const [compiled, read] = [await compileBpmnDefinition(request), await readDefinitionNotices(request)];
+    assert.ok("historyTimeToLive" in compiled && "compiled" in read, JSON.stringify(compiled));
+    assert.deepEqual([compiled.historyTimeToLive, read.compiled.compilation.historyTimeToLive], [expected, expected]);
+    assert.deepEqual(compiled.notices, expected.kind === "notUnderstood" ? [{ code: "reader.historyDaysNotUnderstood", element: "P", detail: `"P1Y"` }] : []);
+  }
+});
 
 test("an admitted definition publishes its identity, its host requirements and a none start", async () => {
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
@@ -189,8 +224,11 @@ test("admission reports a refusal of every subject, and says when a refusal skip
 });
 
 test("the host refusal table names the first required capability a deployment does not serve", () => {
-  const requirements = { timers: true, messages: false, effects: true, userTasks: true, calls: false, maxConcurrentWaits: null };
+  const requirements = { timers: true, messages: false, effects: true, userTasks: true, calls: false, requests: false, maxConcurrentWaits: null };
   const served = { timers: true, messages: true, effects: false, userTasks: false, calls: true };
   assert.equal(engineHostRefusal(requirements, served), "host.effects");
   assert.equal(engineHostRefusal(requirements, { ...served, effects: true, userTasks: true }), null);
+  // No deployment serves the request loop, so a program that can ask is refused whatever the Workers serve.
+  const everything = { timers: true, messages: true, effects: true, userTasks: true, calls: true };
+  assert.equal(engineHostRefusal({ ...requirements, requests: true }, everything), engineRequestLoopCode);
 });

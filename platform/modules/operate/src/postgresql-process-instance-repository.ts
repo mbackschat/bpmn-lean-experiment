@@ -1,3 +1,4 @@
+import { UndecodableValueError, decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -6,25 +7,31 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
-  ProcessInstanceIdentityIntegrityError,
-  ProcessInstanceStoredValueError,
-} from "./contracts.js";
+  findCalledWithPostgresqlBusinessKey, postgresqlHostsOfBusinessKey, readPostgresqlBusinessKeys, storePostgresqlBusinessKeys,
+} from "./business-keys.js";
+import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
+import { ProcessInstanceIdentityIntegrityError } from "./contracts.js";
 import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
+  FoundProcessInstance,
+  UnreadableProcessInstance,
   StoredProcessInstance,
 } from "./contracts.js";
 import type {
   ConfirmedProcessOperationsPublication,
+  ConfirmedProcessStart,
   OperateProcessObservation,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
+import { readReleasedAt } from "./instance-release-storage.js";
 import {
   requireNonemptyString,
   requireObservation,
   requirePositiveSafeInteger,
   sameJson,
   snapshotConfirmedPublication,
+  startedBusinessKey,
 } from "./incident-values.js";
 import {
   decodeStoredProcessInstanceIdentity,
@@ -33,6 +40,7 @@ import {
   requirePostgresqlByteText,
   requirePostgresqlSafeInteger,
   requirePostgresqlString,
+  storedValue,
 } from "./process-instance-values.js";
 
 const selectedRegistrationColumns = `
@@ -43,7 +51,7 @@ const selectedRegistrationColumns = `
   source_sha256,
   public_identity_json,
   process_locator,
-  observation,
+  CASE observation WHEN 'deleted' THEN 'closed' ELSE observation END AS observation,
   population_ordinal
 `;
 
@@ -58,27 +66,35 @@ export class PostgresqlProcessInstanceRepository
   }
 
   async recordConfirmed(
-    publication: ConfirmedProcessOperationsPublication,
+    publication: ConfirmedProcessStart,
   ): Promise<number>;
   async recordConfirmed(
     session: PostgresqlSession,
-    publication: ConfirmedProcessOperationsPublication,
+    publication: ConfirmedProcessStart,
   ): Promise<number>;
   async recordConfirmed(
-    publicationOrSession: ConfirmedProcessOperationsPublication | PostgresqlSession,
-    publicationValue?: ConfirmedProcessOperationsPublication,
+    publicationOrSession: ConfirmedProcessStart | PostgresqlSession,
+    publicationValue?: ConfirmedProcessStart,
   ): Promise<number> {
-    if (publicationValue !== undefined) {
-      return await this.#recordConfirmed(
-        publicationOrSession as PostgresqlSession,
-        snapshotConfirmedPublication(publicationValue),
-      );
-    }
-    const exact = snapshotConfirmedPublication(
-      publicationOrSession as ConfirmedProcessOperationsPublication,
-    );
-    return await this.#runtime.transaction(async (session) =>
-      await this.#recordConfirmed(session, exact));
+    const { businessKey, ...publication } = publicationValue ?? publicationOrSession as ConfirmedProcessStart;
+    // Taken before anything is awaited, so that a caller's later change of its object is not recorded.
+    const exact = snapshotConfirmedPublication(publication);
+    const keys = startedBusinessKey(exact.instance, businessKey);
+    // An instance that was found in the engine before its start was delivered has a registration and no key, so the key is kept then too.
+    const record = async (session: PostgresqlSession): Promise<number> => {
+      const ordinal = await this.#recordConfirmed(session, exact);
+      await storePostgresqlBusinessKeys(session, keys);
+      return ordinal;
+    };
+    return publicationValue === undefined ? await this.#runtime.transaction(record) : await record(publicationOrSession as PostgresqlSession);
+  }
+
+  async readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
+    return await readPostgresqlBusinessKeys(this.#runtime, instances);
+  }
+
+  async findCalledWithBusinessKey(hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]> {
+    return await findCalledWithPostgresqlBusinessKey(this.#runtime, hosts, businessKey);
   }
 
   async #recordConfirmed(
@@ -176,6 +192,25 @@ export class PostgresqlProcessInstanceRepository
     return retained.ordinal;
   }
 
+  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
+    const exact = snapshotConfirmedPublication(publication);
+    const processInstanceId = encodePostgresqlByteText(exact.instance.processInstanceId);
+    await this.#runtime.transaction(async (session) => {
+      await this.#recordConfirmed(session, exact);
+      if (lost) {
+        await session.query({
+          text: "INSERT INTO bpmn_platform.operate_taken_up_instances (process_instance_id) VALUES ($1) ON CONFLICT DO NOTHING",
+          values: [processInstanceId],
+        });
+      }
+      if (!ended) return;
+      await session.query({
+        text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = $1 AND observation <> 'deleted'",
+        values: [processInstanceId],
+      });
+    });
+  }
+
   async getRegistration(
     processInstanceIdValue: string,
   ): Promise<OperateProcessRegistration | null> {
@@ -186,59 +221,11 @@ export class PostgresqlProcessInstanceRepository
       text: `
         SELECT ${selectedRegistrationColumns}
         FROM bpmn_platform.operate_process_instances
-        WHERE process_instance_id = $1
+        WHERE process_instance_id = $1 AND observation <> 'deleted'
       `,
       values: [processInstanceId],
     })).rows[0];
     return row === undefined ? null : decodeRegistrationRow(row);
-  }
-
-  async listNonclosed(
-    limitValue: number,
-  ): Promise<ReadonlyArray<OperateProcessRegistration>> {
-    const limit = requirePositiveSafeInteger(limitValue, "limit");
-    const result = await this.#runtime.query({
-      text: `
-        SELECT ${selectedRegistrationColumns}
-        FROM bpmn_platform.operate_process_instances
-        WHERE observation <> 'closed'
-        ORDER BY ordinal ASC
-        LIMIT $1
-      `,
-      values: [limit],
-    });
-    return result.rows.map(decodeRegistrationRow);
-  }
-
-  async listExactDefinitionVersion(
-    definitionValue: DeployedDefinitionVersion,
-  ): Promise<ReadonlyArray<OperateProcessRegistration>> {
-    const definition = snapshotDefinition(definitionValue);
-    const result = await this.#runtime.query({
-      text: `
-        SELECT ${selectedRegistrationColumns}
-        FROM bpmn_platform.operate_process_instances
-        WHERE process_id = $1
-          AND definition_version = $2
-          AND source_sha256 = $3
-        ORDER BY ordinal ASC
-        LIMIT 101
-      `,
-      values: [
-        encodePostgresqlByteText(definition.processId),
-        definition.version,
-        definition.source.sha256,
-      ],
-    });
-    return result.rows.map((row) => {
-      const registration = decodeRegistrationRow(row);
-      if (!sameJson(registration.instance.definition, definition)) {
-        throw new ProcessInstanceStoredValueError(
-          new TypeError("stored Process-instance definition version drifted"),
-        );
-      }
-      return registration;
-    });
   }
 
   async recordObservation(
@@ -255,7 +242,7 @@ export class PostgresqlProcessInstanceRepository
       text: `
         UPDATE bpmn_platform.operate_process_instances
         SET observation = CASE
-          WHEN observation = 'closed' THEN observation
+          WHEN observation IN ('closed', 'deleted') THEN observation
           ELSE $1
         END
         WHERE process_instance_id = $2
@@ -271,7 +258,8 @@ export class PostgresqlProcessInstanceRepository
 
   async search(
     queryValue: ProcessInstanceRepositoryQuery,
-  ): Promise<ReadonlyArray<StoredProcessInstance>> {
+    passOver?: (row: UnreadableProcessInstance) => void,
+  ): Promise<ReadonlyArray<FoundProcessInstance>> {
     const query = snapshotRepositoryQuery(queryValue);
     const result = await this.#runtime.query({
       text: `
@@ -281,13 +269,23 @@ export class PostgresqlProcessInstanceRepository
           process_id,
           definition_version,
           source_sha256,
-          public_identity_json
+          public_identity_json,
+          EXISTS (
+            SELECT 1 FROM bpmn_platform.operate_taken_up_instances AS taken WHERE taken.process_instance_id = operate_process_instances.process_instance_id
+          ) AS taken_up,
+          (
+            SELECT json_build_array(release.recorded_at_epoch_ms, released.last_read_at_epoch_ms)::text
+            FROM bpmn_platform.operate_released_instances AS released JOIN bpmn_platform.operate_instance_releases AS release USING (release_id)
+            WHERE released.process_instance_id = operate_process_instances.process_instance_id
+          ) AS released_at
         FROM bpmn_platform.operate_process_instances
         WHERE ($1::bytea IS NULL OR process_instance_id = $1)
+          AND observation <> 'deleted'
           AND ($2::bytea IS NULL OR process_id = $2)
           AND ($3::bigint IS NULL OR definition_version = $3)
           AND ($4::text IS NULL OR source_sha256 = $4)
           AND ($5::bigint IS NULL OR ordinal < $5)
+          ${query.businessKey === undefined ? "" : `AND process_instance_id IN (${postgresqlHostsOfBusinessKey("$7")})`}
         ORDER BY ordinal DESC
         LIMIT $6
       `,
@@ -302,9 +300,18 @@ export class PostgresqlProcessInstanceRepository
         query.sourceSha256 ?? null,
         query.beforeOrdinal ?? null,
         query.limit,
+        ...(query.businessKey === undefined ? [] : [encodePostgresqlByteText(query.businessKey)]),
       ],
     });
-    return result.rows.map(decodeIdentityRow);
+    return result.rows.flatMap((row) => {
+      try {
+        return [{ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: storedValue(() => readReleasedAt(row.released_at)) }];
+      } catch (cause: unknown) {
+        if (passOver === undefined) throw cause;
+        passOver({ ordinal: requirePostgresqlSafeInteger(row, "ordinal", 1), processInstanceId: storedKey(row), cause });
+        return [];
+      }
+    });
   }
 }
 
@@ -327,22 +334,23 @@ export function decodePostgresqlOperateRegistration(
 }
 
 function decodeRegistrationRow(row: PostgresqlRow): OperateProcessRegistration {
+  const { ordinal, instance } = decodeIdentityRow(row);
+  return storedValue(() => ({
+    ordinal, instance, locator: requirePostgresqlByteText(row, "process_locator"), observation: requireObservation(row.observation),
+  }));
+}
+
+/** The key a damaged row is stored under, for the log: its bytes in hexadecimal digits where they are no text. */
+export function storedKey(row: PostgresqlRow): string {
   try {
-    const stored = decodeIdentityRow(row);
-    return {
-      ordinal: stored.ordinal,
-      instance: stored.instance,
-      locator: requirePostgresqlByteText(row, "process_locator"),
-      observation: requireObservation(row.observation),
-    };
-  } catch (error: unknown) {
-    if (error instanceof ProcessInstanceStoredValueError) throw error;
-    throw new ProcessInstanceStoredValueError(error);
+    return requirePostgresqlByteText(row, "process_instance_id");
+  } catch {
+    return `bytes ${Buffer.from(row.process_instance_id as Uint8Array).toString("hex")}`;
   }
 }
 
 function decodeIdentityRow(row: PostgresqlRow): StoredProcessInstance {
-  try {
+  return storedValue(() => {
     const ordinal = requirePostgresqlSafeInteger(row, "ordinal", 1);
     const processInstanceId = requirePostgresqlByteText(
       row,
@@ -363,21 +371,16 @@ function decodeIdentityRow(row: PostgresqlRow): StoredProcessInstance {
       instance.definition.version !== definitionVersion ||
       instance.definition.source.sha256 !== sourceSha256
     ) {
-      throw new TypeError("stored Process-instance filter columns disagree");
+      throw new UndecodableValueError("stored Process-instance filter columns disagree");
     }
     return { ordinal, instance };
-  } catch (error: unknown) {
-    throw new ProcessInstanceStoredValueError(error);
-  }
+  });
 }
 
 function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
-  return decodeStoredProcessInstanceIdentity(JSON.stringify({
-    processInstanceId: "population-snapshot",
-    definition,
-  })).definition;
+  return decodeDeployedDefinitionVersion(definition, "population definition");
 }
 
 function snapshotRepositoryQuery(
@@ -410,6 +413,7 @@ function snapshotRepositoryQuery(
             "query.sourceSha256",
           ),
         }),
+    ...(query.businessKey === undefined ? {} : { businessKey: requireNonemptyString(query.businessKey, "query.businessKey") }),
     ...(query.beforeOrdinal === undefined
       ? {}
       : { beforeOrdinal: query.beforeOrdinal }),

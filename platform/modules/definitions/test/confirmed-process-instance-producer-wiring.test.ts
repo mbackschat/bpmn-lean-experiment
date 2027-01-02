@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import {
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleHostPhase,
@@ -42,6 +45,7 @@ import type {
 import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const bytes = new TextEncoder().encode("exact producer definition");
 const definition = exactDefinition();
@@ -65,20 +69,24 @@ test("direct start suppresses success when recording the exact identity fails", 
           protocol: "bpmn-direct-start-v1",
           intentSha256: "a".repeat(64),
         },
+        deployment: testDeployment,
       }),
-      startPreparedDefinitionVersion: async (request) => {
-        hostStarts += 1;
-        return {
-          status: EngineDefinitionStartStatus.Started,
-          source: structuredClone(definition.source),
-          definition: {
-          sourceOverlay: null,
-            processId: definition.processId,
-            semanticProfile: definition.semanticProfile,
-          },
-          processInstanceId: request.processInstanceId,
-        };
-      },
+      readyDefinitionVersionStart: async (request) => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          hostStarts += 1;
+          return {
+            status: EngineDefinitionStartStatus.Started,
+            source: structuredClone(definition.source),
+            definition: {
+            sourceOverlay: null,
+              processId: definition.processId,
+              semanticProfile: definition.semanticProfile,
+            },
+            processInstanceId: request.processInstanceId,
+          };
+        },
+      }),
       describeDefinitionVersionStart: async () => ({
         status: "matching" as DefinitionStartDescriptionResult["status"],
       }),
@@ -94,7 +102,7 @@ test("direct start suppresses success when recording the exact identity fails", 
 
   await assert.rejects(
     service.start(
-      { processId: definition.processId, version: definition.version },
+      { processId: definition.processId, version: definition.version, startId: "start" },
       { initialVariables: [] },
     ),
     /recording failed/u,
@@ -111,6 +119,7 @@ test("started Schedule retry repairs recording without repeating its host action
   const schedules = new MemoryScheduleRepository();
   let hostCreates = 0;
   const service = new DefinitionScheduleService({
+    reportFailure: () => undefined, inPersonsTime: withoutPerson,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -154,6 +163,7 @@ test("accepted Message publication retry repairs recording without repeating sta
   const publications = new MemoryPublicationRepository();
   let hostStarts = 0;
   const service = new MessageStartPublicationService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     publications,
@@ -199,9 +209,12 @@ test("non-confirmed producer states never record an instance", async () => {
         },
         failure: { code: "rejected", evidence: "not started" },
       }),
-      startPreparedDefinitionVersion: async () => {
-        throw new Error("rejected preparation must not start");
-      },
+      readyDefinitionVersionStart: async () => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          throw new Error("rejected preparation must not start");
+        },
+      }),
       describeDefinitionVersionStart: async () => {
         throw new Error("rejected preparation must not describe");
       },
@@ -218,12 +231,14 @@ test("non-confirmed producer states never record an instance", async () => {
     {
       processId: definition.processId,
       version: definition.version,
+      startId: "start",
     },
     { initialVariables: [] },
   );
 
   const schedules = new MemoryScheduleRepository();
   await new DefinitionScheduleService({
+    reportFailure: () => undefined, inPersonsTime: withoutPerson,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -278,6 +293,7 @@ test("non-confirmed producer states never record an instance", async () => {
     messageStart: structuredClone(definition.startCapabilities.messageStarts[0]!),
   };
   const indeterminate = await new MessageStartPublicationService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     publications: indeterminatePublications,
@@ -286,9 +302,12 @@ test("non-confirmed producer states never record an instance", async () => {
         status: "admitted",
         intent: { protocol: "intent-v1", intentSha256: "8".repeat(64) },
       }),
-      start: async () => {
-        throw new Error("possibly delivered");
-      },
+      ready: async () => ({
+        status: "ready",
+        send: async () => {
+          throw new Error("possibly delivered");
+        },
+      }),
       describe: async () => ({ status: "missing" }),
     },
     identities: publicationIdentities(),
@@ -300,6 +319,7 @@ test("non-confirmed producer states never record an instance", async () => {
   const integrityPublications = new MemoryPublicationRepository();
   await assert.rejects(
     new MessageStartPublicationService({
+      reportFailure: () => undefined,
       artifacts: artifactStore(),
       definitions: new OneDefinitionRepository(),
       publications: integrityPublications,
@@ -308,7 +328,10 @@ test("non-confirmed producer states never record an instance", async () => {
           status: "admitted",
           intent: { protocol: "intent-v1", intentSha256: "8".repeat(64) },
         }),
-        start: async () => ({ status: "rejected", evidence: "not accepted" }),
+        ready: async () => ({
+          status: "ready",
+          send: async () => ({ status: "rejected", evidence: "not accepted" }),
+        }),
         describe: async () => ({ status: "divergent" }),
       },
       identities: publicationIdentities(),
@@ -354,6 +377,14 @@ class OneDefinitionRepository implements DefinitionRepository {
   async listLatest(): Promise<ReadonlyArray<DefinitionMetadata>> {
     return [structuredClone(definition)];
   }
+  async decisionsElsewhere(): Promise<readonly []> {
+    return [];
+  }
+
+  async decisionFiles(): Promise<readonly []> {
+    return [];
+  }
+
   async listVersions(
     _processId: string,
   ): Promise<ReadonlyArray<DefinitionMetadata>> {
@@ -395,18 +426,20 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
     return this.record === null ? [] : [structuredClone(this.record)];
   }
   async listForReconciliation() {
-    return this.record === null ? [] : [structuredClone(this.record)];
+    return this.record === null ? [] : [{ ...this.record.reference }];
   }
   async compareAndSet(
-    _reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
-    if (this.record === null || this.record.state !== expected) {
+    if (!isDeepStrictEqual(this.record, judged)) {
       return null;
     }
-    this.record = { ...this.record, ...transition };
+    this.record = { ...judged, ...transition };
     return structuredClone(this.record);
+  }
+  async remove(): Promise<boolean> {
+    throw new Error("not used");
   }
   async requestCancellation(_reference: DefinitionScheduleReference) {
     if (this.record === null) {
@@ -431,15 +464,6 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
     }
     return structuredClone(this.record);
   }
-  async markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
-  ) {
-    return await this.compareAndSet(reference, expected, {
-      state: expected,
-      cleanupComplete: true,
-    });
-  }
 }
 
 class MemoryPublicationRepository implements MessageStartPublicationRepository {
@@ -463,18 +487,20 @@ class MemoryPublicationRepository implements MessageStartPublicationRepository {
     return structuredClone(this.record);
   }
   async listForReconciliation() {
-    return this.record === null ? [] : [structuredClone(this.record)];
+    return this.record === null ? [] : [this.record.publicationId];
   }
   async compareAndSet(
-    _publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    if (this.record === null || this.record.state !== expected) {
+    if (!isDeepStrictEqual(this.record, judged)) {
       return null;
     }
-    this.record = { ...this.record, state: next };
+    this.record = { ...judged, state: next };
     return structuredClone(this.record);
+  }
+  async takeOver(): Promise<never> {
+    throw new Error("no start takes another one's place here");
   }
 }
 
@@ -527,7 +553,8 @@ function scheduleHost(
       phase: DefinitionScheduleHostPhase.Pending,
       paused: true,
     }),
-    delete: async () => undefined,
+    hold: async () => { throw new Error("an answered creation is paused, not held"); },
+    delete: async () => true,
   };
 }
 
@@ -538,6 +565,7 @@ function scheduleService(
     typeof DefinitionScheduleHostPhase.Missed,
 ): DefinitionScheduleService {
   return new DefinitionScheduleService({
+    reportFailure: () => undefined, inPersonsTime: withoutPerson,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -557,10 +585,13 @@ function messageHost(onStart: () => void): MessageStartPublicationHost {
       status: "admitted",
       intent: { protocol: "intent-v1", intentSha256: "9".repeat(64) },
     }),
-    start: async () => {
-      onStart();
-      return { status: "started" };
-    },
+    ready: async () => ({
+      status: "ready",
+      send: async () => {
+        onStart();
+        return { status: "started" };
+      },
+    }),
     describe: async () => ({ status: "matching" }),
   };
 }
@@ -582,6 +613,7 @@ function confirmedInstances(
   publisher: ConfirmedProcessInstanceOperateSubscriber,
 ): ConfirmedProcessInstancePublicationService {
   return new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository: new InMemoryConfirmedProcessInstanceRepository(),
     operate: publisher,
     work: { recordConfirmedProcessInstance: async () => undefined },

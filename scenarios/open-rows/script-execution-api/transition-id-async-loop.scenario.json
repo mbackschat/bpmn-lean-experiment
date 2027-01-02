@@ -1,0 +1,86 @@
+{
+  "kind": "scenario",
+  "id": "script-execution-api-transition-id-async-loop",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-execution-api-transition-id-async-loop",
+    "relativePath": "scenarios/open-rows/script-execution-api/transition-id-async-loop.bpmn",
+    "sha256": "1fedcd1b0dd1030f4335efb2feb2cc548a51d40e4d349b098f9d88cfb7734be9",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "n",
+          "value": {
+            "kind": "integer",
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-run-A-job-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "A",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-A-job-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "A",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s04-run-A-job-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "A",
+        "activation": 3,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s05-run-A-job-4",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "A",
+        "activation": 4,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §10.5.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/listener/ScriptExecutionListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/AbstractPvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerStart.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java"
+    ]
+  }
+}

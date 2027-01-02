@@ -1,7 +1,7 @@
 import "./ui-kit.css";
 
 export { Button, ButtonVariant } from "./button.js";
-export type { ButtonProps } from "./button.js";
+export type { ButtonPress, ButtonProps } from "./button.js";
 export {
   BooleanChoice,
   Checkbox,

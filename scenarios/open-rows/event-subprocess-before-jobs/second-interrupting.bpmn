@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_SecondInterrupting"
+  targetNamespace="urn:bpmn-lean:scenarios:event-subprocess-before-jobs:second-interrupting">
+  <bpmn:message id="Message_OrderAmended" name="order-amended" />
+  <bpmn:message id="Message_OrderCancelled" name="order-cancelled" />
+  <bpmn:process id="Process_SecondInterrupting" name="Take in an order that may be amended or cancelled" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Received_Register" sourceRef="Start_Received" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Registered" sourceRef="Register" targetRef="End_Registered" />
+    <bpmn:subProcess id="Amend" name="Amend the order" triggeredByEvent="true" camunda:asyncBefore="true">
+      <bpmn:startEvent id="Start_Amended" isInterrupting="false">
+        <bpmn:messageEventDefinition id="MessageDefinition_OrderAmended" messageRef="Message_OrderAmended" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Revise" name="Revise the order" />
+      <bpmn:endEvent id="End_Revised" />
+      <bpmn:sequenceFlow id="Flow_Amended_Revise" sourceRef="Start_Amended" targetRef="Revise" />
+      <bpmn:sequenceFlow id="Flow_Revise_Revised" sourceRef="Revise" targetRef="End_Revised" />
+    </bpmn:subProcess>
+    <bpmn:subProcess id="Cancel" name="Cancel the order" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_Cancelled" isInterrupting="true">
+        <bpmn:messageEventDefinition id="MessageDefinition_OrderCancelled" messageRef="Message_OrderCancelled" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Close" name="Close the order" />
+      <bpmn:endEvent id="End_Closed" />
+      <bpmn:sequenceFlow id="Flow_Cancelled_Close" sourceRef="Start_Cancelled" targetRef="Close" />
+      <bpmn:sequenceFlow id="Flow_Close_Closed" sourceRef="Close" targetRef="End_Closed" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

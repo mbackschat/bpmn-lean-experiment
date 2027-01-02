@@ -12,6 +12,7 @@ import {
   incidentAuditPath,
   incidentsPath,
 } from "@bpmn-lean/platform-contracts";
+import { defaultAnswerLimitMs } from "@bpmn-lean/platform-server";
 import type {
   DeployedDefinitionVersion,
   IncidentActionRequest,
@@ -22,7 +23,8 @@ import type {
   StartedProcessInstanceResult,
 } from "@bpmn-lean/platform-contracts";
 
-const httpDeadlineMs = 5_000;
+/** Longer than the server takes for any answer: whoever breaks a request off before that never reads what a slow one tells. */
+const httpDeadlineMs = defaultAnswerLimitMs + 5_000;
 
 export type CapturedJson<Result> = Readonly<{
   status: number;
@@ -62,9 +64,9 @@ export async function startDefinition(
   definition: DeployedDefinitionVersion,
 ): Promise<CapturedJson<StartedProcessInstanceResult>> {
   const captured = await requestJson(
-    new URL(definitionVersionStartPath(definition.processId, definition.version), origin),
+    new URL(definitionVersionStartPath(definition.processId, definition.version, crypto.randomUUID()), origin),
     {
-      method: "POST",
+      method: "PUT",
       headers: { accept: "application/json", "content-type": "application/json" },
       body: '{"initialVariables":[]}',
     },

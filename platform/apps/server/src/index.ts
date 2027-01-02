@@ -1,5 +1,6 @@
 export {
   createPlatformHttpServer,
+  defaultAnswerLimitMs,
 } from "./http-adapter.js";
 export type {
   PlatformHttpRoute,
@@ -24,7 +25,6 @@ export type {
 } from "./shared-composition.js";
 export {
   checkSharedPlatformServerReadiness,
-  SHARED_PLATFORM_SCHEMA_EPOCH,
 } from "./shared-readiness.js";
 export type {
   SharedPlatformServerReadinessOptions,
@@ -36,10 +36,12 @@ export {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
 export {
-  createStaticAssetsRoute,
+  createStaticAssets,
 } from "./static-assets.js";
 export {
+  reportPlatformServerFailure,
   runPlatformServer,
+  runPlatformServerProcess,
 } from "./main.js";
 export type {
   PlatformServerLifecycle,

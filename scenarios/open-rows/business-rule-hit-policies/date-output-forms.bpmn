@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateOutputForms" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:date-output-forms">
+  <process id="Process_DateOutputForms" name="Collect a date of each form" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Rule" sourceRef="StartEvent_Start" targetRef="Rule_Decide" />
+    <businessRuleTask id="Rule_Decide" name="Collect a date of each form" camunda:decisionRef="dateOutputForms"
+                      camunda:mapDecisionResult="collectEntries" camunda:resultVariable="dates" />
+    <sequenceFlow id="Flow_Rule_Inspect" sourceRef="Rule_Decide" targetRef="UserTask_Inspect" />
+    <userTask id="UserTask_Inspect" name="Inspect the result" />
+    <sequenceFlow id="Flow_Inspect_Done" sourceRef="UserTask_Inspect" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

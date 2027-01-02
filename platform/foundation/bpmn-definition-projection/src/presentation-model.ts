@@ -3,7 +3,8 @@ import upstreamBpmnDescriptor from "bpmn-moddle/resources/bpmn/json/bpmn.json" w
   type: "json",
 };
 
-import { layoutInventory } from "./layout-inventory.js";
+import { layoutInventory, processScopes } from "./layout-inventory.js";
+import { LayoutLimit, LayoutUnsupportedError } from "./layout-limit.js";
 
 import structuredFormModdle from "./bpmn-lean-structured-form-moddle.json" with {
   type: "json",
@@ -30,6 +31,7 @@ export interface ModdleElement {
   readonly dataInputAssociations?: readonly ModdleElement[];
   readonly dataOutputAssociations?: readonly ModdleElement[];
   readonly ioSpecification?: ModdleElement;
+  readonly loopCharacteristics?: ModdleElement;
   readonly outputSets?: readonly ModdleElement[];
   readonly dataOutputRefs?: readonly ModdleElement[];
   readonly sourceRef?: ModdleElement | readonly ModdleElement[];
@@ -91,7 +93,7 @@ type DescriptorType = Readonly<{ name: string; properties?: ReadonlyArray<Readon
 
 /**
  * The pinned `bpmn` descriptor with its Conversation property named as BPMN 2.0.2 `Semantic.xsd` declares it:
- * `bpmn-moddle@10.0.0` names `ConversationNode.messageFlowRefs`, so a strict parse refuses a standard
+ * `bpmn-moddle@10.3.1` names `ConversationNode.messageFlowRefs`, so a strict parse refuses a standard
  * `<bpmn:messageFlowRef>` child. `@bpmn-lean/bpmn-source` corrects the same property for admission
  * (`bpmn-2.0.2-moddle-descriptor.ts`); the platform may not import it, so the one-property correction is repeated here.
  */
@@ -162,6 +164,14 @@ export function inventoryProcess(process: ModdleElement): ProcessInventory {
   };
 }
 
+const undrawnElements: ReadonlyMap<string, LayoutLimit> = new Map([
+  ["bpmn:CallActivity", LayoutLimit.CallActivity],
+  ["bpmn:DataStoreReference", LayoutLimit.DataStore],
+  ["bpmn:Group", LayoutLimit.Group],
+  ["bpmn:TextAnnotation", LayoutLimit.TextAnnotation],
+]);
+
+/** Throws `LayoutUnsupportedError` for a source that the generated layout does not cover. */
 export function validateGenerationScope(
   definitions: ModdleElement,
   inventory: ProcessInventory,
@@ -169,16 +179,18 @@ export function validateGenerationScope(
   const roots = definitions.rootElements ?? [];
   const rootProcesses = roots.filter((element) => element.$type === "bpmn:Process");
   if (rootProcesses.length !== 1) {
-    throw new Error("generated layout supports exactly one root Process");
+    throw new LayoutUnsupportedError(LayoutLimit.SeveralProcesses);
   }
   if (roots.some((element) => element.$type === "bpmn:Collaboration")) {
-    throw new Error("generated layout does not support Collaborations");
+    throw new LayoutUnsupportedError(LayoutLimit.Collaboration);
   }
 
-  const selected = layoutInventory(inventory.process);
-  const excluded = selected.scopes.flatMap((scope) => [...(scope.flowElements ?? []), ...(scope.artifacts ?? [])])
-    .find((element) => ["bpmn:CallActivity", "bpmn:DataStoreReference", "bpmn:Group", "bpmn:TextAnnotation"].includes(element.$type));
-  if (excluded !== undefined) throw new Error(`generated layout does not support ${excluded.$type}`);
+  // Before the inventory, which refuses the Association of such an element for its missing end.
+  for (const element of processScopes(inventory.process).flatMap((scope) => [...(scope.flowElements ?? []), ...(scope.artifacts ?? [])])) {
+    const limit = undrawnElements.get(element.$type);
+    if (limit !== undefined) throw new LayoutUnsupportedError(limit);
+  }
+  layoutInventory(inventory.process);
 }
 
 export function validateDiagramCoverage(

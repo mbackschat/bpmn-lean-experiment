@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_ScopeEndRaiseUncaught"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-scope-raises:scope-end-raise-uncaught">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_ScopeEndRaiseUncaught" name="The end listener of a Sub-Process raises a BPMN Error nothing catches, beside a second branch" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:parallelGateway id="Split" />
+    <bpmn:subProcess id="Region" name="Region">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.setVariable('runs', runs.concat('x'))}" />
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the end listener');</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="Region_Start" />
+      <bpmn:userTask id="Work" name="Do the work" />
+      <bpmn:endEvent id="Region_End" />
+      <bpmn:sequenceFlow id="Flow_Region_Start_Work" sourceRef="Region_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="Flow_Work_Region_End" sourceRef="Work" targetRef="Region_End" />
+    </bpmn:subProcess>
+    <bpmn:userTask id="Side" name="Work on the side" />
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Side" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Split" sourceRef="Start_Order" targetRef="Split" />
+    <bpmn:sequenceFlow id="Flow_Split_Region" sourceRef="Split" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Split_Side" sourceRef="Split" targetRef="Side" />
+    <bpmn:sequenceFlow id="Flow_Region_After" sourceRef="Region" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Side_End_Side" sourceRef="Side" targetRef="End_Side" />
+  </bpmn:process>
+</bpmn:definitions>

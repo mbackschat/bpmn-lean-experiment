@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ErrorMarked"
+  targetNamespace="urn:bpmn-lean:scenarios:event-subprocess-before-jobs:error-marked">
+  <bpmn:error id="Error_Rejected" name="rejected" errorCode="rejected" />
+  <bpmn:process id="Process_ErrorMarked" name="Take in an order that may be rejected" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Rejected">
+      <bpmn:errorEventDefinition id="ErrorDefinition_Thrown" errorRef="Error_Rejected" />
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Received_Register" sourceRef="Start_Received" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Rejected" sourceRef="Register" targetRef="End_Rejected" />
+    <bpmn:subProcess id="Recover" name="Recover the order" triggeredByEvent="true" camunda:asyncBefore="true">
+      <bpmn:startEvent id="Start_Recovering" isInterrupting="true">
+        <bpmn:errorEventDefinition id="ErrorDefinition_Caught" errorRef="Error_Rejected" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Repair" name="Repair the order" />
+      <bpmn:endEvent id="End_Repaired" />
+      <bpmn:sequenceFlow id="Flow_Recovering_Repair" sourceRef="Start_Recovering" targetRef="Repair" />
+      <bpmn:sequenceFlow id="Flow_Repair_Repaired" sourceRef="Repair" targetRef="End_Repaired" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

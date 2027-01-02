@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EndListenerAlone"
+  targetNamespace="urn:bpmn-lean:scenarios:effect-later-runs:end-listener-alone">
+  <bpmn:message id="Message_Stop" name="stopOrder" />
+  <bpmn:process id="Process_EndListenerAlone" name="The charge as the Process's only work, with an end listener, under an interrupting Message Event Sub-Process" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge the order"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}"
+      camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.setVariable('ended', 'yes')}" />
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="UserTask_Close" name="Close the order" />
+    <bpmn:endEvent id="EndEvent_Closed" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Charge" sourceRef="StartEvent_Ordered" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Charge_Close" sourceRef="ServiceTask_Charge" targetRef="UserTask_Close" />
+    <bpmn:sequenceFlow id="Flow_Close_Closed" sourceRef="UserTask_Close" targetRef="EndEvent_Closed" />
+    <bpmn:subProcess id="EventSubProcess_Stop" name="Stop the order" triggeredByEvent="true">
+      <bpmn:startEvent id="StartEvent_Stop" isInterrupting="true">
+        <bpmn:messageEventDefinition id="MessageEventDefinition_Stop" messageRef="Message_Stop" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="UserTask_Stopped" name="Handle the stopped order" />
+      <bpmn:endEvent id="EndEvent_Stopped" />
+      <bpmn:sequenceFlow id="Flow_Stop_Stopped" sourceRef="StartEvent_Stop" targetRef="UserTask_Stopped" />
+      <bpmn:sequenceFlow id="Flow_Stopped_End" sourceRef="UserTask_Stopped" targetRef="EndEvent_Stopped" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

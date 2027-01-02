@@ -30,6 +30,9 @@
       "@bpmn-lean/kernel": [
         "./packages/kernel/src/index.ts"
       ],
+      "@bpmn-lean/kernel/admission": [
+        "./packages/kernel/src/admission-registry.ts"
+      ],
       "@bpmn-lean/kernel/testing": [
         "./packages/kernel/src/run.ts"
       ],
@@ -39,11 +42,17 @@
       "@bpmn-lean/temporal-host/host": [
         "./packages/temporal-host/src/host.ts"
       ],
+      "@bpmn-lean/temporal-host/admission": [
+        "./packages/temporal-host/src/admission-service.ts"
+      ],
       "@bpmn-lean/temporal-host/memory-host": [
         "./packages/temporal-host/src/memory-host.ts"
       ],
       "@bpmn-lean/temporal-host/testing": [
         "./packages/temporal-host/src/testing.ts"
+      ],
+      "@bpmn-lean/temporal-host/transmissions": [
+        "./packages/temporal-host/src/transmissions.ts"
       ],
       "@bpmn-lean/temporal-host/worker": [
         "./packages/temporal-host/src/worker.ts"
@@ -61,6 +70,7 @@
     "verbatimModuleSyntax": true
   },
   "include": [
+    "model-corpus/*.ts",
     "model-corpus/test/*.ts",
     "packages/bpmn-source/calibration/*.ts",
     "packages/bpmn-source/src/bpmn-moddle.d.ts",
@@ -68,7 +78,8 @@
     "packages/differential/test/*.ts",
     "packages/engine-api/test/*.ts",
     "packages/kernel/test/*.ts",
-    "scripts/*.ts"
+    "scripts/*.ts",
+    "showcase/engine-deployment.ts"
   ],
   "exclude": [
     "scripts/*.platform-test.ts"

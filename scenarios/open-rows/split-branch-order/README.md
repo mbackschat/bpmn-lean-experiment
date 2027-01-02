@@ -22,6 +22,6 @@ Answer-free schedules for [PC-BASIC-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [all-branches](nested-fork-all-branches.scenario.json) | nested-fork | The same with a split inside the first branch: the value left behind shows whether the inner branches run before the outer second branch. |
 | [both-branches](subprocess-fork-both-branches.scenario.json) | subprocess-fork | The value left behind shows whether the Sub-Process completes, and writes, before the second branch starts (`PvmAtomicOperationActivityEnd:105`). |
 | [both-branches](start-split-both-branches.scenario.json) | start-split | The same from the Start Event's own split. |
-| [both-selected](inclusive-split-both-selected.scenario.json) | inclusive-split | `go` is true, so the Inclusive split selects both candidates. |
+| [both-selected](inclusive-split-both-selected.scenario.json) | inclusive-split | `go` is true, so the Inclusive split is meant to select both candidates. After the start, `outcome` is `alpha` and *Inspect* is open: a split that selected *Zeta* alone would leave `outcome` `zeta`. The result does not answer whether *Zeta* ran: a split that drops *Zeta* leaves the same `outcome` and the same open wait. The selection of every holding candidate is separated, with a distinct task on each branch, by the [structured-regions](../inclusive-join-compositions/README.md) schedules (`two-selected-credit-first`, `two-selected-fraud-first`). |
 
 The schedules carry no expected value; the retained CIB evidence is the answer.

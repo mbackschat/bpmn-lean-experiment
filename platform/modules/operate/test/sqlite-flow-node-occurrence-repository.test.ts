@@ -11,10 +11,12 @@ import {
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 
 import { firstPage, secondPage } from "./execution-publication-fixture.ts";
 import {
+  droppedOccurrenceFirstPage,
   heldOccurrenceFirstPage,
   nestedOccurrenceFirstPage,
   occurrenceFirstPage,
@@ -125,6 +127,29 @@ test("retains a held occurrence's Ready list through storage and reopen (PD2)", 
   }
 });
 
+test("retains a step's dropped firings through storage and reopen", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-occurrence-dropped-"));
+  const databaseFile = join(root, "operate.sqlite");
+  const instances = new SqliteProcessInstanceRepository(databaseFile);
+  const executions = new SqliteExecutionPublicationRepository(databaseFile);
+  let occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+  try {
+    const registration = await recordRegistration(instances);
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, droppedOccurrenceFirstPage());
+    const stored = await occurrences.get(registration.instance.processInstanceId);
+    assert.deepEqual(stored?.batches, droppedOccurrenceFirstPage().batches);
+    occurrences.close();
+    occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+    assert.deepEqual(await occurrences.get(registration.instance.processInstanceId), stored);
+  } finally {
+    occurrences.close();
+    executions.close();
+    instances.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("retains a started occurrence's parent and a step's process-instance records through storage and reopen (S13)", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-occurrence-parent-"));
   const databaseFile = join(root, "operate.sqlite");
@@ -146,6 +171,27 @@ test("retains a started occurrence's parent and a step's process-instance record
     instances.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a called instance has the business key its call gave it, and none of its own where that is empty or missing", async () => {
+  await withRepositories(async ({ instances, executions, occurrences }) => {
+    const registration = await recordRegistration(instances);
+    const hostingProcessInstanceId = registration.instance.processInstanceId;
+    await executions.applyPage(registration, firstPage());
+    const page = nestedOccurrenceFirstPage();
+    const [batch] = page.batches;
+    const [passed, started] = batch!.transitions;
+    const [called] = started!.instances!;
+    const root = { processInstanceId: hostingProcessInstanceId, definition: null, businessKey: "4711", caller: null };
+    await occurrences.applyPage(registration, { ...page, batches: [{ ...batch!, transitions: [{ ...passed!, instances: [root] }, {
+      ...started!, instances: [called!, { ...called!, processInstanceId: "empty", businessKey: "" }, { ...called!, processInstanceId: "none", businessKey: null }],
+    }] }] });
+    const ids = [hostingProcessInstanceId, "called-instance-1", "empty", "none"];
+    assert.deepEqual((await instances.readBusinessKeys(ids.map((processInstanceId) => ({ hostingProcessInstanceId, processInstanceId })))).keys, [
+      { hostingProcessInstanceId, processInstanceId: hostingProcessInstanceId, processId: registration.instance.definition.processId, businessKey: "4711" },
+      { hostingProcessInstanceId, processInstanceId: "called-instance-1", processId: "Called", businessKey: "B-1" },
+    ]);
+  });
 });
 
 test("appends, advances, and marks occurrences without deleting accepted rows", async () => {
@@ -176,6 +222,45 @@ test("appends, advances, and marks occurrences without deleting accepted rows", 
       [["StartEvent_1", 1, "completed"], ["Task_1", 2, "completed"], ["Task_2", 3, null]],
     );
     assert.deepEqual(semanticRows(databaseFile)[0].slice(0, prefixBatches.length), prefixBatches);
+  });
+});
+
+test("waits where another process stored occurrences beyond the execution it has read", async () => {
+  await withRepositories(async ({ instances, executions, occurrences, databaseFile }) => {
+    const registration = await recordRegistration(instances);
+    await executions.applyPage(registration, firstPage());
+    const earlier = await executions.get(registration.instance.processInstanceId);
+    await executions.applyPage(registration, secondPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage(3));
+    await occurrences.applyPage(registration, occurrenceSecondPage());
+    const before = semanticRows(databaseFile);
+    const behind = new SqliteFlowNodeOccurrenceRepository(databaseFile, { get: async () => earlier } as never);
+    try {
+      await assert.rejects(() => behind.applyPage(registration, occurrenceFirstPage()),
+        { name: "FlowNodeOccurrenceAuthorityNotReadyError" });
+    } finally {
+      behind.close();
+    }
+    assert.deepEqual(semanticRows(databaseFile), before);
+  });
+});
+
+test("judges a mark by the execution stored when it is written, not by one read before", async () => {
+  await withRepositories(async ({ instances, executions, occurrences, databaseFile }) => {
+    const registration = await recordRegistration(instances);
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    const running = await executions.get(registration.instance.processInstanceId);
+    await executions.applyPage(registration, { ...firstPage(), current: { ...firstPage().current!, stopped: ProcessStop.StoppedByEngine } });
+    const behind = new SqliteFlowNodeOccurrenceRepository(databaseFile, { get: async () => running } as never);
+    try {
+      for (const status of [FlowNodeOccurrenceProjectionStatus.Unavailable, FlowNodeOccurrenceProjectionStatus.Gap] as const) {
+        assert.equal(await behind.mark(registration, status, 2), false, status);
+      }
+    } finally {
+      behind.close();
+    }
+    assert.equal((await occurrences.get(registration.instance.processInstanceId))?.status, "healthy");
   });
 });
 

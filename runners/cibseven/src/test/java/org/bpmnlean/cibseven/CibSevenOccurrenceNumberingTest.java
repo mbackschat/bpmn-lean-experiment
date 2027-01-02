@@ -1,6 +1,7 @@
 package org.bpmnlean.cibseven;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -64,6 +65,61 @@ public class CibSevenOccurrenceNumberingTest {
       assertEquals(
           Long.parseLong(input(wait, "position")) + 1, wait.get("id").get("activation").asLong());
     }
+  }
+
+  /**
+   * Each instance of a parallel loop marked `asyncBefore` waits as its own job, and the schedule runs them as instances
+   * 3, 1, then 2. Each keeps its place in item order when its job runs (CIB-OP-0008), where begun activity instances
+   * appended in begin order would number the first one run 1.
+   */
+  @Test
+  public void numbersAStagedInstanceByItemOrderWhicheverJobRunsFirst() throws Exception {
+    var states = new HashMap<String, JsonNode>();
+    String command = null;
+    for (var observation :
+        trace("scenarios/open-rows/multi-instance-before-jobs/parallel-out-of-order.scenario.json")) {
+      switch (observation.get("kind").asText()) {
+        case "command" -> command = observation.get("commandId").asText();
+        case "state" -> states.put(command, observation);
+        default -> { }
+      }
+    }
+    assertEquals(List.of(1L, 2L, 3L), activations(states.get("s01-start"), "UserTask_Review"));
+    assertEquals(
+        List.of("instance", "instance", "instance"), details(states.get("s01-start"), "UserTask_Review", "phase"));
+    assertEquals(
+        List.of("job", "job", "userTask"),
+        details(states.get("s02-run-UserTask_Review-job-3"), "UserTask_Review", "kind"));
+    assertEquals(List.of(1L, 2L, 3L), activations(states.get("s02-run-UserTask_Review-job-3"), "UserTask_Review"));
+    assertEquals(
+        List.of("userTask", "job"), details(states.get("s04-run-UserTask_Review-job-1"), "UserTask_Review", "kind"));
+    assertEquals(List.of(2L), activations(states.get("s05-complete-UserTask_Review-1"), "UserTask_Review"));
+  }
+
+  /**
+   * Each completed instance of a parallel loop marked `asyncAfter` leaves CIB's `activity-end` job at the inner
+   * activity, numbered on the element's job counter in creation order (R-04): instance 3 is completed first, so its job
+   * is activation 1 and instance 1's is activation 2, and running activation 2 leaves instance 2's User Task waiting.
+   */
+  @Test
+  public void numbersAnInstancesAsyncAfterJobInCreationOrder() throws Exception {
+    var states = new HashMap<String, JsonNode>();
+    String command = null;
+    for (var observation :
+        trace("scenarios/open-rows/multi-instance-after-jobs/parallel-out-of-order.scenario.json")) {
+      switch (observation.get("kind").asText()) {
+        case "command" -> command = observation.get("commandId").asText();
+        case "state" -> states.put(command, observation);
+        default -> { }
+      }
+    }
+    var completed = states.get("s03-complete-UserTask_Review-1");
+    assertEquals(List.of(1L, 2L), activations(completed, "UserTask_Review", "job"));
+    assertEquals(List.of("instanceAfter", "instanceAfter"), jobPhases(completed, "UserTask_Review"));
+    assertEquals(List.of(2L), activations(completed, "UserTask_Review", "element"));
+    var ran = states.get("s04-run-UserTask_Review-job-2");
+    assertEquals(List.of(1L), activations(ran, "UserTask_Review", "job"));
+    assertEquals(List.of(2L), activations(ran, "UserTask_Review", "element"));
   }
 
   /** A cycle successor takes a fresh activation, the next the kernel reserves (CIB-OP draft, I6). */
@@ -235,6 +291,38 @@ public class CibSevenOccurrenceNumberingTest {
     }
   }
 
+  /**
+   * The runner stages a loop's instances where CIB's parse puts a job before each (`BpmnParse#isAsyncBefore`): the legacy
+   * `async` counts as `asyncBefore`, only the exact text `true` marks one, and the Activiti namespace counts only where
+   * the Camunda attribute is absent.
+   */
+  @Test
+  public void stagesALoopsInstancesWhereCibsParseMarksThemAsynchronous() {
+    assertTrue(CibSevenOccurrences.stagesInstances(loopModel("camunda:async=\"true\""), TASK));
+    assertTrue(CibSevenOccurrences.stagesInstances(loopModel("camunda:asyncBefore=\"true\""), TASK));
+    assertTrue(CibSevenOccurrences.stagesInstances(loopModel("activiti:async=\"true\""), TASK));
+    assertFalse(CibSevenOccurrences.stagesInstances(loopModel(""), TASK));
+    assertFalse(CibSevenOccurrences.stagesInstances(loopModel("camunda:asyncAfter=\"true\""), TASK));
+    assertFalse(CibSevenOccurrences.stagesInstances(loopModel("camunda:async=\"false\" activiti:async=\"true\""), TASK));
+  }
+
+  /** A process whose User Task `Task` loops in parallel over three instances with `attributes` on its loop. */
+  private static BpmnModelInstance loopModel(String attributes) {
+    var xml = """
+        <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+            xmlns:activiti="http://activiti.org/bpmn" targetNamespace="urn:loop-async">
+          <process id="Process_LoopAsync" isExecutable="true">
+            <userTask id="Task">
+              <multiInstanceLoopCharacteristics %s>
+                <loopCardinality>3</loopCardinality>
+              </multiInstanceLoopCharacteristics>
+            </userTask>
+          </process>
+        </definitions>
+        """.formatted(attributes);
+    return Bpmn.readModelFromStream(new java.io.ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+  }
+
   /** CIB's calendars read the JVM default zone, so the oracle refuses to run outside the zone its evidence records. */
   @Test
   public void refusesToRunOutsideUtc() {
@@ -264,6 +352,38 @@ public class CibSevenOccurrenceNumberingTest {
     return waits(observation, elementId).stream()
         .map(wait -> wait.get("id").get("activation").asLong())
         .sorted()
+        .toList();
+  }
+
+  /** The activations of the waits of `elementId` whose identity has the role `role`, ascending. */
+  private static List<Long> activations(JsonNode observation, String elementId, String role) {
+    return waits(observation, elementId).stream()
+        .filter(wait -> role.equals(role(wait)))
+        .map(wait -> wait.get("id").get("activation").asLong())
+        .sorted()
+        .toList();
+  }
+
+  /** The job phase of each job-role wait of `elementId`, in activation order. */
+  private static List<String> jobPhases(JsonNode observation, String elementId) {
+    return waits(observation, elementId).stream()
+        .filter(wait -> "job".equals(role(wait)))
+        .sorted(Comparator.comparingLong(wait -> wait.get("id").get("activation").asLong()))
+        .map(wait -> wait.get("detail").get("phase").asText())
+        .toList();
+  }
+
+  /** A wait's identity role; the wire omits the element role. */
+  private static String role(JsonNode wait) {
+    var role = wait.get("id").get("role");
+    return role == null ? "element" : role.asText();
+  }
+
+  /** The detail field `field` of each wait of `elementId`, in activation order. */
+  private static List<String> details(JsonNode observation, String elementId, String field) {
+    return waits(observation, elementId).stream()
+        .sorted(Comparator.comparingLong(wait -> wait.get("id").get("activation").asLong()))
+        .map(wait -> wait.get("detail").get(field).asText())
         .toList();
   }
 

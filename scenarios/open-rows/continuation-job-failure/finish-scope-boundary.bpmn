@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationJobFinishScopeBoundary" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:finish-scope-boundary">
+  <process id="Process_ContinuationJobFinishScopeBoundary" name="An asyncAfter User Task with no outgoing flow hosting a boundary Timer" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <userTask id="Review" name="Review" camunda:asyncAfter="true" />
+    <boundaryEvent id="Late" name="Late" attachedToRef="Review">
+      <timerEventDefinition id="Late_Timer">
+        <timeDuration>PT1H</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <endEvent id="Escalated" name="Escalated" />
+    <sequenceFlow id="Flow_Late" sourceRef="Late" targetRef="Escalated" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Review" />
+  </process>
+</definitions>

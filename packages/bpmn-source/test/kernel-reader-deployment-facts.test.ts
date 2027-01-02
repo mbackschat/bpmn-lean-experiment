@@ -6,9 +6,11 @@
  * (`Kernel.DeploymentFactKind`).
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+import type { KernelSource } from "@bpmn-lean/bpmn-source";
 
 const namespaces = [
   `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"`,
@@ -36,7 +38,7 @@ async function factsOf(xml: string, relations: readonly string[] = []): Promise<
     bytes: new TextEncoder().encode(xml),
     overlay: null,
     profile: "deployment-facts",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions(relations));
   assert.equal(read.kind, "read", JSON.stringify(read));
   return (read as unknown as { program: { deploymentFacts: unknown } }).program.deploymentFacts;
@@ -114,7 +116,8 @@ const rows: readonly Row[] = [
   },
   {
     kind: "inputOutputRepeated", element: "T", description: "a second camunda:inputOutput of one element",
-    recorded: model(userTask(io() + io())), control: model(userTask(io())),
+    recorded: model(userTask(io() + io())),
+    control: model(userTask(io(`<camunda:inputParameter name="a">b</camunda:inputParameter>`))),
   },
   {
     kind: "eventSubProcessInputOutput", element: "K", description: "an empty camunda:inputOutput on an Event Sub-Process",
@@ -192,7 +195,7 @@ test("deployment facts: a Shape whose bpmnElement is empty is refused by the rea
       bytes: new TextEncoder().encode(model(plain, "", diagram(` bpmnElement="P"`, shape(` bpmnElement=""`)))),
       overlay: null,
       profile: "deployment-facts",
-      limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+      limits: { maxBytes: 1 << 20 },
     }, kernelProfileOptions(relations));
     assert.equal(read.kind === "refused" ? read.element : read.kind, "Sh");
   }
@@ -210,4 +213,82 @@ test("deployment facts: a Process's historyTimeToLive CIB's parse refuses under 
   for (const value of ["P5D", "5", "+5", "-0", "007", "P007D", "2147483647", "P2147483647D"]) {
     assert.deepEqual(await factsOf(ttl(value)), [], value);
   }
+});
+
+/** What the reader says of the days of `xml`'s own Process, and its notices about days. */
+async function daysOf(xml: string, overlay: KernelSource["overlay"] = null): Promise<unknown> {
+  const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay, profile: "history-days", limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([]));
+  assert.ok(read.kind === "read", JSON.stringify(read));
+  return [read.historyTimeToLive, read.notices.map(({ code, element, detail }) => [code, element, detail])];
+}
+
+const withDays = (value: string): string => model(plain).replace(`<bpmn:process id="P"`, `<bpmn:process id="P" camunda:historyTimeToLive="${value}"`);
+
+test("a Process's days of history are a number, none or not understood, and no other answer passes for none", async () => {
+  for (const [value, days] of [["P180D", 180], ["5", 5], ["+5", 5], ["007", 7], ["0", 0], ["-0", 0], ["P0D", 0], ["2147483647", 2147483647]] as const) {
+    // The strict comparison tells a negative zero from zero.
+    assert.deepEqual(await daysOf(withDays(value)), [{ kind: "days", days }, []], value);
+  }
+  assert.deepEqual(await daysOf(model(plain)), [{ kind: "none" }, []], "only an attribute that is not there is none");
+  for (const text of ["P1Y", "", " 5", "-1", "P5d", "2147483648", "${days}"]) {
+    assert.deepEqual(await daysOf(withDays(text)), [{ kind: "notUnderstood", text }, [["reader.historyDaysNotUnderstood", "P", JSON.stringify(text)]]], JSON.stringify(text));
+  }
+});
+
+test("a text in place of the days is told in at most 80 letters, and a line end in it breaks no line of the notice", async () => {
+  const [state, notices] = await daysOf(withDays("x".repeat(5_000))) as [{ text: string }, [string, string, string][]];
+  assert.equal(state.text.length, 80);
+  assert.equal(notices[0]?.[2], JSON.stringify(state.text));
+  assert.deepEqual(await daysOf(withDays("P5D&#10;")), [{ kind: "notUnderstood", text: "P5D\n" }, [["reader.historyDaysNotUnderstood", "P", `"P5D\\n"`]]]);
+  assert.deepEqual((await daysOf(withDays("5&#xD800;")) as [unknown])[0], { kind: "notUnderstood", text: "5\uFFFD" }, "half a letter, which no store can keep");
+});
+
+test("the days are those of the Process that the version stands for, and one notice for the file tells what others say that is not the same", async () => {
+  const beside = (xml: string, ...others: readonly (readonly [string, string])[]): string => xml.replace("</bpmn:definitions>", `${others.map(([id, attribute]) =>
+    `<bpmn:process id="${id}" isExecutable="true"${attribute}><bpmn:startEvent id="${id}S"/><bpmn:endEvent id="${id}E"/>${flow(`${id}f`, `${id}S`, `${id}E`)}</bpmn:process>`).join("")}</bpmn:definitions>`);
+  const ttl = (value: string): string => ` camunda:historyTimeToLive="${value}"`;
+  const elsewhere = (detail: string) => [["reader.historyDaysOfOtherProcess", "P", detail]];
+  const five = { kind: "days", days: 5 };
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ""])), [five, []]);
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("P30D")])), [five, elsewhere(`Q "P30D"`)]);
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("P5D")], ["R", ttl("5")])), [five, []], "the same days, however they are written");
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("5")], ["R", ttl("6")])), [five, elsewhere(`R "6"`)], "only the one that differs is named");
+  assert.deepEqual(await daysOf(beside(withDays("P5d"), ["Q", ttl("P5d")])),
+    [{ kind: "notUnderstood", text: "P5d" }, [["reader.historyDaysNotUnderstood", "P", `"P5d"`], ...elsewhere(`Q "P5d"`)]], "what was not understood is the same as nothing");
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("P5d")])), [five, elsewhere(`Q "P5d"`)]);
+  assert.deepEqual(await daysOf(beside(model(plain), ["Q", ttl("P3650D")])), [{ kind: "none" }, elsewhere(`Q "P3650D"`)], "the version names no days although its file does");
+  assert.deepEqual(await daysOf(beside(model(plain), ["Q", ttl("1")], ["R", ttl("2")], ["X", ttl("")], ["U", ttl("4")], ["V", ttl("5")])),
+    [{ kind: "none" }, elsewhere(`Q "1", R "2", X "", and 2 more`)]);
+  assert.deepEqual(await factsOf(beside(model(plain), ["Q", ttl("P5d")])), [{ kind: "historyTimeToLiveInvalid", element: "Q" }], "the CIB profiles refuse it as before");
+});
+
+test("days under a name that the profile does not read are not understood, and leave the program as it was", async () => {
+  const operaton = "http://operaton.org/schema/1.0/bpmn";
+  const bytes = new TextEncoder().encode(JSON.stringify({ kind: "bpmnSourceOverlay", id: "o", semanticProfile: "history-days", effectBindings: [],
+    inertAttributes: [{ elementType: "bpmn:Process", expandedName: { namespaceUri: operaton, localName: "historyTimeToLive" } }] }));
+  const overlay = { id: "o", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  const other = (attributes: string): string => model(plain).replace(`<bpmn:process id="P"`, `<bpmn:process id="P" xmlns:operaton="${operaton}"${attributes}`);
+  const foreign = ` operaton:historyTimeToLive="P3650D"`;
+  const notUnderstood = [{ kind: "notUnderstood", text: "P3650D" }, [["reader.historyDaysNameNotRead", "P", `operaton:historyTimeToLive="P3650D"`]]];
+  assert.deepEqual(await daysOf(other(foreign), overlay), notUnderstood, "an operator's default must not reach what the model keeps for ten years");
+  assert.deepEqual(await daysOf(other(foreign)), notUnderstood);
+  assert.deepEqual(await daysOf(other(` xmlns:activiti="http://activiti.org/bpmn" activiti:historyTimeToLive="P9D"`)),
+    [{ kind: "notUnderstood", text: "P9D" }, [["reader.historyDaysNameNotRead", "P", `activiti:historyTimeToLive="P9D"`]]]);
+  const unread = (detail: string) => ["reader.historyDaysNameNotRead", "P", detail];
+  const long = `operaton:historyTimeToLive="P3650D"`;
+  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="P5D"`), overlay), [{ kind: "days", days: 5 }, [unread(long)]], "the name that is read decides, and the other is told");
+  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="3650"`), overlay), [{ kind: "days", days: 3650 }, []], "the same days, however they are written");
+  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="P5d"`), overlay),
+    [{ kind: "notUnderstood", text: "P5d" }, [["reader.historyDaysNotUnderstood", "P", `"P5d"`], unread(long)]]);
+  const second = `<bpmn:process id="Q" isExecutable="true" camunda:historyTimeToLive="P5D"${foreign}><bpmn:startEvent id="QS"/><bpmn:endEvent id="QE"/>${flow("Qf", "QS", "QE")}</bpmn:process></bpmn:definitions>`;
+  assert.deepEqual(await daysOf(other(` camunda:historyTimeToLive="P5D"`).replace("</bpmn:definitions>", second).replace("<bpmn:definitions", `<bpmn:definitions xmlns:operaton="${operaton}"`), overlay),
+    [{ kind: "days", days: 5 }, [["reader.historyDaysOfOtherProcess", "P", `Q ${long}`]]], "nor does another Process say it in silence");
+
+  const programOf = async (xml: string): Promise<unknown> => {
+    const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay, profile: "history-days", limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([]));
+    assert.ok(read.kind === "read", JSON.stringify(read));
+    const program = read.program as Readonly<{ identity: Readonly<Record<string, unknown>> }>;
+    return { ...program, identity: { ...program.identity, sourceSha256: "" } };
+  };
+  assert.deepEqual(await programOf(other(foreign)), await programOf(other("")), "what an overlay declares inert is neither in the program nor refused");
 });

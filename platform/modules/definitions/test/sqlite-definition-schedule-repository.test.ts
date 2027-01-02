@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -14,6 +15,7 @@ import type {
   DefinitionScheduleReference,
   NewDefinitionScheduleRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("round-trips immutable snapshots and orders schedule IDs by Unicode scalar", async () => {
   await withRepository(async (repository) => {
@@ -74,8 +76,7 @@ test("reopen preserves private identities, lifecycle state, and stale CAS refusa
     const first = new SqliteDefinitionScheduleRepository(databaseFile);
     await first.reserve(record("durable", 7));
     await first.compareAndSet(
-      reference("durable"),
-      DefinitionScheduleState.Creating,
+      await judgedIn(DefinitionScheduleState.Creating, first.get(reference("durable"))),
       { state: DefinitionScheduleState.CreatingHost },
     );
     first.close();
@@ -90,8 +91,7 @@ test("reopen preserves private identities, lifecycle state, and stale CAS refusa
       });
       assert.equal(
         await reopened.compareAndSet(
-          reference("durable"),
-          DefinitionScheduleState.Creating,
+          await judgedIn(DefinitionScheduleState.Creating, reopened.get(reference("durable"))),
           { state: DefinitionScheduleState.Cancelled },
         ),
         null,
@@ -113,21 +113,18 @@ test("compare-and-set admits only the closed lifecycle and cleanup progression",
     await repository.reserve(record("lifecycle", 1));
     assert.equal(
       await repository.compareAndSet(
-        reference("lifecycle"),
-        DefinitionScheduleState.Scheduled,
-        { state: DefinitionScheduleState.Started },
+        await judgedIn(DefinitionScheduleState.Scheduled, repository.get(reference("lifecycle"))),
+        { state: DefinitionScheduleState.Missed },
       ),
       null,
     );
     const creatingHost = await repository.compareAndSet(
-      reference("lifecycle"),
-      DefinitionScheduleState.Creating,
+      await judgedIn(DefinitionScheduleState.Creating, repository.get(reference("lifecycle"))),
       { state: DefinitionScheduleState.CreatingHost },
     );
     assert.equal(creatingHost?.state, DefinitionScheduleState.CreatingHost);
     const scheduled = await repository.compareAndSet(
-      reference("lifecycle"),
-      DefinitionScheduleState.CreatingHost,
+      await judgedIn(DefinitionScheduleState.CreatingHost, repository.get(reference("lifecycle"))),
       { state: DefinitionScheduleState.Scheduled },
     );
     assert.equal(scheduled?.state, DefinitionScheduleState.Scheduled);
@@ -138,26 +135,21 @@ test("compare-and-set admits only the closed lifecycle and cleanup progression",
       DefinitionScheduleState.Scheduled,
     );
     const started = await repository.compareAndSet(
-      reference("lifecycle"),
-      DefinitionScheduleState.Cancelling,
-      {
-        state: DefinitionScheduleState.Started,
-        processLocator: "bpmn-process-work-v1:opaque-workflow",
-      },
+      await judgedIn(DefinitionScheduleState.Cancelling, repository.get(reference("lifecycle"))),
+      { state: DefinitionScheduleState.Started, processLocator: "bpmn-process-work-v1:opaque-workflow" },
     );
     assert.equal(started?.state, DefinitionScheduleState.Started);
     assert.equal(started?.cleanupComplete, false);
     assert.equal(
-      (await repository.markCleanupComplete(
-        reference("lifecycle"),
-        DefinitionScheduleState.Started,
+      (await repository.compareAndSet(
+        await judgedIn(DefinitionScheduleState.Started, repository.get(reference("lifecycle"))),
+        { state: DefinitionScheduleState.Started, cleanupComplete: true },
       ))?.cleanupComplete,
       true,
     );
     await assert.rejects(
       repository.compareAndSet(
-        reference("lifecycle"),
-        DefinitionScheduleState.Started,
+        await judgedIn(DefinitionScheduleState.Started, repository.get(reference("lifecycle"))),
         { state: DefinitionScheduleState.Cancelled },
       ),
       /illegal schedule transition/u,
@@ -171,8 +163,33 @@ test("creating cancellation is terminal locally and needs no cleanup", async () 
     const cancelled = await repository.requestCancellation(reference("local-cancel"));
     assert.equal(cancelled?.state, DefinitionScheduleState.Cancelled);
     assert.equal(cancelled?.cleanupComplete, true);
-    assert.deepEqual(await repository.listForReconciliation(), []);
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), []);
   });
+});
+
+test("a row that does not decode is found by its identity for recovery, and the list goes on without it where somebody counts it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-undecodable-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteDefinitionScheduleRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  try {
+    await repository.reserve(record("broken", 1));
+    await repository.reserve(record("sound", 2));
+    database.prepare("UPDATE definition_schedules SET due_at = 'never' WHERE schedule_id = 'broken'").run();
+
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), [reference("broken"), reference("sound")]);
+    await assert.rejects(repository.get(reference("broken")));
+    assert.equal((await repository.get(reference("sound")))?.state, DefinitionScheduleState.Creating);
+    const version = { processId: "Process_Timer", version: 1 };
+    await assert.rejects(repository.listForDefinition(version));
+    const causes: unknown[] = [];
+    assert.deepEqual((await repository.listForDefinition(version, (cause) => { causes.push(cause); })).map(({ reference: { scheduleId } }) => scheduleId), ["sound"]);
+    assert.equal(causes.length, 1);
+  } finally {
+    database.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 async function withRepository(

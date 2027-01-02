@@ -10,7 +10,7 @@ import {
   retryProfile,
   sha256,
 } from "./fixture.ts";
-import { privateFactPaths } from "./private-fact-scan.ts";
+import { privateFactPaths } from "@bpmn-lean/platform-contracts/testing";
 
 test("reuses the exact incident source with both graduated profiles", async () => {
   const source = await exactIncidentBpmnSource();

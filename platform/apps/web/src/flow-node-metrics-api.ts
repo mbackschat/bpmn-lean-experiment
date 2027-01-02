@@ -12,13 +12,16 @@ import type {
   FlowNodeMetricsResult,
 } from "@bpmn-lean/platform-contracts";
 
+import { thisInstant, withAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
+import { browserFetch } from "./browser-fetch.ts";
 import { snapshotExactDefinition } from "./exact-definition.ts";
 
 const jsonMediaType = "application/json";
 export const FlowNodeMetricsResponseByteLimit = 1_048_576;
 
 export type FlowNodeMetricsApi = Readonly<{
-  get(definition: DeployedDefinitionVersion): Promise<FlowNodeMetricsResult>;
+  get(definition: DeployedDefinitionVersion): Promise<Aging<FlowNodeMetricsResult>>;
 }>;
 
 export class FlowNodeMetricsApiError extends Error {
@@ -51,10 +54,10 @@ export class FlowNodeMetricsApiClient implements FlowNodeMetricsApi {
       throw new TypeError("Flow-node metrics API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
-  async get(requestedDefinition: DeployedDefinitionVersion): Promise<FlowNodeMetricsResult> {
+  async get(requestedDefinition: DeployedDefinitionVersion): Promise<Aging<FlowNodeMetricsResult>> {
     const definition = snapshotExactDefinition(requestedDefinition);
     const response = await this.#fetch(new URL(flowNodeMetricsPath(
       definition.processId,
@@ -63,9 +66,10 @@ export class FlowNodeMetricsApiClient implements FlowNodeMetricsApi {
       method: "GET",
       headers: { accept: jsonMediaType },
     });
+    const cameAt = thisInstant();
     if (response.status === 200) {
       try {
-        return decodeFlowNodeMetricsResult(await readStrictJson(response), definition);
+        return withAge(decodeFlowNodeMetricsResult(await readStrictJson(response), definition), response.headers, cameAt);
       } catch (cause: unknown) {
         if (cause instanceof FlowNodeMetricsProtocolError) throw cause;
         throw new FlowNodeMetricsProtocolError(

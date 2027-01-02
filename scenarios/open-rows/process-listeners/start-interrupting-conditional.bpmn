@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_StartInterruptingConditional" targetNamespace="urn:bpmn-lean:scenarios:process-listeners:start-interrupting-conditional">
+  <bpmn:process id="Process_StartInterruptingConditional" name="An interrupting root Conditional start against the start values and a process start listener" isExecutable="true">
+    <bpmn:extensionElements><camunda:executionListener event="start"><camunda:script scriptFormat="javascript">if (execution.getVariable('viaListener')) {{ execution.setVariable('go', true); }}</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    <bpmn:startEvent id="Start">
+      <bpmn:extensionElements><camunda:executionListener event="start"><camunda:script scriptFormat="javascript">execution.setVariable('runs', execution.getVariable('runs') + 's');</camunda:script></camunda:executionListener></bpmn:extensionElements>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Wait" name="Wait" />
+    <bpmn:endEvent id="End" />
+    <bpmn:subProcess id="Watch" triggeredByEvent="true">
+      <bpmn:startEvent id="Watch_Start" isInterrupting="true">
+        <bpmn:conditionalEventDefinition id="CED_Watch"><bpmn:condition xsi:type="bpmn:tFormalExpression">${go}</bpmn:condition></bpmn:conditionalEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:userTask id="Watched" name="Watched" />
+      <bpmn:endEvent id="Watch_End" />
+    <bpmn:sequenceFlow id="Flow_Watch_Start_Watched" sourceRef="Watch_Start" targetRef="Watched" />
+    <bpmn:sequenceFlow id="Flow_Watched_Watch_End" sourceRef="Watched" targetRef="Watch_End" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Start_Wait" sourceRef="Start" targetRef="Wait" />
+    <bpmn:sequenceFlow id="Flow_Wait_End" sourceRef="Wait" targetRef="End" />
+  </bpmn:process>
+</bpmn:definitions>

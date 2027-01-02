@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_SharedHandler" targetNamespace="urn:bpmn-lean:scenarios:compensation-order-and-multiplicity:shared-handler">
+  <bpmn:process id="Process_SharedHandler" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Group">
+      <bpmn:startEvent id="StartEvent_Group" />
+      <bpmn:userTask id="UserTask_First" name="First" />
+      <bpmn:boundaryEvent id="Boundary_CompensateFirst" attachedToRef="UserTask_First">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_First" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="UserTask_Second" name="Second" />
+      <bpmn:boundaryEvent id="Boundary_CompensateSecond" attachedToRef="UserTask_Second">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Second" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="UserTask_Undo" name="Undo" isForCompensation="true" />
+      <bpmn:intermediateThrowEvent id="IntermediateThrow_Undo">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:endEvent id="EndEvent_Group" />
+      <bpmn:sequenceFlow id="Flow_Start_First" sourceRef="StartEvent_Group" targetRef="UserTask_First" />
+      <bpmn:sequenceFlow id="Flow_First_Second" sourceRef="UserTask_First" targetRef="UserTask_Second" />
+      <bpmn:sequenceFlow id="Flow_Second_Undo" sourceRef="UserTask_Second" targetRef="IntermediateThrow_Undo" />
+      <bpmn:sequenceFlow id="Flow_Undo_End" sourceRef="IntermediateThrow_Undo" targetRef="EndEvent_Group" />
+      <bpmn:association id="Association_First" associationDirection="One" sourceRef="Boundary_CompensateFirst" targetRef="UserTask_Undo" />
+      <bpmn:association id="Association_Second" associationDirection="One" sourceRef="Boundary_CompensateSecond" targetRef="UserTask_Undo" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start" sourceRef="StartEvent_Start" targetRef="SubProcess_Group" />
+    <bpmn:sequenceFlow id="Flow_Done" sourceRef="SubProcess_Group" targetRef="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

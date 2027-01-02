@@ -10,10 +10,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runScenario } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, runScenario } from "./lean-paired.ts";
 
 import {
-  activity, base, end, envelope, flow, gateway, juel, mapping, scope, start, userWork, withOptions,
+  activity, base, boundary, end, envelope, flow, gateway, juel, mapping, replace, scope, signal, signalThrow, start, terminateThrow, throwing, userWork,
+  withEventEnvelope, withOptions, wired,
 } from "./admission-refusal-support.ts";
 
 type Json = Record<string, any>;
@@ -85,6 +86,27 @@ test("a closure that leaves a waiting Sub-Process at every pass answers closure-
   assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
 });
 
+/**
+ * `Thrower` throws the Signal the non-interrupting boundary `Heard` of `Listener` hears, whose way on leads to `Thrower` again.
+ * Every throw asked every transition of the closure for a transaction boundary, although this program can cross none
+ * (`crossable`): 214 s until the program itself answers (measured 2026-12-24).
+ */
+test("a closure whose Signal throw starts itself answers closure-bound promptly under orderInvariant", () => {
+  const program = wired(withOptions({
+    ...base(),
+    elements: [start("S"), gateway("Split", "parallel"), activity("Listener", userWork(), { boundaries: [boundary("Heard", signal(), { interrupting: false })] }),
+      activity("Trigger", userWork()), throwing("Thrower", signalThrow), end("E")],
+    flows: [["S", "Split"], ["Split", "Listener"], ["Split", "Trigger"], ["Listener", "E"], ["Heard", "Thrower"], ["Trigger", "Thrower"], ["Thrower", "E"]]
+      .map(([source, target]) => flow(`${source!}_${target!}`, source!, target!)),
+  }, { branchSchedule: "orderInvariant" }));
+  const began = performance.now();
+  const result = runScenario(program, { stimuli: [{ kind: "start", commandId: "s", instanceId: "I", variables: [] },
+    { kind: "command", commandId: "c", occurrence: { processInstanceId: "I", elementId: "Trigger", activation: 1 }, action: { kind: "completeUserTask", values: [] } }] }) as Json;
+  const elapsed = performance.now() - began;
+  assert.deepEqual(result.trace.find((entry: Json) => entry.commandId === "c"), { ...refused, commandId: "c" });
+  assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
+});
+
 const n = { identifier: { name: "n" } };
 
 /**
@@ -146,3 +168,44 @@ test("the closure budget is the program's: lowered step or work bounds refuse th
   assert.deepEqual(loopOutcome(500, budgeted({ closureWork: 1000 })), refused, "far more than 1000 state entries");
   assert.equal(loopOutcome(500, budgeted({})).outcome, "committed");
 });
+
+/** The start of `program` under its bounds with `over` in place: the committed journal's length, or the failure. */
+function started(program: Json, over: Json = {}): Readonly<{ journal: number } | { failure: unknown }> {
+  const json = structuredClone(wired(program));
+  Object.assign((json as { options: { bounds: Json } }).options.bounds, over);
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, JSON.stringify(decoded));
+  const input = stimulusFromJson({ commandId: "s", kind: "start", instanceId: "I", variables: [] });
+  assert.ok(input.ok, JSON.stringify(input));
+  const outcome = step(decoded.value, null, input.value[1]);
+  return outcome.ok ? { journal: outcome.value.journal.length } : { failure: outcome.failure };
+}
+
+const boundRefusal = { failure: { tag: "unsupported", code: "closure-bound" } };
+
+test("a closure with no unit to run commits whatever its step and work bounds", () => {
+  // The start's own micro-step leaves only the start Event's job waiting, so nothing is left for the closure to run.
+  const waiting = replace(base(), "S", withEventEnvelope(start("S"), { asyncBefore: true }));
+  assert.deepEqual(started(waiting, { closureSteps: 0 }), { journal: 1 });
+  assert.deepEqual(started(waiting, { closureWork: 0 }), { journal: 1 });
+});
+
+/**
+ * The closure bound counts the units a closure runs after the input's own micro-step, each one journal transition, so a
+ * closure of `units` commits at exactly `units` steps and is refused at one fewer, however it ends: at rest with its
+ * root busy, by the instance's completion unit, or with a unit that ends the instance.
+ */
+for (const [shape, program] of [
+  ["at rest", replace(base(), "T", activity("T", userWork()))],
+  ["by the instance's completion unit", base()],
+  ["by a Terminate End", replace(base(), "E", end("E", terminateThrow))],
+] as const) {
+  test(`a closure that ends ${shape} meets the step bound at exactly its units`, () => {
+    const settled = started(program);
+    assert.ok("journal" in settled, JSON.stringify(settled));
+    const units = settled.journal - 1;
+    assert.ok(units > 0);
+    assert.deepEqual(started(program, { closureSteps: units }), settled);
+    assert.deepEqual(started(program, { closureSteps: units - 1 }), boundRefusal);
+  });
+}

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  claimedTasksPath,
   decodeWorkAuditRequest,
+  freedClaimPath,
+  matchClaimedTasksPath,
+  matchFreedClaimPath,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -28,7 +32,7 @@ const taskId = {
 
 test("builds and matches every closed Work task route with percent-encoded identities", () => {
   assert.equal(workTasksPath(), "/api/v1/work-tasks");
-  assert.equal(matchWorkTasksPath(workTasksPath()), true);
+  assert.deepEqual(matchWorkTasksPath(workTasksPath()), {});
 
   const detail = workTaskPath(taskId);
   assert.equal(
@@ -62,6 +66,20 @@ test("builds and matches every closed Work task route with percent-encoded ident
   assert.equal(matchWorkTaskCompletionPath(completion), "completion/id ?");
 });
 
+test("the operator's list of claimed tasks and the freeing of one have their own routes", () => {
+  assert.equal(claimedTasksPath(), "/api/v1/claimed-tasks");
+  assert.deepEqual(matchClaimedTasksPath(claimedTasksPath("ada review")), { find: "ada review" });
+  assert.deepEqual([matchClaimedTasksPath(workTasksPath()), matchWorkTasksPath(claimedTasksPath())], [null, null]);
+  assert.throws(() => matchClaimedTasksPath("/api/v1/claimed-tasks?holder=ada"), /must contain find alone/u);
+
+  const freed = freedClaimPath("free/id ?");
+  assert.equal(freed, "/api/v1/freed-claims/free%2Fid%20%3F");
+  assert.equal(matchFreedClaimPath(freed), "free/id ?");
+  for (const other of ["/api/v1/freed-claims", "/api/v1/freed-claims/a/b", workTaskCompletionPath("a")]) assert.equal(matchFreedClaimPath(other), null, other);
+  assert.throws(() => matchFreedClaimPath("/api/v1/freed-claims/a?holder=ada"));
+  assert.throws(() => matchFreedClaimPath(freedClaimPath("x".repeat(1_025))), /at most 1,024/u);
+});
+
 test("rejects malformed paths, unsafe activations, fragments, and non-release queries", () => {
   assert.throws(
     () => matchWorkTaskPath("/api/v1/work-tasks/%ZZ/Task/1"),
@@ -79,7 +97,7 @@ test("rejects malformed paths, unsafe activations, fragments, and non-release qu
   );
   assert.throws(
     () => matchWorkTasksPath("/api/v1/work-tasks?private=value"),
-    /must not contain a query/u,
+    /must contain find alone/u,
   );
   assert.throws(
     () => matchWorkTaskCompletionPath(
@@ -124,6 +142,17 @@ test("builds and matches exact audit filters with an opaque exclusive cursor", (
   assert.deepEqual(decodeWorkAuditRequest({ cursor: request.cursor }), {
     cursor: request.cursor,
   });
+});
+
+test("a Work audit request names the one other order, and no name leaves the insertion order", () => {
+  const request = { actionKind: "claim", order: "newestFirst", cursor: "v1.MQ", limit: 25 } as const;
+  const path = workAuditPath(request);
+  assert.equal(path, "/api/v1/work-audit?actionKind=claim&order=newestFirst&cursor=v1.MQ&limit=25");
+  assert.deepEqual(matchWorkAuditPath(path), request);
+  assert.equal(Object.hasOwn(matchWorkAuditPath("/api/v1/work-audit?limit=25")!, "order"), false);
+  for (const order of ["oldestFirst", "desc", "NewestFirst", ""]) {
+    assert.throws(() => matchWorkAuditPath(`/api/v1/work-audit?order=${order}`), /order/u, order);
+  }
 });
 
 test("rejects audit query drift and preserves the limit contract", () => {

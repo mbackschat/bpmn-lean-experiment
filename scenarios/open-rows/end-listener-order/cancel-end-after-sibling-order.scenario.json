@@ -1,0 +1,80 @@
+{
+  "kind": "scenario",
+  "id": "end-listener-order-cancel-end-after-sibling-order",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "end-listener-order-cancel-end-sibling",
+    "relativePath": "scenarios/open-rows/end-listener-order/cancel-end-sibling.bpmn",
+    "sha256": "0cef113b0b872640a96e7dd9ebd646a967cf34fdc9f2e192a26b17572f1f1946",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "order",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Other",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Other",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Trigger",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Trigger",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Handler_Cancelled",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Cancelled",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.5",
+      "BPMN 2.0.2 §13.5.6",
+      "BPMN 2.0.2 §13.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CancelEndEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCancelActivity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationDeleteCascadeFireActivityEnd.java"
+    ]
+  }
+}

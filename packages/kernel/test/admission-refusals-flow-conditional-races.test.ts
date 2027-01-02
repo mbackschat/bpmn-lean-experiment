@@ -3,18 +3,21 @@
  * unit makes and the opening or end of a Conditional subscription that a concurrent unit makes are ordered by nothing
  * BPMN states (Table 13.1, §13.3.1, §13.3.4, Tables 10.86, 10.89, 10.90), so a model whose result depends on that order
  * is refused with `flow.concurrentWrite`, and so are two open occurrences of one subscription whose holders' completions
- * write after one broadcast (#194); a write that can only make the condition true before an opening, a holder that
- * outlives its descendant writer, two wakes below one shared Scope or Call, a holder's own boundary, and a holder that
+ * write after one broadcast (#194), and so is a write that can only make the condition true, whose order against the
+ * opening decides the unit that fires it; a write of a name the condition does not read, a holder that outlives its
+ * descendant writer, two wakes below one shared Scope or Call, a holder's own boundary, and a holder that
  * runs once or whose twin occurrences write nothing stay admitted.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, boundary, callWork, catchEvent, definitionRef, end, eventBased, eventSubProcess, flow, gateway, literalValue, mapping, model,
-  refusalOf, base, ruleWork, scope, signal, signalThrow, start, text, throwing, userWork, variable, withOptions, writer,
+  base, activity, boundary, callWork, catchEvent, definitionRef, end, eventBased, eventSubProcess, flow, gateway,
+  literalValue, mapping, model, refusalOf, scope, signal, signalThrow, start, text, throwing, userWork, variable,
+  writer,
 } from "./admission-refusal-support.ts";
-import { any, decision, input, lit, output, resource, rule, table } from "./decision-support.ts";
+import { openedBesideWriter } from "./a5-pairing-witnesses.ts";
+import { output } from "./decision-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const condition = (body: Json): Json =>
@@ -86,30 +89,26 @@ const calledPair = (holderFirst: boolean): Json => {
   ], [flow("f1", "S", "P"), ...(holderFirst ? [pa, pc] : [pc, pa]), flow("pu", "P", "U"), flow("a1", "AS", "AC"), flow("a2", "AC", "AE"),
     flow("q1", "QS", "QC"), flow("q2", "QC", "QE"), flow("ae", "A", "E1"), flow("ce", "CA", "E2"), flow("cb", "CB", "X"),
     flow("x", "X", "E3"), flow("u", "U", "TH"), flow("th", "TH", "E4")])(program(["go"],
-    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }]));
+    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }]));
 };
 
 /**
  * Review finding 5, the removal side: R waits at User Task RU and carries an interrupting Signal boundary SB and a
- * non-interrupting Conditional boundary CB leading out of R; after U1, a fork runs the Business Rule Task W, whose
- * result writes go, beside a Signal throw TH whose resumption of SB removes R and ends CB.
+ * non-interrupting Conditional boundary CB leading out of R; after U1, a fork runs W, a writer of go, beside a Signal throw
+ * TH whose resumption of SB removes R and ends CB.
  */
 const removedHolder = (writerFirst: boolean): Json => {
   const pw = flow("pw", "P", "W"), pt = flow("pt", "P", "TH");
-  const constant = decision("d", table("unique", [input("n")], [output("go")], [rule("r1", [any], [lit.str("2")])]));
-  return {
-    ...withOptions(model([
+  const [written, inner] = writer("W", "go", "2");
+  return model([
       start("S"), gateway("F", "parallel"),
       scope("R", "embedded", {}, { boundaries: [boundary("SB", signal()), boundary("CB", present("go"), { interrupting: false })] }),
       start("RS", null, [], "R"), activity("RU", userWork(), {}, "R"), end("RE", "none", "R"),
-      activity("U1", userWork()), gateway("P", "parallel"), activity("W", ruleWork({ decision: text("d"), resultVariable: "go" })),
+      activity("U1", userWork()), gateway("P", "parallel"), ...written,
       throwing("TH", signalThrow), activity("X", userWork()), end("E1"), end("E2"), end("E3"), end("E4"), end("E5"),
     ], [flow("f1", "S", "F"), flow("fr", "F", "R"), flow("fu", "F", "U1"), flow("r1", "RS", "RU"), flow("r2", "RU", "RE"),
       flow("re", "R", "E1"), flow("sb", "SB", "E2"), flow("cb", "CB", "X"), flow("x", "X", "E3"), flow("u1", "U1", "P"),
-      ...(writerFirst ? [pw, pt] : [pt, pw]), flow("we", "W", "E4"), flow("te", "TH", "E5")])(program(["go", "n"])),
-    { businessRuleTask: "decisionTable" }),
-    decisionResources: [resource([constant])],
-  };
+      ...(writerFirst ? [pw, pt] : [pt, pw]), flow("we", "W", "E4"), flow("te", "TH", "E5"), ...inner])(program(["go"]));
 };
 
 /**
@@ -200,7 +199,7 @@ const wakesInOneCall = (): Json => model([
   activity("U", userWork()), throwing("TH", signalThrow), end("E1"), end("E2"),
 ], [flow("f1", "S", "P"), flow("pc", "P", "CA"), flow("pu", "P", "U"), flow("qs", "QS", "QF"), flow("q1", "QF", "QC1"), flow("q2", "QF", "QC2"),
   flow("q3", "QC1", "QE1"), flow("q4", "QC2", "QE2"), flow("ce", "CA", "E1"), flow("u", "U", "TH"), flow("th", "TH", "E2")])(program([],
-  [{ definition: definitionRef("Q"), children: ["QS", "QF", "QC1", "QC2", "QE1", "QE2"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }]));
+  [{ definition: definitionRef("Q"), children: ["QS", "QF", "QC1", "QC2", "QE1", "QE2"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }]));
 
 /**
  * Issue #194: the Calls CA1 and CA2 of one process Q, each begun after its own User Task, so in a closure of its own,
@@ -219,7 +218,7 @@ const twoCallsWoken = (outputs = true): Json => {
   ], [flow("f1", "S", "P"), flow("p1", "P", "U1"), flow("p2", "P", "U2"), flow("p3", "P", "U3"), flow("u1", "U1", "CA1"),
     flow("u2", "U2", "CA2"), flow("c1", "CA1", "E1"), flow("c2", "CA2", "E2"), flow("u3", "U3", "TH"), flow("th", "TH", "E3"),
     flow("q1", "QS", "QC"), flow("q2", "QC", "QE")])(program(["x"],
-    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }]));
+    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }]));
 };
 
 /**
@@ -239,6 +238,9 @@ const oneHolderTwice = (twice = true): Json => model([
   flow("th", "TH", "E3")])(program(["k", "x"]));
 
 const refused: ReadonlyArray<readonly [string, () => Json]> = [
+  ["a write that can only make true the boundaries a Sub-Process entered twice opens", () => openedBesideWriter(2, "go")(program(["go"]))],
+  // One opener races in no order: refused since admission does not tell whether the firing's path runs twice.
+  ["a write that can only make an opening boundary's condition true", () => openingPair({ isPresent: { name: "go2" } }, "go2", true)],
   ["two completing Sub-Processes, boundary on A, write on B, A's flow first", () => closingPair("A", "B", true)],
   ["two completing Sub-Processes, boundary on A, write on B, B's flow first", () => closingPair("A", "B", false)],
   ["two completing Sub-Processes, boundary on B, write on A, B's flow first", () => closingPair("B", "A", true)],
@@ -264,7 +266,7 @@ for (const [description, build] of refused) {
 }
 
 const admitted: ReadonlyArray<readonly [string, () => Json]> = [
-  ["a write that can only make an opening boundary's condition true", () => openingPair({ isPresent: { name: "go2" } }, "go2", true)],
+  ["a write of a name the boundaries a Sub-Process entered twice opens do not read", () => openedBesideWriter(2, "other")(program(["go", "other"]))],
   ["a holder outliving the fork whose branch writes", nestedCascade],
   ["two Signal wakes inside one Sub-Process with an output mapping and its own boundary", twoWakesInOne],
   ["a holder's own boundary against its own output", ownBoundary],

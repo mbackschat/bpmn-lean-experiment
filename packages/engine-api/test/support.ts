@@ -10,17 +10,20 @@ import {
   type EngineServedRequirements,
 } from "@bpmn-lean/engine-api";
 import { createMemoryEngineHost, servesEverything, type MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
-import type { ProcessHost } from "@bpmn-lean/temporal-host/host";
+import { ChainState, type ProcessHost } from "@bpmn-lean/temporal-host/host";
 
-export { pendingSchedule, servesEverything } from "@bpmn-lean/engine-api/testing";
+export { firingWorkflowId, pendingSchedule, servesEverything } from "@bpmn-lean/engine-api/testing";
 
-export const limits = { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } as const;
+export const limits = { maxBytes: 1_048_576 } as const;
 
 /** The standards reading: no CIB relation selected. */
 export const standardProfile: EngineProfile = { id: "test-standard", relations: [] };
 
-/** A technical failure raises an incident, after CIB's three runs (CIB-CFG-0022), that Retry or Cancel resolves (CIB-EXT-0013, CIB-OP-0009). */
-export const incidentProfile: EngineProfile = { id: "test-incident", relations: ["CIB-CFG-0022", "CIB-EXT-0013", "CIB-OP-0009"] };
+/**
+ * A technical failure raises an incident, after CIB's three runs (CIB-CFG-0022), that Retry or Cancel resolves
+ * (CIB-EXT-0013, CIB-OP-0009), under CIB's fixed schedule (CIB-OP-0016), which admission needs beside an incident.
+ */
+export const incidentProfile: EngineProfile = { id: "test-incident", relations: ["CIB-CFG-0022", "CIB-EXT-0013", "CIB-OP-0009", "CIB-OP-0016"] };
 
 /** The CIB Seven 2.2.0 cumulative profile as the catalog holds it: its identity and its selected relations. */
 export async function cibProfile(): Promise<EngineProfile> {
@@ -51,9 +54,22 @@ export function testHost(served: EngineServedRequirements = servesEverything, no
 /** `request` once the definition version it names is registered with its host's population, as Product 2 deploys. */
 export async function deployed<R extends EngineDeploymentRequest>(request: R): Promise<R> {
   const result = await registerEngineDeployment(request);
-  if (result.status !== EngineDeploymentStatus.Registered) throw new Error(`deployment refused: ${result.failure.code}`);
+  if (result.status !== EngineDeploymentStatus.Registered) throw new Error(`deployment not registered: ${JSON.stringify(result)}`);
   return request;
 }
+
+/** `host` whose instances continue as new after each input they took: a Run has more than one Event from its beginning. */
+export const rolling = (host: EngineHost): EngineHost => {
+  const { processes } = host;
+  const bound: ProcessHost = {
+    start: (request) => processes.start({ ...request, config: { ...request.config, historyEventBudget: 1 } }),
+    command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+    release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
+    taskObservation: (...given) => processes.taskObservation(...given), hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
+    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), instancesSince: (...given) => processes.instancesSince(...given), startVerdict: (workflowId) => processes.startVerdict(workflowId), retentionMs: () => processes.retentionMs(),
+  };
+  return { ...host, processes: bound };
+};
 
 /** What the held start answers once released: the kernel's commit, or its refusal, the chain then ending `NotStarted`. */
 export type HeldStartVerdict = "commits" | "refuses";
@@ -81,17 +97,23 @@ export function heldStart(host: TestHost): Readonly<{
       phase = await decided;
       return phase === "commits" ? result : { outcome: "rejected", code: "held-start-refused", revision: null };
     },
-    command: (workflowId, stimulus) => host.processes.command(workflowId, stimulus),
-    deliver: (workflowId, stimulus) => host.processes.deliver(workflowId, stimulus),
+    command: (...given) => host.processes.command(...given),
+    deliver: (...given) => host.processes.deliver(...given),
+    release: (...given) => host.processes.release(...given),
     observation: (workflowId) => host.processes.observation(workflowId),
+    taskObservation: (...given) => host.processes.taskObservation(...given),
     hostView: async (workflowId) => {
       const snapshot = await host.processes.hostView(workflowId);
       return hidden() ? { ...snapshot, view: null } : snapshot;
     },
     publication: (workflowId, afterRevision, limit) => host.processes.publication(workflowId, afterRevision, limit),
+    failing: (taskQueue) => host.processes.failing(taskQueue),
+    instancesSince: (...given) => host.processes.instancesSince(...given),
+    startVerdict: (workflowId) => host.processes.startVerdict(workflowId),
+    retentionMs: () => host.processes.retentionMs(),
     describe: async (workflowId) => {
       const described = await host.processes.describe(workflowId);
-      return described === null || !hidden() ? described : { ...described, running: phase === "inFlight" };
+      return described === null || !hidden() ? described : { ...described, chain: phase === "inFlight" ? ChainState.Running : ChainState.Ended };
     },
   };
   return { host: { ...host, processes }, reached, release: decide };

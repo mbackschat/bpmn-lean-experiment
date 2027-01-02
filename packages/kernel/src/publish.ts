@@ -1,46 +1,34 @@
 /**
  * Publish, transcribed from `Kernel/Publish.lean`: what the public state observation of the canonical result reads from
- * runtime state besides `host.ts`'s view, the status name, the instance root's variables and every other variable scope
- * with its variables, each in name order, so that variables keep their scope. The open waits and the failure come from
- * `hostView`, which `run.ts` renders. Every sort is Lean's stable `List.mergeSort` with Lean's `String` order.
+ * runtime state besides `host.ts`'s view and the status's name (`instanceStatusName`): the instance root's
+ * variables and every other variable scope with its variables, each in name order, so that variables keep their scope.
+ * The open waits and the failure come from `hostView`, which `run.ts` renders. Every sort is Lean's stable
+ * `List.mergeSort` with Lean's `String` order.
  */
 import { assertNever, compareStrings, mergeSort, programPublicId, type ElementId, type Program } from "./il/types.js";
 import {
   ActivationRole,
   committed,
-  compensationsRestoredIn,
-  InstanceStatus,
-  instanceOf, instanceText,
-  occurrenceOf,
+  instanceText,
+  type Issue,
+  type OccurrenceKey,
   root,
-  scopeOccurrenceParent,
+  scopeNamed,
+  ScopeNameTag,
   SemanticCause,
   semanticFailure,
   type Binding,
   type Result,
   type ScopeOccurrence,
-  type ScopeOccurrenceId,
   type State, ownVariables,
   issueNumber,
-  scopeOf, occurrenceList,
+  occurrenceList,
   scopeList,
   type Occurrence,
   activationRoleIsBody,
+  activationRoleIsJob,
+  continuationBody,
 } from "./state.js";
-
-export function statusName(status: InstanceStatus): string {
-  switch (status) {
-    case InstanceStatus.Running:
-      return "running";
-    case InstanceStatus.Completed:
-      return "completed";
-    case InstanceStatus.Cancelled:
-      return "cancelled";
-    case InstanceStatus.Failed:
-      return "failed";
-  }
-  return assertNever(status);
-}
 
 /** The instance root's variables, in name order (`ownVariables`). */
 export function variables(state: State): readonly Binding[] {
@@ -48,8 +36,8 @@ export function variables(state: State): readonly Binding[] {
 }
 
 /**
- * What a published variable scope is. A scope is named by the occurrence it belongs to: `activity` is an Activity
- * occurrence's own scope (a Sub-Process's, or an Activity's local variables), `multiInstanceBody` a Multi-Instance
+ * What a published variable scope is. A scope is named by the occurrence it belongs to: `element` is an occurrence's own
+ * scope (a Sub-Process's, or an Activity's or Event's local variables), `multiInstanceBody` a Multi-Instance
  * body's; a `multiInstanceInstance` has no occurrence of its own and is named by the instance occurrence it hosts. A
  * restored compensation context, a handler's or a group's, is named by the subject occurrence whose snapshot it restores
  * (its record's `occurrence`): `compensationContext` for an Activity's or a Multi-Instance instance's,
@@ -58,9 +46,12 @@ export function variables(state: State): readonly Binding[] {
  */
 export enum ScopeRole {
   ProcessInstance = "processInstance",
-  Activity = "activity",
+  Element = "element",
   MultiInstanceBody = "multiInstanceBody",
   MultiInstanceInstance = "multiInstanceInstance",
+  /** A Multi-Instance instance's scope occurrence once the instance completed and while its `asyncAfter` job stands
+   * (R-04), named by the job's anchor on its element's job counter. */
+  MultiInstanceInstanceJob = "multiInstanceInstanceJob",
   MultiInstanceBodyCompensationContext = "multiInstanceBodyCompensationContext",
   CompensationContext = "compensationContext",
 }
@@ -69,12 +60,14 @@ export function scopeRoleName(role: ScopeRole): string {
   switch (role) {
     case ScopeRole.ProcessInstance:
       return "processInstance";
-    case ScopeRole.Activity:
-      return "activity";
+    case ScopeRole.Element:
+      return "element";
     case ScopeRole.MultiInstanceBody:
       return "multiInstanceBody";
     case ScopeRole.MultiInstanceInstance:
       return "multiInstanceInstance";
+    case ScopeRole.MultiInstanceInstanceJob:
+      return "multiInstanceInstanceJob";
     case ScopeRole.MultiInstanceBodyCompensationContext:
       return "multiInstanceBodyCompensationContext";
     case ScopeRole.CompensationContext:
@@ -87,7 +80,7 @@ function scopeRoleRank(role: ScopeRole): number {
   switch (role) {
     case ScopeRole.ProcessInstance:
       return 0;
-    case ScopeRole.Activity:
+    case ScopeRole.Element:
       return 1;
     case ScopeRole.MultiInstanceBody:
       return 2;
@@ -97,6 +90,8 @@ function scopeRoleRank(role: ScopeRole): number {
       return 4;
     case ScopeRole.CompensationContext:
       return 5;
+    case ScopeRole.MultiInstanceInstanceJob:
+      return 6;
   }
   return assertNever(role);
 }
@@ -135,11 +130,6 @@ function sameIdentity(a: PublishedScope, b: PublishedScope): boolean {
     scopeRoleRank(a.role) === scopeRoleRank(b.role);
 }
 
-function ownedByBody(state: State, scope: ScopeOccurrenceId): boolean {
-  const owner = scopeOf(state, scope)?.occurrence ?? null;
-  return owner !== null && activationRoleIsBody(occurrenceOf(state, owner)?.role ?? ActivationRole.Element);
-}
-
 /** A scope's published name, or the invariant code that says it is not there (Lean's `Except String`). */
 type Named = Readonly<{ ok: true; value: PublishedScope | null }> | Readonly<{ ok: false; code: string }>;
 
@@ -167,43 +157,37 @@ function standingIn(scopes: readonly ScopeOccurrence[], occurrences: readonly Oc
 
 /**
  * `scope` as published, `null` for the instance root, which `variables` publishes, or the invariant code that says its
- * name is not there; `here` are the occurrences standing in it (`standingIn`). A scope occurrence with an element and no
- * occurrence of its own is a restored compensation context while a run holds it (`compensationsRestoredIn`), and
- * otherwise a Multi-Instance instance's, whose parent belongs to the body occurrence and which hosts its instance
- * occurrence once begun. A name that is not there is never published as an activation 0, which names no occurrence, nor
- * as another role.
+ * name is not there; `here` are the occurrences standing in it (`standingIn`). Its name is the one the journal's writes
+ * carry (`scopeNamed`), a Multi-Instance instance's alone told by the occurrence it hosts once begun, or, once it
+ * completed, by its `asyncAfter` job's anchor, which is not the instance. A name that is not there is never published as
+ * an activation 0, which names no occurrence, nor as another role.
  */
 function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occurrence[], entries: readonly Binding[]): Named {
-  const processInstanceId = instanceText(instanceOf(state, scope.id));
-  if (scope.calledInstance !== null) {
-    return named({ processInstanceId, element: null, activation: 0, role: ScopeRole.ProcessInstance, variables: entries });
+  const of = (key: OccurrenceKey, activation: Issue, role: ScopeRole): Named =>
+    named({ processInstanceId: instanceText(key.processInstanceId), element: key.element, activation: issueNumber(activation), role, variables: entries });
+  const name = scopeNamed(state, scope);
+  if (name === null) return unnamed(scope.occurrence === null ? "published-scope-unnamed" : "published-scope-owner-gone");
+  switch (name.tag) {
+    case ScopeNameTag.Instance:
+      return named(scope.calledInstance === null ? null
+        : { processInstanceId: instanceText(name.name), element: null, activation: 0, role: ScopeRole.ProcessInstance, variables: entries });
+    case ScopeNameTag.Occurrence:
+      return of(name.key, name.key.activation, activationRoleIsBody(name.key.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Element);
+    case ScopeNameTag.Context:
+      return of(name.subject, name.subject.activation, contextRole(name.subject.role));
+    case ScopeNameTag.Item: {
+      const hosts = here.filter((occurrence) => occurrence.scope === scope.id && occurrence.element === name.body.element);
+      const hosted = hosts.find((occurrence) => !activationRoleIsJob(occurrence.role));
+      if (hosted !== undefined) return of(name.body, hosted.activation, ScopeRole.MultiInstanceInstance);
+      // Once the instance completed, its `asyncAfter` job's anchor stands there (R-04): the scope is published by the
+      // anchor, as CIB keeps the instance's execution as a transition instance under its job. Only an anchor continuing
+      // into the body names it (H19), so no other job of the element is read as the instance.
+      const anchor = hosts.find((occurrence) => continuationBody(occurrence.continuation) !== null);
+      return anchor === undefined ? unnamed("published-instance-not-begun")
+        : of(name.body, anchor.activation, ScopeRole.MultiInstanceInstanceJob);
+    }
   }
-  const element = scope.element;
-  if (element === null) return named(null);
-  if (scope.occurrence !== null) {
-    const owner = occurrenceOf(state, scope.occurrence);
-    if (owner === null) return unnamed("published-scope-owner-gone");
-    return named({
-      processInstanceId,
-      element: owner.element,
-      activation: issueNumber(owner.activation),
-      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Activity,
-      variables: entries,
-    });
-  }
-  const record = compensationsRestoredIn(state.slots.compensation, scope.id);
-  if (record !== null) {
-    const subject = record.occurrence;
-    return named({
-      processInstanceId: instanceText(subject.processInstanceId), element: subject.element, activation: issueNumber(subject.activation),
-      role: contextRole(subject.role), variables: entries,
-    });
-  }
-  const parent = scopeOccurrenceParent(scope);
-  if (parent === null || !ownedByBody(state, parent)) return unnamed("published-scope-unnamed");
-  const hosted = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element);
-  if (hosted === undefined) return unnamed("published-instance-not-begun");
-  return named({ processInstanceId, element, activation: issueNumber(hosted.activation), role: ScopeRole.MultiInstanceInstance, variables: entries });
+  return assertNever(name);
 }
 
 /**

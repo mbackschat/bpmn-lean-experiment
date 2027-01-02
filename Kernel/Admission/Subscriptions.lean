@@ -21,6 +21,8 @@ Core JUEL table, which the Events level reuses for Timer values, Message names a
 (ARCHITECTURE-SPEC JUEL levels), and a plain variable read. -/
 structure Reading where
   juel : List JuelNode → Option String := fun _ => none
+  /-- The same table at a Timer's value, which may be a Date (`Kernel.Admission.Data.Site.dates`). -/
+  dates : List JuelNode → Option String := fun _ => none
   name : String → Option String := fun _ => none
 
 /-- An Events-level expression under `Evaluator.juel`: a JUEL table or a plain variable read; any other form, and
@@ -89,12 +91,12 @@ def timer (admitMalformed rootStart : Bool) (trigger : TimerTrigger) : Option St
     | .error _ => literal false <|> some (familyCode trigger.schedule)
 
 /-- A Timer at a subscription site: a value given by an expression is read at the Events level and classified when it
-is armed (PC-TIMER-03); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's. -/
+is armed (PC-TIMER-03), a Date among them (`Reading.dates`); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's. -/
 def timerAt (options : ProfileOptions) (reading : Reading) (rootStart : Bool) (trigger : TimerTrigger) : Option String :=
   let value : ValueSource := match trigger.schedule with
     | .duration value | .date value | .cycle value _ => value
   match value, rootStart with
-  | .expression body, false => eventsExpression options reading (familyCode trigger.schedule) body
+  | .expression body, false => eventsExpression options { reading with juel := reading.dates } (familyCode trigger.schedule) body
   | .expression _, true => timer (options.malformedTimer == .rollsBackArming) rootStart trigger
   | .literal _, _ => timer (options.malformedTimer == .rollsBackArming) rootStart trigger
 
@@ -137,15 +139,6 @@ def signalAddress (options : ProfileOptions) (reading : Reading) (rootStart : Bo
     | .addresses, some (.literal text) => if text.toList.all (· ≤ ' ') then some "signal.unnamed" else none
     | .addresses, some (.expression body) =>
       if rootStart then some "start.signalNameExpression" else eventsExpression options reading "signal.nameExpression" body
-
-/-- What a host publishes of a Signal beside its identifier, which `publishedNameCharacters` bounds: under
-`SignalNames.identifier` its reference's namespace, part of the qualified address; under `addresses` its literal name, the
-address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is bounded where it is
-evaluated. -/
-def publishedSignalNames (options : ProfileOptions) (signalRef : Option QName) (name : Option ValueSource) : List String :=
-  match options.signalNames with
-  | .identifier => (signalRef.bind (·.«namespace»)).toList
-  | .addresses => (name.bind ValueSource.literal?).toList
 
 /-- A correlated catch, as the [specification](../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md)
 bounds it: one key of one Correlation Property, bound to a variable, an Operation channel, and no output, since its
@@ -403,6 +396,13 @@ def boundary (options : ProfileOptions) (reading : Reading) (host : Host) (seen 
     | .unlisted form =>
       .error (unlisted
         { absent := "boundary.withoutDefinition", terminate := "boundary.terminate", link := "boundary.link" } form)
+
+/-- A Message boundary of `boundaries` whose mapped payload output writes a name its host maps an input to (`locals`):
+CIB sets the payload on the host's execution (`EventHandlerImpl.java:56-58`), where the name is that input-mapped local,
+while the kernel writes it outward from the boundary's scope occurrence (CIB-LIM-0192); `Feature.Subscriptions.hostLocalFree`
+refuses the delivered variables admission cannot see. -/
+def payloadHostLocal (locals : List String) (boundaries : List Boundary) : Option String :=
+  if boundaries.any (·.subscription.outputs.any (locals.contains ·.target)) then some "boundary.payloadHostLocal" else none
 
 /-- What a catcher's trigger is read for outside its admission: whether it catches a raised Error, Escalation or Cancel,
 whether that is Cancel, whether it starts a Compensation Event Sub-Process, and the code an Error catch takes, `some

@@ -15,15 +15,14 @@ import { admit, decodeProgram, hostView, step, stimulusFromJson, valuesOf } from
 import type { Program } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, catchEvent, end, flow, gateway, juel, replace, userWork, withFlows, withOptions, wired,
+  activity, append, base, catchEvent, end, flow, gateway, replace, userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const atLeast = (threshold: number): Json => ({
+const amountIs = (threshold: number): Json => ({
   condition: {
     payload: {
-      condition: juel({ identifier: { name: "amount" } }, { integer: { digits: String(threshold) } },
-        { binary: { payload: { op: "ge", left: 0, right: 1 } } }),
+      condition: { simpleBoolean: { body: { stringEquals: { name: "amount", value: String(threshold) } } } },
       variableName: null, variableEvents: [],
     },
   },
@@ -32,12 +31,11 @@ const atLeast = (threshold: number): Json => ({
 function forked(): Program {
   const json = withFlows(
     append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2"] })),
-      gateway("G", { eventBased: { instantiation: "none" } }), catchEvent("C1", atLeast(1000)), catchEvent("C2", atLeast(500)),
+      gateway("G", { eventBased: { instantiation: "none" } }), catchEvent("C1", amountIs(1000)), catchEvent("C2", amountIs(500)),
       end("E1"), end("E2"), activity("W", userWork()), end("EW")),
     flow("p0", "S", "P"), flow("pe", "P", "E"), flow("p1", "P", "G"), flow("p2", "P", "W"), flow("g1", "G", "C1"),
     flow("g2", "G", "C2"), flow("c1", "C1", "E1"), flow("c2", "C2", "E2"), flow("w1", "W", "EW"));
-  const options = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables" };
-  const decoded = decodeProgram(wired(withOptions({ ...json, variables: ["amount"] }, options)));
+  const decoded = decodeProgram(wired(withOptions({ ...json, variables: ["amount"] }, { branchSchedule: "orderInvariant" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
   return decoded.value;
@@ -50,7 +48,7 @@ test("under orderInvariant the open waits of one closure publish in the breadth 
   assert.ok(input.ok, input.ok ? "" : input.refusal);
   const started = step(program, null, input.value[1]);
   assert.ok(started.ok, JSON.stringify(started));
-  assert.deepEqual(hostView(program, started.value).openWaits.map((wait) => wait.id.element), ["W", "C1", "C2"]);
+  assert.deepEqual(hostView(program, started.value).openWaits.map((wait) => wait.id.element), ["C1", "C2", "W"]);
   assert.deepEqual(valuesOf(started.value.openItems).map((item) => item.position).sort((left, right) => Number(left) - Number(right)),
     [6, 8, 10]);
   assert.equal(started.value.nextOrder, 11);

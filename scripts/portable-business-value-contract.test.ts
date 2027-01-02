@@ -74,7 +74,7 @@ test("every kernel value kind has a reachable schema branch", async () => {
   assert.equal(kinds.length, declaredEnumValues(types, "ValueTag").length);
   assert.deepEqual(
     [...kinds].sort(),
-    ["boolean", "date", "decimal", "double", "integer", "list", "map", "null", "string", "stringList"],
+    ["boolean", "date", "decimal", "double", "integer", "list", "map", "null", "opaque", "string", "stringList"],
   );
   const reachable = reachableDiscriminators({ $ref: "#/$defs/variableValue" }, $defs);
   assert.deepEqual(kinds.filter((kind) => !reachable.has(kind)), []);
@@ -85,7 +85,11 @@ test("accepts the order, its revision and every Decimal bound as a variable bind
   const validateBinding = await compileDefinition("variableBinding");
   for (const value of [
     order, revision, decimal("0", 0), decimal("9223372036854775807", 0), decimal("-9223372036854775808", 6),
-    decimal("5", 1), list(), map(), list(list(list(list()))), { kind: "stringList", value: ["a", "a"] },
+    { kind: "integer", value: -9007199254740991 }, { kind: "integer", value: -2147483648, carrier: "integer" },
+    { kind: "integer", value: -32768, carrier: "short" }, list({ kind: "integer", value: -1, carrier: "long" }),
+    { kind: "double", bits: "0" }, list({ kind: "double", bits: "18446744073709551615" }), decimal("5", 1), list(), map(), list(list(list(list()))), { kind: "stringList", value: ["a", "a"] },
+    { kind: "date", epochMs: "-62135596800000" }, list({ kind: "date", epochMs: "1798070400123" }),
+    { kind: "opaque", type: "file", digest: "sha256:00", size: 0 }, list({ kind: "opaque", type: "xml", digest: "", size: 1 }),
   ]) {
     assert.equal(validateValue(value), true, JSON.stringify(validateValue.errors));
     assert.equal(validateBinding({ name: "candidate", value }), true);
@@ -110,16 +114,24 @@ test("rejects every shape the schema can express", async () => {
     ["a Number coefficient", { kind: "decimal", coefficient: 12345, scale: 2 }],
     ["a missing scale", { kind: "decimal", coefficient: "1" }],
     ["an extra Decimal field", { kind: "decimal", coefficient: "1", scale: 0, value: 1 }],
+    ["a Double with a sign", { kind: "double", bits: "-1" }],
+    ["a Double as a number", { kind: "double", bits: 1 }],
+    ["a Double by its value", { kind: "double", value: 1.5 }],
+    ["an unknown opaque type", { kind: "opaque", type: "pdf", digest: "d", size: 1 }],
+    ["an opaque value without its size", { kind: "opaque", type: "file", digest: "d" }],
+    ["an opaque size above 2^53 − 1", { kind: "opaque", type: "file", digest: "d", size: 9007199254740992 }],
     ["33 List members", list(...Array.from({ length: 33 }, () => nothing))],
     ["33 Map entries", map(...Array.from({ length: 33 }, (_, index) => [`k${index}`, nothing] as const))],
     ["a nested legacy StringList", list({ kind: "stringList", value: [] })],
     ["a nested legacy StringList in a Map", map(["a", { kind: "stringList", value: [] }])],
     ["a nested unknown kind", list({ kind: "object" })],
-    ["a negative Integer", { kind: "integer", value: -1 }],
+    ["an Integer below −(2^53 − 1)", { kind: "integer", value: -9007199254740992 }],
+    ["an Integer below its class's int", { kind: "integer", value: -2147483649, carrier: "integer" }],
+    ["an Integer below its class's short", { kind: "integer", value: -32769, carrier: "short" }],
     ["an Integer above 2^53 − 1", { kind: "integer", value: 9007199254740992 }],
     ["an Integer spelled as text", { kind: "integer", value: "1" }],
-    ["a nested negative Integer", list({ kind: "integer", value: -1 })],
-    ["a nested over-long String", list(text("a".repeat(1025)))],
+    ["a nested Integer below −(2^53 − 1)", list({ kind: "integer", value: -9007199254740992 })],
+    ["a nested over-long String", list(text("a".repeat(8193)))],
     ["an over-long Map name", map(["a".repeat(1025), nothing])],
     ["a Map entry without a value", { kind: "map", value: [{ name: "a" }] }],
     ["a Map entry with an extra field", { kind: "map", value: [{ name: "a", value: nothing, extra: 1 }] }],
@@ -135,6 +147,6 @@ test("rejects every shape the schema can express", async () => {
 test("keeps the root String arm unbounded while nested Strings carry the portable bound", async () => {
   const validate = await compileDefinition("variableValue");
   assert.equal(validate(text("a".repeat(5000))), true);
-  assert.equal(validate(list(text("a".repeat(1024)))), true);
-  assert.equal(validate(list(text("a".repeat(1025)))), false);
+  assert.equal(validate(list(text("a".repeat(8192)))), true);
+  assert.equal(validate(list(text("a".repeat(8193)))), false);
 });

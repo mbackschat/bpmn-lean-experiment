@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CallAndScriptArrows"
+  targetNamespace="urn:bpmn-lean:scenarios:drawn-data-arrows">
+  <bpmn:process id="Process_CallAndScript" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:callActivity id="Call" name="Call Activity" calledElement="Process_Called">
+      <bpmn:property id="Property_Call" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Call">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Call</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Call">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:callActivity>
+    <bpmn:scriptTask id="Script" name="Script Task" scriptFormat="javascript">
+      <bpmn:property id="Property_Script" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Script">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Script</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Script">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+      <bpmn:script>execution.setVariable('scripted', 'yes');</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:endEvent id="End" />
+    <bpmn:dataObject id="DataObject_Request" name="request" />
+    <bpmn:dataObjectReference id="DataObjectReference_Request" name="request" dataObjectRef="DataObject_Request" />
+    <bpmn:dataObject id="DataObject_Result" name="result" />
+    <bpmn:dataObjectReference id="DataObjectReference_Result" name="result" dataObjectRef="DataObject_Result" />
+    <bpmn:sequenceFlow id="Flow_Start_Call" sourceRef="Start" targetRef="Call" />
+    <bpmn:sequenceFlow id="Flow_Call_Script" sourceRef="Call" targetRef="Script" />
+    <bpmn:sequenceFlow id="Flow_Script_Conclude" sourceRef="Script" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_Conclude_End" sourceRef="Conclude" targetRef="End" />
+  </bpmn:process>
+
+  <bpmn:process id="Process_Called" isExecutable="true">
+    <bpmn:startEvent id="CalledStart" />
+    <bpmn:endEvent id="CalledEnd" />
+    <bpmn:sequenceFlow id="Flow_CalledStart_CalledEnd" sourceRef="CalledStart" targetRef="CalledEnd" />
+  </bpmn:process>
+</bpmn:definitions>

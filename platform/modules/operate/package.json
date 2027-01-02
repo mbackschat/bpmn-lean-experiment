@@ -24,6 +24,7 @@
   "dependencies": {
     "@bpmn-lean/platform-contracts": "workspace:*",
     "@bpmn-lean/platform-identity-policy": "workspace:*",
-    "@bpmn-lean/platform-postgresql-runtime": "workspace:*"
+    "@bpmn-lean/platform-postgresql-runtime": "workspace:*",
+    "@bpmn-lean/platform-recovery-runtime": "workspace:*"
   }
 }

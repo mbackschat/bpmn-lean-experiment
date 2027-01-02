@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_BoundaryBeforeLoopBack" targetNamespace="urn:bpmn-lean:scenarios:boundary-before-jobs:BoundaryBeforeLoopBack">
+  <process id="Process_BoundaryBeforeLoopBack" name="An interrupting Timer boundary with asyncBefore whose flow loops back to its host" isExecutable="true">
+    <startEvent id="Started" />
+    <userTask id="Host" name="Host" />
+    <boundaryEvent id="Tick" attachedToRef="Host" camunda:asyncBefore="true">
+      <timerEventDefinition id="Tick_Timer">
+        <timeDuration xsi:type="tFormalExpression">PT10S</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Host" />
+    <sequenceFlow id="F2" sourceRef="Host" targetRef="Done" />
+    <sequenceFlow id="F3" sourceRef="Tick" targetRef="Host" />
+  </process>
+</definitions>

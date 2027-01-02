@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
+import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import { exactRows, readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   WorkRepositoryIntegrityError,
@@ -32,6 +34,9 @@ import {
   decodeStoredClaimReleaseAction,
   completionResult,
   decodeStoredCompletionAction,
+  isStoredWorkDamage,
+  leftOutTasks,
+  requireCompletionColumns,
   requireNonnegativeSafeInteger,
   requireObservation,
   requirePositiveSafeInteger,
@@ -43,10 +48,18 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  claimInForce,
+  holdsClaim,
   isStoredClaimAction,
   isStoredReleaseAction,
+  outcomeDisposition,
+  releaseBinding,
+  releaseHindrance,
+  releaseResult,
   requireCompletionAudit,
-  sameAuditLogicalEvent,
+  settledCompletion,
+  validateCompletionOutcome,
+  isToldBy,
   validateClaimInput,
   validateReleaseInput,
 } from "./work-transition-values.js";
@@ -58,6 +71,8 @@ const defaultBusyTimeoutMs = 5_000;
 /** Owns the M3 platform state and audit outbox, never semantic task truth. */
 export class SqliteWorkRepository {
   readonly #database: DatabaseSync;
+  /** Why the registration of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
+  readonly #refused = new Map<string, unknown>();
 
   constructor(databaseFile: string, busyTimeoutMs = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -97,14 +112,96 @@ export class SqliteWorkRepository {
     });
   }
 
-  async listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>> {
+  /**
+   * Compares the registration of an instance with its confirmed start and records nothing, which the delivery does. It tells what is
+   * wrong where the registration says something else, with what it says, or could not be compared; `mayBeSound` tells a mistake in the
+   * program from damage. A failure of the database rejects.
+   */
+  async replayConfirmed({ instance, locator }: ConfirmedProcessWorkPublication): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessWorkPublication; mayBeSound?: boolean }> | null> {
+    const { processInstanceId } = instance;
+    const row = this.#registrationRow(processInstanceId);
+    if (row === undefined) return null;
+    try {
+      const exact = snapshotPublication({ instance, locator });
+      const stored = decodeRegistrationRow(processInstanceId, row);
+      if (sameJson(stored.instance, exact.instance) && stored.locator === exact.locator) return null;
+      const damage = new WorkRepositoryIntegrityError(`Work registration ${processInstanceId} contradicts its confirmed start`);
+      return { damage, held: { instance: stored.instance, locator: stored.locator } };
+    } catch (damage: unknown) {
+      return isStoredWorkDamage(damage) ? { damage } : { damage, mayBeSound: true };
+    }
+  }
+
+  async recorded(processInstanceId: string): Promise<ConfirmedProcessWorkPublication | null> {
+    const row = this.#registrationRow(processInstanceId);
+    const read = row === undefined ? undefined : this.#readRegistrationRow(row);
+    return read === undefined || "cause" in read ? null : { instance: read.instance, locator: read.locator };
+  }
+
+  /**
+   * A registration that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from
+   * now on like one that cannot be read, for the reason `damage`.
+   */
+  refuse(processInstanceId: string, damage: unknown): void {
+    this.#refused.set(processInstanceId, damage);
+  }
+
+  /** At most `limit` registrations that are not closed and can be read, as they were registered, from the one behind `after` on. */
+  async listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>> {
+    requirePositiveSafeInteger(limit, "limit");
+    const readable: WorkProcessRegistration[] = [];
+    // The limit counts what can be read, since a page that is not full is taken for the last one.
+    for (const row of this.#nonclosedRows(after)) {
+      const read = this.#readRegistrationRow(row);
+      if ("cause" in read) continue;
+      readable.push(read);
+      if (readable.length === limit) break;
+    }
+    return readable;
+  }
+
+  async listUnreadable(): Promise<ReadonlyArray<UnreadableRegistration>> {
+    return [...this.#nonclosedRows()].map((row) => this.#readRegistrationRow(row)).filter((read) => "cause" in read);
+  }
+
+  #nonclosedRows(after?: WorkProcessRegistration): Iterable<Record<string, SQLOutputValue>> {
     return this.#database.prepare(`
       SELECT process_instance_id, public_instance_json, work_locator, observation
-      FROM work_processes ORDER BY process_instance_id COLLATE BINARY ASC
-    `).all().map((row) => decodeRegistrationRow(
-      requireString(row.process_instance_id, "process_instance_id"),
-      row,
-    ));
+      FROM work_processes
+      WHERE observation != 'closed' ${after === undefined ? "" : "AND rowid > (SELECT rowid FROM work_processes WHERE process_instance_id = ?)"}
+      ORDER BY rowid
+    `).iterate(...(after === undefined ? [] : [after.instance.processInstanceId]));
+  }
+
+  #registrationRow(processInstanceId: string): Record<string, SQLOutputValue> | undefined {
+    return this.#database.prepare(`
+      SELECT process_instance_id, public_instance_json, work_locator, observation FROM work_processes
+      WHERE process_instance_id = ?
+    `).get(processInstanceId);
+  }
+
+  #readRegistrationRow(row: Record<string, SQLOutputValue>): WorkProcessRegistration | UnreadableRegistration {
+    const { process_instance_id: key } = row;
+    const processInstanceId = typeof key === "string" ? key : "";
+    const refusal = this.#refused.get(processInstanceId);
+    if (refusal !== undefined) return { processInstanceId, cause: refusal };
+    try {
+      return decodeRegistrationRow(requireString(key, "process_instance_id"), row);
+    } catch (cause: unknown) {
+      return { processInstanceId, cause };
+    }
+  }
+
+  #decodeRegistration(processInstanceId: string, row: Record<string, SQLOutputValue>): WorkProcessRegistration {
+    const refusal = this.#refused.get(processInstanceId);
+    if (refusal !== undefined) throw refusal;
+    return decodeRegistrationRow(processInstanceId, row);
+  }
+
+  async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
+    const exactId = requireString(processInstanceId, "processInstanceId");
+    const row = this.#registrationRow(exactId);
+    return row === undefined ? null : this.#decodeRegistration(exactId, row);
   }
 
   async recordObservation(
@@ -131,15 +228,29 @@ export class SqliteWorkRepository {
     }
   }
 
+  /** Rejects with a `DiagnosedFailure` where the stored claim cannot be read, and with another error where the database fails. */
   async getClaim(task: WorkTaskReference): Promise<WorkClaimSnapshot> {
-    return this.#getClaim(task);
+    const row = this.#claimRow(snapshotTaskReference(task));
+    try {
+      return readClaim(row);
+    } catch (cause: unknown) {
+      throw leftOutTasks(task.hostingProcessInstanceId, cause);
+    }
   }
 
   #getClaim(task: WorkTaskReference): WorkClaimSnapshot {
-    const exact = snapshotTaskReference(task);
-    const row = this.#claimRow(exact);
-    if (row === undefined) return { claimGeneration: 0, claim: null };
-    return decodeClaimRow(row);
+    return readClaim(this.#claimRow(snapshotTaskReference(task)));
+  }
+
+  /**
+   * The claim as it stands within the transaction. Where the model names a person and nothing was done with the claim yet, it becomes
+   * theirs here, so that nothing that comes later and knows no name, such as a recovery, takes the task for a free one.
+   */
+  #lockedClaim(task: WorkTaskReference, namedPerson: string | undefined): WorkClaimSnapshot {
+    const stored = this.#getClaim(task);
+    const claim = claimInForce(stored, namedPerson);
+    if (claim !== stored) this.#upsertClaim(task, claim.claimGeneration, claim.claim?.actorId ?? null);
+    return claim;
   }
 
   async getClaimReleaseAction(actionId: string): Promise<StoredWorkClaimReleaseAction | null> {
@@ -168,7 +279,7 @@ export class SqliteWorkRepository {
           this.#outbox(input.audit.conflict);
           return { kind: "conflict" };
         }
-        const current = this.#getClaim(task);
+        const current = this.#lockedClaim(task, input.namedPerson);
         const retainedGeneration = retained.result.claim.generation;
         if (
           current.claim === null ||
@@ -181,7 +292,7 @@ export class SqliteWorkRepository {
         this.#outbox(input.audit.idempotent);
         return { kind: "idempotent", result: retained.result };
       }
-      const current = this.#getClaim(task);
+      const current = this.#lockedClaim(task, input.namedPerson);
       if (current.claim !== null || current.claimGeneration !== input.expectedGeneration) {
         this.#outbox(input.audit.conflict);
         return { kind: "conflict" };
@@ -211,33 +322,34 @@ export class SqliteWorkRepository {
     return this.#transaction(() => {
       const retained = this.#getClaimReleaseAction(input.actionId);
       if (retained !== null) {
-        const expectedBinding = {
-          actionId: input.actionId,
-          actorId: input.actorId,
-          task,
-          kind: "release" as const,
-          generation: input.generation,
-        };
-        if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, expectedBinding)) {
+        if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, releaseBinding(input, task))) {
           this.#outbox(input.audit.conflict);
           return { kind: "conflict" };
         }
         this.#outbox(input.audit.idempotent);
         return { kind: "idempotent", result: retained.result };
       }
-      const current = this.#getClaim(task);
-      if (current.claim === null) return { kind: "notFound" };
-      if (current.claim.actorId !== input.actorId || current.claim.generation !== input.generation) {
-        this.#outbox(input.audit.conflict);
-        return { kind: "conflict" };
+      const hindrance = releaseHindrance(this.#lockedClaim(task, input.namedPerson), input) ?? (this.#mayHaveBeenSent(task, input.generation) ? "completionUnderway" : null);
+      if (hindrance !== null) {
+        if (hindrance !== "notFound") this.#outbox(input.audit.conflict);
+        return { kind: hindrance };
       }
-      const claimGeneration = current.claimGeneration + 1;
-      const result = { taskId: task.taskId, claimGeneration, released: true as const };
-      this.#upsertClaim(task, claimGeneration, null);
+      const result = releaseResult(input, task);
+      this.#upsertClaim(task, result.claimGeneration, null);
       this.#insertAction(input.actionId, "release", input.actorId, task, input.generation, result);
       this.#outbox(input.audit.released);
       return { kind: "released", result };
     });
+  }
+
+  /** Whether the engine may still act on a completion of this claim, whose values would then meet the next holder's task. */
+  #mayHaveBeenSent(task: WorkTaskReference, claimGeneration: number): boolean {
+    return this.#database.prepare(`
+      SELECT 1 FROM work_completions
+      WHERE hosting_process_instance_id = ? AND task_process_instance_id = ?
+        AND element_id = ? AND activation = ? AND claim_generation = ?
+        AND state IN ('submitting', 'indeterminate')
+    `).get(...taskKey(task), claimGeneration) !== undefined;
   }
 
   async getCompletionAction(actionId: string): Promise<StoredWorkCompletionAction | null> {
@@ -247,6 +359,15 @@ export class SqliteWorkRepository {
   #getCompletionAction(actionId: string): StoredWorkCompletionAction | null {
     const row = this.#readCompletionAction(requireString(actionId, "actionId"));
     return row === undefined ? null : decodeCompletionRow(row);
+  }
+
+  /** Every action without a final outcome, for the recovery at a start; an identity that cannot be read is reported. */
+  async listOpenCompletionActionIds(reportUnreadable: (error: unknown) => void): Promise<readonly string[]> {
+    return readableItems(this.#database.prepare(`
+      SELECT CAST(action_id AS BLOB) AS action_id FROM work_completions
+      WHERE state IN ('reserved', 'submitting', 'indeterminate')
+      ORDER BY action_id COLLATE BINARY ASC
+    `).all(), (row) => requireString(withExactTexts(row, "action_id").action_id, "action_id"), reportUnreadable);
   }
 
   async reserveCompletion(
@@ -262,13 +383,7 @@ export class SqliteWorkRepository {
           ? { kind: "retained", action }
           : { kind: "conflict" };
       }
-      const claim = this.#getClaim(binding.task);
-      if (
-        claim.claim?.actorId !== binding.actorId ||
-        claim.claim.generation !== binding.claimGeneration
-      ) {
-        return { kind: "notFound" };
-      }
+      if (!holdsClaim(this.#lockedClaim(binding.task, input.namedPerson), binding)) return { kind: "notFound" };
       try {
         this.#database.prepare(`
           INSERT INTO work_completions (
@@ -284,7 +399,8 @@ export class SqliteWorkRepository {
           JSON.stringify(binding),
         );
       } catch (error: unknown) {
-        if (isUniqueConstraint(error)) return { kind: "conflict" };
+        // No action has this ID, as read above, so only the one open completion that each claim may have is in the way.
+        if (isUniqueConstraint(error)) return { kind: "completionUnderway" };
         throw error;
       }
       this.#outbox(input.audit);
@@ -299,6 +415,22 @@ export class SqliteWorkRepository {
     actionId: string,
     expectedBinding: WorkCompletionBinding,
   ): Promise<WorkCompletionSubmissionResult> {
+    return this.#acquireSubmission(actionId, expectedBinding, false);
+  }
+
+  /** Takes over a submission nobody answers for any more, and stores that its answer was lost. */
+  async resumeCompletionSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+  ): Promise<WorkCompletionSubmissionResult> {
+    return this.#acquireSubmission(actionId, expectedBinding, true);
+  }
+
+  #acquireSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+    interrupted: boolean,
+  ): WorkCompletionSubmissionResult {
     const binding = snapshotCompletionBinding(expectedBinding);
     if (binding.actionId !== actionId) return { kind: "conflict" };
     return this.#transaction(() => {
@@ -306,6 +438,9 @@ export class SqliteWorkRepository {
       if (row === undefined) return { kind: "conflict" };
       const action = decodeCompletionRow(row);
       if (!sameJson(action.binding, binding)) return { kind: "conflict" };
+      if (action.state === "reserved" && !holdsClaim(this.#getClaim(binding.task), binding)) {
+        return { kind: "claimLost" };
+      }
       switch (action.state) {
         case "reserved":
         case "indeterminate":
@@ -314,7 +449,14 @@ export class SqliteWorkRepository {
             WHERE action_id = ? AND state = ?
           `).run(actionId, action.state);
           return { kind: "acquired", action: { ...action, state: "submitting" } };
-        case "submitting":
+        case "submitting": {
+          if (!interrupted) return { kind: "retained", action };
+          const result = completionResult(binding, { kind: "indeterminate" });
+          this.#database.prepare(`
+            UPDATE work_completions SET result_json = ? WHERE action_id = ?
+          `).run(JSON.stringify(result), actionId);
+          return { kind: "acquired", action: { ...action, result } };
+        }
         case "committed":
         case "rejected":
           return { kind: "retained", action };
@@ -326,23 +468,21 @@ export class SqliteWorkRepository {
     input: WorkCompletionOutcomeInput,
   ): Promise<WorkCompletionOutcomeResult> {
     const binding = snapshotCompletionBinding(input.binding);
-    const result = completionResult(binding, input.outcome);
-    requireCompletionAudit(input.audit, binding, result.state);
+    validateCompletionOutcome(input, binding);
     return this.#transaction(() => {
       const row = this.#readCompletionAction(binding.actionId);
       if (row === undefined) return { kind: "conflict" };
       const current = decodeCompletionRow(row);
       if (!sameJson(current.binding, binding)) return { kind: "conflict" };
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      const { result, audit } = settledCompletion(input, binding, current);
+      switch (outcomeDisposition(current, result)) {
+        case "conflict":
+          return { kind: "conflict" };
+        case "retain":
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        this.#outbox(input.audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       const state = result.state;
       this.#database.prepare(`
         UPDATE work_completions SET state = ?, result_json = ? WHERE action_id = ?
@@ -357,7 +497,7 @@ export class SqliteWorkRepository {
       if (state === "rejected" && result.engineResult.kind === "processClosed") {
         this.#recordObservation(binding.task.hostingProcessInstanceId, "closed");
       }
-      this.#outbox(input.audit);
+      this.#outbox(audit);
       return {
         kind: "recorded",
         action: { binding, state, result },
@@ -365,18 +505,20 @@ export class SqliteWorkRepository {
     });
   }
 
+  /** The next events in their order, up to the first that cannot be read. That one is thrown where it is the next, named by its place. */
   async listUndeliveredAuditEvents(limitValue?: number): Promise<ReadonlyArray<WorkAuditOutboxItem>> {
     const limit = requireWorkAuditDeliveryLimit(limitValue);
     const statement = this.#database.prepare(`
-      SELECT ordinal, event_json FROM work_audit_outbox
+      SELECT ordinal, event_id, event_json FROM work_audit_outbox
       WHERE delivered = 0 ORDER BY ordinal ASC
       ${limit === undefined ? "" : "LIMIT ?"}
     `);
     const rows = limit === undefined ? statement.all() : statement.all(limit);
-    return rows.map((row) => ({
-      ordinal: requirePositiveSafeInteger(row.ordinal, "outbox ordinal"),
-      event: decodeStoredAuditEvent(row.event_json),
-    }));
+    return readableAuditEvents(DamagedEntryKind.WorkAuditEvent, rows, (row) => {
+      const event = decodeStoredAuditEvent(row.event_json);
+      if (event.eventId !== row.event_id) throw new WorkRepositoryIntegrityError("a stored audit event disagrees with its key");
+      return { ordinal: requirePositiveSafeInteger(row.ordinal, "outbox ordinal"), event };
+    }, isStoredWorkDamage);
   }
 
   async acknowledgeAuditEvent(eventId: string): Promise<void> {
@@ -404,11 +546,11 @@ export class SqliteWorkRepository {
   }
 
   #claimRow(task: WorkTaskReference): Record<string, SQLOutputValue> | undefined {
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT claim_generation, actor_id FROM work_claims
       WHERE hosting_process_instance_id = ? AND task_process_instance_id = ?
         AND element_id = ? AND activation = ?
-    `).get(...taskKey(task));
+    `), ...taskKey(task))[0];
   }
 
   #upsertClaim(task: WorkTaskReference, generation: number, actorId: string | null): void {
@@ -428,7 +570,18 @@ export class SqliteWorkRepository {
 
   #readCompletionAction(actionId: string): Record<string, SQLOutputValue> | undefined {
     return this.#database.prepare(`
-      SELECT binding_json, state, result_json FROM work_completions WHERE action_id = ?
+      SELECT
+        CAST(action_id AS BLOB) AS action_id,
+        CAST(actor_id AS BLOB) AS actor_id,
+        CAST(hosting_process_instance_id AS BLOB) AS hosting_process_instance_id,
+        CAST(task_process_instance_id AS BLOB) AS task_process_instance_id,
+        CAST(element_id AS BLOB) AS element_id,
+        activation,
+        claim_generation,
+        binding_json,
+        state,
+        result_json
+      FROM work_completions WHERE action_id = ?
     `).get(actionId);
   }
 
@@ -459,7 +612,7 @@ export class SqliteWorkRepository {
     `).get(exact.action.actionId, exact.action.outcome);
     if (logical !== undefined) {
       const retained = decodeStoredAuditEvent(logical.event_json);
-      if (!sameAuditLogicalEvent(retained, exact)) {
+      if (!isToldBy(retained, exact)) {
         throw new WorkRepositoryIntegrityError(
           `audit outcome ${exact.action.actionId}/${exact.action.outcome} conflicts`,
         );
@@ -475,11 +628,24 @@ export class SqliteWorkRepository {
 }
 
 function decodeCompletionRow(row: Record<string, SQLOutputValue>): StoredWorkCompletionAction {
-  return decodeStoredCompletionAction(
+  const action = decodeStoredCompletionAction(
     row.binding_json,
     row.state,
     row.result_json,
   );
+  const { action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id } = withExactTexts(
+    row, "action_id", "actor_id", "hosting_process_instance_id", "task_process_instance_id", "element_id",
+  );
+  requireCompletionColumns(action.binding, {
+    action_id,
+    actor_id,
+    hosting_process_instance_id,
+    task_process_instance_id,
+    element_id,
+    activation: row.activation,
+    claim_generation: row.claim_generation,
+  });
+  return action;
 }
 
 function decodeActionRow(
@@ -498,6 +664,8 @@ function decodeActionRow(
   );
 }
 
+type UnreadableRegistration = Readonly<{ processInstanceId: string; cause: unknown }>;
+
 function decodeRegistrationRow(processInstanceId: string, row: Record<string, SQLOutputValue>): WorkProcessRegistration {
   const instance = decodeStoredPublicInstance(row.public_instance_json);
   if (instance.processInstanceId !== processInstanceId) throw new WorkRepositoryIntegrityError("stored Process identity disagrees with key");
@@ -508,7 +676,8 @@ function decodeRegistrationRow(processInstanceId: string, row: Record<string, SQ
   };
 }
 
-function decodeClaimRow(row: Record<string, SQLOutputValue>): WorkClaimSnapshot {
+function readClaim(row: Record<string, SQLOutputValue> | undefined): WorkClaimSnapshot {
+  if (row === undefined) return { claimGeneration: 0, claim: null };
   const generation = requireNonnegativeSafeInteger(row.claim_generation, "claim_generation");
   const actorId = row.actor_id;
   return {

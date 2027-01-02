@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CalledStart"
+  targetNamespace="urn:bpmn-lean:scenarios:start-before-job:called-start">
+  <bpmn:process id="Process_CalledStartCaller" name="Take in an order and have it assessed" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:callActivity id="Check" name="Have the order assessed" calledElement="Process_CalledStartCallee" />
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Received_Check" sourceRef="Start_Received" targetRef="Check" />
+    <bpmn:sequenceFlow id="Flow_Check_Register" sourceRef="Check" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Registered" sourceRef="Register" targetRef="End_Registered" />
+  </bpmn:process>
+  <bpmn:process id="Process_CalledStartCallee" name="Assess an order" isExecutable="true">
+    <bpmn:startEvent id="Start_Assessing" camunda:asyncBefore="true" />
+    <bpmn:userTask id="Assess" name="Assess the order" />
+    <bpmn:endEvent id="End_Assessed" />
+    <bpmn:sequenceFlow id="Flow_Assessing_Assess" sourceRef="Start_Assessing" targetRef="Assess" />
+    <bpmn:sequenceFlow id="Flow_Assess_Assessed" sourceRef="Assess" targetRef="End_Assessed" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -1,0 +1,66 @@
+{
+  "kind": "scenario",
+  "id": "after-flow-order-signal-catch-split-shared",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "after-flow-order-signal-catch-split-shared",
+    "relativePath": "scenarios/open-rows/after-flow-order/signal-catch-split-shared.bpmn",
+    "sha256": "5bce7b88b19b2f00ceedf14e57cf0f48a56e71d1301963be357481838c10ba09",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-Split-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Split",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "signal",
+        "name": "go"
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Merge-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Merge",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Merge-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Merge",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/TaskEntity.java"
+    ]
+  }
+}

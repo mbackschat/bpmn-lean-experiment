@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateUnmetTests" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:date-unmet-tests">
+  <process id="Process_DateUnmetTests" name="Collect the tests of other kinds" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="tests">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Test" sourceRef="StartEvent_Hold" targetRef="Rule_Test" />
+      <businessRuleTask id="Rule_Test" name="Collect the tests of other kinds" camunda:decisionRef="dateUnmetTests"
+                        camunda:mapDecisionResult="collectEntries" camunda:resultVariable="tests" />
+      <sequenceFlow id="Flow_Test_Inspect" sourceRef="Rule_Test" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="zonedEqual">${tests.contains('zonedEqual')}</camunda:inputParameter>
+            <camunda:inputParameter name="zonedBefore">${tests.contains('zonedBefore')}</camunda:inputParameter>
+            <camunda:inputParameter name="zonedNot">${tests.contains('zonedNot')}</camunda:inputParameter>
+            <camunda:inputParameter name="dayEqual">${tests.contains('dayEqual')}</camunda:inputParameter>
+            <camunda:inputParameter name="dayBefore">${tests.contains('dayBefore')}</camunda:inputParameter>
+            <camunda:inputParameter name="textEqual">${tests.contains('textEqual')}</camunda:inputParameter>
+            <camunda:inputParameter name="always">${tests.contains('always')}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

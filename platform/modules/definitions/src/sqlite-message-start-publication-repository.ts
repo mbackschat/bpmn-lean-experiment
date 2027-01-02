@@ -1,7 +1,9 @@
 import { messageStartPublicationsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import {
@@ -22,6 +24,8 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
+import { requireOwnPublication, requireTakeOver, storedMessageChannel, storedOperation } from "./message-start-publication-values.js";
+import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
@@ -57,7 +61,7 @@ implements MessageStartPublicationRepository {
         this.#database.exec("COMMIT");
         return { inserted: false, record: existing };
       }
-      this.#insert(record);
+      this.#insert(record, MessageStartPublicationState.Reserved);
       const inserted = this.#require(record.publicationId);
       this.#database.exec("COMMIT");
       return { inserted: true, record: inserted };
@@ -80,27 +84,39 @@ implements MessageStartPublicationRepository {
     return this.#get(publicationId);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<MessageStartPublicationRecord>> {
-    return this.#database.prepare(`
-      ${selectColumns}
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
+    return readableItems(this.#database.prepare(`
+      SELECT CAST(publication_id AS BLOB) AS publication_id FROM message_start_publications
       WHERE state IN ('reserved', 'starting', 'indeterminate', 'accepted')
       ORDER BY publication_id COLLATE BINARY ASC
-    `).all().map(decodeRecord);
+    `).all(), (row) => requireNonemptyString(withExactTexts(row, "publication_id"), "publication_id"), reportUnreadable);
   }
 
   async compareAndSet(
-    publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    requireLegalTransition(expected, next);
-    const row = this.#database.prepare(`
-      UPDATE message_start_publications
-      SET state = ?
-      WHERE publication_id = ? AND state = ?
-      RETURNING *
-    `).get(next, publicationId, expected);
-    return row === undefined ? null : decodeRecord(row);
+    requireLegalTransition(judged.state, next);
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(judged.publicationId), judged)) return null;
+      const row = this.#database.prepare(`
+        UPDATE message_start_publications SET state = ? WHERE publication_id = ? RETURNING *
+      `).get(next, judged.publicationId);
+      return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
+    });
+  }
+
+  async takeOver(
+    judged: MessageStartPublicationRecord,
+    held: NewMessageStartPublicationRecord,
+  ): Promise<MessageStartPublicationRecord | null> {
+    requireTakeOver(judged, held);
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(judged.publicationId), judged)) return null;
+      this.#database.prepare("DELETE FROM message_start_publications WHERE publication_id = ?").run(judged.publicationId);
+      this.#insert(held, MessageStartPublicationState.Accepted);
+      return this.#require(judged.publicationId);
+    });
   }
 
   close(): void {
@@ -114,7 +130,7 @@ implements MessageStartPublicationRepository {
       ${selectColumns}
       WHERE publication_id = ?
     `).get(publicationId);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
   #require(publicationId: string): MessageStartPublicationRecord {
@@ -127,7 +143,7 @@ implements MessageStartPublicationRepository {
     return record;
   }
 
-  #insert(record: NewMessageStartPublicationRecord): void {
+  #insert(record: NewMessageStartPublicationRecord, state: MessageStartPublicationState): void {
     this.#database.prepare(`
       INSERT INTO message_start_publications (
         publication_id, process_id, version, source_kind, source_id,
@@ -135,8 +151,8 @@ implements MessageStartPublicationRepository {
         source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
         message_start_event_id, message_interface_id,
         message_interface_operation_id, message_id, process_instance_id,
-        command_id, workflow_id, intent_protocol, intent_sha256, state
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved')
+        command_id, workflow_id, intent_protocol, intent_sha256, state, business_key, started_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.publicationId,
       record.definition.processId,
@@ -151,14 +167,16 @@ implements MessageStartPublicationRepository {
       record.definition.semanticProfile,
       encodeDefinitionStartCapabilities(record.definition.startCapabilities),
       record.messageStart.startEventId,
-      record.messageStart.channel.interfaceId,
-      record.messageStart.channel.interfaceOperationId,
+      ...storedOperation(record.messageStart),
       record.messageStart.channel.messageId,
       record.identity.processInstanceId,
       record.identity.commandId,
       record.identity.workflowId,
       record.intent.protocol,
       record.intent.intentSha256,
+      state,
+      record.businessKey ?? null,
+      record.startedBy ?? null,
     );
   }
 }
@@ -169,7 +187,7 @@ const selectColumns = `SELECT
   source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json, message_start_event_id,
   message_interface_id, message_interface_operation_id, message_id,
   process_instance_id, command_id, workflow_id, intent_protocol, intent_sha256,
-  state
+  state, business_key, started_by
 FROM message_start_publications`;
 
 function initializeSchema(database: DatabaseSync): void {
@@ -188,6 +206,8 @@ function decodeRecord(
     publicationId: requireNonemptyString(row, "publication_id"),
     definition: decodeDefinition(row, sourceKind, decodedAs),
     messageStart: decodeMessageStart(row),
+    ...(row.business_key === null ? {} : { businessKey: requireNonemptyString(row, "business_key") }),
+    ...(row.started_by === null ? {} : { startedBy: requireNonemptyString(row, "started_by") }),
     identity: {
       processInstanceId: requireNonemptyString(row, "process_instance_id"),
       commandId: requireNonemptyString(row, "command_id"),
@@ -230,15 +250,9 @@ function decodeMessageStart(
 ): DefinitionMessageStartCapability {
   return {
     startEventId: requireNonemptyString(row, "message_start_event_id"),
-    channel: {
-      kind: "operationMessage",
-      interfaceId: requireNonemptyString(row, "message_interface_id"),
-      interfaceOperationId: requireNonemptyString(
-        row,
-        "message_interface_operation_id",
-      ),
-      messageId: requireNonemptyString(row, "message_id"),
-    },
+    channel: storedMessageChannel(
+      requireNonemptyString(row, "message_id"), requireNullableString(row, "message_interface_id"), requireNullableString(row, "message_interface_operation_id"),
+    ),
   };
 }
 
@@ -247,7 +261,7 @@ function requireLegalTransition(
   next: MessageStartPublicationState,
 ): void {
   const legal = next === MessageStartPublicationState.IntegrityFailure
-    ? current !== MessageStartPublicationState.IntegrityFailure
+    ? current !== MessageStartPublicationState.IntegrityFailure && current !== MessageStartPublicationState.AddressTaken
     : legalNextStates(current).includes(next);
   if (!legal) {
     throw new MessageStartPublicationIntegrityError(
@@ -266,11 +280,14 @@ function legalNextStates(
       return [
         MessageStartPublicationState.Accepted,
         MessageStartPublicationState.Indeterminate,
+        MessageStartPublicationState.AddressTaken,
       ];
     case MessageStartPublicationState.Indeterminate:
-      return [MessageStartPublicationState.Accepted];
-    case MessageStartPublicationState.Accepted:
+      return [MessageStartPublicationState.Accepted, MessageStartPublicationState.AddressTaken];
     case MessageStartPublicationState.IntegrityFailure:
+      return [MessageStartPublicationState.AddressTaken];
+    case MessageStartPublicationState.Accepted:
+    case MessageStartPublicationState.AddressTaken:
       return [];
     default:
       return assertNever(state);

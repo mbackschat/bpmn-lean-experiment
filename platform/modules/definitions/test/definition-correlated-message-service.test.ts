@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { DefinitionCorrelatedMessageResolutionKind, DefinitionCorrelatedMessageSemanticOutcomeKind } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCorrelatedMessageCapabilityStatus,
   DefinitionCorrelatedMessagePublicationStatus,
-  DefinitionCorrelatedMessageResolutionKind as GatewayResolutionKind,
-  DefinitionCorrelatedMessageSemanticOutcomeKind as GatewayOutcomeKind,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
+  DefinitionCorrelatedMessageCapability,
   DefinitionCorrelatedMessageDescribeRequest,
   DefinitionCorrelatedMessageHost,
   DefinitionCorrelatedMessagePublishRequest,
@@ -44,7 +44,7 @@ const definition = {
   sourceOverlay: null,
 } as const satisfies DefinitionMetadata;
 const capability = {
-  catchEventId: "Catch_Settlement",
+  catches: [{ elementId: "Catch_Settlement" }],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",
@@ -59,7 +59,8 @@ const reference = {
 } as const satisfies DefinitionReference;
 const command = {
   definition: reference,
-  catchEventId: capability.catchEventId,
+  channel: capability.channel,
+  correlationKeyId: capability.correlationKeyId,
   commandId: "publish/invoice-42",
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies DefinitionCorrelatedMessagePublishCommand;
@@ -76,6 +77,7 @@ test("discovers target-free capabilities from exact stored definition bytes", as
   assert.deepEqual(fixture.describes, [{
     bytes,
     sourceOverlay: null,
+    resources: [],
     definition: {
       processId: definition.processId,
       version: definition.version,
@@ -103,11 +105,11 @@ test("publishes one selected capability without constructing a Process target", 
       definition,
       correlatedMessage: capability,
       resolution: {
-        kind: GatewayResolutionKind.Semantic,
+        kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
         commandId: command.commandId,
         ingressOrdinal: 7,
         outcome: {
-          kind: GatewayOutcomeKind.Committed,
+          kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed,
           target: { processInstanceId: "semantic-instance-42" },
         },
       },
@@ -126,14 +128,14 @@ test("publishes one selected capability without constructing a Process target", 
 
 test("keeps no-match and ambiguity as resolved semantic outcomes", async () => {
   for (const outcomeKind of [
-    GatewayOutcomeKind.RejectedNoMatch,
-    GatewayOutcomeKind.RejectedAmbiguous,
+    DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch,
+    DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous,
   ] as const) {
     const fixture = createFixture({
       publishResult: {
         status: DefinitionCorrelatedMessagePublicationStatus.Resolved,
         resolution: {
-          kind: GatewayResolutionKind.Semantic,
+          kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
           commandId: command.commandId,
           ingressOrdinal: 8,
           outcome: { kind: outcomeKind },
@@ -146,13 +148,22 @@ test("keeps no-match and ambiguity as resolved semantic outcomes", async () => {
     assert.equal(result.status, DefinitionCorrelatedMessagePublishStatus.Resolved);
     if (result.status === DefinitionCorrelatedMessagePublishStatus.Resolved) {
       assert.deepEqual(result.publication.resolution, {
-        kind: GatewayResolutionKind.Semantic,
+        kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
         commandId: command.commandId,
         ingressOrdinal: 8,
         outcome: { kind: outcomeKind },
       });
     }
   }
+});
+
+test("an outcome nobody knows is told as that beside what the engine threw, for the log", async () => {
+  const resolution = { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: command.commandId };
+  const cause = new Error("connection lost");
+  const fixture = createFixture({ publishResult: { status: DefinitionCorrelatedMessagePublicationStatus.Unknown, resolution, cause } });
+  assert.deepEqual(await fixture.service.publish(command), {
+    status: DefinitionCorrelatedMessagePublishStatus.Resolved, publication: { definition, correlatedMessage: capability, resolution }, cause,
+  });
 });
 
 test("returns public absence and conflict states without dispatching another target", async () => {
@@ -162,6 +173,9 @@ test("returns public absence and conflict states without dispatching another tar
   });
   assert.equal(missingDefinition.describes.length, 0);
   assert.equal(missingDefinition.publishes.length, 0);
+
+  const otherChannel = createFixture({ describedMessages: [{ ...capability, channel: { ...capability.channel, messageId: "RefundReceived" } }] });
+  assert.deepEqual(await otherChannel.service.publish(command), { status: DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound });
 
   const missingCapability = createFixture({ describedMessages: [] });
   assert.deepEqual(await missingCapability.service.publish(command), {
@@ -247,7 +261,7 @@ test("a deployment that serves no Messages is unavailable, never a semantic outc
 type FixtureOptions = Readonly<{
   storedDefinition?: DefinitionMetadata | null;
   artifact?: Uint8Array | null;
-  describedMessages?: readonly typeof capability[];
+  describedMessages?: readonly DefinitionCorrelatedMessageCapability[];
   describeResult?: Awaited<ReturnType<DefinitionCorrelatedMessageHost["describe"]>>;
   publishResult?: Awaited<ReturnType<DefinitionCorrelatedMessageHost["publish"]>>;
 }>;
@@ -258,7 +272,7 @@ function createFixture(options: FixtureOptions = {}) {
   const repository = {
     allocateNext: async () => structuredClone(definition),
     listLatest: async () => [],
-    listVersions: async () => [],
+    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
     get: async () => structuredClone(
       options.storedDefinition === undefined ? definition : options.storedDefinition,
     ),
@@ -283,11 +297,11 @@ function createFixture(options: FixtureOptions = {}) {
       return structuredClone(options.publishResult ?? {
         status: DefinitionCorrelatedMessagePublicationStatus.Resolved,
         resolution: {
-          kind: GatewayResolutionKind.Semantic,
+          kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
           commandId: request.commandId,
           ingressOrdinal: 7,
           outcome: {
-            kind: GatewayOutcomeKind.Committed,
+            kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed,
             target: { processInstanceId: "semantic-instance-42" },
           },
         },

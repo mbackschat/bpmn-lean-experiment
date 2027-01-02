@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import {
   PostgresqlExactArtifactStore,
 } from "@bpmn-lean/platform-artifact-store";
+import { TimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { DamagedEntry, DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -17,19 +21,27 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 import {
+  DefinitionDeploymentService,
+  DefinitionsRecoveryFamily,
+  decodeDefinitionsRecoveryCandidateKey,
   DefinitionPresentationIntegrityError,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionPresentationRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRepository,
+  PostgresqlDefinitionTimerStartRepository,
+  PostgresqlDefinitionsRecoveryCandidateSource,
   PostgresqlMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
-import type { NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
+import type { NewDefinitionMetadata, NewTimerStart } from "@bpmn-lean/platform-definitions";
 import {
   catalog,
   registerDefinitionsRepositoryContract,
+  schedule,
+  timerMetadata,
   type DefinitionsRepositoryContractFactory,
   sidecar,
+  decisionFileContents,
   sourceBytes,
   sourceSha256,
   overlayBytes,
@@ -38,6 +50,8 @@ import {
   laterOverlayIdentity,
 } from "../support/definitions-repository-contract.ts";
 import { registerDefinitionScheduleRepositoryContract } from "../support/definition-schedule-repository-contract.ts";
+import { registerDefinitionTimerStartRepositoryContract } from "../support/definition-timer-start-repository-contract.ts";
+import { registeringEngine } from "../support/engine-registration.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -78,6 +92,7 @@ if (baseUrl === undefined) {
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     await artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
     await artifacts.put({ ...laterOverlayIdentity, bytes: laterOverlayBytes });
+    for (const bytes of decisionFileContents) await artifacts.put({ sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
     return {
       definitions: new PostgresqlDefinitionRepository(runtime),
       presentations: new PostgresqlDefinitionPresentationRepository(runtime),
@@ -89,25 +104,35 @@ if (baseUrl === undefined) {
   };
   registerDefinitionsRepositoryContract("PostgreSQL Definitions repositories", postgresqlRepositories);
   registerDefinitionScheduleRepositoryContract("PostgreSQL Definitions repositories", postgresqlRepositories);
+  registerDefinitionTimerStartRepositoryContract("PostgreSQL timers", async () => {
+    const { definitions, dispose } = await postgresqlRepositories();
+    const candidates = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const due = async (): Promise<readonly string[]> => (await candidates.listCandidateKeys(DefinitionsRecoveryFamily.TimerStart, 100)).map((key) => {
+      const candidate = decodeDefinitionsRecoveryCandidateKey(DefinitionsRecoveryFamily.TimerStart, key);
+      assert.ok(candidate.family === DefinitionsRecoveryFamily.TimerStart);
+      return candidate.processId;
+    });
+    return { definitions, timers: new PostgresqlDefinitionTimerStartRepository(runtime), instances: new PostgresqlConfirmedProcessInstanceRepository(runtime), due, dispose };
+  });
 
   test("PostgreSQL refuses definition metadata before its exact artifact", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlDefinitionRepository(runtime);
     await assert.rejects(
-      repository.allocateNext(metadata("Missing_Artifact", "f".repeat(64))),
+      repository.allocateNext(metadata("Missing_Artifact", "f".repeat(64)), null, []),
       (error: unknown) => postgresqlCode(error) === "23503",
     );
     assert.deepEqual(await repository.listVersions("Missing_Artifact"), []);
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     assert.equal(
-      (await repository.allocateNext(metadata("Missing_Artifact"))).version,
+      (await repository.allocateNext(metadata("Missing_Artifact"), null, [])).version,
       1,
     );
-    await assert.rejects(repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity }),
+    await assert.rejects(repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity }, null, []),
       (error: unknown) => postgresqlCode(error) === "23503");
     assert.deepEqual(await repository.listVersions("Missing_Overlay"), []);
     await artifacts.put({ ...overlayIdentity, bytes: overlayBytes });
-    assert.equal((await repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity })).version, 1);
+    assert.equal((await repository.allocateNext({ ...metadata("Missing_Overlay"), sourceOverlay: overlayIdentity }, null, [])).version, 1);
   });
 
   test("independent sessions allocate one gap-free process-local version order", async () => {
@@ -121,7 +146,7 @@ if (baseUrl === undefined) {
       const versions = await Promise.all(
         runtimes.map(async (independent) =>
           await new PostgresqlDefinitionRepository(independent)
-            .allocateNext(metadata("Concurrent_Process"))),
+            .allocateNext(metadata("Concurrent_Process"), null, [])),
       );
       assert.deepEqual(
         versions.map(({ version }) => version).sort((left, right) => left - right),
@@ -153,7 +178,7 @@ if (baseUrl === undefined) {
       /injected allocation rollback/u,
     );
     const stored = await new PostgresqlDefinitionRepository(runtime)
-      .allocateNext(metadata("Rollback_Process"));
+      .allocateNext(metadata("Rollback_Process"), null, []);
     assert.equal(stored.version, 1);
   });
 
@@ -161,7 +186,7 @@ if (baseUrl === undefined) {
     await resetDatabase(runtime);
     await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
     const repository = new PostgresqlDefinitionRepository(runtime);
-    await repository.allocateNext(metadata("Locked_Process"));
+    await repository.allocateNext(metadata("Locked_Process"), null, []);
     let releaseLock: (() => void) | undefined;
     let reportLocked: (() => void) | undefined;
     const locked = new Promise<void>((resolve) => {
@@ -189,17 +214,70 @@ if (baseUrl === undefined) {
     });
     await locked;
     try {
-      const unrelated = await Promise.race([
-        repository.allocateNext(metadata("Unrelated_Process")),
-        new Promise<never>((_resolve, reject) => {
-          setTimeout(() => reject(new Error("unrelated allocation blocked")), 1_000);
-        }),
-      ]);
+      // The lock is held until this ends, so one that needed it would fail by the server's own limit for the wait for a lock.
+      const unrelated = await repository.allocateNext(metadata("Unrelated_Process"), null, []);
       assert.equal(unrelated.version, 1);
     } finally {
       releaseLock?.();
       await lockOwner;
     }
+  });
+
+  // The number of a deploy comes from `definition_version_heads`, which the damage does not reach, so only the pending list tells.
+  test("a deploy registers neither its own version nor one of no usable number beside it, and another process's deploy registers", async () => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
+    const repository = new PostgresqlDefinitionRepository(runtime);
+    assert.equal((await repository.allocateNext(metadata("Damaged_Process"), null, [])).version, 1);
+    const allocate = repository.allocateNext.bind(repository);
+    const allocated: string[] = [];
+    repository.allocateNext = async (...given) => {
+      const definition = await allocate(...given);
+      allocated.push(`${definition.processId}/${definition.version}`);
+      // Its names and its days of history refer to the number, which PostgreSQL then lets nobody change.
+      for (const table of ["definition_processes", "definition_history_days"]) await runtime.query({
+        text: `DELETE FROM bpmn_platform.${table} WHERE process_id = $1 AND version = 1`, values: [Buffer.from("Damaged_Process", "utf8")],
+      });
+      await runtime.query({
+        text: `
+          UPDATE bpmn_platform.definition_versions SET version = 9007199254740993
+          WHERE process_id = $1 AND version = 1
+        `,
+        values: [Buffer.from("Damaged_Process", "utf8")],
+      });
+      return definition;
+    };
+    const engine = registeringEngine();
+    const registered = () => engine.registered.map(({ expectedProcessId, version }) => `${expectedProcessId}/${version}`);
+    const service = new DefinitionDeploymentService({
+      ...engine,
+      compileDefinition: async ({ sourceId, semanticProfile }) => ({
+        status: DefinitionCompilationStatus.Accepted,
+        source: { ...metadata(sourceId).source, id: sourceId },
+        diagnostics: [],
+        notices: [],
+        historyDays: { kind: "none" },
+        timerStartSchedule: null,
+        userTasks: [],
+        resources: [],
+        definition: { processId: sourceId, semanticProfile, sourceOverlay: null },
+        startCapabilities: { messageStarts: [], timerStarts: [] },
+      }),
+    }, artifacts, repository);
+    const deploy = (processId: string) =>
+      service.deploy({ bytes: sourceBytes, decisionFiles: [], sourceId: processId, semanticProfile: "profile-v1", expectedSha256: undefined });
+
+    await assert.rejects(deploy("Damaged_Process"), /a number no version can have/u);
+    await assert.rejects(deploy("Damaged_Process"), /a number no version can have/u);
+    assert.deepEqual([allocated, registered()], [["Damaged_Process/2", "Damaged_Process/3"], []]);
+
+    await deploy("Sound_Process");
+    assert.deepEqual(registered(), ["Sound_Process/1"]);
+    assert.deepEqual(await repository.listPendingEngineRegistrations(), [
+      { processId: "Damaged_Process", version: null },
+      { processId: "Damaged_Process", version: 2 },
+      { processId: "Damaged_Process", version: 3 },
+    ]);
   });
 
   test("privileged retained-value corruption fails closed", async () => {
@@ -209,6 +287,7 @@ if (baseUrl === undefined) {
     await repository.allocateNext(
       metadata("Corrupt_Catalog"),
       catalog(metadata("Corrupt_Catalog")),
+      [],
     );
     await runtime.query({
       text: `
@@ -222,6 +301,57 @@ if (baseUrl === undefined) {
       repository.getHumanTaskCatalog({ processId: "Corrupt_Catalog", version: 1 }),
       /canonical Human Task catalog/u,
     );
+  });
+
+  test("a damaged version, timer or planned start hides none of the others and is named to whoever counts it", async () => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
+    const definitions = new PostgresqlDefinitionRepository(runtime);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    const timers = new PostgresqlDefinitionTimerStartRepository(runtime);
+    const timerStart: NewTimerStart = { choice: TimerStartWish.Held, fallback: TimerStartWish.Held, schedule: null, afterLoss: false, atEpochMs: 1 };
+    const store = async (processId: string) => await definitions.allocateNext({ ...timerMetadata(), processId }, null, [], 0, timerStart);
+    const [first, second] = [await store("A"), await store("A")];
+    await store("B");
+    for (const { version } of [first, second]) await definitions.recordEngineRegistration({ processId: "A", version }, { state: "registered" });
+    await definitions.recordEngineRegistration({ processId: "B", version: 1 }, { state: "registered" });
+    await schedules.reserve(schedule(first, "broken", 1));
+    await schedules.reserve(schedule(first, "sound", 2));
+    const process = Buffer.from("A", "utf8");
+    await runtime.query({ text: `UPDATE bpmn_platform.definition_versions SET start_capabilities_json = '{"timerStarts": []}' WHERE process_id = $1 AND version = 2`, values: [process] });
+    await runtime.query({ text: "UPDATE bpmn_platform.definition_schedules SET due_at = 'never' WHERE process_id = $1 AND schedule_id = $2", values: [process, Buffer.from("broken", "utf8")] });
+    await runtime.query({ text: "UPDATE bpmn_platform.definition_timer_starts SET schedule_json = 'no schedule' WHERE process_id = $1 AND version = 2", values: [process] });
+    const without = async <Entry, Name>(list: (passOver: (damaged: DiagnosedFailure) => void) => Promise<readonly Entry[]>, name: (entry: Entry) => Name) => {
+      const damaged: (DamagedEntry | undefined)[] = [];
+      const entries = await list(({ entry }) => { damaged.push(entry); });
+      return [entries.map(name), damaged];
+    };
+    const [version, timer] = [{ kind: "definitionVersion", processId: "A", version: 2 }, { kind: "timerStart", processId: "A", version: 2 }];
+    assert.deepEqual(await without(async (passOver) => await definitions.listLatest(passOver), ({ processId }) => processId), [["B"], [version]]);
+    assert.deepEqual(await without(async (passOver) => await definitions.listVersions("A", passOver), ({ version }) => version), [[1], [version]]);
+    assert.deepEqual(await without(async (passOver) => await schedules.listForDefinition(first, passOver), ({ reference }) => reference.scheduleId), [["sound"], [{ kind: "plannedStart", processId: "A", version: 1, scheduleId: "broken" }]]);
+    assert.deepEqual(await without(async (passOver) => await timers.list(100, passOver), ({ reference }) => reference.processId), [["B"], [timer]]);
+    assert.deepEqual(await without(async (passOver) => (await timers.ofProcess("A", passOver)).timers, ({ reference }) => reference.version), [[1], [timer]]);
+    await assert.rejects(definitions.listLatest());
+    await assert.rejects(schedules.listForDefinition(first));
+    await assert.rejects(timers.list(100));
+    await assert.rejects(timers.ofProcess("A"));
+  });
+
+  test("a waiting version whose processes cannot be read is told as such beside the others", async () => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
+    const definitions = new PostgresqlDefinitionRepository(runtime);
+    for (const processId of ["Check", "Order"]) await definitions.allocateNext(metadata(processId), null, [], 0, undefined, { declared: [processId, `${processId}_2`], called: ["Score"] });
+    const damaged = async (column: string, stored: string) => {
+      await runtime.query({ text: `UPDATE bpmn_platform.definition_processes SET ${column} = $1 WHERE process_id = $2`, values: [stored, Buffer.from("Check", "utf8")] });
+      return (await definitions.pendingProcesses()).map(({ processId, version, declared, called, refusal, unreadable }) => [processId, version, declared, called, refusal, unreadable?.entry]);
+    };
+    const entry = { kind: "definitionVersion", processId: "Check", version: 1 };
+    const order = ["Order", 1, ["Order", "Order_2"], ["Score"], null, undefined];
+    assert.deepEqual(await damaged("refusal_json", '["a code alone"]'), [["Check", 1, ["Check", "Check_2"], ["Score"], null, undefined], order], "words for the page alone");
+    assert.deepEqual(await damaged("called_json", "[5]"), [["Check", 1, ["Check", "Check_2"], [], null, entry], order]);
+    assert.deepEqual(await damaged("declared_json", "[5]"), [["Check", 1, ["Check"], [], null, entry], order]);
   });
 
   test("privileged presentation XML corruption fails digest validation", async () => {
@@ -365,6 +495,15 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.confirmed_process_instances,
         bpmn_platform.definition_diagram_presentations,
         bpmn_platform.definition_engine_registrations,
+        bpmn_platform.definition_engine_deployments,
+        bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_history_days,
+        bpmn_platform.definition_reached_processes,
+        bpmn_platform.definition_newest_processes,
+        bpmn_platform.definition_processes,
+        bpmn_platform.definition_timer_start_marks,
+        bpmn_platform.definition_starts_by_hand,
+        bpmn_platform.definition_timer_starts,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
         bpmn_platform.exact_artifacts

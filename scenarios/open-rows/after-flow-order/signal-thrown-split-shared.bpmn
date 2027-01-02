@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_SignalThrownSplitShared" targetNamespace="urn:bpmn-lean:scenarios:after-flow-order:SignalThrownSplitShared">
+  <signal id="Signal_Go" name="go" />
+  <process id="Process_SignalThrownSplitShared" name="A Signal intermediate catch with no marks and two outgoing flows to the two writers, resumed by a Signal thrown in another branch when Hold completes" isExecutable="true">
+    <property id="outcome" name="outcome" />
+    <startEvent id="Started" />
+    <parallelGateway id="Fork" name="Fork" />
+    <intermediateCatchEvent id="Split" name="Split">
+      <signalEventDefinition id="Split_Sed" signalRef="Signal_Go" />
+    </intermediateCatchEvent>
+    <userTask id="Hold" name="Hold" />
+    <intermediateThrowEvent id="Throw" name="Throw">
+      <signalEventDefinition id="Throw_Sed" signalRef="Signal_Go" />
+    </intermediateThrowEvent>
+    <endEvent id="Thrown" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="Flow_ToSplit" sourceRef="Fork" targetRef="Split" />
+    <sequenceFlow id="Flow_ToHold" sourceRef="Fork" targetRef="Hold" />
+    <sequenceFlow id="Flow_ToThrow" sourceRef="Hold" targetRef="Throw" />
+    <sequenceFlow id="Flow_Thrown" sourceRef="Throw" targetRef="Thrown" />
+    <subProcess id="WriteA" name="WriteA">
+      <extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">a</camunda:outputParameter></camunda:inputOutput></extensionElements>
+      <startEvent id="WriteA_S" />
+      <endEvent id="WriteA_E" />
+      <sequenceFlow id="WriteA_F" sourceRef="WriteA_S" targetRef="WriteA_E" />
+    </subProcess>
+    <subProcess id="WriteB" name="WriteB">
+      <extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">b</camunda:outputParameter></camunda:inputOutput></extensionElements>
+      <startEvent id="WriteB_S" />
+      <endEvent id="WriteB_E" />
+      <sequenceFlow id="WriteB_F" sourceRef="WriteB_S" targetRef="WriteB_E" />
+    </subProcess>
+    <task id="Merge" name="Merge" camunda:asyncBefore="true" />
+    <endEvent id="Merged" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="WriteA" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="WriteB" />
+    <sequenceFlow id="Flow_MergeA" sourceRef="WriteA" targetRef="Merge" />
+    <sequenceFlow id="Flow_MergeB" sourceRef="WriteB" targetRef="Merge" />
+    <sequenceFlow id="Flow_Merged" sourceRef="Merge" targetRef="Merged" />
+  </process>
+</definitions>

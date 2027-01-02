@@ -1,0 +1,50 @@
+{
+  "kind": "scenario",
+  "id": "end-listener-order-end-listener-output-read",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "end-listener-order-end-listener-output-read",
+    "relativePath": "scenarios/open-rows/end-listener-order/end-listener-output-read.bpmn",
+    "sha256": "3897c3a7a7c4f4bb7219e2ba72c0cf4f11219f38d923b825a4e9801958b54bb7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "note",
+          "value": {
+            "kind": "string",
+            "value": "early"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java"
+    ]
+  }
+}

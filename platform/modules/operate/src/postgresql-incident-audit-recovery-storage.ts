@@ -1,3 +1,4 @@
+import { UndecodableValueError, decodeIncidentAuditEvent, parseStoredJson } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlSession,
@@ -21,7 +22,7 @@ export function decodePostgresqlIncidentAuditItem(
 ): IncidentAuditOutboxItem {
   try {
     const encoded = requirePostgresqlString(row, "event_json");
-    const event = snapshotAuditEvent(JSON.parse(encoded));
+    const event = snapshotAuditEvent(decodeIncidentAuditEvent(parseStoredJson(encoded, "stored incident audit")));
     if (
       JSON.stringify(event) !== encoded ||
       requirePostgresqlByteText(row, "event_id") !== event.eventId ||
@@ -29,14 +30,14 @@ export function decodePostgresqlIncidentAuditItem(
       requirePostgresqlString(row, "action_outcome") !== event.outcome ||
       typeof row.delivered !== "boolean"
     ) {
-      throw new TypeError("stored incident audit columns disagree");
+      throw new UndecodableValueError("stored incident audit columns disagree");
     }
     return {
       ordinal: requirePostgresqlSafeInteger(row, "ordinal", 1),
       event,
     };
   } catch (error: unknown) {
-    throw new OperateIncidentStoredValueError(error);
+    throw error instanceof UndecodableValueError ? new OperateIncidentStoredValueError(error) : error;
   }
 }
 

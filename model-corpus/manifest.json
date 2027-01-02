@@ -133,7 +133,7 @@
       "pipelineCaseId": "parallel-fork-join-a-then-b",
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact profile publishes metadata-free User Tasks, which Product 2 intentionally hides and refuses to mutate; no honest claim-and-complete journey exists without a different retained model or an approved assignment/form extension."
+        "reason": "The exact profile publishes metadata-free User Tasks, which Product 2 gives to the operations group alone; no browser journey is kept that claims and completes them."
       }
     },
     {
@@ -3422,7 +3422,7 @@
       "pipelineCaseId": "activity-data-input-present",
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact profile publishes a metadata-free User Task and its one selected input collection only; no honest claim-and-complete journey exists until an assignment/form extension or a different retained model does."
+        "reason": "The exact profile publishes a metadata-free User Task, which Product 2 gives to the operations group alone, and its one selected input collection only; no browser journey is kept that claims and completes it."
       }
     },
     {
@@ -4146,14 +4146,11 @@
         "sha256": "da8ca354b4c56afff9962041fdeb3127529a8c2fe02b2f8714b60a6c2c74c929"
       },
       "profile": "cibseven-2.2.0",
-      "admission": {
-        "kind": "rejected",
-        "diagnosticDigest": "df43dabc8352e96b450840d3d7511febaa4f9d856880a81fbcc8b76030628059"
-      },
+      "admission": { "kind": "accepted" },
       "pipelineCaseId": null,
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact external model is rejected at admission and remains outside the distributable repository."
+        "reason": "The exact external model is admitted but remains outside the distributable repository, so no browser journey can ship it."
       }
     },
     {
@@ -4200,7 +4197,7 @@
       "profile": "cibseven-2.2.0",
       "admission": {
         "kind": "rejected",
-        "diagnosticDigest": "9a0bf003d1b975c76875ccdf9a3b17603712e39a9fa41186fdf1ef6fe11d9551"
+        "diagnosticDigest": "75a49ba581a78f2bfffd8aad19e9729b9d55265bd4f07b6b481f72a84e176dc1"
       },
       "pipelineCaseId": null,
       "product2": {
@@ -4252,7 +4249,7 @@
       "profile": "cibseven-2.2.0",
       "admission": {
         "kind": "rejected",
-        "diagnosticDigest": "9a0bf003d1b975c76875ccdf9a3b17603712e39a9fa41186fdf1ef6fe11d9551"
+        "diagnosticDigest": "75a49ba581a78f2bfffd8aad19e9729b9d55265bd4f07b6b481f72a84e176dc1"
       },
       "pipelineCaseId": null,
       "product2": {

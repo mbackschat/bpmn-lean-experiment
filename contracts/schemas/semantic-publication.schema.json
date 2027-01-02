@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bpmn-lean.local/schemas/semantic-publication.schema.json",
   "title": "Committed semantic execution publication",
-  "description": "The execution publication the host derives from the kernel journal: one revision per kernel micro-step, one batch per committed input.",
+  "description": "The execution publication the host derives from the kernel journal: one revision per kernel micro-step, and for each committed input one batch or several consecutive ones with the same commandId, cut only between micro-steps.",
   "oneOf": [
     {
       "$ref": "#/$defs/publicationRequest"
@@ -395,6 +395,29 @@
         }
       ]
     },
+    "executionHistoryGap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "afterRevision",
+        "throughRevision",
+        "noticedAtEpochMs"
+      ],
+      "properties": {
+        "afterRevision": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        },
+        "throughRevision": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "noticedAtEpochMs": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        },
+        "early": {
+          "const": true
+        }
+      }
+    },
     "executionPublicationExport": {
       "type": "object",
       "additionalProperties": false,
@@ -404,6 +427,7 @@
         "processInstanceId",
         "headRevision",
         "batches",
+        "gaps",
         "current"
       ],
       "properties": {
@@ -421,9 +445,14 @@
         },
         "batches": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "$ref": "#/$defs/committedTransitionBatch"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/executionHistoryGap"
           }
         },
         "current": {

@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.Opens
 
 /-! # Laws of the kernel state: beginning occurrences and the closure's heads
 
@@ -27,14 +27,13 @@ open Kernel
 role that is the element's for an Event and a body's only for an element with a Multi-Instance envelope. -/
 theorem begin_wellFormed {state : State} (formed : WellFormed program state) (request : BeginRequest) (role : ActivationRole)
     (sourceType : String) (stands : request.scope ∈ scopeIds state)
-    (admitted : ∀ id ∈ names request, Beginnable state request.scope id ∧ Unclaimed state id)
-    (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
+    (admitted : ∀ id ∈ names request, Startable state request.scope id ∧ Unclaimed state id)
+    (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element ∨ role = .job)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
-    (unjob : role ≠ .job)
     (covered : BeginCovered state request) : WellFormed program (state.beginOccurrence request role sourceType).1 :=
   (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).wellFormed formed stands admitted roled bodied
-    unjob covered
+    covered
     (beginOccurrence_busy formed.busy formed.distinct.occurrencesKeyed request role sourceType)
     (beginOccurrence_reach formed.reach request role sourceType)
     (beginOccurrence_refs formed.refs formed.distinct.apart request role sourceType)
@@ -44,7 +43,7 @@ occurrence: a fresh one is issued there under a key never issued, and a reservat
 occurrence's owner is begun (`Owned.scopeOwners`). -/
 theorem begin_unowned {state : State} (formed : WellFormed program state) (request : BeginRequest)
     (role : ActivationRole) (sourceType : String) (stands : request.scope ∈ scopeIds state)
-    (admitted : ∀ id ∈ names request, Beginnable state request.scope id ∧ Unclaimed state id) :
+    (admitted : ∀ id ∈ names request, Startable state request.scope id ∧ Unclaimed state id) :
     ∀ scope ∈ (state.beginOccurrence request role sourceType).1.scopes,
       scope.occurrence ≠ some (state.beginOccurrence request role sourceType).2.id := by
   intro scope member owned
@@ -65,8 +64,8 @@ occurrence that stands, in the scope occurrence the begun occurrence runs in. -/
 theorem Begins.entry {before after : State} {request : BeginRequest} {role : ActivationRole} {sourceType : String}
     {begun : Occurrence} (begins : Begins before after request role sourceType begun) (issuer : IssuerFresh before)
     (stands : request.scope ∈ scopeIds before) (nodup : (names request).Nodup)
-    (admitted : ∀ id ∈ names request, Beginnable before request.scope id ∧ Unclaimed before id)
-    (placed : InnerPlaced before request) :
+    (admitted : ∀ id ∈ names request, Startable before request.scope id ∧ Unclaimed before id)
+    (placed : InnerPlaced before request) (fits : ∀ id ∈ names request, NamedFits before request id) :
     ∀ id ∈ request.inner.toList, Beginnable after begun.scope id ∧ Unclaimed after id ∧
       ∀ occurrence ∈ after.occurrences, occurrence.id = id → occurrence.scope = begun.scope := by
   intro id inner
@@ -85,12 +84,18 @@ theorem Begins.entry {before after : State} {request : BeginRequest} {role : Act
         reservation.occurrenceOrdinals (begins.table issuer)
     · exact rekeyed.occurrenceGrows issuer
     · exact issued.occurrenceGrows issuer
-  refine ⟨⟨issued _ below, fun occurrence member same => ?_⟩, ?_, fun occurrence member same => ?_⟩
+  refine ⟨⟨⟨issued _ below, fun occurrence member same => ?_⟩, fun occurrence member same staged => ?_⟩, ?_,
+    fun occurrence member same => ?_⟩
   · rcases begins.mem_occurrences member with old | rfl
     · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old same
       refine ⟨unbegun, by simpa [begins.items] using free, fun present => ?_, unjob⟩
       rw [begins.instances, begins.instances, begins.scope]
       exact instance_ (by simpa [scopeIds, begins.scopes, begins.scope] using present)
+    · exact absurd same other
+  · rcases begins.mem_occurrences member with old | rfl
+    · have reserved := (fits id named occurrence old same staged).1
+      have apart := (List.nodup_append.mp nodup).2.2
+      exact apart id (by simp [reserved]) id inner rfl
     · exact absurd same other
   · exact ⟨by simpa [Queued, begins.signals, begins.tokens] using unclaimed.1,
       by simpa [begins.signals] using unclaimed.2.1,
@@ -104,24 +109,24 @@ theorem Begins.entry {before after : State} {request : BeginRequest} {role : Act
 /-- Such a begin leaves the request's start Event reservation beginnable and unclaimed where its occurrence runs. -/
 theorem begin_entry {state : State} (formed : WellFormed program state) (request : BeginRequest) (role : ActivationRole)
     (sourceType : String) (stands : request.scope ∈ scopeIds state) (nodup : (names request).Nodup)
-    (admitted : ∀ id ∈ names request, Beginnable state request.scope id ∧ Unclaimed state id)
-    (placed : InnerPlaced state request) :
+    (admitted : ∀ id ∈ names request, Startable state request.scope id ∧ Unclaimed state id)
+    (placed : InnerPlaced state request) (fits : ∀ id ∈ names request, NamedFits state request id) :
     ∀ id ∈ request.inner.toList, Beginnable (state.beginOccurrence request role sourceType).1
         (state.beginOccurrence request role sourceType).2.scope id ∧
       Unclaimed (state.beginOccurrence request role sourceType).1 id ∧
       ∀ occurrence ∈ (state.beginOccurrence request role sourceType).1.occurrences, occurrence.id = id →
         occurrence.scope = (state.beginOccurrence request role sourceType).2.scope :=
-  (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).entry formed.issuer stands nodup admitted placed
+  (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).entry formed.issuer stands nodup admitted placed fits
 
 /-- A reservation in a scope occurrence that stands, which nothing queued names. -/
 theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (element : ElementId)
     (scope : ScopeOccurrenceId) (stands : scope ∈ scopeIds state) :
     WellFormed program (state.reserve element scope).1 ∧
       ∀ request, Queued (state.reserve element scope).1 request → (state.reserve element scope).2.id ∉ names request :=
-  (reserve_reserves state element scope).wellFormed formed stands
+  (reserve_reserves state element scope).wellFormed formed .flow stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
     ((reserve_reserves state element scope).reach formed.reach) (reserve_refs formed.refs element scope)
-    (fun _ => rfl) nofun nofun
+    (fun _ => .inl rfl) nofun
 
 /-- Starting an occurrence that no queued begin names and no open item waits on. -/
 theorem startReserved_wellFormed {state : State} (formed : WellFormed program state) {occurrence : Occurrence}
@@ -186,19 +191,21 @@ theorem startReserved_closeOwnItems_wellFormed {state : State} (formed : WellFor
 theorem admitted_signal {state : State} (formed : WellFormed program state) {request : BeginRequest} {unit : UnitKey}
     (found : state.queuedSignals[unit]? = some (.begin request)) :
     (names request).Nodup ∧ (∀ id ∈ names request,
-      Beginnable { state with queuedSignals := state.queuedSignals.erase unit } request.scope id ∧
+      Startable { state with queuedSignals := state.queuedSignals.erase unit } request.scope id ∧
         Unclaimed { state with queuedSignals := state.queuedSignals.erase unit } id) ∧
       InnerPlaced { state with queuedSignals := state.queuedSignals.erase unit } request ∧
-      BeginCovered { state with queuedSignals := state.queuedSignals.erase unit } request := by
+      BeginCovered { state with queuedSignals := state.queuedSignals.erase unit } request ∧
+      ∀ id ∈ names request, NamedFits { state with queuedSignals := state.queuedSignals.erase unit } request id := by
   have queued : Queued state request := .inl (mem_allSignals_of found)
   have taken : (allSignals state).Perm
       (.begin request :: allSignals { state with queuedSignals := state.queuedSignals.erase unit }) :=
     (values_erase_perm found).append_right _
   obtain ⟨nodup, beginnable⟩ := formed.claimed.named request queued
-  refine ⟨nodup, fun id named => ⟨(beginnable id named).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl (instanceOf_congr rfl rfl), ?_, ?_,
+  refine ⟨nodup, fun id named => ⟨(beginnable id named).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl (instanceOf_congr rfl rfl), ?_, ?_,
     fun completes => formed.settled.free queued named (SlotCompletes.shrink (before := state)
       (after := { state with queuedSignals := state.queuedSignals.erase unit }) rfl allSignals_unqueue completes)⟩,
-    formed.claimed.innerPlaced request queued, formed.covered.begins request queued⟩
+    formed.claimed.innerPlaced request queued, formed.covered.begins request queued,
+    fun id named => (beginnable id named).2⟩
   · intro other (claimed : Signal.begin other ∈ allSignals { state with queuedSignals := state.queuedSignals.erase unit } ∨
       Token.begin other ∈ allQueuedTokens state)
     rcases claimed with signal | token
@@ -212,20 +219,22 @@ theorem admitted_signal {state : State} (formed : WellFormed program state) {req
 theorem admitted_token {state : State} (formed : WellFormed program state) {request : BeginRequest} {unit : UnitKey}
     (found : state.queuedTokens[unit]? = some (.begin request)) :
     (names request).Nodup ∧ (∀ id ∈ names request,
-      Beginnable (state.takeToken unit) request.scope id ∧
+      Startable (state.takeToken unit) request.scope id ∧
         Unclaimed (state.takeToken unit) id) ∧
-      InnerPlaced (state.takeToken unit) request ∧ BeginCovered (state.takeToken unit) request := by
+      InnerPlaced (state.takeToken unit) request ∧ BeginCovered (state.takeToken unit) request ∧
+      ∀ id ∈ names request, NamedFits (state.takeToken unit) request id := by
   have member : Token.begin request ∈ allQueuedTokens state := mem_allQueuedTokens_of found
   have queued : Queued state request := .inr member
   have taken : (allQueuedTokens state).Perm (.begin request :: allQueuedTokens (state.takeToken unit)) := by
     rw [takeToken_eq]; exact (values_erase_perm found).append_right _
   rw [takeToken_eq] at taken ⊢
   obtain ⟨nodup, beginnable⟩ := formed.claimed.named request queued
-  refine ⟨nodup, fun id named => ⟨(beginnable id named).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl (instanceOf_congr rfl rfl), ?_, ?_,
+  refine ⟨nodup, fun id named => ⟨(beginnable id named).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl (instanceOf_congr rfl rfl), ?_, ?_,
     fun completes => formed.settled.free queued named
       (SlotCompletes.shrink (before := state) (after := _) rfl
         (fun _ member => member) completes)⟩,
-    formed.claimed.innerPlaced request queued, formed.covered.begins request queued⟩
+    formed.claimed.innerPlaced request queued, formed.covered.begins request queued,
+    fun id named => (beginnable id named).2⟩
   · intro other (claimed : Signal.begin other ∈ allSignals state ∨
       Token.begin other ∈ allQueuedTokens _) inOther
     rcases claimed with signal | token
@@ -237,24 +246,30 @@ theorem admitted_token {state : State} (formed : WellFormed program state) {requ
 
 /-- A queued completion completes nothing a queued begin names. -/
 theorem complete_unnamed {state : State} (formed : WellFormed program state) {id : OccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule}
+    {writes : Outputs} {rule : WriteRule}
     (completed : Signal.complete id leave writes rule ∈ allSignals state) :
     ∀ request, Queued state request → id ∉ names request :=
   fun request queued named => formed.claimed.uncompleted request id leave writes rule queued named completed
+
+/-- A queued completion completes nothing a queued begin names, and no staged instance (R-01). -/
+theorem complete_completable {state : State} (formed : WellFormed program state) {id : OccurrenceId} {leave : Leave}
+    {writes : Outputs} {rule : WriteRule}
+    (completed : Signal.complete id leave writes rule ∈ allSignals state) :
+    (∀ request, Queued state request → id ∉ names request) ∧
+      ∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ StagedInstance occurrence :=
+  ⟨complete_unnamed formed completed, (formed.queue.completes id leave writes rule completed).2⟩
 
 /-- A queued compensation may end as it asks once it leaves the queue. -/
 theorem resumable_signal {state : State} (formed : WellFormed program state) {scope : ScopeOccurrenceId}
     {activity : Option ElementId} {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Resume} {unit : UnitKey}
     (found : state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume))) :
-    Resumable { state with queuedSignals := state.queuedSignals.erase unit } scope resume :=
+    Resumable { state with queuedSignals := state.queuedSignals.erase unit } resume :=
   ⟨fun occurrence _ same => by
     subst same
     exact (formed.settled.queued scope activity trigger leave occurrence _ (mem_allSignals_of found)).transport
       (.refl _) (fun _ member _ => .inl member) fun _ queued =>
         queued.shrink (before := state) (after := { state with queuedSignals := state.queuedSignals.erase unit })
           allSignals_unqueue (fun _ member => member),
-    fun context same => formed.settled.grouped scope activity trigger leave context
-      (same ▸ mem_allSignals_of found),
     (formed.queue.compensates scope activity trigger leave _ (mem_allSignals_of found)).1⟩
 
 /-- A queued raise finds what its origin names and a settled host once it leaves the queue. -/

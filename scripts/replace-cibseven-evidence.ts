@@ -274,7 +274,7 @@ export async function isolateResourceBreaches<S extends Readonly<{ id: string }>
       return [{ kind: "failure", failure: breach }];
     }
     // A chunk's composition is arbitrary, so one costly scenario must not decide the fate of the others: in Verify run
-    // 43069801261 the chunk holding `cycle-compositions/automatic-loop-beyond-bound` (about 13 s of engine time alone)
+    // 43069801261 the chunk holding a since-removed 50000-iteration `cycle-compositions` witness (about 13 s of engine time alone)
     // exceeded the deadline, and in run 43235878488 `count-product-over-safe` exhausted the heap first, each aborting
     // the whole replacement. Splitting keeps both bounds and names the culprit.
     log(`CIB batch breached ${breach}; splitting ${scenarios.map(({ id }) => id).join(", ")}`);

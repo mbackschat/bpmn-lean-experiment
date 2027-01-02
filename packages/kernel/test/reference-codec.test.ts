@@ -34,8 +34,8 @@ const signalThrow: Json = {
 const everyOption: Json = {
   relations: ["CIB-EXT-0063"], evaluator: "juel", submission: "installsVariables", scopeChainSubmissionBytes: 4096,
   bounds: {
-    containerLevels: 5, containerMembers: 33, valueNodes: 257, canonicalBytes: 16385, textBytes: 1025,
-    instanceIdentityBytes: 1025, scriptAnswers: 65, closureSteps: 100001, closureWork: 10000001,
+    containerLevels: 5, containerMembers: 33, valueNodes: 257, canonicalBytes: 16385, textBytes: 1025, keyBytes: 1025,
+    instanceIdentityBytes: 1025, scriptAnswers: 65, listenerAnswers: 65, scriptOperations: 65, closureSteps: 100001, closureWork: 10000001,
   },
   undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
   technicalFailure: "incident", incidentProcessCancellation: true, continuationFailure: "incident",
@@ -43,21 +43,24 @@ const everyOption: Json = {
   multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", compensationOrder: "allAtOnce",
   compensationHandlerFailure: { selected: { code: "E1" } }, implicitCompensation: "everySubProcess",
   errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  cancelledInstanceCompensation: "compensable",
   transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
-  abnormalScopeEnd: "completesNormally", unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack",
+  abnormalScopeEnd: "completesNormally",
+  interruptedScopeEnd: "completed", unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack",
   errorCatchVariables: "eventScope",
   callBindingTime: "invocation", timerZone: "Europe/Berlin", multiInstanceBinding: "loopReferences",
-  effectResultValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
+  localValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused",
   inclusiveJoinReach: "outgoingOnly", branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite",
+  overtakenFiring: "refused",
   malformedTimer: "rollsBackArming", messageNames: "addresses", scopeStart: "required", signalNames: "addresses",
   signalPayload: "variables", signalDelivery: "occurrenceTargeted", conditionalStart: "submittedContext",
   calledElementResolution: "cibKey", messageThrowForms: "cibForms", deploymentErrors: "cibDeployment",
   handlerEscalation: "reentersHandler", taskDescription: "published", soleConditionalOutflow: "evaluated",
-  startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+  eventOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
   implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
-  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M", defaultJobRetries: 5,
+  initiator: "installsActor", structuredParameters: "built", taskOperations: "taskService", defaultRetryCycle: "R3/PT5M", defaultJobRetries: 5,
   inertExtensions: [
     { name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute", readOn: ["bpmn:ServiceTask"] },
   ],
@@ -68,7 +71,7 @@ function referencing(): Json {
   const program = withOptions(base(), everyOption);
   const called = append(program, start("CS"), catchEvent("CC", signalTrigger), end("CE", signalThrow),
     activity("CT", callWork({ calledQName: qName("Called", namespace) }), { incoming: [], outgoing: [], inputs: [
-      mapping("x", literalValue({ kind: "list", value: [{ kind: "double", bits: "18446744073709551615" }, { kind: "date", epochMs: "-1" }] })),
+      mapping("x", literalValue({ kind: "list", value: [{ kind: "double", bits: "9221120237041090560" }, { kind: "date", epochMs: "-1" }] })),
     ] }));
   return wired({
     ...called,
@@ -80,7 +83,7 @@ function referencing(): Json {
       definition: definitionRef("Called", { namespace, deployment: 2 }), children: ["CS", "CC", "CE", "CT"], variables: [],
       executable: true,
       declarations: [],
-      priorities: { job: null, task: null },
+      priorities: { job: null, task: null }, listeners: [],
     }],
   });
 }

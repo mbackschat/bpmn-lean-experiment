@@ -56,15 +56,15 @@ export function requireOperatorAuditExportRequestBodyLength(
   }
 }
 
-/** Produces the exact ASCII attachment filename selected for the v1 route. */
-export function operatorAuditExportFilename(processInstanceId: string): string {
+/** The exact ASCII name of the attachment. That of an export with gaps says so, since a file is passed on without the page that explains it. */
+export function operatorAuditExportFilename(processInstanceId: string, isWhole: boolean): string {
   if (typeof processInstanceId !== "string" || !processInstanceId.isWellFormed()) {
     throw new TypeError("operator audit filename identity must be well-formed Unicode");
   }
   const sanitized = processInstanceId
     .replace(/[^A-Za-z0-9._-]+/gu, "_")
     .slice(0, 80);
-  return `operator-audit-${sanitized.length === 0 ? "process-instance" : sanitized}.json`;
+  return `operator-audit-${isWhole ? "" : "INCOMPLETE-"}${sanitized.length === 0 ? "process-instance" : sanitized}.json`;
 }
 
 function matchesBaseSegments(segments: string[]): boolean {

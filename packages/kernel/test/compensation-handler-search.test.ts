@@ -13,7 +13,8 @@ import { test } from "node:test";
 import type { Outcome } from "@bpmn-lean/kernel";
 
 import {
-  boundary, compensationTrigger, end, errorTrigger, escalationTrigger, eventSubProcess, flow, loop, scope, start, variable,
+  boundary, compensationTrigger, end, errorTrigger, escalationTrigger, eventEnvelope, eventSubProcess, flow, loop, scope, start,
+  variable,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import type { Part } from "./compensation-support.ts";
@@ -123,6 +124,14 @@ test("a subject's boundary that catches at the handler's context writes its code
   const outcome = drive(subject({ bx, options: { undeclaredWrite: "atInstanceRoot" } }), complete("W"), complete("HR"));
   assert.deepEqual(waiting(outcome), ["After", "AtSubject"]);
   assert.deepEqual(new Map(variablesOf(committedState(outcome).variables)).get(rootScope), [["caught", { tag: "string", value: "UNDO" }]]);
+});
+
+// R-37 (`Propagation.contextFires`): admission refuses the mark (`job.asynchronous.boundary`), so the run is past it.
+test("a subject's boundary marked asyncBefore that catches at the handler's context stands its job in the record's scope occurrence", () => {
+  const marked = subject({ bx: { envelope: eventEnvelope({ asyncBefore: true }) } });
+  assert.deepEqual(waiting(drive(marked, complete("W"), complete("HR"))), ["After", "BX"]);
+  const ran = { kind: "timerFire", logicalTimeMs: 0, occurrence: { processInstanceId: "I", elementId: "BX", activation: 1, role: "job" } };
+  assert.deepEqual(waiting(drive(marked, complete("W"), complete("HR"), ran)), ["After", "AtSubject"]);
 });
 
 test("a subject's boundary that would fire into a scope occurrence that no longer declares it is refused", () => {

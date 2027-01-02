@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MiZeroParallelTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:begin-entry:mi-zero-parallel-timer">
+  <bpmn:process id="Process_MiZeroParallelTimer" name="A parallel Multi-Instance User Task of zero instances with an interrupting Timer boundary" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="F_Start_Review" sourceRef="Start" targetRef="Review" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality>0</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Expire" attachedToRef="Review">
+      <bpmn:timerEventDefinition id="Expire_Timer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT10S</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F_Review_After" sourceRef="Review" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:sequenceFlow id="F_After_Done" sourceRef="After" targetRef="Done" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:sequenceFlow id="F_Expire_TimedOut" sourceRef="Expire" targetRef="TimedOut" />
+    <bpmn:userTask id="TimedOut" name="TimedOut" />
+    <bpmn:sequenceFlow id="F_TimedOut_DoneTimedOut" sourceRef="TimedOut" targetRef="DoneTimedOut" />
+    <bpmn:endEvent id="DoneTimedOut" />
+  </bpmn:process>
+</bpmn:definitions>

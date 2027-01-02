@@ -15,10 +15,10 @@ The root `Process_Dispatch` starts with `priority`, then forks into two Calls:
 
 | Schedule | Case it exercises |
 |---|---|
-| [no-carrier-skips-nested-boundary](no-carrier-skips-nested-boundary.scenario.json) | `Plan` writes `carrier`, then the nested `Reserve` reports `noCarrier`, an Error that the `Book` boundary does not name and the `Route` boundary does; the `Spare` Call then runs. |
+| [no-carrier-skips-nested-boundary](no-carrier-skips-nested-boundary.scenario.json) | `Plan` writes `carrier`, then the nested `Reserve` reports `noCarrier`, an Error that the `Book` boundary does not name and the `Route` boundary does; the `Spare` Call then runs. The `Spare`'s own outcome is not claimed: a `Spare` whose `Gateway_Outcome` leaves by `Flow_Book_NoCarrier` instead of `Flow_Book_Booked` gives the same result. |
 | [no-slot-caught-by-nearest-boundary](no-slot-caught-by-nearest-boundary.scenario.json) | The nested `Reserve` reports `noSlot`, which the `Book` boundary inside `Process_Route` names, and the route is completed from `Rebook`. |
 | [slow-booking-escalation-two-levels](slow-booking-escalation-two-levels.scenario.json) | The nested `Reserve` reports `late`, an Escalation thrown two Call levels below the only boundary that names it. |
-| [timer-interrupts-while-book-called](timer-interrupts-while-book-called.scenario.json) | `Plan` writes `carrier`, the `Route` Timer fires while the nested `Reserve` is open, that `Reserve` is completed late, and the sibling `Spare` Call then runs. |
+| [timer-interrupts-while-book-called](timer-interrupts-while-book-called.scenario.json) | `Plan` writes `carrier`, the `Route` Timer fires while the nested `Reserve` is open, that `Reserve` is completed late, and the sibling `Spare` Call then runs. The `Spare`'s own outcome is not claimed: a `Spare` whose `Gateway_Outcome` leaves by `Flow_Book_NoCarrier` instead of `Flow_Book_Booked` gives the same result. |
 | [timer-interrupts-after-book-returned](timer-interrupts-after-book-returned.scenario.json) | The nested Call returns with a booked slot, the `Route` Timer fires while `Confirm` is open, `Confirm` is completed late, and the `Spare` Call then runs. |
 | [normal-return-baseline](normal-return-baseline.scenario.json) | Every Call returns normally, so the mapped outputs of both Calls and the continuation after each are available for comparison. |
 

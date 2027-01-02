@@ -38,7 +38,7 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
   const elements = new Map(mvpCapabilityCatalog.capabilities.map(({ id, element }) => [id, element]));
   const outsideTarget = Map.groupBy(outsideTargetFeatures, ({ capability }) => capability);
   const areas = new Map([...Map.groupBy(mvpBpmnRestrictions, ({ basis }) => restrictionArea(basis))]
-    .sort(([left], [right]) => left.localeCompare(right, "en")));
+    .sort(([left], [right]) => (left < right ? -1 : 1)));
 
   return (
     <section className={styles.panel} aria-labelledby="capabilities-heading">
@@ -71,7 +71,7 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
         <strong>Not a conformance claim.</strong> Each row is an exact, restricted executable variant. BPMN coverage, selected CIB compatibility evidence, and platform journey coverage remain separate measures.
       </aside>
       <aside className={styles.boundary} aria-label="Runtime qualification exceptions">
-        <strong>Runtime qualification exceptions.</strong> Three recorded runtime defects have no released correction and are accepted as disclosed exceptions: TD-001, where a read of a process can time out while Temporal evicts its Workflow Run; TD-002, where an input delivered during a read can be timed differently live and on replay; and TD-005, where a Script Task stopped by its timeout can abort its Worker process. A fourth, TD-003, a native crash during garbage collection, is corrected in the adopted Node release, but its separating witness has not run on Linux arm64, the evaluation image's platform. The Temporal defects ledger records each one.
+        <strong>Runtime qualification exceptions.</strong> Two recorded runtime defects have no released correction and are accepted as disclosed exceptions: TD-002, where an input delivered during a read can be timed differently live and on replay; and TD-005, where a Script Task stopped by its timeout can abort its Worker process. A third, TD-003, a native crash during garbage collection, is corrected in the adopted Node release, but its separating witness has not run on Linux arm64, the evaluation image's platform. The Temporal defects ledger records each one.
       </aside>
       <InlineDisclosure title="Implementation checkpoints">
       <div className={styles.beta}>
@@ -95,8 +95,8 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
         <section className={styles.families} aria-label="Executable BPMN element and semantic-variant overview">
           <p>{mvpCapabilityCatalog.capabilities.length} element variants in {families.size} families. Expand a family to inspect its restrictions and evidence.</p>
           <div className={styles.familyActions}>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set(families.keys()))}>Expand all families</Button>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set())}>Collapse all families</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set(families.keys()))}>Expand all families</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set())}>Collapse all families</Button>
           </div>
           {[...families].map(([family, capabilities]) => (
             <InlineDisclosure key={family} title={`${family} (${capabilities.length})`} isExpanded={expandedFamilies.has(family)} onExpandedChange={(expanded) => setExpandedFamilies((previous) => toggled(previous, family, expanded))}>
@@ -136,8 +136,8 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
         <section className={styles.families} aria-label="Refused BPMN forms by semantic area">
           <p>{mvpBpmnRestrictions.length} forms in {areas.size} semantic areas are refused when a definition is deployed. Each refusal names its stable refusal code; the basis names the semantics document and relation-register entries that record why.</p>
           <div className={styles.familyActions}>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set(areas.keys()))}>Expand all areas</Button>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set())}>Collapse all areas</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set(areas.keys()))}>Expand all areas</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set())}>Collapse all areas</Button>
           </div>
           {[...areas].map(([area, restrictions]) => (
             <InlineDisclosure key={area} title={`${area} (${restrictions.length})`} isExpanded={expandedAreas.has(area)} onExpandedChange={(expanded) => setExpandedAreas((previous) => toggled(previous, area, expanded))}>
@@ -176,8 +176,8 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
           <HostRestrictionTable kind={HostRestrictionKind.CallerError} caption="Hosted engine — errors in a request" />
         </section>
         <section className={styles.families} aria-label="Hosted engine configuration refusals">
-          <p>The hosted engine refuses a process that needs a capability its operator configured the Workers not to serve. No issue tracks these: the operator configures the Workers to serve the capability, or the process runs where they do.</p>
-          <HostRestrictionTable kind={HostRestrictionKind.Configuration} caption="Hosted engine — capabilities not configured" />
+          <p>The hosted engine refuses a process that needs a capability its operator configured the Workers not to serve, and every request while its population is not set up. No issue tracks these: the operator configures the Workers to serve the capability, or the process runs where they do, and the operator sets the population up.</p>
+          <HostRestrictionTable kind={HostRestrictionKind.Configuration} caption="Hosted engine — not configured or not set up" />
         </section>
         <section className={styles.families} aria-label="Hosted engine transient refusals">
           <p>These refusals end on their own as a population works through what it holds, so no issue tracks them: retry the request as you would retry a transport failure.</p>
@@ -324,7 +324,7 @@ function betaEvidenceLabel(evidenceKind: MuePreviewBetaEvidenceKindValue): strin
 function betaSurfaceLabel(surface: MuePreviewBetaProductSurfaceValue): string {
   switch (surface) {
     case MuePreviewBetaProductSurface.None:
-      return "No Product 2 executable surface";
+      return "No executable surface in the platform";
     case MuePreviewBetaProductSurface.About:
     case MuePreviewBetaProductSurface.DefinitionsAndTriggers:
     case MuePreviewBetaProductSurface.Operations:

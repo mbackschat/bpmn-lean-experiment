@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_HostNonInterruptingRead"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:host-non-interrupting-read">
+  <bpmn:message id="Message_Note" name="note" />
+  <bpmn:process id="Process_HostNonInterruptingRead" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Host" sourceRef="Start" targetRef="Host" />
+    <bpmn:userTask id="Host" name="Host" />
+    <bpmn:sequenceFlow id="Flow_Host_End" sourceRef="Host" targetRef="End" />
+    <bpmn:endEvent id="End" />
+    <bpmn:boundaryEvent id="Nudge" attachedToRef="Host" cancelActivity="false">
+      <bpmn:messageEventDefinition id="Definition_Nudge" messageRef="Message_Note" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_Nudge_Side" sourceRef="Nudge" targetRef="Side" />
+    <bpmn:userTask id="Side" name="Side">
+        <bpmn:extensionElements>
+          <camunda:inputOutput>
+            <camunda:outputParameter name="sideSawT">${execution.getVariable('t')}</camunda:outputParameter>
+          </camunda:inputOutput>
+        </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Side_SideEnd" sourceRef="Side" targetRef="SideEnd" />
+    <bpmn:endEvent id="SideEnd" />
+  </bpmn:process>
+</bpmn:definitions>

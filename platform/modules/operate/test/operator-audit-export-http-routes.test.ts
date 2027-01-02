@@ -35,7 +35,7 @@ test("serves exact canonical attachment bytes after authorization and confirmed 
   assert.equal(response?.headers.get("content-type"), "application/json; charset=utf-8");
   assert.equal(
     response?.headers.get("content-disposition"),
-    `attachment; filename="${operatorAuditExportFilename(operatorAuditInstance.processInstanceId)}"`,
+    `attachment; filename="${operatorAuditExportFilename(operatorAuditInstance.processInstanceId, true)}"`,
   );
   assert.deepEqual(
     new Uint8Array(await response!.arrayBuffer()),
@@ -44,6 +44,18 @@ test("serves exact canonical attachment bytes after authorization and confirmed 
   assert.deepEqual(calls.surfaces, [OperationsAuthorizationSurface.OperatorAudit]);
   assert.deepEqual(calls.registrations, [operatorAuditInstance.processInstanceId]);
   assert.deepEqual(calls.exports, [operatorAuditInstance.processInstanceId]);
+});
+
+test("names an export with gaps INCOMPLETE, whichever of its two lists has them", async () => {
+  const whole = operatorAuditExport();
+  const gap = { marks: [{ kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 0, missing: 2, notCopied: 0 } } as const;
+  for (const list of ["work", "incidentActions"] as const) {
+    const exportBytes = serializeOperatorAuditExport({ ...whole, [list]: { ...whole[list], ...gap } }, operatorAuditInstance);
+    const response = await createRoutes(counters(), { exportBytes }).handle(request(operatorAuditExportPath(operatorAuditInstance.processInstanceId)));
+    assert.equal(response?.status, 200);
+    assert.equal(response?.headers.get("content-disposition"), 'attachment; filename="operator-audit-INCOMPLETE-Instance_1.json"', list);
+    assert.deepEqual(new Uint8Array(await response!.arrayBuffer()), exportBytes);
+  }
 });
 
 test("denies before confirmed lookup or audit work", async () => {
@@ -66,8 +78,11 @@ test("distinguishes unknown confirmed identity, audit unavailability, and intern
   assert.deepEqual(missingCalls.exports, []);
 
   const unavailableCalls = counters();
+  const exportFailure = new Error("snapshot failed");
+  const unavailableReports = recordingInternalFailures();
   const unavailable = await createRoutes(unavailableCalls, {
-    exportFailure: new Error("snapshot failed"),
+    exportFailure,
+    reportInternalFailure: unavailableReports.reporter,
   }).handle(request(operatorAuditExportPath(operatorAuditInstance.processInstanceId)));
   assert.equal(unavailable?.status, 503);
   await assertError(
@@ -75,6 +90,7 @@ test("distinguishes unknown confirmed identity, audit unavailability, and intern
     "operatorAuditUnavailable",
     OperatorAuditUnavailableMessage,
   );
+  assert.deepEqual(unavailableReports.reports.map(({ error }) => error), [exportFailure]);
 
   for (const failure of ["actor", "authorization", "registration"] as const) {
     const calls = counters();
@@ -149,10 +165,16 @@ test("refuses private host-field bytes returned across the HTTP service boundary
       ...operatorAuditExport(),
       nestedPrivateHostFact: { [privateField]: `private-${privateField}` },
     }));
-    const response = await createRoutes(calls, { exportBytes }).handle(request(
+    const recorded = recordingInternalFailures();
+    const response = await createRoutes(calls, {
+      exportBytes,
+      reportInternalFailure: recorded.reporter,
+    }).handle(request(
       operatorAuditExportPath(operatorAuditInstance.processInstanceId),
     ));
     assert.equal(response?.status, 503, privateField);
+    assert.equal(recorded.reports.length, 1, privateField);
+    assert.equal(String(recorded.reports[0]!.error).includes(`private-${privateField}`), false);
     await assertError(response, "operatorAuditUnavailable", OperatorAuditUnavailableMessage);
   }
 });

@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import type { ProcessStop } from "./execution-publications.js";
 import type { PublicationIdentity } from "./publication-identity.js";
 
 export type FlowNodeOccurrencePublicationRequest = DeepReadonly<{
@@ -81,10 +82,19 @@ export type FlowNodeOccurrenceEnd = DeepReadonly<{
 }>;
 
 /**
+ * A firing an interruption of the same evaluation overtook: its Event occurred, and its work was cancelled before it
+ * began, so `occurrence` never starts (BPMN 2.0.2 §13.4.4 orders no simultaneous triggers).
+ */
+export type DroppedFiring = DeepReadonly<{
+  occurrence: FlowNodeOccurrenceKey;
+  interruptedBy: FlowNodeOccurrenceKey;
+}>;
+
+/**
  * The occurrences one micro-step began and ended, those it leaves in BPMN's Ready state (`ready`, absent when none):
  * begun, their InputSet unavailable, so no work is offered (PD2), and those it moves from Ready to Active (`activated`,
- * absent when none) because a write made their InputSet available (BPMN 2.0.2 §10.4.2), and the process instances it
- * began (`instances`, absent when none). A started occurrence not ended is Active unless it was made Ready and not yet
+ * absent when none) because a write made their InputSet available (BPMN 2.0.2 §10.4.2), the process instances it
+ * began (`instances`, absent when none), and the firings it dropped (`dropped`, absent when none). A started occurrence not ended is Active unless it was made Ready and not yet
  * activated; a Ready one otherwise ends only by removal, as cancelled. `revision` positions the transition in the
  * publication.
  */
@@ -95,11 +105,12 @@ export type FlowNodeOccurrenceTransition = DeepReadonly<{
   ready?: FlowNodeOccurrenceKey[];
   activated?: FlowNodeOccurrenceKey[];
   instances?: ProcessInstanceRecord[];
+  dropped?: DroppedFiring[];
 }>;
 
 /**
- * The occurrence facts of one committed input, over the same revisions as its execution batch; `transitions` is
- * empty when the input began and ended no occurrence.
+ * The occurrence facts of one execution batch, over the same revisions; `transitions` is empty when these micro-steps
+ * began and ended no occurrence.
  */
 export type FlowNodeOccurrenceBatch = DeepReadonly<{
   commandId: string;
@@ -125,13 +136,14 @@ export const FlowNodeOccurrencePublicationResultKind = {
   IntegrityFailure: "integrityFailure",
 } as const;
 
+/** As `ExecutionPublicationResult`. */
 export type FlowNodeOccurrencePublicationResult = DeepReadonly<
   | {
       kind: typeof FlowNodeOccurrencePublicationResultKind.Available;
       page: FlowNodeOccurrencePage;
     }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.NotFound }
-  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable }
-  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Gap }
+  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine; paused?: true }
+  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Gap; retainedAfterRevision: number; early: boolean }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.IntegrityFailure }
 >;

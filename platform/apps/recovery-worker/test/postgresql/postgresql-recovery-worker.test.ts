@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 
 import {
   createPostgresqlRuntime,
+  platformSchemaEpoch,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
@@ -21,8 +22,8 @@ import {
 
 import {
   checkRecoveryWorkerReadiness,
-  RECOVERY_WORKER_SCHEMA_EPOCH,
 } from "@bpmn-lean/platform-recovery-worker";
+import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
 const connectionString = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -83,7 +84,7 @@ if (connectionString === undefined) {
         WHERE singleton = true
       `,
     });
-    assert.deepEqual(epoch.rows, [{ epoch: RECOVERY_WORKER_SCHEMA_EPOCH }]);
+    assert.deepEqual(epoch.rows, [{ epoch: platformSchemaEpoch }]);
     const readinessLeases = await first.query({
       text: `
         SELECT count(*)::integer AS count
@@ -95,7 +96,7 @@ if (connectionString === undefined) {
     context.diagnostic(JSON.stringify({
       evidence: "horizon-1-recovery-bounded-readiness",
       postgresqlMajor: 18,
-      schemaEpoch: RECOVERY_WORKER_SCHEMA_EPOCH,
+      schemaEpoch: platformSchemaEpoch,
       retainedPopulation,
       workerReplicas: 1,
       batchSize: 1,
@@ -118,25 +119,32 @@ if (connectionString === undefined) {
     const firstStore = new PostgresqlRecoveryLeaseStore(first);
     const secondStore = new PostgresqlRecoveryLeaseStore(second);
     const [firstClaims, secondClaims] = await Promise.all([
-      firstStore.claimCandidates(claim(candidateKeys, "worker-one", 100)),
-      secondStore.claimCandidates(claim(candidateKeys, "worker-two", 100)),
+      claimDue(firstStore, claim(candidateKeys, "worker-one", 30_000)),
+      claimDue(secondStore, claim(candidateKeys, "worker-two", 30_000)),
     ]);
     assert.equal(firstClaims.length, 1);
     assert.equal(secondClaims.length, 1);
-    const original = firstClaims[0]!;
+    const peer = firstClaims[0]!;
     const survivor = secondClaims[0]!;
-    assert.notDeepEqual(original.itemKey, survivor.itemKey);
+    assert.notDeepEqual(peer.itemKey, survivor.itemKey);
     assert.equal(
       await secondStore.complete(survivor, async (session) => {
         await insertFact(session, "survivor");
       }),
       LeaseMutationResult.Applied,
     );
-
-    await first.query({ text: "SELECT pg_sleep(0.12)" });
-    const [reclaimed] = await secondStore.claimCandidates(
-      claim([original.itemKey], "reclaimer", 30_000),
+    assert.equal(
+      await firstStore.complete(peer, async () => undefined),
+      LeaseMutationResult.Applied,
     );
+
+    // The dead lease is separate from the disjoint pair: a lease short enough to wait out could be taken over by the
+    // second concurrent claim on a stalled host.
+    const deadKey = new TextEncoder().encode("candidate\u0000dead");
+    const [original] = await claimDue(firstStore, claim([deadKey], "worker-one", 100));
+    assert.ok(original);
+    await first.query({ text: "SELECT pg_sleep(0.12)" });
+    const [reclaimed] = await claimDue(secondStore, claim([original.itemKey], "reclaimer", 30_000));
     assert.ok(reclaimed);
     assert.equal(reclaimed.attempt, 2);
     assert.deepEqual(reclaimed.itemKey, original.itemKey);
@@ -168,7 +176,7 @@ if (connectionString === undefined) {
       evidence: "horizon-1-recovery-workers",
       ...database,
       workerReplicas: 2,
-      candidateCount: candidateKeys.length,
+      candidateCount: candidateKeys.length + 1,
       batchSize: 1,
       initialLeaseDurationMs: 100,
       reclaimLeaseDurationMs: 30_000,
@@ -224,7 +232,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
   });
   assert.deepEqual(result.rows, [{
     postgresql_major: 18,
-    schema_epoch: RECOVERY_WORKER_SCHEMA_EPOCH,
+    schema_epoch: platformSchemaEpoch,
   }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,

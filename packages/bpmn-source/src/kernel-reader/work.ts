@@ -4,10 +4,10 @@ import { envelopeFor, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import {
   activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
-  operationOf,
+  operationOf, taskListeners,
 } from "./binding.js";
 import {
-  associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
+  associationMapping, associationMappings, associationTargetId, associationTargetItem, connectorOf, inputOutputParameters, itemDecl, javaTrim,
   valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { messageTrigger } from "./events.js";
@@ -38,6 +38,7 @@ function serviceWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     fields: fieldInjections(ctx, element),
     taskDefinition: false,
     properties: extensionProperties(ctx, element),
+    connector: connectorOf(ctx, element),
   } });
 }
 
@@ -52,7 +53,7 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
   return ctor("service", {
     payload: {
       protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, keyed: false, declared: null, delegateRoot: null, resultVariable: null,
-      fields: [], taskDefinition: true, properties: [],
+      fields: [], taskDefinition: true, properties: [], connector: null,
     },
   });
 }
@@ -98,6 +99,13 @@ function description(element: ElementRecord): KernelJson {
   return valueSource(joined);
 }
 
+/** The task's Properties, each without a write: the reader refuses one whose `camunda:` attributes declare a write (R-51). */
+function taskProperties(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const properties = ctx.taskProperties(element);
+  if (properties.length > 0) ctx.readStandard(element, "properties");
+  return properties.map((property) => ({ id: requireId(property), name: text(property, "name"), write: null }));
+}
+
 function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("user", { payload: {
     name: optionalSource(text(element, "name")),
@@ -109,6 +117,8 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
     description: description(element),
+    taskListeners: taskListeners(ctx, element),
+    properties: taskProperties(ctx, element),
   } });
 }
 
@@ -119,7 +129,7 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 export const calledQName = (definitions: ElementRecord, element: ElementRecord): QualifiedName | null =>
   qualifiedName(element, definitions, text(element, "calledElement") ?? "");
 
-enum CallBindingKind {
+export enum CallBindingKind {
   Latest = "latest",
   Deployment = "deployment",
   Version = "version",
@@ -155,7 +165,7 @@ function tenantSource(ctx: ReadContext, element: ElementRecord, attribute: strin
 }
 
 /** BPMN Call Activity data: a Call's DataInput or DataOutput corresponds by position to the called Process's (§10.3.6). */
-function correspondingData(call: ElementRecord, called: ElementRecord | undefined, key: "dataInputs" | "dataOutputs", id: string | null): string | null {
+export function correspondingData(call: ElementRecord, called: ElementRecord | undefined, key: "dataInputs" | "dataOutputs", id: string | null): string | null {
   const own = list(asElement(call.ioSpecification) ?? {}, key);
   const position = own.findIndex((entry) => entry.id === id);
   const counterpart = position < 0 ? undefined : list(asElement(called?.ioSpecification) ?? {}, key)[position];
@@ -168,9 +178,9 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const inCopies = variableCopies(element, ctx.extensions(element, "in"));
   const outCopies = variableCopies(element, ctx.extensions(element, "out"));
   // Each association reads as any other: its transformation, or its one source, or `unsourced` (`associationMapping`).
-  const dataInputs = list(element, "dataInputAssociations").map((association) => associationMapping(ctx, association,
+  const dataInputs = ctx.dataInputAssociations(element).map((association) => associationMapping(ctx, association,
     String(correspondingData(element, called, "dataInputs", associationTargetId(association))), itemName));
-  const dataOutputs = list(element, "dataOutputAssociations").map((association) => associationMapping(ctx, association,
+  const dataOutputs = ctx.dataOutputAssociations(element).map((association) => associationMapping(ctx, association,
     String(associationTargetItem(association)), (source) => String(correspondingData(element, called, "dataOutputs", optionalId(source)))));
   return ctor("call", { payload: {
     calledElement: valueSource(text(element, "calledElement") ?? ""),
@@ -219,6 +229,7 @@ function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     messageRef: optionalId(message ?? {}),
     operationRef: optionalId(operation ?? {}),
     properties: extensionProperties(ctx, element),
+    connector: connectorOf(ctx, element),
   } });
 }
 
@@ -315,7 +326,8 @@ function workOf(ctx: ReadContext, element: ElementRecord, kind: ActivityKind): R
     case FlowElementKind.BusinessRuleTask: {
       const decisionRef = ctx.attribute(element, "decisionRef");
       if (decisionRef !== null) return { work: ruleWork(ctx, element, decisionRef), sourceType: kind };
-      return declaredImplementation(ctx, element) !== null
+      // A connector makes the task Service-Task-like as a declared implementation does (`BpmnParse.java:4763-4776`).
+      return declaredImplementation(ctx, element) !== null || ctx.extensions(element, "connector").length > 0
         ? { work: serviceWork(ctx, element), sourceType: kind }
         : { work: ruleWork(ctx, element, ""), sourceType: kind };
     }
@@ -328,9 +340,10 @@ function workOf(ctx: ReadContext, element: ElementRecord, kind: ActivityKind): R
 export function readActivityData(ctx: ReadContext, element: ElementRecord, withAssociations: boolean): Readonly<Record<string, KernelJson>> {
   const loop = readMultiInstance(ctx, element);
   const parameters = inputOutputParameters(ctx, element);
-  const open = (key: string): ElementRecord[] => withAssociations ? list(element, key).filter((association) => !loop.folded.has(association)) : [];
-  const inputs = associationMappings(ctx, open("dataInputAssociations"));
-  const outputs = associationMappings(ctx, open("dataOutputAssociations"));
+  const open = (associations: ReadonlyArray<ElementRecord>): ElementRecord[] =>
+    withAssociations ? associations.filter((association) => !loop.folded.has(association)) : [];
+  const inputs = associationMappings(ctx, open(ctx.dataInputAssociations(element)));
+  const outputs = associationMappings(ctx, open(ctx.dataOutputAssociations(element)));
   return {
     inputs: [...inputs, ...parameters.inputs],
     outputs: [...outputs, ...parameters.outputs],

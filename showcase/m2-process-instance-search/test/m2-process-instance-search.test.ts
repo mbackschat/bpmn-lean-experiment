@@ -51,6 +51,7 @@ import {
   requireOnlyNewIdentity,
   waitForOnlyNewWorkflow,
   waitForWorkflow,
+  giveUpAfterMs,
 } from "./temporal-support.ts";
 import type { TemporalWorkflowExecution } from "./temporal-support.ts";
 
@@ -83,8 +84,6 @@ const messageSourceUrl = new URL(
 
 test("searches three confirmed Product 2 starts without discovering private Temporal starts", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m2-process-search-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
   const environment = await withDeadline(
     createCachedLocalEnvironment({
       identity: `bpmn-m2-process-search-service-${process.pid}`,
@@ -93,6 +92,9 @@ test("searches three confirmed Product 2 starts without discovering private Temp
     environmentStartupDeadlineMs,
     "M2 Process-instance search Temporal environment startup",
   );
+  // Taken after Temporal's start, which picks free ports of its own.
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
   const namespace = environmentNamespace(environment);
   const client = environment.client;
   let platform: PlatformServerRuntime | undefined;
@@ -259,6 +261,8 @@ test("searches three confirmed Product 2 starts without discovering private Temp
       dataDirectory,
       environment.address,
       namespace,
+      // The operations group alone deploys and plans; what is checked from here on is what the others see.
+      ["reviewers"],
     );
 
     const secondPage = await searchProcessInstances(origin, {
@@ -289,7 +293,7 @@ test("searches three confirmed Product 2 starts without discovering private Temp
       processInstanceId: externalInstanceId,
     });
     searchCaptures.push(outside);
-    assert.deepEqual(outside.value, { instances: [], nextCursor: null });
+    assert.deepEqual(outside.value, { instances: [], takenUp: [], released: [], nextCursor: null });
 
     assertSearchCapturesArePublic(searchCaptures, [
       privateScheduleId,
@@ -388,7 +392,7 @@ async function waitForStartedSchedule(
   scheduleId: string,
 ): Promise<Awaited<ReturnType<typeof getDefinitionSchedule>>> {
   let latest: Awaited<ReturnType<typeof getDefinitionSchedule>> | undefined;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await getDefinitionSchedule(origin, definition, scheduleId);
     if (latest.value.status === DefinitionScheduleStatus.Started) {
       return latest;
@@ -403,7 +407,7 @@ async function waitForAcceptedPublication(
   publicationId: string,
 ): Promise<Awaited<ReturnType<typeof getMessageStartPublication>>> {
   let latest: Awaited<ReturnType<typeof getMessageStartPublication>> | undefined;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await getMessageStartPublication(origin, publicationId);
     if (latest.value.status === MessageStartPublicationStatus.Accepted) {
       return latest;
@@ -587,6 +591,7 @@ async function startPlatform(
   dataDirectory: string,
   temporalAddress: string,
   temporalNamespace: string,
+  fakeActorGroups: readonly string[] = ["reviewers", "operators"],
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
@@ -595,15 +600,17 @@ async function startPlatform(
     publicOrigin: origin,
     dataDirectory,
     maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 5_000,
     temporalAddress,
+    temporalTls: null,
     temporalNamespace,
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
+    fakeActorGroups,
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
+    // The schedule alone starts the occurrence.
+    timerStartDefault: "held",
   });
   try {
     assert.equal(await runtime.listen(), origin);

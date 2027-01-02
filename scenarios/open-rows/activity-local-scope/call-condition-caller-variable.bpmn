@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CallConditionCallerVariable"
+  targetNamespace="urn:bpmn-lean:scenarios:activity-local-scope">
+  <bpmn:process id="Process_Request" isExecutable="true">
+    <bpmn:startEvent id="Start_Request" />
+    <bpmn:callActivity id="Check" name="Check" calledElement="Process_Check" default="Flow_Reject" />
+    <bpmn:sequenceFlow id="Flow_Request" sourceRef="Start_Request" targetRef="Check" />
+    <bpmn:userTask id="Accept" name="Accept" />
+    <bpmn:userTask id="Reject" name="Reject" />
+    <bpmn:endEvent id="End_Accepted" />
+    <bpmn:endEvent id="End_Rejected" />
+    <bpmn:sequenceFlow id="Flow_Accept" sourceRef="Check" targetRef="Accept">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${eligible}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Reject" sourceRef="Check" targetRef="Reject" />
+    <bpmn:sequenceFlow id="Flow_Accepted" sourceRef="Accept" targetRef="End_Accepted" />
+    <bpmn:sequenceFlow id="Flow_Rejected" sourceRef="Reject" targetRef="End_Rejected" />
+  </bpmn:process>
+  <bpmn:process id="Process_Check" isExecutable="true">
+    <bpmn:startEvent id="Start_Check" />
+    <bpmn:userTask id="Assess" name="Assess" />
+    <bpmn:endEvent id="End_Check" />
+    <bpmn:sequenceFlow id="Flow_Assess" sourceRef="Start_Check" targetRef="Assess" />
+    <bpmn:sequenceFlow id="Flow_Assessed" sourceRef="Assess" targetRef="End_Check" />
+  </bpmn:process>
+</bpmn:definitions>

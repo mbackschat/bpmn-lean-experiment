@@ -9,6 +9,7 @@ import type {
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import {
   decodeStoredAction,
+  outcomeEffect,
   sameJson,
   snapshotActionResult,
   snapshotAuditEvent,
@@ -20,10 +21,6 @@ export type PostgresqlIncidentActionRecoveryStorage = Readonly<{
     session: PostgresqlSession,
     actionId: string,
   ) => Promise<StoredIncidentAction | null>;
-  getReservedAuditDelivery: (
-    session: PostgresqlSession,
-    binding: IncidentActionBinding,
-  ) => Promise<Readonly<{ kind: "pending" | "acknowledged" }>>;
   recordOutbox: (
     session: PostgresqlSession,
     audit: IncidentAuditEvent,
@@ -40,7 +37,7 @@ export async function applyPostgresqlIncidentRecoverySubmission(
   storage: PostgresqlIncidentActionRecoveryStorage,
   session: PostgresqlSession,
   expectedValue: StoredIncidentAction,
-): Promise<void> {
+): Promise<boolean> {
   const expected = snapshotStoredAction(expectedValue);
   if (expected.state !== "reserved" && expected.state !== "indeterminate") {
     throw new TypeError("recovery submission requires one undispatched action");
@@ -49,21 +46,12 @@ export async function applyPostgresqlIncidentRecoverySubmission(
     session,
     expected.binding.actionId,
   );
-  if (current === null) return;
+  if (current === null) return false;
   requireSameRecoveryBinding(current, expected);
   if (
     current.state !== expected.state ||
     !sameJson(current.result, expected.result)
-  ) return;
-  const audit = await storage.getReservedAuditDelivery(
-    session,
-    expected.binding,
-  );
-  if (audit.kind !== "acknowledged") {
-    throw new OperateIncidentIntegrityError(
-      "reserved audit lost acknowledgement before recovery",
-    );
-  }
+  ) return false;
   const updated = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_actions
@@ -76,6 +64,7 @@ export async function applyPostgresqlIncidentRecoverySubmission(
     ],
   });
   requireOneRecoveryMutation(updated.rowCount, "submission");
+  return true;
 }
 
 /** Applies one exact prepared Product 1 outcome and its outbox row behind the lease fence. */
@@ -105,20 +94,18 @@ export async function applyPostgresqlIncidentRecoveryOutcome(
   );
   if (current === null) return;
   requireSameRecoveryBinding(current, expected);
-  if (
-    current.state !== expected.state ||
-    !sameJson(current.result, expected.result)
-  ) return;
+  if (outcomeEffect(current, result) !== "record") return;
   const updated = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_actions
       SET state = $1, result_json = $2
-      WHERE action_id = $3 AND state = 'submitting'
+      WHERE action_id = $3 AND state = $4
     `,
     values: [
       result.state,
       JSON.stringify(result),
       encodePostgresqlByteText(expected.binding.actionId),
+      current.state,
     ],
   });
   requireOneRecoveryMutation(updated.rowCount, "outcome");

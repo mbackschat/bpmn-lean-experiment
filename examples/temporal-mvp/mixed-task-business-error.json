@@ -9,7 +9,7 @@
       "id": "invoice-handlers",
       "sha256": "a4cdddb70514053358a10ae15fd439a0c3ed115b3d2b7bba2eac6f7c732c695a"
     },
-    "limits": { "maxBytes": 1048576, "parserDeadlineMs": 1000 }
+    "limits": { "maxBytes": 1048576 }
   },
   "process": {
     "instanceId": "MvpExample_mixed_task_business_error_1",

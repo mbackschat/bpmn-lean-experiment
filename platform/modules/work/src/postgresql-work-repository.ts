@@ -1,3 +1,4 @@
+import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
@@ -24,6 +25,7 @@ import type {
   WorkReleaseTransitionResult,
   WorkTaskReference,
 } from "./work-contracts.js";
+import { removeFinishedTask } from "./postgresql-finished-tasks.js";
 import {
   applyPostgresqlWorkAuditAcknowledgement,
 } from "./postgresql-work-audit-recovery-storage.js";
@@ -45,12 +47,14 @@ import {
   readCompletion,
   readRegistration,
   retryIdentityRace,
+  mayHaveBeenSent,
   taskPredicate,
   writeClaim,
   writeOutbox,
 } from "./postgresql-work-storage.js";
 import {
   completionResult,
+  isStoredWorkDamage,
   requireObservation,
   requirePositiveSafeInteger,
   requireString,
@@ -60,15 +64,28 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  holdsClaim,
+  outcomeDisposition,
+  releaseHindrance,
+  releaseResult,
   requireCompletionAudit,
+  settledCompletion,
+  validateCompletionOutcome,
   validateClaimInput,
   validateReleaseInput,
 } from "./work-transition-values.js";
 import { requireWorkAuditDeliveryLimit } from "./work-audit-delivery-values.js";
 
-/** Shared PostgreSQL Work persistence over a runtime owned by its composition root. */
+/** Shared PostgreSQL Work persistence over a runtime owned by its composition root, or over one recovery attempt's fence. */
 export class PostgresqlWorkRepository {
-  constructor(private readonly runtime: PostgresqlRuntime) {}
+  /**
+   * `submissionOwnedForMs` is how long, by the database's clock, a submission stays with the process that began it before
+   * this repository's owner may take it over. A user who asks again waits for nobody.
+   */
+  constructor(
+    private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">,
+    private readonly submissionOwnedForMs = 0,
+  ) {}
 
   async recordConfirmedProcessInstance(
     publication: ConfirmedProcessWorkPublication,
@@ -156,7 +173,8 @@ export class PostgresqlWorkRepository {
     if (retainedRow === undefined) {
       throw new WorkRepositoryIntegrityError("confirmed Work registration disappeared");
     }
-    const registration = decodePostgresqlRegistration(retainedRow);
+    // One that was deleted since was registered as well.
+    const registration = decodePostgresqlRegistration(retainedRow.observation === "deleted" ? { ...retainedRow, observation: "closed" } : retainedRow);
     const ordinal = requirePositiveSafeInteger(
       numeric(retainedRow.population_ordinal),
       "population_ordinal",
@@ -170,14 +188,12 @@ export class PostgresqlWorkRepository {
     }
   }
 
-  async listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>> {
-    const result = await this.runtime.query({
-      text: `
-        SELECT * FROM bpmn_platform.work_processes
-        ORDER BY process_instance_id ASC
-      `,
-    });
-    return result.rows.map(decodePostgresqlRegistration);
+  async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
+    return await readRegistration(
+      this.runtime,
+      requireString(processInstanceId, "processInstanceId"),
+      false,
+    );
   }
 
   async recordObservation(
@@ -190,7 +206,7 @@ export class PostgresqlWorkRepository {
       text: `
         UPDATE bpmn_platform.work_processes
         SET observation = CASE
-          WHEN observation = 'closed' THEN 'closed'
+          WHEN observation IN ('closed', 'deleted') THEN observation
           ELSE $1
         END
         WHERE process_instance_id = $2
@@ -218,7 +234,7 @@ export class PostgresqlWorkRepository {
   async getClaimReleaseAction(
     actionId: string,
   ): Promise<StoredWorkClaimReleaseAction | null> {
-    return await readAction(this.runtime, requireString(actionId, "actionId"), false);
+    return await readAction(this.runtime, requireString(actionId, "actionId"));
   }
 
   async claimTask(input: WorkClaimTransitionInput): Promise<WorkClaimTransitionResult> {
@@ -226,12 +242,12 @@ export class PostgresqlWorkRepository {
     validateClaimInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
-        const retained = await readAction(session, input.actionId, true);
+        const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedClaim(session, input, task, retained);
         }
-        const current = await lockClaim(session, task);
-        const concurrent = await readAction(session, input.actionId, true);
+        const current = await lockClaim(session, task, input.namedPerson);
+        const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedClaim(session, input, task, concurrent, current);
         }
@@ -265,24 +281,22 @@ export class PostgresqlWorkRepository {
     validateReleaseInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
-        const retained = await readAction(session, input.actionId, true);
+        const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedRelease(session, input, task, retained);
         }
-        const current = await lockClaim(session, task);
-        const concurrent = await readAction(session, input.actionId, true);
+        const current = await lockClaim(session, task, input.namedPerson);
+        const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedRelease(session, input, task, concurrent);
         }
-        if (current.claim === null) return { kind: "notFound" };
-        if (current.claim.actorId !== input.actorId ||
-            current.claim.generation !== input.generation) {
-          await writeOutbox(session, input.audit.conflict);
-          return { kind: "conflict" };
+        const hindrance = releaseHindrance(current, input) ?? (await mayHaveBeenSent(session, task, input.generation) ? "completionUnderway" : null);
+        if (hindrance !== null) {
+          if (hindrance !== "notFound") await writeOutbox(session, input.audit.conflict);
+          return { kind: hindrance };
         }
-        const generation = current.claimGeneration + 1;
-        const result = { taskId: task.taskId, claimGeneration: generation, released: true as const };
-        await writeClaim(session, task, generation, null);
+        const result = releaseResult(input, task);
+        await writeClaim(session, task, result.claimGeneration, null);
         await insertAction(
           session,
           input.actionId,
@@ -319,17 +333,14 @@ export class PostgresqlWorkRepository {
             ? { kind: "retained", action: retained }
             : { kind: "conflict" };
         }
-        const claim = await lockClaim(session, binding.task);
+        const claim = await lockClaim(session, binding.task, input.namedPerson);
         const concurrent = await readCompletion(session, binding.actionId, true);
         if (concurrent !== null) {
           return sameJson(concurrent.binding, binding)
             ? { kind: "retained", action: concurrent }
             : { kind: "conflict" };
         }
-        if (claim.claim?.actorId !== binding.actorId ||
-            claim.claim.generation !== binding.claimGeneration) {
-          return { kind: "notFound" };
-        }
+        if (!holdsClaim(claim, binding)) return { kind: "notFound" };
         const active = await session.query({
           text: `
             SELECT action_id FROM bpmn_platform.work_completions
@@ -339,14 +350,14 @@ export class PostgresqlWorkRepository {
           `,
           values: [...taskSqlValues(binding.task), binding.claimGeneration],
         });
-        if (active.rows.length !== 0) return { kind: "conflict" };
+        if (active.rows.length !== 0) return { kind: "completionUnderway" };
         await session.query({
           text: `
             INSERT INTO bpmn_platform.work_completions (
               action_id, actor_id, hosting_process_instance_id,
               task_process_instance_id, element_id, activation,
-              claim_generation, binding_json, state, result_json
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', NULL)
+              claim_generation, binding_json, state, result_json, submission_started_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', NULL, clock_timestamp())
           `,
           values: [
             text(binding.actionId, "actionId"),
@@ -369,24 +380,62 @@ export class PostgresqlWorkRepository {
     actionId: string,
     expectedBinding: WorkCompletionBinding,
   ): Promise<WorkCompletionSubmissionResult> {
+    return await this.#acquireSubmission(actionId, expectedBinding, false);
+  }
+
+  /** Takes over a submission nobody answers for any more, and stores that its answer was lost. */
+  async resumeCompletionSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+  ): Promise<WorkCompletionSubmissionResult> {
+    return await this.#acquireSubmission(actionId, expectedBinding, true);
+  }
+
+  async #acquireSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+    interrupted: boolean,
+  ): Promise<WorkCompletionSubmissionResult> {
     const binding = snapshotCompletionBinding(expectedBinding);
     if (binding.actionId !== actionId) return { kind: "conflict" };
     return await this.runtime.transaction(async (session) => {
+      const observed = await readCompletion(session, actionId, false);
+      if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
+      // The claim's lock comes before the action's, as everywhere; an action that was sent once needs no claim any more.
+      // Its reservation has stored who holds the task, so nobody has to be named for it.
+      const claim = observed.state === "reserved" ? await lockClaim(session, binding.task, undefined) : null;
       const action = await readCompletion(session, actionId, true);
       if (action === null || !sameJson(action.binding, binding)) return { kind: "conflict" };
+      if (action.state === "reserved" && (claim === null || !holdsClaim(claim, binding))) {
+        return { kind: "claimLost" };
+      }
       switch (action.state) {
         case "reserved":
         case "indeterminate":
           await session.query({
             text: `
               UPDATE bpmn_platform.work_completions
-              SET state = 'submitting'
+              SET state = 'submitting', submission_started_at = clock_timestamp()
               WHERE action_id = $1
             `,
             values: [text(actionId, "actionId")],
           });
           return { kind: "acquired", action: { ...action, state: "submitting" } };
-        case "submitting":
+        case "submitting": {
+          if (!interrupted) return { kind: "retained", action };
+          const result = completionResult(binding, { kind: "indeterminate" });
+          const taken = await session.query({
+            text: `
+              UPDATE bpmn_platform.work_completions
+              SET result_json = $1, submission_started_at = clock_timestamp()
+              WHERE action_id = $2
+                AND submission_started_at <= clock_timestamp() - ($3::bigint * interval '1 millisecond')
+            `,
+            values: [JSON.stringify(result), text(actionId, "actionId"), this.submissionOwnedForMs],
+          });
+          if (taken.rowCount === 0) return { kind: "retained", action };
+          return { kind: "acquired", action: { ...action, result } };
+        }
         case "committed":
         case "rejected":
           return { kind: "retained", action };
@@ -398,24 +447,22 @@ export class PostgresqlWorkRepository {
     input: WorkCompletionOutcomeInput,
   ): Promise<WorkCompletionOutcomeResult> {
     const binding = snapshotCompletionBinding(input.binding);
-    const result = completionResult(binding, input.outcome);
-    requireCompletionAudit(input.audit, binding, result.state);
+    validateCompletionOutcome(input, binding);
     return await this.runtime.transaction(async (session) => {
       const observed = await readCompletion(session, binding.actionId, false);
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
-      const claim = await lockClaim(session, binding.task);
+      const claim = await lockClaim(session, binding.task, undefined);
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      const { result, audit } = settledCompletion(input, binding, current);
+      switch (outcomeDisposition(current, result)) {
+        case "conflict":
+          return { kind: "conflict" };
+        case "retain":
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        await writeOutbox(session, input.audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       await session.query({
         text: `
           UPDATE bpmn_platform.work_completions
@@ -430,10 +477,11 @@ export class PostgresqlWorkRepository {
           await writeClaim(session, binding.task, claim.claimGeneration + 1, null);
         }
       }
+      if (result.state === "committed") await removeFinishedTask(session, binding.task);
       if (result.state === "rejected" && result.engineResult.kind === "processClosed") {
         const changed = await session.query({
           text: `
-            UPDATE bpmn_platform.work_processes SET observation = 'closed'
+            UPDATE bpmn_platform.work_processes SET observation = CASE observation WHEN 'deleted' THEN observation ELSE 'closed' END
             WHERE process_instance_id = $1
           `,
           values: [text(binding.task.hostingProcessInstanceId, "processInstanceId")],
@@ -442,11 +490,12 @@ export class PostgresqlWorkRepository {
           throw new WorkRepositoryIntegrityError("completion refers to an unknown registration");
         }
       }
-      await writeOutbox(session, input.audit);
+      await writeOutbox(session, audit);
       return { kind: "recorded", action: { binding, state: result.state, result } };
     });
   }
 
+  /** The next events in their order, up to the first that cannot be read. That one is thrown where it is the next, named by its place. */
   async listUndeliveredAuditEvents(limitValue?: number): Promise<ReadonlyArray<WorkAuditOutboxItem>> {
     const limit = requireWorkAuditDeliveryLimit(limitValue);
     const result = await this.runtime.query({
@@ -457,7 +506,7 @@ export class PostgresqlWorkRepository {
       `,
       ...(limit === undefined ? {} : { values: [limit] }),
     });
-    return result.rows.map(decodePostgresqlOutbox);
+    return readableAuditEvents(DamagedEntryKind.WorkAuditEvent, result.rows, decodePostgresqlOutbox, isStoredWorkDamage);
   }
 
   async acknowledgeAuditEvent(eventId: string): Promise<void> {

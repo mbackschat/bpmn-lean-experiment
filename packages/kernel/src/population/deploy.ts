@@ -340,8 +340,9 @@ export function registerSummary(
  * PC-SCOPE-03). Each key it contains takes 1 + the number of registered deployments containing that key, so a refused
  * deployment numbers nothing, as CIB registers none. A copy of another deployment's process stays only if that
  * deployment is registered and no later than this one: a copy of a later or a refused deployment is removed, so no Call
- * binds a callee deployed after its caller or never deployed. The rest are stamped (`stampCarried`); then admission
- * runs, then the Message start names are checked.
+ * binds a callee deployed after its caller or never deployed. The rest are stamped (`stampCarried`), and so is every DMN
+ * file, which is always this deployment's own (CIB-LIM-0036), so that a decision bound by deployment is found; then
+ * admission runs, then the Message start names are checked.
  */
 export function deploy(
   admission: (program: Program) => string | null,
@@ -369,7 +370,8 @@ export function deploy(
     if (!stamped.ok) return refusal(stamped.error);
     processes.push(stamped.value);
   }
-  const stamped: Program = { ...carried, processes, identity: { ...carried.identity, deployment: deploymentId } };
+  const decisionResources = carried.decisionResources.map((entry) => ({ ...entry, deployment: deploymentId }));
+  const stamped: Program = { ...carried, processes, decisionResources, identity: { ...carried.identity, deployment: deploymentId } };
   const code = admission(stamped) ?? summaryClash(summaries, candidate);
   if (code !== null) return refusal(code);
   const deployment: Deployment = {

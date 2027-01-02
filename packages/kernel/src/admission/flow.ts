@@ -1,5 +1,6 @@
 /**
- * Admission of starts, gateways, Links and flow references, transcribed from `Kernel/Admission/Flow.lean`. A refusal
+ * Admission of starts, gateways, Links and flow references, and where a token goes next along those flows, which the order
+ * checks of `admission/flow/closure.ts` and its readers ask, transcribed from `Kernel/Admission/Flow.lean`. A refusal
  * carries a stable code. A start's trigger is admitted by `admission/subscriptions.ts`.
  */
 import {
@@ -8,11 +9,13 @@ import {
   EventGatewayInstantiation,
   GatewayFlows,
   GatewayKindTag,
+  gatewayKindRoutes,
+  type Routing,
   LevelEnd,
   LinkCatchInflow,
   Placement,
   SoleConditionalOutflow,
-  StartOutflow,
+  EventOutflow,
   assertNever,
   distinctCount,
   elementEnvelope,
@@ -21,6 +24,7 @@ import {
   elementHeader,
   elementIncoming,
   elementOutgoing,
+  elementScope,
   elementStart,
   eventPayloadCatch,
   eventPayloadLinkCatch,
@@ -31,7 +35,9 @@ import {
   programProcessOf,
   programSiblings,
   programTarget,
+  scopeKindStart,
   triggerTimer,
+  triggerView,
   elementWaitsForInput,
   type AssociationContainer,
   type Boundary,
@@ -46,6 +52,7 @@ import {
   type Program,
   type StartPayload,
 } from "../il/types.js";
+import { onward, programEnteredChildren } from "../il/paths.js";
 
 function distinct<T>(list: readonly T[]): boolean {
   return distinctCount(list) === list.length;
@@ -99,29 +106,9 @@ function listReference(program: Program, element: Element): boolean {
         envelope.boundaries.every((boundary) => distinct(boundary.outgoing) && boundary.outgoing.every(leaves(boundary.id)))));
 }
 
-/**
- * What the admissions read of a Gateway's kind: the candidates and default of a conditional Gateway, whether one
- * activation may leave on several flows at once, and whether it waits for an event.
- */
-export type Routing = Readonly<{
-  conditional: Readonly<{ candidates: readonly FlowId[]; defaultFlow: FlowId | null }> | null;
-  concurrent: boolean;
-  waits: boolean;
-}>;
-
+/** What the admissions read of a Gateway's kind (`gatewayKindRoutes`). */
 export function routing(payload: GatewayPayload): Routing {
-  const kind = payload.kind;
-  switch (kind.tag) {
-    case GatewayKindTag.Exclusive:
-      return { conditional: { candidates: kind.candidates, defaultFlow: kind.default }, concurrent: false, waits: false };
-    case GatewayKindTag.Inclusive:
-      return { conditional: { candidates: kind.candidates, defaultFlow: kind.default }, concurrent: true, waits: false };
-    case GatewayKindTag.Parallel:
-      return { conditional: null, concurrent: true, waits: false };
-    case GatewayKindTag.EventBased:
-      return { conditional: null, concurrent: false, waits: true };
-  }
-  return assertNever(kind);
+  return gatewayKindRoutes(payload.kind);
 }
 
 /** A gateway's candidates and default are its own outgoing flows, the default not a candidate. */
@@ -140,7 +127,9 @@ function handlerResolves(program: Program, element: Element): boolean {
 
 /**
  * An element's compensation handlers are elements in its own place, as the handler its compensation boundary's
- * Association names is, or its children, as its Compensation Event Sub-Process is. `feature/compensation.ts` begins a
+ * Association names is, or its children, as its Compensation Event Sub-Process is, which is the handler of the Scope
+ * containing it alone (BPMN 2.0.2 §13.5.5): named by an element beside it, the throws in it would compensate that
+ * element's restored records from a level they do not lie in. `feature/compensation.ts` begins a
  * handler in a context inside the scope occurrence its subject completed in, an occurrence of the parent of a handler
  * beside the subject, and for a Compensation Event Sub-Process a context holding the subject's own variables, so a handler
  * anywhere else would run outside its Scope; BPMN 2.0.2 gives a handler meaning only within its subject's compensation
@@ -152,7 +141,11 @@ function handlerReference(program: Program, element: Element): boolean {
   const subject = elementHeader(element).id;
   return (elementEnvelope(element)?.compensationHandlers ?? []).every((id) => {
     const target = programElement(program, id);
-    return target !== null && (place(program, id) === place(program, subject) || elementHeader(target).parent === subject);
+    if (target === null) return false;
+    const scope = elementScope(target);
+    const start = scope === null ? null : scopeKindStart(scope[1].kind);
+    const compensates = start !== null && triggerView(start.trigger).compensation;
+    return (place(program, id) === place(program, subject) && !compensates) || elementHeader(target).parent === subject;
   });
 }
 
@@ -371,6 +364,28 @@ export function endOutflow(payload: EventPayload): string | null {
   return payload.placement === Placement.Finish && payload.outgoing.length > 0 ? "event.end.outgoing" : null;
 }
 
+/**
+ * An intermediate Event in normal flow and an End Event "MUST be a target for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+ * `BPMN-2.0.2.md:7721`; §10.5.3, `:7532`), which the caller asks of no catching Link, whose source is its throwing Link.
+ * Pinned CIB deploys one that no execution from a start runs, so a profile that admitted it would drop an Event the model writes
+ * (CIB-LIM-0062).
+ */
+export function isEntered(payload: EventPayload): string | null {
+  return payload.incoming.length === 0 ? "event.withoutInflow" : null;
+}
+
+/**
+ * An Event at a boundary or in normal flow "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+ * `BPMN-2.0.2.md:7707`, `:7729`), which the caller asks of no Compensation boundary and no throwing Link, its exceptions.
+ * Pinned CIB ends the path at the Event, as the kernel does, so the form is refused unless the profile selects CIB's
+ * reading (`EventOutflow.EndsPath`, CIB-EXT-0054). Under `orderInvariant` the refusal also carries a race check: an
+ * interrupting boundary Event of a Scope's last work ends that Scope, whose way on the closure walk does not follow from
+ * the firing (`firedVisits` in `admission/flow/closure.ts`).
+ */
+export function continues(options: ProfileOptions, outgoing: readonly FlowId[]): string | null {
+  return options.eventOutflow === EventOutflow.Required && outgoing.length === 0 ? "event.withoutOutflow" : null;
+}
+
 // Concurrent footprints.
 
 /**
@@ -395,7 +410,7 @@ export const flowTargets = (program: Program, flows: readonly FlowId[]): readonl
  * Start Event, then there MUST be at least one End Event" at its level, a Process or an expanded Sub-Process (§10.5.3,
  * `:7490`). Pinned CIB checks neither: a start without an outgoing flow ends its path at once and a level without an End
  * Event ends each path where no flow leaves (`BpmnActivityBehavior.java:118-127`), as the kernel does, so each form is
- * refused unless the profile selects CIB's reading (`StartOutflow.EndsPath`, CIB-EXT-0054; `LevelEnd.Implicit`,
+ * refused unless the profile selects CIB's reading (`EventOutflow.EndsPath`, CIB-EXT-0054; `LevelEnd.Implicit`,
  * CIB-EXT-0055).
  */
 export function startFlows(program: Program, header: Header, payload: StartPayload): string | null {
@@ -404,7 +419,7 @@ export function startFlows(program: Program, header: Header, payload: StartPaylo
     const event = elementEvent(element);
     return event !== null && event[1].placement === Placement.Finish && place(program, event[0].id) === here;
   });
-  if (program.options.startOutflow === StartOutflow.Required && payload.outgoing.length === 0) return "start.withoutOutflow";
+  if (program.options.eventOutflow === EventOutflow.Required && payload.outgoing.length === 0) return "start.withoutOutflow";
   return program.options.levelEnd === LevelEnd.Required && !ends ? "start.withoutEnd" : null;
 }
 
@@ -476,4 +491,55 @@ export function link(program: Program, header: Header, payload: EventPayload): s
   if (caught === null) return null;
   if (program.elements.filter(catches(caught)).length >= 2) return "link.duplicateCatch";
   return program.options.linkCatchInflow === LinkCatchInflow.Refused && payload.incoming.length > 0 ? "link.catchWithIncoming" : null;
+}
+
+/** The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). */
+export function leavingOn(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  return element === null ? programBoundary(program, id)?.[1].outgoing ?? [] : onward(program, element);
+}
+
+/**
+ * The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
+ * Events' flows (`Kernel.Laws.Flow.StepsAround`).
+ */
+export function around(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  const attached = element === null ? [] : elementEnvelope(element)?.boundaries ?? [];
+  return [...leavingOn(program, id), ...attached.flatMap((entry) => entry.outgoing)];
+}
+
+/**
+ * Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
+ * pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
+ * `il/paths.ts` `flowReaches`, which ends a path at an Activity because its record carries the order on, this is every
+ * place the token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only
+ * elements not visited before, so the element count bounds the walk.
+ */
+export function reaches(program: Program, sources: readonly ElementId[], target: ElementId): boolean {
+  const targets = (flows: readonly FlowId[]): ElementId[] => flows.flatMap((flow) => {
+    const reached = programTarget(program, flow);
+    return reached === null ? [] : [reached];
+  });
+  const seen = new Set<ElementId>();
+  let next = targets(sources.flatMap((id) => leavingOn(program, id)));
+  for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
+    if (next.includes(target)) return true;
+    const fresh = [...new Set(next.filter((id) => !seen.has(id)))];
+    if (fresh.length === 0) return false;
+    for (const id of fresh) seen.add(id);
+    next = targets(fresh.flatMap((id) => around(program, id)));
+  }
+  return false;
+}
+
+/** The elements `element`'s outgoing flows and throwing Link lead to. */
+export function continuing(program: Program, element: Element): readonly Element[] {
+  return flowTargets(program, onward(program, element));
+}
+
+/** The elements a token entering `element` begins inside it: a Scope's entered children, none for any other element. */
+export function begunInside(program: Program, element: Element): readonly Element[] {
+  const scope = elementScope(element);
+  return scope === null ? [] : programEnteredChildren(program, scope[0].id);
 }

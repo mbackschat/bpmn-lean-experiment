@@ -1,10 +1,14 @@
 import {
   decodePutMessageStartPublicationRequest,
+  deletedInstanceWords,
+  InstanceDeletedError,
+  InvalidBusinessKeyError,
   matchMessageStartPublicationPath,
   MessageStartPublicationStatus,
   parseWireJson,
   PublicApiErrorCode,
   reportInternalFailure,
+  undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -12,9 +16,18 @@ import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 
+import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway";
+
+import { StartKeptBackError } from "./contracts.js";
+import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
+import { heldStartMessage } from "./held-start-message.js";
 import {
   MessageStartPublicationConflictError,
+  MessageStartPublicationDeliveryUnavailableError,
   MessageStartPublicationNotFoundError,
+  MessageStartPublicationProgramChangedError,
+  MessageStartPublicationUnderWayError,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 import {
@@ -26,28 +39,53 @@ import {
 import {
   HttpRequestFailure,
   readBoundedBody,
+  requireCallerIdentifier,
   requireEmptyRequestBody,
 } from "./http-request.js";
 import type {
   MessageStartPublicationService,
 } from "./message-start-publication-service.js";
 
-const publicationRequestBodyLimit = 4_096;
+/** 4,096 for the target and 3,072 for a business key of 255 characters, each written as an escape of twelve bytes. */
+const publicationRequestBodyLimit = 7_168;
 
 type PublicationOperations = Pick<
   MessageStartPublicationService,
   "put" | "get"
 >;
 
+/** What a publication, or a look at one, is told whose request got no answer in time, `null` for any other request. */
+export function unansweredMessageStart(request: Request): Response | null {
+  if (request.method !== "PUT" && request.method !== "GET") return null;
+  try {
+    return matchMessageStartPublicationPath(new URL(request.url).pathname) === null ? null : undecidedPublication();
+  } catch {
+    return null;
+  }
+}
+
+function undecidedPublication(): Response {
+  return errorResponse(
+    503,
+    PublicApiErrorCode.StartUndecided,
+    "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same PUT again: that cannot start a second instance. Another publication ID can.",
+    { "retry-after": String(undecidedStartRetrySeconds) },
+  );
+}
+
 /** Global Fetch-compatible boundary for one immutable Message Start publication. */
 export class MessageStartPublicationHttpRoutes {
   readonly #publications: PublicationOperations;
   readonly #reportInternalFailure: InternalFailureReporter;
+  readonly #actorId: () => string;
 
+  /** `actorId` tells who sends the request at hand. */
   constructor(
     publications: PublicationOperations,
     reportInternalFailure: InternalFailureReporter,
+    actorId: () => string,
   ) {
+    this.#actorId = actorId;
     this.#publications = publications;
     this.#reportInternalFailure = reportInternalFailure;
   }
@@ -85,6 +123,7 @@ export class MessageStartPublicationHttpRoutes {
   }
 
   #errorResponse(request: Request, error: unknown): Response {
+    if (error instanceof MessageStartPublicationUnderWayError) return undecidedPublication();
     if (error instanceof HttpRequestFailure) {
       return errorResponse(error.status, error.code, error.message);
     }
@@ -92,11 +131,29 @@ export class MessageStartPublicationHttpRoutes {
       return errorResponse(
         409,
         PublicApiErrorCode.Conflict,
-        "The publication identity conflicts with an existing immutable request.",
+        heldStartMessage(error.held, "publication ID"),
       );
+    }
+    if (error instanceof InstanceDeletedError) {
+      return errorResponse(410, PublicApiErrorCode.InstanceDeleted,
+        `${deletedInstanceWords("The instance of this publication", error)} No other one was started. To start another instance, use a new publication ID.`);
     }
     if (error instanceof MessageStartPublicationNotFoundError) {
       return notFound("The exact definition version was not found.");
+    }
+    if (error instanceof MessageStartPublicationUnregisteredError) {
+      return errorResponse(
+        422,
+        PublicApiErrorCode.InvalidRequest,
+        "The engine has not registered this definition version, so nothing was published. Publish again once its deployment has completed.",
+      );
+    }
+    if (error instanceof MessageStartPublicationProgramChangedError) {
+      return errorResponse(
+        422,
+        PublicApiErrorCode.InvalidRequest,
+        `Nothing was published (${definitionProgramChangedCode}). ${error.message}`,
+      );
     }
     if (error instanceof MessageStartPublicationValidationError) {
       return errorResponse(
@@ -109,9 +166,12 @@ export class MessageStartPublicationHttpRoutes {
       this.#reportInternalFailure,
       "MessageStartPublicationHttpRoutes",
       request,
-      error,
+      error instanceof StartKeptBackError ? error.cause : error,
     );
-    return internalFailure();
+    if (error instanceof StartKeptBackError) return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
+    // The engine told nothing of a start that may have been sent, as of a direct start.
+    if (error instanceof MessageStartPublicationDeliveryUnavailableError) return undecidedPublication();
+    return internalFailure(error);
   }
 
   async #put(
@@ -120,8 +180,9 @@ export class MessageStartPublicationHttpRoutes {
     url: URL,
   ): Promise<Response> {
     requireNoQuery(request, url);
+    requireCallerIdentifier(publicationId, "publicationId");
     const input = await readPublicationRequest(request);
-    const result = await this.#publications.put(publicationId, input);
+    const result = await this.#publications.put(publicationId, input, this.#actorId());
     return jsonResponse(
       putStatus(result.created, result.publication),
       result.publication,
@@ -136,8 +197,9 @@ export class MessageStartPublicationHttpRoutes {
     requireNoQuery(request, url);
     await requireEmptyRequestBody(request, "Message Start publication GET");
     const publication = await this.#publications.get(publicationId);
+    // Another server may have the request under way, which this one cannot know.
     return publication === null
-      ? notFound("The Message Start publication was not found.")
+      ? notFound("The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same PUT again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance.")
       : jsonResponse(200, publication);
   }
 }
@@ -154,19 +216,20 @@ async function readPublicationRequest(
   }
   const bytes = await readBoundedBody(request, publicationRequestBodyLimit, {
     empty: "The Message Start publication request body must not be empty.",
-    tooLarge: "The Message Start publication request exceeds 4096 bytes.",
+    tooLarge: "The Message Start publication request exceeds 7168 bytes.",
   });
   let value: unknown;
   try {
     value = parseWireJson(bytes);
   } catch {
     throw invalidRequest(
-      "The Message Start publication request must be valid UTF-8 JSON whose numbers are canonical unsigned safe integers.",
+      "The Message Start publication request must be valid UTF-8 JSON whose numbers are canonical safe integers, negative only as an Integer value.",
     );
   }
   try {
     return decodePutMessageStartPublicationRequest(value);
   } catch (error: unknown) {
+    if (error instanceof InvalidBusinessKeyError) throw new HttpRequestFailure(422, PublicApiErrorCode.InvalidRequest, error.message);
     if (error instanceof TypeError) {
       throw invalidRequest(
         "The Message Start publication request shape is invalid.",
@@ -186,6 +249,8 @@ function putStatus(
     case MessageStartPublicationStatus.Pending:
     case MessageStartPublicationStatus.Indeterminate:
       return 202;
+    case MessageStartPublicationStatus.Refused:
+      return 422;
     default:
       return assertNever(publication);
   }
@@ -203,11 +268,11 @@ function notFound(message: string): Response {
   return errorResponse(404, PublicApiErrorCode.NotFound, message);
 }
 
-function internalFailure(): Response {
+function internalFailure(error: unknown): Response {
   return errorResponse(
     500,
     PublicApiErrorCode.InternalFailure,
-    "The Message Start publication request could not be completed.",
+    withPopulationWords("The Message Start publication request could not be completed.", error),
   );
 }
 

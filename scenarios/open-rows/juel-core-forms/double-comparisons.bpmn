@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleComparisons" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-comparisons">
+  <process id="Process_DoubleComparisons" name="Compare Doubles with each other, with Integers and with texts" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="nan">${0.0 / 0.0}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Observe" sourceRef="StartEvent_Hold" targetRef="UserTask_Observe" />
+      <userTask id="UserTask_Observe" name="Observe the comparisons">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="zeroEqualsNegativeZero">${0.0 == -0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeZeroEqualsZero">${-0.0 == 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="zeroAtMostNegativeZero">${0.0 &lt;= -0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeZeroAtLeastZero">${-0.0 &gt;= 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeZeroBelowZero">${-0.0 &lt; 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="nanEqualsComputedNan">${nan == 0.0 / 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="nanBelowOne">${nan &lt; 1}</camunda:inputParameter>
+            <camunda:inputParameter name="nanAboveOne">${nan &gt; 1}</camunda:inputParameter>
+            <camunda:inputParameter name="oneBelowNan">${1 &lt; nan}</camunda:inputParameter>
+            <camunda:inputParameter name="oneAboveNan">${1 &gt; nan}</camunda:inputParameter>
+            <camunda:inputParameter name="nanAtMostOne">${nan &lt;= 1}</camunda:inputParameter>
+            <camunda:inputParameter name="nanAtLeastOne">${nan &gt;= 1}</camunda:inputParameter>
+            <camunda:inputParameter name="oneAtMostNan">${1 &lt;= nan}</camunda:inputParameter>
+            <camunda:inputParameter name="oneAtLeastNan">${1 &gt;= nan}</camunda:inputParameter>
+            <camunda:inputParameter name="nanAtMostNull">${nan &lt;= nothing}</camunda:inputParameter>
+            <camunda:inputParameter name="nullEqualsZero">${nothing == 0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="integerEqualsDouble">${1 == 1.0}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleEqualsInteger">${1.0 == 1}</camunda:inputParameter>
+            <camunda:inputParameter name="integerBelowFraction">${2 &lt; 2.5}</camunda:inputParameter>
+            <camunda:inputParameter name="fractionBelowInteger">${2.5 &lt; 3}</camunda:inputParameter>
+            <camunda:inputParameter name="beyondSafeEqualsDouble">${9007199254740993 == 9007199254740992.0}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleEqualsBeyondSafe">${9007199254740992.0 == 9007199254740993}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleBelowBeyondSafe">${9007199254740992.0 &lt; 9007199254740993}</camunda:inputParameter>
+            <camunda:inputParameter name="zeroEqualsEmptyText">${0.0 == ''}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeZeroEqualsEmptyText">${-0.0 == ''}</camunda:inputParameter>
+            <camunda:inputParameter name="textEqualsNan">${'NaN' == nan}</camunda:inputParameter>
+            <camunda:inputParameter name="nanEqualsText">${nan == 'NaN'}</camunda:inputParameter>
+            <camunda:inputParameter name="paddedTextEqualsDouble">${'1.50' == 1.5}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleBelowText">${10.0 &lt; '9'}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleIsEmpty">${empty 0.0}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Observe_Held" sourceRef="UserTask_Observe" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

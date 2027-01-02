@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_script_parallel" targetNamespace="urn:bpmn-lean:scenario:multi-instance-write-interrupts-body:script-parallel">
+  <process id="Process_script_parallel" isExecutable="true">
+    <startEvent id="S" />
+    <scriptTask id="H" scriptFormat="javascript" camunda:resultVariable="flag">
+      <multiInstanceLoopCharacteristics isSequential="false" camunda:collection="${items}" camunda:elementVariable="item" />
+      <script>true</script>
+    </scriptTask>
+    <endEvent id="HE" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="H" />
+    <sequenceFlow id="f2" sourceRef="H" targetRef="HE" />
+    <boundaryEvent id="BC" attachedToRef="H"><conditionalEventDefinition id="BC_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="BCE" />
+    <userTask id="BCW" />
+    <sequenceFlow id="b1" sourceRef="BC" targetRef="BCW" />
+    <sequenceFlow id="b2" sourceRef="BCW" targetRef="BCE" />
+  </process>
+</definitions>

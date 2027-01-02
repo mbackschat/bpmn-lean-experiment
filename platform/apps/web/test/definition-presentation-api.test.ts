@@ -119,3 +119,9 @@ test("rejects presentation digest drift and recursively private responses", asyn
   );
   await assert.rejects(privateClient.getPresentation(definition), DefinitionProtocolError);
 });
+
+test("a version without a diagram is told apart from a reading that failed", async () => {
+  const client = new DefinitionApiClient("https://platform.example", async () =>
+    Response.json({ error: { code: "noDiagram", message: "The file has no drawing." } }, { status: 404 }));
+  await assert.rejects(client.getPresentation(definition), { name: "DefinitionApiError", status: 404, code: "noDiagram", message: "The file has no drawing." });
+});

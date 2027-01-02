@@ -1,4 +1,4 @@
-import { asElement, asElementArray, readNamespaceUriForPrefix } from "../moddle-graph.js";
+import { asElement, asElementArray, localNameOf, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { bpmnNamespace, camundaNamespace, compareIds } from "./wire.js";
 import type { DeploymentForm, KernelJson } from "./wire.js";
@@ -12,6 +12,10 @@ export enum ReadRefusalCode {
   SourceOverlay = "source.overlay",
   SourceAmbiguousBoolean = "source.ambiguousBoolean",
   SourceContainmentCardinality = "source.containmentCardinality",
+  /** Elements nested deeper than `sourceDepthLimit` (`depth.ts`). */
+  SourceDepth = "source.depth",
+  /** A JUEL text nested deeper than its parser reads (`juel.ts`). */
+  SourceExpressionDepth = "source.expressionDepth",
   SourceNoProcess = "source.noProcess",
   SourceMissingId = "source.missingId",
   SourceReference = "source.reference",
@@ -25,8 +29,16 @@ export enum ReadRefusalCode {
   SourceGatewayDirection = "source.gatewayDirection",
   /** An InputSet or OutputSet structure other than one set holding every required Data Input or Output. */
   SourceDataSets = "source.dataSets",
+  /** A Data Association that connects no item of its own Activity or Event with one of a Scope around it (`association-ends.ts`). */
+  SourceDataAssociationEnd = "source.dataAssociationEnd",
   /** An Error's or Escalation's empty code an Event names, under a profile not selecting `EmptyCodeReading` (`events.ts`). */
   SourceEmptyCode = "source.emptyCode",
+  /** A `camunda:inputOutput` without a parameter, whose presence alone CIB reads and the IL has no field for (`data.ts`). */
+  SourceEmptyInputOutput = "source.emptyInputOutput",
+  /** A default output of a decision table, which DMN gives a meaning and CIB none (`decision.ts`). */
+  SourceDefaultOutputEntry = "source.defaultOutputEntry",
+  /** Two DMN files with one `definitions` id, each with more than one decision (`decision.ts`). */
+  SourceDuplicateDefinitionsId = "source.duplicateDefinitionsId",
   ParserFailure = "parser.failure",
   ParserWarning = "parser.warning",
   UnknownElement = "reader.unknownElement",
@@ -47,6 +59,40 @@ export class ReadRefusal extends Error {
     super(`${code}: ${evidence}`);
   }
 }
+
+/**
+ * `text` as a refusal quotes it, at most `length` letters: a longer one keeps its beginning and its end, by which its author
+ * finds it. A file names things as long as it likes, and one refusal may name the same thing for each of its rules.
+ */
+export function shortened(text: string, length = 80): string {
+  if (text.length <= length) return text;
+  const end = Math.floor((length - 3) * 0.35);
+  // A cut inside a surrogate pair would leave half a letter.
+  return `${text.slice(0, length - 3 - end)}...${text.slice(-end)}`.toWellFormed();
+}
+
+/**
+ * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
+ * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow the item at its far
+ * end, the source of one into the element and the target of one out of it, since BPMN lets the association itself have no
+ * id (`drawn-data.ts`), for a decision's unchecked lists of allowed values the first input or output with one, and for a
+ * loop's output collection that no repetition fills that list, at the loop and at each step that names it
+ * (`output-collection.ts`). For a retry cycle that counts for nothing, at a Manual Task or where its Activity or loop is not
+ * asynchronous, `detail` is the cycle's text; at a Sub-Process or Call Activity, whose work is that of the steps inside, the
+ * code is one of its own (`build.ts`), and another where the cycle counts for its own job but not for that work. For the Process
+ * that the version is named after, if its days of history cannot be read (`history-time-to-live.ts`), `detail` is the value between quotation
+ * marks, since it can be empty, and after its attribute's name where the profile does not read that name. A further notice has in
+ * `detail` what other Processes of the file say of their days, which count nowhere, if it is not the same number.
+ * A notice refuses nothing.
+ */
+export type ReaderNotice = Readonly<{
+  code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored" | "reader.valueListIgnored"
+    | "reader.outputCollectionIgnored" | "reader.ignoredCollectionNamed" | "reader.retryCycleIgnored"
+    | "reader.retryCycleNotAsynchronous" | "reader.retryCycleNotInside" | "reader.retryCycleOwnJobOnly" | "reader.historyDaysNotUnderstood"
+    | "reader.historyDaysNameNotRead" | "reader.historyDaysOfOtherProcess";
+  element: string;
+  detail: string;
+}>;
 
 /** One closed view of a BPMN flow element's `$type`, so that dispatch is an exhaustive switch. */
 export enum FlowElementKind {
@@ -251,16 +297,31 @@ export type ReadContext = Readonly<{
   attribute: (element: ElementRecord, localName: string) => string | null;
   /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
   peekAttribute: (element: ElementRecord, localName: string) => string | null;
+  /** The first attribute of this local name in a namespace that the profile does not read, as it is written, also one that an overlay declares inert. */
+  unreadAttribute: (element: ElementRecord, localName: string) => Readonly<{ name: string; value: string }> | null;
+  /**
+   * The CIB attribute `localName` of an element inside an extension element, which the parser keeps generic, its
+   * attributes as plain keys: resolved and aliased as `attribute` resolves one, and never retained, since the extension
+   * element that holds it is read or retained whole.
+   */
+  genericAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   /**
-   * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
-   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread.
+   * Records that a reading carried the standard property `property` of `element`, or ignored it by a relation, which the
+   * containment walk then does not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others
+   * leave unread; nor refuse, a `PropertyClassTag.Carried` one.
    */
   readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
   /** Records a resource name a script site reads, which may name a deployment resource (`readScriptResources`). */
   noteScriptResource: (name: string) => void;
+  /** The Data Input Associations of `activity` a reading reads: all but the drawn arrows ignored (`drawn-data.ts`). */
+  dataInputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
+  /** The Data Output Associations of `activity` a reading reads, as `dataInputAssociations`. */
+  dataOutputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
+  /** The `bpmn:property` elements of a User Task a reading carries (`drawn-data.ts`), none where the task has a refused one. */
+  taskProperties: (task: ElementRecord) => ReadonlyArray<ElementRecord>;
   /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */
   readsEmptyCodes: boolean;
 }>;
@@ -313,9 +374,6 @@ export const namesElement = (name: QualifiedName | null, definitions: ElementRec
 const prefixOf = (qualifiedName: string): string =>
   qualifiedName.includes(":") ? qualifiedName.slice(0, qualifiedName.indexOf(":")) : "";
 
-const localNameOf = (qualifiedName: string): string =>
-  qualifiedName.includes(":") ? qualifiedName.slice(qualifiedName.indexOf(":") + 1) : qualifiedName;
-
 export const extensionLocalName = (element: ElementRecord): string => localNameOf(String(element.$type));
 
 /** The namespace an extension element's prefix is bound to, as `namespaceOf` resolves it. */
@@ -341,7 +399,7 @@ function aliased<T>(element: ElementRecord, localName: string, camunda: Readonly
  */
 export function createExtensionTracker(definitions: ElementRecord, namespaces: ReadonlySet<string | undefined>): Pick<
   ReadContext,
-  "attribute" | "peekAttribute" | "extensions"
+  "attribute" | "peekAttribute" | "unreadAttribute" | "genericAttribute" | "extensions"
 > & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const consumed = new Map<ElementRecord, Set<string>>();
   const peek = (element: ElementRecord, localName: string): string | null => {
@@ -364,6 +422,20 @@ export function createExtensionTracker(definitions: ElementRecord, namespaces: R
       return value;
     },
     peekAttribute: peek,
+    unreadAttribute: (element, localName) => {
+      const unread = Object.entries(asElement(element.$attrs) ?? {}).find(([name, value]) => {
+        const namespace = namespaceOf(element, definitions, prefixOf(name));
+        return localNameOf(name) === localName && typeof value === "string" && namespace !== undefined && !namespaces.has(namespace);
+      });
+      return unread === undefined ? null : { name: unread[0], value: String(unread[1]) };
+    },
+    genericAttribute: (element, localName) => {
+      const values = (namespace: string): ReadonlyArray<string> => !namespaces.has(namespace) ? [] : Object.entries(element)
+        .filter(([qualifiedName, value]) => qualifiedName.includes(":") && localNameOf(qualifiedName) === localName &&
+          typeof value === "string" && namespaceOf(element, definitions, prefixOf(qualifiedName)) === namespace)
+        .map(([, value]) => String(value));
+      return aliased(element, localName, values(camundaNamespace), values(activitiNamespace))[0] ?? null;
+    },
     extensions: (element, localName) => {
       const values = (namespace: string): ReadonlyArray<ElementRecord> => !namespaces.has(namespace) ? [] : extensionValues(element).filter((value) =>
         extensionLocalName(value) === localName && namespaceOf(value, definitions, prefixOf(String(value.$type))) === namespace);

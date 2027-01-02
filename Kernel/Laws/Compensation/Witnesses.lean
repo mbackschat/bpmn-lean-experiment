@@ -69,11 +69,11 @@ def nothing (_ : ElementId) : List String := []
 
 def precedesAB : Compensable → Compensable → Prop :=
   Precedes flowAB noBoundaries
-    (fun record other => Issue.notAfter UnitKey.breadth.val other.completion record.completion = false) nothing nothing
+    (fun record other => Issue.notAfter UnitKey.breadth.val other.completion record.completion = false) nothing nothing fun _ _ => False
 
 def trigger : OccurrenceName := { processInstanceId := .named "p", element := ⟨"Throw"⟩, activation := 1, role := .element }
 def both : CompensationRun :=
-  { trigger, scope := outer, pending := recordsAt [recordA, recordB], leave := none, resume := none }
+  { trigger, scope := outer, pending := recordsAt [recordA, recordB], leave := none, onEnd := .resume none }
 def afterFirst : CompensationRun := { both with pending := recordsAt [recordA], running := runningAt inner recordB }
 
 theorem mem_both {record : Compensable} : record ∈ both.pending.values ↔ record = recordA ∨ record = recordB := by
@@ -171,7 +171,7 @@ def recordC : Compensable :=
     occurrence := { processInstanceId := .named "I", element := subjectC, activation := 1, role := .element } }
 def secondTrigger : OccurrenceName := { trigger with activation := 2 }
 def second : CompensationRun :=
-  { trigger := secondTrigger, scope := outer, pending := recordsAt [recordC], leave := none, resume := none }
+  { trigger := secondTrigger, scope := outer, pending := recordsAt [recordC], leave := none, onEnd := .resume none }
 def undoC : ScopeOccurrenceId := .ofSegments [{ element := ⟨"UndoC"⟩, ordinal := 0 }]
 def secondBegun : CompensationRun := { second with pending := ∅, running := runningAt undoC recordC }
 def inProgress : Compensations := { retained := recordsAt [recordC], runMap := (∅ : RunMap).put afterFirst }
@@ -314,7 +314,7 @@ theorem failure_fails : FailsInstance .failsInstance false none failedState := f
 
 /-- Under `failsInstance`, a handler failure that leaves the run's tokens is rejected. -/
 theorem failure_continues_rejected :
-    ¬ FailsInstance .failsInstance false none { failedState with batchTokens := [.flow ⟨"F"⟩ outer] } := fun law => by
+    ¬ FailsInstance .failsInstance false none { failedState with batchTokens := [.flow ⟨"F"⟩ outer none] } := fun law => by
   have := (law rfl rfl).2.2.2.1
   simp [Laws.State.allQueuedTokens, failedState] at this
 
@@ -327,7 +327,7 @@ theorem failure_searches_on_rejected : ¬ FailsInstance .failsInstance false (so
 theorem caught_inside_unconstrained : FailsInstance .failsInstance true none begun := fun _ caught => by simp at caught
 
 theorem propagates_from_record : PropagatesFromHandler .propagatesFromHandler false innerRecord (some inner) begun :=
-  fun _ _ => ⟨rfl, by simp [begun]⟩
+  fun _ _ => ⟨rfl, Laws.State.running_ne_failed⟩
 
 /-- Under `propagatesFromHandler`, failing the instance in the handler's context is rejected. -/
 theorem propagates_fails_rejected :

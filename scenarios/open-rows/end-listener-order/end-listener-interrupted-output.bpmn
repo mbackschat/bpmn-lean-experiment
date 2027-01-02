@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_EndListenerInterruptedOutput"
+  targetNamespace="urn:bpmn-lean:scenarios:end-listener-order:end-listener-interrupted-output">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_EndListenerInterruptedOutput" name="A Service Task with an end listener and an output mapping, each appending a letter, has an Error boundary" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:serviceTask id="Work" name="Do the work" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="runs">${runs.concat('O')}</camunda:outputParameter>
+        </camunda:inputOutput>
+        <camunda:executionListener event="end" expression="${execution.setVariable('runs', runs.concat('L'))}" />
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Caught" attachedToRef="Work">
+      <bpmn:errorEventDefinition id="ED_Caught" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="Handler_Caught" name="Handle the raised error" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Caught" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_After" sourceRef="Work" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Caught_Handler_Caught" sourceRef="Caught" targetRef="Handler_Caught" />
+    <bpmn:sequenceFlow id="Flow_Handler_Caught_End_Caught" sourceRef="Handler_Caught" targetRef="End_Caught" />
+  </bpmn:process>
+</bpmn:definitions>

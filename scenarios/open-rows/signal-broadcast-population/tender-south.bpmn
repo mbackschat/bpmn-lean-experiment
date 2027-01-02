@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:own="urn:bpmn-lean:scenarios:signal-broadcast-population:tender"
+             id="Definitions_TenderSouth" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:tender">
+  <signal id="Signal_Tender" name="tender" />
+  <signal id="Signal_SouthBid" name="south-bid" />
+  <process id="Process_SouthOffice" name="Bid for the south" isExecutable="true">
+    <startEvent id="SouthOpen" name="Southern office open" />
+    <intermediateCatchEvent id="SouthHears" name="Tender heard in the south">
+      <signalEventDefinition id="SouthHears_Signal" signalRef="Signal_Tender" />
+    </intermediateCatchEvent>
+    <endEvent id="SouthBids" name="Southern bid made">
+      <signalEventDefinition id="SouthBids_Signal" signalRef="Signal_SouthBid" />
+    </endEvent>
+    <sequenceFlow id="Flow_SouthOpen" sourceRef="SouthOpen" targetRef="SouthHears" />
+    <sequenceFlow id="Flow_SouthBids" sourceRef="SouthHears" targetRef="SouthBids" />
+  </process>
+</definitions>

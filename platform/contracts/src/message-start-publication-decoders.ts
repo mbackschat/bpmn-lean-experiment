@@ -1,7 +1,9 @@
 import {
   decodeDeployedDefinitionVersion,
   decodePublicMessageStartCapability,
+  sameMessageStart,
 } from "./deployed-definition-decoder.js";
+import { requireBusinessKey } from "./definition-start-command.js";
 import {
   readOwn,
   requireExactKeys,
@@ -12,7 +14,6 @@ import {
 import type {
   DeployedDefinitionVersion,
   PublicMessageStartCapability,
-  PublicOperationMessageChannel,
 } from "./definitions.js";
 import {
   MessageStartPublicationStatus,
@@ -22,14 +23,17 @@ import type {
   MessageStartPublicationBase,
   PutMessageStartPublicationRequest,
 } from "./message-start-publications.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodeStartRefusal } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 
 /** Decodes the closed exact-target Message Start publication request. */
 export function decodePutMessageStartPublicationRequest(
   value: unknown,
 ): PutMessageStartPublicationRequest {
   requireObject(value, "message-start publication request");
+  const hasKey = Object.hasOwn(value, "businessKey");
   requireExactKeys(value, "message-start publication request", [
+    ...(hasKey ? ["businessKey"] : []),
     "definition",
     "messageStart",
   ]);
@@ -50,6 +54,7 @@ export function decodePutMessageStartPublicationRequest(
     messageStart: decodePublicMessageStartCapability(
       readOwn(value, "messageStart"),
     ),
+    ...(hasKey ? { businessKey: requireBusinessKey(readOwn(value, "businessKey")) } : {}),
   };
 }
 
@@ -63,6 +68,7 @@ export function decodeMessageStartPublication(
     "instance",
     "messageStart",
     "publicationId",
+    ...(readOwn(value, "status") === MessageStartPublicationStatus.Refused ? ["refusal"] : []),
     "status",
   ]);
   const base = decodePublicationBase(value);
@@ -75,6 +81,9 @@ export function decodeMessageStartPublication(
         throw new TypeError(`${status} publication.instance must be null`);
       }
       return { ...base, status, instance };
+    case MessageStartPublicationStatus.Refused:
+      if (instance !== null) throw new TypeError("refused publication.instance must be null");
+      return { ...base, status, instance, refusal: decodeStartRefusal(readOwn(value, "refusal")) };
     case MessageStartPublicationStatus.Accepted: {
       if (instance === null) {
         throw new TypeError(
@@ -104,7 +113,7 @@ function decodePublicationBase(value: object): MessageStartPublicationBase {
   );
   if (
     definition.startCapabilities.messageStarts.filter((capability) =>
-      messageStartCapabilitiesEqual(capability, messageStart)
+      sameMessageStart(capability, messageStart)
     ).length !== 1
   ) {
     throw new TypeError(
@@ -139,7 +148,7 @@ function definitionsEqual(
     left.startCapabilities.messageStarts.every((capability, index) => {
       const other = right.startCapabilities.messageStarts[index];
       return other !== undefined &&
-        messageStartCapabilitiesEqual(capability, other);
+        sameMessageStart(capability, other);
     }) &&
     left.startCapabilities.timerStarts.length ===
       right.startCapabilities.timerStarts.length &&
@@ -149,22 +158,4 @@ function definitionsEqual(
         capability.startEventId === other.startEventId &&
         capability.durationMs === other.durationMs;
     });
-}
-
-function messageStartCapabilitiesEqual(
-  left: PublicMessageStartCapability,
-  right: PublicMessageStartCapability,
-): boolean {
-  return left.startEventId === right.startEventId &&
-    operationMessageChannelsEqual(left.channel, right.channel);
-}
-
-function operationMessageChannelsEqual(
-  left: PublicOperationMessageChannel,
-  right: PublicOperationMessageChannel,
-): boolean {
-  return left.kind === right.kind &&
-    left.interfaceId === right.interfaceId &&
-    left.interfaceOperationId === right.interfaceOperationId &&
-    left.messageId === right.messageId;
 }

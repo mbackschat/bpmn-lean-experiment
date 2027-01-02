@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleBesideDecimal" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-beside-decimal">
+  <process id="Process_DoubleBesideDecimal" name="Compute with a Decimal and the Double nearest to it" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="double">${0.1}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Observe" sourceRef="StartEvent_Hold" targetRef="UserTask_Observe" />
+      <userTask id="UserTask_Observe" name="Observe the results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="decimalEqualsDouble">${tenth == double}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleEqualsDecimal">${double == tenth}</camunda:inputParameter>
+            <camunda:inputParameter name="decimalBelowDouble">${tenth &lt; double}</camunda:inputParameter>
+            <camunda:inputParameter name="doubleAboveDecimal">${double &gt; tenth}</camunda:inputParameter>
+            <camunda:inputParameter name="decimalEqualsText">${tenth == '0.1'}</camunda:inputParameter>
+            <camunda:inputParameter name="sumText">sum=${tenth + double}</camunda:inputParameter>
+            <camunda:inputParameter name="differenceText">difference=${double - tenth}</camunda:inputParameter>
+            <camunda:inputParameter name="productText">product=${tenth * double}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeZeroProductText">product=${tenth * -0.0}</camunda:inputParameter>
+            <camunda:inputParameter name="remainderText">remainder=${tenth % 0.03}</camunda:inputParameter>
+            <camunda:inputParameter name="remainderOfIntegerText">remainder=${7 % tenth}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Observe_Held" sourceRef="UserTask_Observe" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

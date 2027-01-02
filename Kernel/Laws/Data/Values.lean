@@ -23,7 +23,7 @@ open Kernel
 
 The portable domain of the [data semantics](../../../docs/kernel/semantics/DATA-SEMANTICS-SPEC.md#interpretation)
 ("Values") and of the portable-values contract it cites, stated over `Value` alone and independent of
-`Kernel.Hooks.inValueDomain`. -/
+`Kernel.inValueDomain`. -/
 
 /-- A Decimal in canonical spelling: zero only at scale 0, a signed 64-bit coefficient, scale `0..6`, and no trailing
 zero at a positive scale, so `123450 × 10^-3` is outside rather than normalized. -/
@@ -32,31 +32,38 @@ def CanonicalDecimal (coefficient : Int) (scale : Nat) : Prop :=
     coefficient ≤ 9223372036854775807 ∧ (0 < scale → coefficient % 10 ≠ 0)
 
 /-- `value` is a portable value under `bounds` whose node lies `depth` containers below the root: an Integer
-`0..2^53 − 1`, a canonical Decimal, a String of at most `bounds.textBytes` UTF-8 bytes, a null or Boolean, or a List
-or Map at most `bounds.containerLevels` containers deep with at most `bounds.containerMembers` members, each a portable
-value; Map keys are at most `bounds.textBytes` UTF-8 bytes and strictly increasing in Unicode-scalar order. A String
-List is no portable value at any depth. -/
+within ±(2^53 − 1), a canonical Decimal, a Date of the years 1 to 9999, a String of at most `bounds.textBytes` UTF-8
+bytes, a null or Boolean, or a List or Map at most `bounds.containerLevels` containers deep with at most
+`bounds.containerMembers` members, each a portable value; Map keys are at most `bounds.keyBytes` UTF-8 bytes and
+strictly increasing in Unicode-scalar order; an opaque value whose digest is at most `bounds.keyBytes` UTF-8 bytes. A
+String List is no portable value at any depth. -/
 inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exception(3): the portable domain over `Value`'s kinds, a law about values, not a copy of `JVal`.
   | null (depth : Nat) : Portable bounds depth (.null .untyped)
   | bool (depth : Nat) (value : Bool) : Portable bounds depth (.bool value)
-  | int (depth : Nat) (value : Int) (carrier : IntClass) : 0 ≤ value → value ≤ 9007199254740991 →
+  | int (depth : Nat) (value : Int) (carrier : IntClass) : -9007199254740991 ≤ value →
+      value ≤ 9007199254740991 →
       Portable bounds depth (.int value carrier)
   | decimal (depth : Nat) (coefficient : Int) (scale : Nat) :
       CanonicalDecimal coefficient scale → Portable bounds depth (.decimal coefficient scale)
+  | double (depth : Nat) (value : KeptDouble) : Portable bounds depth (.double value)
+  | date (depth : Nat) (epochMs : Int) : -62135596800000 ≤ epochMs → epochMs ≤ 253402300799999 →
+      Portable bounds depth (.date epochMs)
   | string (depth : Nat) (text : String) : text.utf8ByteSize ≤ bounds.textBytes → Portable bounds depth (.string text)
   | list (depth : Nat) (items : List Value) : depth < bounds.containerLevels → items.length ≤ bounds.containerMembers →
       (∀ item ∈ items, Portable bounds (depth + 1) item) → Portable bounds depth (.list items)
   | map (depth : Nat) (entries : List (String × Value)) : depth < bounds.containerLevels →
       entries.length ≤ bounds.containerMembers → entries.Pairwise (fun left right => left.1 < right.1) →
-      (∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.textBytes) →
+      (∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.keyBytes) →
       (∀ entry ∈ entries, Portable bounds (depth + 1) entry.2) → Portable bounds depth (.map entries)
+  | opaque (depth : Nat) (value : OpaqueValue) : value.digest.utf8ByteSize ≤ bounds.keyBytes →
+      Portable bounds depth (.opaque value)
 
 mutual
 /-- The tagged value nodes of a value, the root included; Map keys and entry wrappers are no nodes. -/
 def nodes : Value → Nat
   | .list items => 1 + itemNodes items
   | .map entries => 1 + entryNodes entries
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ => 1
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .opaque _ => 1
 
 def itemNodes : List Value → Nat
   | [] => 0
@@ -90,8 +97,7 @@ def digitBytes (value : Int) : Nat :=
 mutual
 /-- The bytes of a portable value's canonical JSON: no whitespace, each node `{"kind":…,"value":…}` (a Decimal's
 coefficient a string beside its scale), each Map entry `{"name":…,"value":…}`; each constant is the bytes of the
-template its comment shows. A String List, a Double and a Date have no measure here; `Portable` excludes them
-before it is read. -/
+template its comment shows. A String List has no measure here; `Portable` excludes it before it is read. -/
 def jsonBytes : Value → Nat
   | .null _ => 15 -- {"kind":"null"}; a typed null is not `Portable`
   | .bool value => 27 + if value then 4 else 5 -- {"kind":"boolean","value":}
@@ -100,9 +106,13 @@ def jsonBytes : Value → Nat
   | .decimal coefficient scale => 42 + (2 + digitBytes coefficient) + digitBytes scale
     -- {"coefficient":,"kind":"decimal","scale":}
   | .string text => 26 + textBytes text -- {"kind":"string","value":}
-  | .double _ | .date _ | .stringList _ => 0
+  | .double value => 25 + 2 + digitBytes value.bits.toNat -- {"bits":,"kind":"double"}
+  | .date epochMs => 26 + 2 + digitBytes epochMs -- {"epochMs":,"kind":"date"}
+  | .stringList _ => 0
   | .list items => 26 + itemBytes items + (items.length - 1) -- {"kind":"list","value":[]}
   | .map entries => 25 + entryBytes entries + (entries.length - 1) -- {"kind":"map","value":[]}
+  | .opaque value => 43 + textBytes value.type.wireName + textBytes value.digest + digitBytes value.size
+    -- {"kind":"opaque","type":,"digest":,"size":}; the content, which the host holds, nowhere
 
 def itemBytes : List Value → Nat
   | [] => 0
@@ -117,7 +127,8 @@ end
 `bounds.containerMembers` Strings of at most `bounds.textBytes` UTF-8 bytes. -/
 def WholeStringList (bounds : Bounds) : Value → Prop
   | .stringList items => items.length ≤ bounds.containerMembers ∧ ∀ text ∈ items, text.utf8ByteSize ≤ bounds.textBytes
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ | .opaque _ =>
+    False
 
 /-- A value an input may carry under `bounds`: a portable root value of at most `bounds.valueNodes` nodes and
 `bounds.canonicalBytes` canonical JSON bytes, or a `stringList` as a whole. -/
@@ -261,10 +272,22 @@ theorem outside_of_portable {bounds : Bounds} {value : Value} (notWhole : ¬ Who
   · exact outside portable
   · exact notWhole whole
 
-theorem negative_integer_outside : ¬ InDomain {} (.int (-1) .unknown) :=
+theorem below_safe_integer_outside : ¬ InDomain {} (.int (-9007199254740992) .unknown) :=
   outside_of_portable nofun fun portable => by cases portable; omega
 
+/-- The least portable Integer is inside, so a statement of the domain that starts at zero is refused. -/
+theorem least_integer_portable : Portable {} 0 (.int (-9007199254740991) .unknown) :=
+  .int 0 _ _ (by omega) (by omega)
+
 theorem unsafe_integer_outside : ¬ InDomain {} (.int 9007199254740992 .unknown) :=
+  outside_of_portable nofun fun portable => by cases portable; omega
+
+/-- The first and the last instant of the domain, and the instant after the last. -/
+theorem first_date_portable : Portable {} 0 (.date (-62135596800000)) := .date 0 _ (by omega) (by omega)
+
+theorem last_date_portable : Portable {} 0 (.date 253402300799999) := .date 0 _ (by omega) (by omega)
+
+theorem year_ten_thousand_outside : ¬ InDomain {} (.date 253402300800000) :=
   outside_of_portable nofun fun portable => by cases portable; omega
 
 theorem trailing_zero_outside : ¬ InDomain {} (.decimal 10 1) :=
@@ -338,12 +361,12 @@ theorem admits_inside : AdmitsWhole {} [sampleMap, .stringList ["x"]] (.ok ()) :
       · exact absurd string_list_in_domain outside,
     fun _ => rfl⟩
 
-theorem one_outside_rejects : AdmitsWhole {} [sampleMap, .int (-1) .unknown] (.error (.rejected "value-outside-domain")) :=
-  ⟨fun _ => rfl, fun inside => absurd (inside (.int (-1) .unknown) (by simp)) negative_integer_outside⟩
+theorem one_outside_rejects : AdmitsWhole {} [sampleMap, .int 9007199254740992 .unknown] (.error (.rejected "value-outside-domain")) :=
+  ⟨fun _ => rfl, fun inside => absurd (inside (.int 9007199254740992 .unknown) (by simp)) unsafe_integer_outside⟩
 
 /-- Admitting the inside part of an input with one value outside is rejected. -/
-theorem partial_admission_rejected : ¬ AdmitsWhole {} [sampleMap, .int (-1) .unknown] (.ok ()) := fun law => by
-  simpa using law.1 ⟨.int (-1) .unknown, by simp, negative_integer_outside⟩
+theorem partial_admission_rejected : ¬ AdmitsWhole {} [sampleMap, .int 9007199254740992 .unknown] (.ok ()) := fun law => by
+  simpa using law.1 ⟨.int 9007199254740992 .unknown, by simp, unsafe_integer_outside⟩
 
 /-- Rejecting an input wholly inside is rejected. -/
 theorem inside_rejected_rejected : ¬ AdmitsWhole {} [sampleMap] (.error (.rejected "value-outside-domain")) := fun law => by

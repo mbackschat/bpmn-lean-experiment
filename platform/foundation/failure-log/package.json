@@ -1,0 +1,24 @@
+{
+  "name": "@bpmn-lean/platform-failure-log",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test:built": "node --test --test-concurrency=1 test/*.test.ts",
+    "test": "pnpm run build && pnpm run test:built"
+  },
+  "dependencies": {
+    "@bpmn-lean/platform-contracts": "workspace:*"
+  }
+}

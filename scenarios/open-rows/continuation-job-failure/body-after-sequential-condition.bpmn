@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ContinuationBodyAfterSequentialCondition"
+  targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:body-after-sequential-condition">
+  <bpmn:process id="Process_ContinuationBodyAfterSequentialCondition" isExecutable="true">
+    <bpmn:startEvent id="Started" />
+    <bpmn:sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Each" />
+    <bpmn:userTask id="Each" name="Handle one item" camunda:asyncAfter="true">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true">
+        <bpmn:loopCardinality>2</bpmn:loopCardinality>
+        <bpmn:completionCondition>${nrOfCompletedInstances &gt;= 1}</bpmn:completionCondition>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Handled" sourceRef="Each" targetRef="Handled" />
+    <bpmn:endEvent id="Handled" />
+  </bpmn:process>
+</bpmn:definitions>

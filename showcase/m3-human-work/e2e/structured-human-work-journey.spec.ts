@@ -109,7 +109,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1600, height: 900
       const tasks = page.getByRole("region", { name: "Tasks" });
       const structuredRow = taskRow(tasks, "Review exception");
       await expect(structuredRow).toHaveCount(1);
-      await expect(structuredRow).toContainText("80");
+      await expect(structuredRow.getByRole("cell").filter({ hasText: /^80$/ })).toHaveCount(1);
 
       if (action === "Approve") {
         const rows = await tasks.getByRole("table", { name: "Current tasks" })
@@ -322,7 +322,7 @@ async function proveTerminalHistory(
   const history = detail.locator('[data-ui="execution-history"]');
   await expect(history).toContainText("ReviewException");
   expect(await historyInputs(history)).toEqual([
-    { input: "start", element: "Start_ExpenseException", signals: ["armScope"], endsInstance: false },
+    { input: "start", element: "Start_ExpenseException", signals: [], endsInstance: false },
     { input: "command", element: "None", signals: [], endsInstance: true },
   ]);
   const revisions = await history.locator("[data-revision]").evaluateAll((rows) =>

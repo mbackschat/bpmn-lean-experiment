@@ -34,7 +34,7 @@ function recovering(record: Json, options: Json = {}): Json {
       ...compensating("R", errorTrigger({ code: "E" }), "P", {}, record), handlerTask("HT", "P"),
     ],
     flows: [flow("p0", "PS", "T"), flow("p1", "T", "PE"), ...sequence("R")],
-  }), { abnormalScopeEnd: "completesNormally", ...options });
+  }), { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", ...options });
 }
 
 const parentLevel: Json = { compensationReferenceScope: "eventSubProcessParent" };

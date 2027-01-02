@@ -5,6 +5,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 const alphaProcessId = "Process_SequentialMultiInstanceReview";
+// guard-exception(7): PLAN P1: singles out the registered Alpha preview model by its profile identity, which P1, whose exit extends guard 7 to the platform, replaces
 const alphaSemanticProfile = "bpmn-2.0.2";
 const alphaSourceSha256 = "982f77f7fcca2d01bd2357c11057c5fdb6aaf3b383ac351a93aa32ab1bbca3ff";
 

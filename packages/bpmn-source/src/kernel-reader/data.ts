@@ -283,10 +283,39 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
   const owner = optionalId(element);
+  // CIB makes the element a variable scope by the block's presence (`BpmnParse.java:4797-4814`), which decides where a
+  // local value of the element lands (R-49) and which only a parameter shows in the IL (CIB-LIM-0179). An Event
+  // Sub-Process's block is its own deployment failure (`scopes.ts`), as a second block is.
+  if (blocks.length === 1 && element.triggeredByEvent !== true && named("inputParameter").length + named("outputParameter").length === 0) {
+    throw new ReadRefusal(ReadRefusalCode.SourceEmptyInputOutput, owner, "camunda:inputOutput without a parameter");
+  }
   return {
     inputs: direction(ctx, owner, named("inputParameter")),
     outputs: direction(ctx, owner, named("outputParameter")),
     targets: named("inputParameter").map((parameter) => parameterName(owner, parameter)),
+  };
+}
+
+/**
+ * The element's `camunda:connector` (the IL's `Connector`), `null` without one: its `connectorId` text, trimmed as CIB
+ * trims it, empty when absent, which CIB refuses at deployment, and the parameters of its own `camunda:inputOutput`,
+ * each direction in document order (`ConnectorParseListener.java:66-79`). CIB reads the first block only
+ * (`findCamundaExtensionElement`); admission refuses every connector (`work.service.connector`,
+ * `throw.message.connector`), so the first is all the IL carries.
+ */
+export function connectorOf(ctx: ReadContext, element: ElementRecord): KernelJson | null {
+  const block = ctx.extensions(element, "connector")[0];
+  if (block === undefined) return null;
+  const children = asElementArray(block.$children) ?? [];
+  const child = (localName: string): ElementRecord | undefined => children.find((each) => String(each.$type).endsWith(`:${localName}`));
+  const idElement = child("connectorId");
+  const parameters = asElementArray(child("inputOutput")?.$children) ?? [];
+  const named = (localName: string): ElementRecord[] => parameters.filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
+  const owner = optionalId(element);
+  return {
+    id: idElement !== undefined && typeof idElement.$body === "string" ? javaTrim(idElement.$body) : "",
+    inputs: direction(ctx, owner, named("inputParameter")),
+    outputs: direction(ctx, owner, named("outputParameter")),
   };
 }
 
@@ -360,11 +389,11 @@ export const itemDecl = (element: ElementRecord): KernelJson => ({
  * name (`ItemDecl.unassociated`): BPMN 2.0.2 §10.4.2 fills an input only through its associations and copies an output
  * only through them. A Receive Task's Data Outputs stay on its record (`ReceiveWork.dataOutputs`).
  */
-function unassociatedData(activity: ElementRecord): ReadonlySet<ElementRecord> {
+function unassociatedData(ctx: ReadContext, activity: ElementRecord): ReadonlySet<ElementRecord> {
   const specification = asElement(activity.ioSpecification) ?? {};
   const loop = asElement(activity.loopCharacteristics) ?? {};
-  const targets = [...list(activity, "dataInputAssociations").map((association) => association.targetRef), loop.loopDataInputRef];
-  const sources = [...list(activity, "dataOutputAssociations").flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
+  const targets = [...ctx.dataInputAssociations(activity).map((association) => association.targetRef), loop.loopDataInputRef];
+  const sources = [...ctx.dataOutputAssociations(activity).flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
   return new Set([...list(specification, "dataInputs").filter((input) => !targets.includes(input)),
     ...list(specification, "dataOutputs").filter((output) => !sources.includes(output))]);
 }
@@ -383,8 +412,8 @@ const storeDecl = (element: ElementRecord): KernelJson => ({
 });
 
 /** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
-const namedItems = (element: ElementRecord): ElementRecord[] => {
-  const associations = [...list(element, "dataInputAssociations"), ...list(element, "dataOutputAssociations")];
+const namedItems = (ctx: ReadContext, element: ElementRecord): ElementRecord[] => {
+  const associations = [...ctx.dataInputAssociations(element), ...ctx.dataOutputAssociations(element)];
   const loop = asElement(element.loopCharacteristics);
   return [
     ...associations.flatMap((association) => [...list(association, "sourceRef"), ...[asElement(association.targetRef)].filter((end) => end !== undefined)]),
@@ -402,7 +431,7 @@ const namedItems = (element: ElementRecord): ElementRecord[] => {
  * a Data Store or Data Store Reference such an end names in its own name with its Data Store (`storeDecl`), and an
  * Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
  */
-export function processDeclarations(process: ElementRecord): KernelJson[] {
+export function processDeclarations(ctx: ReadContext, process: ElementRecord): KernelJson[] {
   const found: ElementRecord[] = [];
   const unbound = new Map<string, ElementRecord>();
   const stores = new Map<string, ElementRecord>();
@@ -416,12 +445,12 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
     for (const element of list(owner, "flowElements")) {
       const type = String(element.$type);
       if (type === "bpmn:DataObject") found.push(element);
-      for (const named of namedItems(element)) {
+      for (const named of namedItems(ctx, element)) {
         if (isUnboundReference(named)) unbound.set(requireId(named), named);
         if (dataStoreOf(named) !== null) stores.set(requireId(named), named);
       }
       if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
-      if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(element)) unassociated.add(item);
+      if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(ctx, element)) unassociated.add(item);
       const loop = asElement(element.loopCharacteristics);
       if (loop !== undefined) found.push(...[asElement(loop.inputDataItem), asElement(loop.outputDataItem)].filter((item) => item !== undefined));
       if (type === "bpmn:IntermediateThrowEvent" || type === "bpmn:EndEvent") found.push(...list(element, "dataInputs"));

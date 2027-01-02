@@ -17,7 +17,7 @@ statement of #196 (`readied_unkeyed`, from `ReadyCleared`).
 
 `ReadiedQueuedInv` is the pair beside `WellFormed`, carried across `Step`'s closure phases (`closurePhases_queued`) and
 the completion pipeline (`pipelinePhases_queued`), so across a closure from what the hooks must keep (`ReadiedHooks`),
-which the registered hooks discharge with the feature bodies (K5b); the walk lies beside the registered lift in
+which is false of the registered hooks as stated; the walk lies beside the registered lift in
 `Kernel.Proofs.Compensation.Registered`, as `ReadiedInv`'s does. Nothing executable imports this module; it reads no
 hook body.
 -/
@@ -259,7 +259,7 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
   rw [Laws.State.queueBatch_grouped_eq]
   refine held.carry (fun _ => id) fun run stands completion key reaches landed => ?_
   rcases landed with ⟨member, only⟩ | later
-  · let slot := fun index => (grouped index).getD (unit.signalUnit index)
+  · let slot := Laws.State.batchKey unit grouped
     have found : s.slots.compensation.runMap.get? { scope := run.scope, trigger := run.trigger } = some run.toRecord := by
       rw [Std.ExtTreeMap.get?_eq_getElem?, ← Laws.State.key_mk]
       exact Laws.State.mem_runList.mp stands
@@ -270,12 +270,11 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
     have grouping : ∀ index, s.batchSignals[index]? = some (joinWork run completion) → grouped index = some key :=
       fun index batched => queued.readied index _ _ _ _ _ batched found rooted
     have keyed : ∀ index, s.batchSignals[index]? = some (joinWork run completion) → slot index = key := fun index batched => by
-      simp only [slot, grouping index batched, Option.getD_some]
+      exact Laws.State.batchKey_some (grouping index batched)
     have taken : ∀ index root, grouped index = some root → slot index = key → root = key := fun index root group named => by
-      simpa only [slot, group, Option.getD_some] using named
+      exact (Laws.State.batchKey_some group).symm.trans named
     have unsignalled : ∀ index, grouped index = none → slot index ≠ key := fun index none named => by
-      simp only [slot, none, Option.getD_none] at named
-      exact Laws.State.readyUnit_apart reaches unit index named.symm
+      exact Laws.State.readyUnit_apart reaches unit _ (named.symm.trans (Laws.State.batchKey_none none))
     have placed : (s.batchSignals.zipIdx.foldl (fun queued (signal, index) => queued.insert (slot index) signal)
         s.queuedSignals)[key]? = some (joinWork run completion) := by
       rcases List.mem_append.mp member with inQueue | batched
@@ -309,21 +308,22 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
 readied join's readiness work stands, the issuer taking work off the queue running as its root. -/
 theorem bodyPhases_queued (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases ReadiedQueuedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.dequeue fewer⟩
   unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.unqueue issuer⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
-  queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩
-  queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1, holds.2.signal _⟩
+  queueWrite _ _ scope writes writer holds := ⟨phases.queueWrite _ _ scope writes writer holds.1, holds.2.signal _⟩
+  queueRemove _ _ scope names source holds := ⟨phases.queueRemove _ _ scope names source holds.1, holds.2.signal _⟩
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1, holds.2.signal _⟩
   takeHeld _ _ id holds :=
     ⟨phases.takeHeld _ _ id holds.1, by rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]; exact holds.2.same⟩
+  holdWrites _ _ id writes holds :=
+    ⟨phases.holdWrites _ _ id writes holds.1, by rw [Laws.State.holdWrites_eq]; exact holds.2.same⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [Laws.Step.recordActivation_eq]; exact holds.2.same⟩
-  armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
-  armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
   ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
-  armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
   admittedToken _ _ request popped holds := phases.admittedToken _ _ request popped holds.1
@@ -351,7 +351,7 @@ theorem bodyPhases_queued (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
 
@@ -374,8 +374,8 @@ theorem closurePhases_queued (phases : Laws.Step.ClosurePhases WellFormed) :
 and journalling its end keep the runs, the keyed queue, the issuer and the transitions, or fewer runs. -/
 theorem pipelinePhases_queued (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases ReadiedQueuedInv where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : ReadiedQueued (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun
@@ -393,14 +393,16 @@ theorem pipelinePhases_queued (pipeline : Laws.Step.PipelinePhases WellFormed) :
 
 /-! ## The closure and its end -/
 
-/-- **What the hooks must keep of the readied joins' readiness work**, the hook contract of `ReadiedQueuedInv` (KD7),
-which the registered hooks discharge with the feature bodies (K5b): `Compensation.advance` marks a join readied in the
+/-- **What the hooks must keep of the readied joins' readiness work**, the hook contract of `ReadiedQueuedInv` (KD7).
+It is false of the registered hooks: `ReadiedQueued` says nothing of a join not yet readied, whose work may already stand
+under a wrong unit when `HookContract.handlerCompleted` readies it (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF4). In the
+calls `Step` makes, `Compensation.advance` marks a join readied in the
 same state that queues the join's readiness work in the running batch (`marked`); no hook marks a join readied without
 queuing its work, drops the queued work of a join it leaves readied, or moves the anchor of a run or the index of a join
 while the join stays readied (`CompensationRun.anchor?`, `CompensationRun.joins`). Apart from `HookContract`, so the
 registered hooks' contract of `WellFormed` stands unchanged. -/
-structure ReadiedHooks (hooks : Hooks) : Prop where
-  contract : Laws.Step.HookContract hooks ReadiedQueuedInv
+structure ReadiedHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
+  contract : Laws.Step.HookContract hooks hookWrites ReadiedQueuedInv
 
 /-- **At a closure's end every readied join's readiness root ran** (#196): nothing is queued and the seed issues,
 which is no readiness root, so the work of each join a standing run holds readied found its root run in the closure. -/
@@ -415,7 +417,8 @@ theorem ReadiedQueued.ran {s : State} (held : ReadiedQueued s) (quiet : allSigna
     · exact ran
 
 /-- **K5b's readiness obligation** (#196): at a closure's end no join a standing run holds readied has its readiness
-root run. The registered hooks discharge it with the feature bodies: the readiness unit of a join takes the join out of
+root run. It is neither proved nor refuted for the registered hooks; the argument is that
+the readiness unit of a join takes the join out of
 `readied` (`Compensation.ready`), and a join readied again once its root ran queues its work under that root, which
 `Step.microStep` refuses before the body runs as a unit key the closure already ran (K0.11), so no closure that settles
 ends with it. -/

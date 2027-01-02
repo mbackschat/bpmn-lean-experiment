@@ -48,6 +48,7 @@ export function intClassInRange(carrier: IntClass, value: number): boolean {
  * whose type it keeps, beside the untyped `null` of every other source. No expression observes the type; every typed
  * null is outside the admitted value domain until Product 2's forms deliver one.
  */
+// guard-exception(3): the type a typed null keeps, which no expression reads, not a copy of JUEL's `JVal`.
 export enum NullTypeTag {
   Untyped = "untyped",
   Boolean = "boolean",
@@ -65,6 +66,17 @@ export type NullType =
   | { readonly tag: NullTypeTag.String }
   | { readonly tag: NullTypeTag.Date };
 
+/**
+ * The type of an opaque value (Lean's `OpaqueType`): CIB's File and Bytes values and Spin's JSON and XML values, whose
+ * content the host holds (R-N6). Each member is its wire name, CIB's name of the value type (`OpaqueType.wireName`).
+ */
+export enum OpaqueType {
+  File = "file",
+  Bytes = "bytes",
+  Json = "json",
+  Xml = "xml",
+}
+
 /** A typed data value, as the scenario contract's `variableValue` carries it; the one nested type. */
 // guard-exception(3): the portable value vocabulary JUEL's `JVal` is built on (its List and Map carry these values), not a copy of it.
 export enum ValueTag {
@@ -78,12 +90,28 @@ export enum ValueTag {
   StringList = "stringList",
   List = "list",
   Map = "map",
+  Opaque = "opaque",
 }
 
 /** An Integer's class other than `Unknown`, the form a value stores (`intValue`). */
 export type KnownIntClass = Exclude<IntClass, IntClass.Unknown>;
 /** A null's type other than `Untyped`, the form a value stores (`nullValue`). */
 export type KnownNullType = Exclude<NullType, { readonly tag: NullTypeTag.Untyped }>;
+
+declare const keptDoubleBrand: unique symbol;
+
+/** Lean's `KeptDouble`: the bits of a Java `double` a value may hold, which `keptDouble` alone makes. */
+export type KeptDouble = bigint & { readonly [keptDoubleBrand]: true };
+
+/**
+ * Lean's `KeptDouble.of?`: `bits` as a value may hold them, `null` for `-0.0`, which CIB keeps until its transaction ends
+ * and its database then stores as `0.0`, and for a NaN other than Java's canonical one. A number outside 64 bits, which
+ * Lean's `UInt64` cannot be, is no Double either.
+ */
+export function keptDouble(bits: bigint): KeptDouble | null {
+  const kept = bits >= 0n && bits < 1n << 64n && bits !== 0x8000000000000000n && ((bits & 0x7fffffffffffffffn) <= 0x7ff0000000000000n || bits === 0x7ff8000000000000n);
+  return kept ? bits as KeptDouble : null;
+}
 
 /**
  * Lean's `Value`, with one difference of representation: an Integer's `Unknown` class and a null's `Untyped` type are the
@@ -98,13 +126,22 @@ export type Value =
   | { readonly tag: ValueTag.Int; readonly value: number; readonly carrier?: KnownIntClass }
   | { readonly tag: ValueTag.Decimal; readonly coefficient: bigint; readonly scale: number }
   /** A Java `double` by its IEEE 754 binary64 bits, an unsigned 64-bit integer, so equality and the wire stay exact. */
-  | { readonly tag: ValueTag.Double; readonly bits: bigint }
+  | { readonly tag: ValueTag.Double; readonly bits: KeptDouble }
   /** A Java `Date` by its milliseconds since the Unix epoch, UTC: a Java `long`, so a signed decimal string on the wire. */
   | { readonly tag: ValueTag.Date; readonly epochMs: bigint }
   | { readonly tag: ValueTag.String; readonly value: string }
   | { readonly tag: ValueTag.StringList; readonly items: readonly string[] }
   | { readonly tag: ValueTag.List; readonly items: readonly Value[] }
-  | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] };
+  | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] }
+  /**
+   * A File, Bytes, JSON or XML value (`OpaqueValue`). The host holds the content and no kernel site reads it: a site that
+   * expects a kind takes it as another Java object, as it takes a List or a Map, and a read of its content is refused
+   * (`value-opaque`, CIB-LIM-0196).
+   */
+  | { readonly tag: ValueTag.Opaque; readonly value: OpaqueValue };
+
+/** Lean's `OpaqueValue`: an opaque value's type, its content's digest and its content's size in bytes. */
+export type OpaqueValue = { readonly type: OpaqueType; readonly digest: string; readonly size: number };
 
 /** The untyped null (`.null .untyped` in Lean), the null every source but a typed one writes. */
 export const untypedNull: Value = { tag: ValueTag.Null };

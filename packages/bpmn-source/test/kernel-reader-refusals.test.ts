@@ -46,7 +46,7 @@ function read({ xml, source = {}, relations = [] }: Case): Promise<KernelRead> {
     bytes: bytesOf(xml),
     overlay: null,
     profile: "refusal-profile",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
     ...source,
   }, kernelProfileOptions(relations));
 }
@@ -121,7 +121,7 @@ export const rows: readonly Row[] = [
   {
     code: "source.tooLarge",
     description: "a source over the byte limit",
-    refused: { xml: task, source: { limits: { maxBytes: 10, parserDeadlineMs: 2_000 } } },
+    refused: { xml: task, source: { limits: { maxBytes: 10 } } },
     control: { xml: task },
   },
   {
@@ -149,6 +149,27 @@ export const rows: readonly Row[] = [
     description: "a source with a DOCTYPE",
     refused: { xml: task.replace("?>", "?><!DOCTYPE bpmn>") },
     control: { xml: task },
+  },
+  {
+    // The Definitions, the Process, the task, its extension elements, the block, the parameter and the 194 Lists.
+    code: "source.depth",
+    description: "a source nesting one element deeper than 200",
+    evidence: "more than 200 levels",
+    refused: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(195)}${"</camunda:list>".repeat(195)}</camunda:inputParameter>`) },
+    control: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(194)}${"</camunda:list>".repeat(194)}</camunda:inputParameter>`) },
+  },
+  {
+    // The importer and the reader both recurse; 5,000 levels are more than either's stack holds.
+    code: "source.depth",
+    description: "a source nesting 5,000 elements",
+    refused: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(5000)}${"</camunda:list>".repeat(5000)}</camunda:inputParameter>`) },
+  },
+  {
+    // The importer skips such a declaration and reads on, so what stands behind it must not go uncounted.
+    code: "parser.failure",
+    description: "a source with a declaration whose quote never closes, before 1,200 levels",
+    evidence: "never closes",
+    refused: { xml: parameterOn(`<!x '><camunda:inputParameter name="i">${"<camunda:list>".repeat(1200)}${"</camunda:list>".repeat(1200)}</camunda:inputParameter>`) },
   },
   {
     code: "source.overlay",
@@ -428,6 +449,15 @@ export const rows: readonly Row[] = [
     control: { xml: model(`<bpmn:userTask id="T" camunda:assignee="ann"/>`) },
   },
   {
+    // The bare Property Camunda Modeler's input arrow needs is refused without CIB-LIM-0202; `kernel-reader-drawn-data.test.ts`
+    // holds the relation's reading and the forms it refuses as well.
+    code: "reader.unknownProperty",
+    description: "a User Task's Property, which only a profile relation lets the reader carry",
+    evidence: "UserTask.properties",
+    refused: { xml: model(`<bpmn:userTask id="T"><bpmn:property id="TP" name="__targetRef_placeholder"/></bpmn:userTask>`) },
+    control: { xml: model(`<bpmn:userTask id="T"/>`) },
+  },
+  {
     // BPMN 2.0.2 Table 10.55; a limited Data Store without a capacity states no bound and is inert (CIB-AGR-0041).
     code: "reader.unknownProperty",
     description: "a Data Store with a capacity, a bound the IL cannot carry",
@@ -486,6 +516,14 @@ export const rows: readonly Row[] = [
     control: { xml: model(withData(fill)) },
   },
   {
+    // `kernel-reader-association-ends.test.ts` holds every own end the reader accepts and refuses.
+    code: "source.dataAssociationEnd",
+    description: "a Data Input Association into an item that is not its Activity's own",
+    evidence: "dataInputAssociation.targetRef O2 is no item its element fills",
+    refused: { xml: model(`${withData(fill.replace("<bpmn:targetRef>I<", "<bpmn:targetRef>O2<"))}<bpmn:dataObject id="O2"/>`) },
+    control: { xml: model(`${withData(fill)}<bpmn:dataObject id="O2"/>`) },
+  },
+  {
     // An Operation beside another Message is retained for the profile's inert table (CIB-LIM-0100); a definition without
     // an identifier cannot be named by admission's refusal.
     code: "reader.unknownProperty",
@@ -504,6 +542,12 @@ export const rows: readonly Row[] = [
     refused: { xml: model("", operation.replace("</bpmn:inMessageRef>", "</bpmn:inMessageRef><bpmn:errorRef>M</bpmn:errorRef>")) },
     control: { xml: model("", operation.replace("</bpmn:inMessageRef>", "</bpmn:inMessageRef><bpmn:errorRef>Err</bpmn:errorRef>") +
       `<bpmn:error id="Err" errorCode="e"/>`) },
+  },
+  {
+    code: "source.emptyInputOutput",
+    description: "an empty camunda:inputOutput, which CIB makes a variable scope and the IL cannot mark",
+    refused: { xml: parameterOn("") },
+    control: { xml: parameterOn(`<camunda:inputParameter name="a">b</camunda:inputParameter>`) },
   },
   {
     // Whether an empty code is a code or none BPMN 2.0.2 leaves open (Tables 8.41, 8.42); CIB-INT-0097 reads it.
@@ -710,4 +754,18 @@ test("an external Service Task's topic is its handler key, and one without a top
     name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "topic" }, elementType: "bpmn:ServiceTask", element: "T",
     form: "attribute",
   }]);
+});
+
+test("a text that looks like a comment hides no element from the count of single children, and costs no more than its length", async () => {
+  const quoting = (text: string, body: string): string => model(`<bpmn:documentation><![CDATA[${text}]]></bpmn:documentation>${body}`);
+  const doubled = timer().replace("</bpmn:timerEventDefinition>",
+    `<bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT2S</bpmn:timeDuration></bpmn:timerEventDefinition>`);
+  const waiting = (definition: string): string => `<bpmn:startEvent id="S"/><bpmn:intermediateCatchEvent id="C">${definition}</bpmn:intermediateCatchEvent><!-- a real one -->`;
+  assert.equal((await read({ xml: quoting("<!-- ", waiting(timer())) })).kind, "read");
+  const refused = await read({ xml: quoting("<!-- ", waiting(doubled)) });
+  assert.equal(refused.kind === "refused" && refused.code, "source.containmentCardinality");
+  const before = process.cpuUsage();
+  assert.equal((await read({ xml: quoting("<!--".repeat(40_000), waiting(timer())) })).kind, "read");
+  // 160 KB took 2.6 s when each of them looked for its end (2026-12-28); the walk over the tags takes a few milliseconds.
+  assert.ok(process.cpuUsage(before).user < 1_000_000);
 });

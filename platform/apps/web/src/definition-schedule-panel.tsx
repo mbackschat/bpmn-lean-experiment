@@ -1,115 +1,39 @@
-import { useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
-
 import { DefinitionScheduleStatus } from "@bpmn-lean/platform-contracts";
-import type {
-  DefinitionSchedule,
-  DeployedDefinitionVersion,
-} from "@bpmn-lean/platform-contracts";
-import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
+import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { Button, ButtonVariant, ConfirmationDialog } from "@bpmn-lean/platform-ui-kit";
+import { useState } from "react";
 
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import { ScheduleCreationKind, scheduleCreation } from "./definition-schedule-creation.ts";
+import { holdsItsDate, plansByDate } from "./definition-schedule-dates.ts";
+import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
-import { occurrencePage, occurrencePageSize, type OccurrencePage } from "./definition-schedule-occurrences.ts";
 import styles from "./definition-schedule-panel.module.css";
+import { OperatorOnly } from "./operator-only.tsx";
+import type { OperatorRight } from "./signed-in-person.ts";
+import { typedEntries } from "./typed-entries.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
+import { useDefinitionSchedules } from "./use-definition-schedules.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
   definition: DeployedDefinitionVersion;
+  operator: OperatorRight;
 }>;
 
 export function DefinitionSchedulePanel({
   api,
   definition,
+  operator,
 }: DefinitionSchedulePanelProps) {
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
-  const [schedules, setSchedules] = useState<ReadonlyArray<DefinitionSchedule>>([]);
-  const [scheduleId, setScheduleId] = useState<string>(() => globalThis.crypto.randomUUID());
-  const [page, setPage] = useState<OccurrencePage | null>(null);
-  const [pageFrom, setPageFrom] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>("list");
-  const [error, setError] = useState<string | null>(null);
-  const available = creation.kind === ScheduleCreationKind.Available;
-
-  /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
-  const loadOccurrences = useCallback(async (from: string | null) => {
-    setBusy("occurrences");
-    setError(null);
-    try {
-      const listed = await api.occurrences(definition, {
-        ...(from === null ? {} : { from }),
-        limit: occurrencePageSize,
-      });
-      setPage((current) => occurrencePage(listed.occurrences, current?.selected ?? null));
-      setPageFrom(from);
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }, [api, definition]);
-
-  const refreshList = useCallback(async () => {
-    setBusy("list");
-    setError(null);
-    try {
-      const response = await api.list(definition);
-      setSchedules(response.schedules);
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }, [api, definition]);
-
-  useEffect(() => {
-    void refreshList().then(() => available ? loadOccurrences(null) : undefined);
-  }, [refreshList, loadOccurrences, available]);
-
-  async function create(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const dueAt = page?.selected ?? null;
-    if (dueAt === null) return;
-    setBusy("create");
-    setError(null);
-    try {
-      const schedule = await api.create(definition, scheduleId, { dueAt });
-      setSchedules((current) => replaceSchedule(current, schedule));
-      setScheduleId(globalThis.crypto.randomUUID());
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function refresh(schedule: DefinitionSchedule): Promise<void> {
-    setBusy(schedule.scheduleId);
-    setError(null);
-    try {
-      const current = await api.get(definition, schedule.scheduleId);
-      setSchedules((items) => replaceSchedule(items, current));
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function cancel(schedule: DefinitionSchedule): Promise<void> {
-    setBusy(schedule.scheduleId);
-    setError(null);
-    try {
-      const cancelled = await api.cancel(definition, schedule.scheduleId);
-      setSchedules((items) => replaceSchedule(items, cancelled));
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
+  const {
+    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, holder, idHolder, freed, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+  } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available && operator.isOperator === true, operator.askAgain);
+  /** The start whose cancellation waits for the person's word. */
+  const [asked, setAsked] = useState<DefinitionSchedule | null>(null);
+  const plans = plansByDate(schedules);
 
   return (
     <section className={styles.panel} aria-labelledby="schedule-heading">
@@ -121,7 +45,7 @@ export function DefinitionSchedulePanel({
             Every schedule remains bound to {definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           isPending={busy !== null}
           onPress={() => { void refreshList(); }}
@@ -148,7 +72,12 @@ export function DefinitionSchedulePanel({
       </div>
 
       {creation.kind === ScheduleCreationKind.Available ? (
-        <form className={styles.form} onSubmit={(event) => { void create(event); }}>
+        <OperatorOnly operator={operator} what="plan a start for a date or cancel one" otherwise="What is planned already still starts on its date.">
+        <form className={styles.form} onSubmit={(event) => {
+          event.preventDefault();
+          const sent = typedEntries.sending(event.currentTarget);
+          void create().then((isPlanned) => { if (isPlanned) sent(); });
+        }}>
           <label>
             Schedule ID
             <input
@@ -163,74 +92,84 @@ export function DefinitionSchedulePanel({
             page={page}
             paged={pageFrom !== null}
             busy={busy !== null}
-            onSelect={(dueAt) => { setPage((current) => current === null ? current : { ...current, selected: dueAt }); }}
+            markOf={(dueAt) => schedules.some((schedule) => schedule.dueAt === dueAt && holdsItsDate(schedule)) ? "already planned" : null}
+            onSelect={select}
             onLater={(from) => { void loadOccurrences(from); }}
             onFirst={() => { void loadOccurrences(null); }}
           />
-          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null}>
+          <Button everyPress type="submit" isPending={busy !== null} isDisabled={page?.selected == null} {...(isPlanned || holder !== null || idHolder !== null ? { "aria-disabled": true } : {})}>
             {busy === "create" ? "Creating…" : "Create schedule"}
           </Button>
+          <div className={styles.waiting} role="status">
+            {isPlanned ? (
+              <p>{isStoredOnly ? "A schedule for this date is stored. Read the message below before you count on it." : "The schedule for this date is created."} Choose another date to create a further one.</p>
+            ) : holder !== null && "cancelling" in holder && holder.cancelling ? (
+              <p>
+                The planned start <code>{holder.scheduleId}</code> still has this date, since its cancellation is not confirmed yet. Refresh it in the list below. Once
+                it is told as cancelled, the date can be planned again.
+              </p>
+            ) : holder !== null ? (
+              <p>
+                This version already has the planned start <code>{holder.scheduleId}</code> for this date, and a date takes only one. The list below tells how it
+                stands. If somebody may have cancelled it since, choose “Refresh schedules”. To plan a further one, choose another date.
+              </p>
+            ) : idHolder !== null ? (
+              <p>
+                Nothing is planned with this ID: it belongs to the {holdsItsDate(idHolder) ? "" : "cancelled "}planned start for <time dateTime={idHolder.dueAt}>{idHolder.dueAt}</time> and
+                stays with it. Enter another ID to plan the chosen date.
+              </p>
+            ) : freed === null ? null : (
+              <p>The planned start <code>{freed.scheduleId}</code> for this date was cancelled. You can plan the date again.</p>
+            )}
+          </div>
         </form>
+        </OperatorOnly>
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 
-      {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      {schedules.length === 0 && busy !== "list" ? (
-        <p className={styles.empty}>No schedules exist for this exact definition version.</p>
-      ) : (
+      {[listError, error].map((told, index) => told === null ? null : <p key={index} className={styles.error} role="alert">{told}</p>)}
+      {removed === null ? null : (
+        <p className={styles.notice} role="status">
+          Schedule <code>{removed}</code> was removed from the list. It is not known whether it started an instance.
+        </p>
+      )}
+      <UnnamedEntries count={unnamed} one="schedule" many="schedules">Whether it starts its instance cannot be seen here.</UnnamedEntries>
+      {isKnownEmpty ? <p className={styles.empty}>No schedules exist for this exact definition version.</p> : null}
+      {schedules.length === 0 ? null : (
         <ul className={styles.list} aria-label="Definition schedules">
-          {schedules.map((schedule) => (
-            <li key={schedule.scheduleId}>
-              <div className={styles.identity}>
-                <strong>{schedule.status}</strong>
-                <code>{schedule.scheduleId}</code>
-              </div>
-              <dl className={styles.facts}>
-                <div>
-                  <dt>Due</dt>
-                  <dd><time dateTime={schedule.dueAt}>{schedule.dueAt}</time></dd>
-                </div>
-                <div>
-                  <dt>Timer Start</dt>
-                  <dd><code>{schedule.timerStart.startEventId}</code></dd>
-                </div>
-                {schedule.status === DefinitionScheduleStatus.Refused ? (
-                  <div>
-                    <dt>Engine refusal</dt>
-                    <dd><code>{schedule.refusal}</code></dd>
-                  </div>
-                ) : null}
-                {schedule.status === DefinitionScheduleStatus.Started ? (
-                  <div>
-                    <dt>Process instance</dt>
-                    <dd>
-                      <code>{schedule.instance.processInstanceId}</code>
-                      <span>{schedule.instance.definition.processId}, version {schedule.instance.definition.version}</span>
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-              <div className={styles.actions}>
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  isPending={busy !== null}
-                  onPress={() => { void refresh(schedule); }}
-                >
-                  {busy === schedule.scheduleId ? "Working…" : "Refresh"}
-                </Button>
-                {schedule.status === DefinitionScheduleStatus.Scheduled ? (
-                  <Button
-                    variant={ButtonVariant.Danger}
-                    isPending={busy !== null}
-                    onPress={() => { void cancel(schedule); }}
-                  >
-                    Cancel
-                  </Button>
-                ) : null}
-              </div>
-            </li>
+          {plans.map(({ schedule, place }) => (
+            <DefinitionScheduleItem
+              key={schedule.scheduleId}
+              schedule={schedule}
+              place={place}
+              mayChange={operator.isOperator === true}
+              busy={busy !== null}
+              working={busy === schedule.scheduleId}
+              onRefresh={() => { void refresh(schedule); }}
+              onCancel={() => {
+                if (schedule.status === DefinitionScheduleStatus.OutcomeUnknown) void cancel(schedule);
+                else setAsked(schedule);
+              }}
+            />
           ))}
         </ul>
       )}
+      <ConfirmationDialog
+        cancelLabel="Keep it planned"
+        confirmLabel="Cancel planned start"
+        isOpen={asked !== null}
+        title="Cancel this planned start?"
+        onCancel={() => { setAsked(null); }}
+        onConfirm={() => {
+          setAsked(null);
+          if (asked !== null) void cancel(asked);
+        }}
+      >
+        <p style={{ overflowWrap: "anywhere" }}>
+          Planned start <code>{asked?.scheduleId}</code> of {definition.processId}, version {String(definition.version)}, for <time dateTime={asked?.dueAt}>{asked?.dueAt}</time>.
+        </p>
+        <p>Once its cancellation is confirmed, it starts no instance on this date, and the date can be planned again with another ID.</p>
+        <p>If the timer of the process itself is active, it still starts an instance on this date. Operations, Timers, shows whether it is.</p>
+      </ConfirmationDialog>
     </section>
   );
 }
@@ -248,31 +187,4 @@ function ScheduleCreationNotice({
         </p>
       );
   }
-}
-
-function replaceSchedule(
-  schedules: ReadonlyArray<DefinitionSchedule>,
-  replacement: DefinitionSchedule,
-): ReadonlyArray<DefinitionSchedule> {
-  return [
-    ...schedules.filter(({ scheduleId }) => scheduleId !== replacement.scheduleId),
-    replacement,
-  ].sort((left, right) => compareCodePoints(left.scheduleId, right.scheduleId));
-}
-
-function compareCodePoints(left: string, right: string): number {
-  const leftPoints = Array.from(left, (value) => value.codePointAt(0) ?? 0);
-  const rightPoints = Array.from(right, (value) => value.codePointAt(0) ?? 0);
-  const length = Math.min(leftPoints.length, rightPoints.length);
-  for (let index = 0; index < length; index += 1) {
-    const difference = (leftPoints[index] ?? 0) - (rightPoints[index] ?? 0);
-    if (difference !== 0) {
-      return difference;
-    }
-  }
-  return leftPoints.length - rightPoints.length;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown platform failure";
 }

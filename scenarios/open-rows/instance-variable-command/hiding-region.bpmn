@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_HidingRegion"
+  targetNamespace="urn:bpmn-lean:scenarios:instance-variable-command">
+  <bpmn:process id="Process_Hiding" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:subProcess id="Region">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="level">${0}</camunda:inputParameter>
+          <camunda:inputParameter name="note">inner</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="Start_Region" />
+      <bpmn:parallelGateway id="Fork_Region" />
+      <bpmn:userTask id="Inside" name="Inside" />
+      <bpmn:intermediateCatchEvent id="Wait_Inside">
+        <bpmn:conditionalEventDefinition id="Definition_Wait_Inside">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">${level == 5}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:intermediateCatchEvent>
+      <bpmn:userTask id="Reached_Inside" name="Reached Inside" />
+      <bpmn:endEvent id="End_Inside" />
+      <bpmn:endEvent id="End_Reached_Inside" />
+      <bpmn:sequenceFlow id="Flow_Start_Region_Fork_Region" sourceRef="Start_Region" targetRef="Fork_Region" />
+      <bpmn:sequenceFlow id="Flow_Fork_Region_Inside" sourceRef="Fork_Region" targetRef="Inside" />
+      <bpmn:sequenceFlow id="Flow_Fork_Region_Wait_Inside" sourceRef="Fork_Region" targetRef="Wait_Inside" />
+      <bpmn:sequenceFlow id="Flow_Inside_End_Inside" sourceRef="Inside" targetRef="End_Inside" />
+      <bpmn:sequenceFlow id="Flow_Wait_Inside_Reached_Inside" sourceRef="Wait_Inside" targetRef="Reached_Inside" />
+      <bpmn:sequenceFlow id="Flow_Reached_Inside_End_Reached_Inside" sourceRef="Reached_Inside" targetRef="End_Reached_Inside" />
+    </bpmn:subProcess>
+    <bpmn:intermediateCatchEvent id="Wait_Outside">
+      <bpmn:conditionalEventDefinition id="Definition_Wait_Outside">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${level == 5}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Reached_Outside" name="Reached Outside" />
+    <bpmn:endEvent id="End_Region" />
+    <bpmn:endEvent id="End_Reached_Outside" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Region" sourceRef="Fork" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Fork_Wait_Outside" sourceRef="Fork" targetRef="Wait_Outside" />
+    <bpmn:sequenceFlow id="Flow_Region_End_Region" sourceRef="Region" targetRef="End_Region" />
+    <bpmn:sequenceFlow id="Flow_Wait_Outside_Reached_Outside" sourceRef="Wait_Outside" targetRef="Reached_Outside" />
+    <bpmn:sequenceFlow id="Flow_Reached_Outside_End_Reached_Outside" sourceRef="Reached_Outside" targetRef="End_Reached_Outside" />
+  </bpmn:process>
+</bpmn:definitions>

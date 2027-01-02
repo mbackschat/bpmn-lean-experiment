@@ -20,7 +20,7 @@ const { MemoryPopulation, heldChains } = await import(new URL("../dist/populatio
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as import("../src/population-carry.ts").IngressFrame;
 
 /** Code-unit order, which no host locale changes. */
@@ -131,6 +131,18 @@ test("a key shard refuses a write past its room with its code and keeps its reco
   const [full, refused] = keys.keyShardWrite(held, { ordinal: 2, records: { keys: [fill], names: [] }, requests: [] });
   assert.equal(refused, null);
   assert.ok(full.bytes <= keys.keyShardCapacity.bytes, "a write within the room is taken");
+});
+
+// Temporal refuses a payload past `limit.blobSize.error`, 2 MB by default, as INVALID_ARGUMENT, which fails the write for
+// good after its deployment became visible (`population-ingress.ts`).
+test("the widest write a key shard takes is a twelfth of what Temporal takes as one payload", () => {
+  const written = (width: number): KeyWrites =>
+    ({ ordinal: 4_096, records: { keys: [{ key: "k".repeat(width), count: 1, current: null }], names: [] }, requests: [] });
+  const beside = afterWrite(keys.emptyKeyShard, written(0)).bytes;
+  const widest = written(keys.keyShardCapacity.bytes - beside);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, widest), null);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, written(keys.keyShardCapacity.bytes - beside + 1)), keys.registryKeysFullCode);
+  assert.ok(12 * Buffer.byteLength(JSON.stringify(widest)) < 2 * 1_024 * 1_024);
 });
 
 test("a key shard records a request's answer once, in the shard its identifier spreads to", () => {

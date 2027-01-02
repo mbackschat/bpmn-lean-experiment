@@ -61,6 +61,15 @@ export function heldOccurrenceFirstPage(producerHeadRevision: number = 2): FlowN
   return { ...page, batches: [{ ...batch!, transitions: [passed!, { ...started!, ready: [taskOccurrence] }] }] };
 }
 
+/** `occurrenceFirstPage` whose second step also drops a firing the task overtook (`dropped`). */
+export function droppedOccurrenceFirstPage(): FlowNodeOccurrencePage {
+  const page = occurrenceFirstPage();
+  const [batch] = page.batches;
+  const [passed, started] = batch!.transitions;
+  const dropped = [{ occurrence: { ...taskOccurrence, elementId: "Handler_1" }, interruptedBy: taskOccurrence }];
+  return { ...page, batches: [{ ...batch!, transitions: [passed!, { ...started!, dropped }] }] };
+}
+
 /**
  * `occurrenceFirstPage` whose task runs in a Sub-Process that calls an instance (S13): the task names the Sub-Process
  * as its parent, and the step records the called instance with its Call as caller.

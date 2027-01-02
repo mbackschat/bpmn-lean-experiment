@@ -92,6 +92,7 @@ test("persists the exact accepted catalog atomically with its definition version
 
     const result = await service.deploy({
       bytes: source,
+      decisionFiles: [],
       sourceId: "expense-exception-review.bpmn",
       semanticProfile: profile,
       expectedSha256: sourceSha256,
@@ -135,6 +136,7 @@ test("deploys a source without the structured rendering under the standards prof
 
     const result = await service.deploy({
       bytes: source,
+      decisionFiles: [],
       sourceId: "expense-exception-review.bpmn",
       semanticProfile: profile,
       expectedSha256: sourceSha256,
@@ -150,8 +152,16 @@ test("deploys a source without the structured rendering under the standards prof
 });
 
 test("refuses an invalid structured catalog before artifact or metadata writes", async () => {
-  for (const projection of [
-    { kind: "invalid" as const, evidence: "catalogContract" as const },
+  for (const { projection, told } of [
+    { projection: { kind: "invalid" as const, evidence: "catalogContract" as const }, told: /Human Task catalog/u },
+    { projection: { kind: "invalid" as const, evidence: "renderingPlacement" as const },
+      told: /works only on a User Task directly in the process, not inside a Sub-Process, as the only rendering of its task, and written exactly in the form's own format\./u },
+    { projection: { kind: "formInOtherProcess" as const, processId: "CalledReview", elementId: "Confirm" },
+      told: /User Task Confirm of process CalledReview .*only in the deployed process, expense-exception-review,/u },
+    { projection: { kind: "hiddenFieldWithoutItem" as const, elementId: "Review", field: "approvedAmount" },
+      told: /User Task Review hides the field approvedAmount .*one item of its own, or show it for every action/u },
+    { projection: { kind: "formOnRepeatedTask" as const, elementId: "Review" },
+      told: /User Task Review is repeated .*nobody could complete it\. .*a gateway lead back to the task/u },
   ]) {
     await withRepository(async ({ repository }) => {
       const artifacts = new MemoryArtifactStore();
@@ -164,15 +174,16 @@ test("refuses an invalid structured catalog before artifact or metadata writes",
 
       const result = await service.deploy({
         bytes: source,
+        decisionFiles: [],
         sourceId: "expense-exception-review.bpmn",
         semanticProfile: profile,
         expectedSha256: sourceSha256,
       });
 
       assert.equal(result.status, DefinitionDeploymentStatus.Rejected);
-      assert.match(result.diagnostics[0]?.evidence ?? "", /Human Task catalog/u);
+      assert.match(result.diagnostics[0]?.evidence ?? "", told);
       assert.deepEqual(artifacts.puts, []);
-      assert.deepEqual(await service.listLatestDefinitions(), []);
+      assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
       assert.equal(
         await repository.getHumanTaskCatalog({
           processId: catalog.processId,
@@ -200,6 +211,11 @@ function acceptedCompiler(): DefinitionCompiler & DefinitionVersionRegistrar {
           decodedAs: "UTF-8",
         },
         diagnostics: [],
+        notices: [],
+        historyDays: { kind: "none" },
+        timerStartSchedule: null,
+        userTasks: [],
+        resources: [],
         definition: {
         sourceOverlay: null,
           processId: catalog.processId,

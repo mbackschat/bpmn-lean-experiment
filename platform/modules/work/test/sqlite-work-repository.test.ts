@@ -294,7 +294,7 @@ test("serializes completion actions and retains distinct logical outcomes", asyn
     assert.equal((await repository.reserveCompletion({
       binding: { ...binding, actionId: "completion-2" },
       audit: completionAudit("reserved", "completion-2"),
-    })).kind, "conflict");
+    })).kind, "completionUnderway");
     assert.equal((await repository.reserveCompletion({
       binding: completionBinding("completion-1", false),
       audit: completionAudit("reserved", "completion-1"),
@@ -341,18 +341,48 @@ test("persists the structured completion root binding and conflicts on changed c
       state: "reserved",
       result: null,
     });
-    assert.equal((await repository.reserveCompletion({
-      binding: {
-        ...binding,
-        structuredCompletion: {
-          ...binding.structuredCompletion,
-          resolutionActionId: "abort",
-        },
-      },
-      audit: completionAudit("reserved", binding.actionId),
-    })).kind, "conflict");
+    for (const changed of [{ resolutionActionId: "abort" }, { submittedKeys: [] }]) {
+      assert.equal((await repository.reserveCompletion({
+        binding: { ...binding, structuredCompletion: { ...binding.structuredCompletion, ...changed } },
+        audit: completionAudit("reserved", binding.actionId),
+      })).kind, "conflict");
+    }
+    for (const submittedKeys of [["unknown"], ["riskFlags", "riskFlags"], ["riskFlags", "resolution"]]) {
+      await assert.rejects(repository.reserveCompletion({
+        binding: { ...binding, structuredCompletion: { ...binding.structuredCompletion, submittedKeys } },
+        audit: completionAudit("reserved", binding.actionId),
+      }), TypeError);
+    }
   } finally {
     await repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a structured completion keeps the versions its request was shown, and one without them stays as it was", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-shown-versions-"));
+  const databaseFile = join(root, "work.sqlite");
+  const plain = structuredCompletionBinding("structured-1");
+  const shown = (shownVersions: string[]) => ({ ...plain, structuredCompletion: { ...plain.structuredCompletion, shownVersions } });
+  const reserve = (repository: SqliteWorkRepository, binding: StructuredWorkCompletionBinding) =>
+    repository.reserveCompletion({ binding, audit: completionAudit("reserved", binding.actionId) });
+  try {
+    for (const binding of [shown(["RBNvo1WzZ4oRRq0W9-hkng"]), plain]) {
+      const file = "shownVersions" in binding.structuredCompletion ? databaseFile : `${databaseFile}.plain`;
+      let repository = new SqliteWorkRepository(file);
+      try {
+        await repository.recordConfirmedProcessInstance(publication);
+        await repository.claimTask(claimInput("claim-1", "actor-a", 0, "event-claim"));
+        await assert.rejects(reserve(repository, shown(["not a version"])), TypeError);
+        assert.equal((await reserve(repository, binding)).kind, "reserved");
+        await repository.close();
+        repository = new SqliteWorkRepository(file);
+        assert.deepEqual((await repository.getCompletionAction(binding.actionId))?.binding, binding);
+      } finally {
+        await repository.close();
+      }
+    }
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -405,6 +435,7 @@ function structuredCompletionBinding(actionId: string): StructuredWorkCompletion
         semanticProfile: publication.instance.definition.semanticProfile,
       },
       resolutionActionId: "approve",
+      submittedKeys: ["riskFlags"],
       submittedValues: [{
         key: "resolution",
         value: { kind: "string", value: "approved" },

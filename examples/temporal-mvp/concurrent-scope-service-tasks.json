@@ -9,7 +9,7 @@
       "id": "supplier-screening-handlers",
       "sha256": "74414877762a15ff88aa942ca13a1f9f7c65f9cc4b2d5f4477e693fc94a39859"
     },
-    "limits": { "maxBytes": 1048576, "parserDeadlineMs": 1000 }
+    "limits": { "maxBytes": 1048576 }
   },
   "process": {
     "instanceId": "MvpExample_concurrent_scope_service_tasks_1",

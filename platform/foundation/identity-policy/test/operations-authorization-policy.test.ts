@@ -26,6 +26,9 @@ test("denies every Operations surface to an actor outside the exact group", () =
 test("grants every Operations surface to the exact operators group", () => {
   const actor = { id: "operator-1", groups: ["reviewers", "operators"] };
   assert.deepEqual(surfaces, [
+    "definitionDeployment",
+    "plannedStarts",
+    "waitingInstanceMessages",
     "incidentList",
     "incidentDetail",
     "incidentAction",
@@ -35,6 +38,17 @@ test("grants every Operations surface to the exact operators group", () => {
     "executionExport",
     "flowNodeMetrics",
     "operatorAudit",
+    "unsupportedTasks",
+    "claimedTasks",
+    "timers",
+    "unknownInstanceList",
+    "unknownInstanceRelease",
+    "businessKeys",
+    "instanceStarters",
+    "messages",
+    "historyDeletion",
+    "historyDeletionChange",
+    "signals",
   ]);
   for (const surface of surfaces) {
     assert.equal(
@@ -45,7 +59,7 @@ test("grants every Operations surface to the exact operators group", () => {
 });
 
 test("does not change Task authorization semantics", () => {
-  const taskPolicy = new TaskAuthorizationPolicy();
+  const taskPolicy = new TaskAuthorizationPolicy("operators");
   const actor = { id: "operator-1", groups: ["reviewers", "operators"] };
   assert.equal(taskPolicy.decideTask(actor, {
     candidateGroupId: "reviewers",

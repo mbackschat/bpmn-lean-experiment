@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_NonInterruptingTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:event-subprocess-before-jobs:non-interrupting-timer">
+  <bpmn:process id="Process_NonInterruptingTimer" name="Take in an order with hourly reminders" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Received_Register" sourceRef="Start_Received" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Registered" sourceRef="Register" targetRef="End_Registered" />
+    <bpmn:subProcess id="Remind" name="Remind the clerk" triggeredByEvent="true" camunda:asyncBefore="true">
+      <bpmn:startEvent id="Start_Reminded" isInterrupting="false">
+        <bpmn:timerEventDefinition id="TimerDefinition_Reminded">
+          <bpmn:timeCycle>R2/PT1H</bpmn:timeCycle>
+        </bpmn:timerEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:userTask id="Nudge" name="Nudge the clerk" />
+      <bpmn:endEvent id="End_Nudged" />
+      <bpmn:sequenceFlow id="Flow_Reminded_Nudge" sourceRef="Start_Reminded" targetRef="Nudge" />
+      <bpmn:sequenceFlow id="Flow_Nudge_Nudged" sourceRef="Nudge" targetRef="End_Nudged" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

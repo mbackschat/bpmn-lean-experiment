@@ -8,12 +8,13 @@ import Kernel.Laws.Hooks
 
 /-! # Laws of the step function: the offer queue (DC21)
 
-`Step.reofferIndexed` reads `Step.reoffer?`'s offer off the offer queue the settle record carries
-(`reofferIndexed_eq`) while the queue covers the closure's state (`Covered`): every join slot it neither holds nor has
+`Step.readyIndexed` reads `Step.readyJoins`'s round off the offer queue the settle record carries
+(`readyIndexed_eq`) while the queue covers the closure's state (`Covered`): every join slot it neither holds nor has
 pending is refused, and each slot it holds sits at its place unless it is pending. The read first marks the pending slots
 (`markPending_covered`), so every join slot it does not hold is refused. The walk
 offers the queue's live places in order (`sweep_spec`), which is the order `Step.offerKeys` sorts the slots in
-(`offerKeys_sorted`), and skips only refused slots, which `reoffer?` would skip too (`firstOf_filter`). This is the
+(`offerKeys_sorted`), and skips only refused slots, which `readyJoins` would skip too (`roundOf_filter`); the slots of
+the round leave the queue with their scope occurrences pending (`covered_fired`). This is the
 one module that sees `Kernel.Step.OfferQueue`'s bodies. Nothing executable imports this module.
 -/
 
@@ -38,11 +39,6 @@ instance : Std.LawfulEqOrd OfferPlace where
     cases a; cases b
     simp_all
 
-/-- Offering the join slot `slot`: nothing when it holds no arrival, else `offerParked` of the arrival it is offered. -/
-abbrev slotTry (hooks : Hooks) (ctx : Ctx) (state : State) (slot : SlotKey) :
-    Except Failure (Option (ElementId × ScopeOccurrenceId × OccurrenceId × State)) :=
-  (slotPick ctx state slot).elim (.ok none) fun w => offerParked hooks ctx state w [w]
-
 /-- The queue's live places, in order: each the place its slot holds. -/
 def live (queue : OfferQueue) : List OfferPlace :=
   queue.places.keys.filter fun p => decide (queue.dirty[p.slot]? = some p)
@@ -52,7 +48,7 @@ not pending and that it does not hold is refused, and each slot it holds sits at
 slot is a join slot whose scope occurrence is not pending. -/
 structure Covered (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) : Prop where
   refused : ∀ slot ∈ joinSlots state, slot.scope ∉ queue.pending → queue.dirty[slot]? = none →
-    slotTry hooks ctx state slot = .ok none
+    offerSlot hooks ctx state slot = .ok none
   placed : ∀ slot p, queue.dirty[slot]? = some p → p.slot = slot ∧ queue.places.contains p = true ∧
     (slot ∈ joinSlots state → slot.scope ∉ queue.pending → p = offerPlace ctx log state slot)
 
@@ -139,7 +135,7 @@ theorem covered_stale {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State}
   exact stale dirty
 
 theorem covered_drop {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue} {p : OfferPlace}
-    (covered : Covered hooks ctx log state queue) (refused : slotTry hooks ctx state p.slot = .ok none) :
+    (covered : Covered hooks ctx log state queue) (refused : offerSlot hooks ctx state p.slot = .ok none) :
     Covered hooks ctx log state { queue with places := queue.places.erase p, dirty := queue.dirty.erase p.slot } := by
   refine ⟨fun slot inside unpending dirty => ?_, fun slot q dirty => ?_⟩
   · simp only [Std.ExtTreeMap.getElem?_erase] at dirty
@@ -158,23 +154,46 @@ theorem covered_drop {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} 
       rw [named] at same
       exact same Std.ReflCmp.compare_self
 
-/-- **The walk offers the queue's live places in order**, the first that fires or fails ending it, and leaves a queue
+/-- A slot that fires may leave the queue with its scope occurrence pending. -/
+theorem covered_fired {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue} {p : OfferPlace}
+    (covered : Covered hooks ctx log state queue) :
+    Covered hooks ctx log state { queue with places := queue.places.erase p, dirty := queue.dirty.erase p.slot, pending := p.slot.scope :: queue.pending } := by
+  refine ⟨fun slot inside unpending dirty => ?_, fun slot q dirty => ?_⟩
+  · simp only [List.mem_cons, not_or] at unpending
+    simp only [Std.ExtTreeMap.getElem?_erase] at dirty
+    by_cases same : compare p.slot slot = .eq
+    · exact absurd (Std.LawfulEqOrd.eq_of_compare same ▸ rfl) unpending.1
+    · rw [ite_eq_right same] at dirty; exact covered.refused slot inside unpending.2 dirty
+  · simp only [Std.ExtTreeMap.getElem?_erase] at dirty
+    by_cases same : compare p.slot slot = .eq
+    · rw [ite_eq_left same] at dirty; cases dirty
+    · rw [ite_eq_right same] at dirty
+      obtain ⟨named, inside, placed⟩ := covered.placed slot q dirty
+      refine ⟨named, ?_, fun join unpending => placed join fun pending => unpending (.tail _ pending)⟩
+      rw [Std.ExtTreeMap.contains_erase, inside, Bool.and_true, bne_iff_ne, ne_eq]
+      intro eq
+      obtain rfl := Std.LawfulEqOrd.eq_of_compare eq
+      rw [named] at same
+      exact same Std.ReflCmp.compare_self
+
+/-- **The walk finds the round of the queue's live places, in order**, a slot that fails ending it, and leaves a queue
 that covers the state as the one it started from. -/
 theorem sweep_spec {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} :
     ∀ (fuel : Nat) (queue : OfferQueue), queue.places.size ≤ fuel → Covered hooks ctx log state queue →
-      (OfferQueue.sweep hooks ctx state fuel queue).1 = firstOf (fun p => slotTry hooks ctx state p.slot) (live queue) ∧
+      (OfferQueue.sweep hooks ctx state fuel queue).1 =
+          roundOf (oneAtATime ctx.program.options.branchSchedule) (offerSlot hooks ctx state) ((live queue).map (·.slot)) ∧
         Covered hooks ctx log state (OfferQueue.sweep hooks ctx state fuel queue).2
   | 0, queue, size, covered => by
     have empty : queue.places = ∅ :=
       Std.ExtTreeMap.isEmpty_iff.mp (by rw [Std.ExtTreeMap.isEmpty_eq_size_beq_zero]; simp; omega)
     refine ⟨?_, covered⟩
-    simp [OfferQueue.sweep, live, empty, Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl, firstOf_nil]
+    simp [OfferQueue.sweep, live, empty, Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl, roundOf_nil]
   | fuel + 1, queue, size, covered => by
     unfold OfferQueue.sweep
     cases least : queue.places.minKey? with
     | none =>
       have empty : queue.places = ∅ := Std.ExtTreeMap.minKey?_eq_none_iff.mp least
-      exact ⟨by simp [live, empty, Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl, firstOf_nil], covered⟩
+      exact ⟨by simp [live, empty, Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl, roundOf_nil], covered⟩
     | some p =>
       have pIn := Std.ExtTreeMap.contains_minKey? least
       have smaller : (queue.places.erase p).size ≤ fuel := by
@@ -182,38 +201,22 @@ theorem sweep_spec {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} :
       dsimp only
       by_cases liveP : queue.dirty[p.slot]? = some p
       · have keep : ¬ (queue.dirty[p.slot]? != some p) = true := by simp [liveP]
-        rw [ite_eq_right keep, live_cons least liveP]
-        have walkOn := fun (refused : slotTry hooks ctx state p.slot = .ok none) =>
-          sweep_spec fuel { queue with places := queue.places.erase p, dirty := queue.dirty.erase p.slot } smaller
-            (covered_drop covered refused)
-        cases picked : slotPick ctx state p.slot with
-        | none =>
-          have refused : slotTry hooks ctx state p.slot = .ok none := by simp [slotTry, picked]
-          dsimp only
-          rw [firstOf_cons_none (f := fun p : OfferPlace => slotTry hooks ctx state p.slot) _ refused]
-          exact walkOn refused
-        | some w =>
-          dsimp only
-          cases offered : offerParked hooks ctx state w [w] with
-          | error e =>
-            have tried : slotTry hooks ctx state p.slot = .error e := by simp [slotTry, picked, offered]
-            refine ⟨?_, covered⟩
-            exact ((firstOf_cons_found (f := fun p : OfferPlace => slotTry hooks ctx state p.slot) _
-              (fun h => by have h' : slotTry hooks ctx state p.slot = .ok none := h; rw [tried] at h'; cases h')).trans
-              tried).symm
-          | ok o =>
-            cases o with
-            | none =>
-              have refused : slotTry hooks ctx state p.slot = .ok none := by simp [slotTry, picked, offered]
-              dsimp only
-              rw [firstOf_cons_none (f := fun p : OfferPlace => slotTry hooks ctx state p.slot) _ refused]
-              exact walkOn refused
-            | some b =>
-              have tried : slotTry hooks ctx state p.slot = .ok (some b) := by simp [slotTry, picked, offered]
-              refine ⟨?_, covered⟩
-              exact ((firstOf_cons_found (f := fun p : OfferPlace => slotTry hooks ctx state p.slot) _
-                (fun h => by have h' : slotTry hooks ctx state p.slot = .ok none := h; rw [tried] at h'; cases h')).trans
-                tried).symm
+        rw [ite_eq_right keep, live_cons least liveP, List.map_cons]
+        cases offered : offerSlot hooks ctx state p.slot with
+        | error e => exact ⟨(roundOf_cons_error _ offered).symm, covered⟩
+        | ok found =>
+          cases found with
+          | none =>
+            rw [roundOf_cons_none _ offered]
+            exact sweep_spec fuel _ smaller (covered_drop covered offered)
+          | some fired =>
+            cases one : oneAtATime ctx.program.options.branchSchedule with
+            | true => exact ⟨(roundOf_cons_alone _ rfl offered).symm, covered_fired covered⟩
+            | false =>
+              have walkOn := sweep_spec fuel { queue with places := queue.places.erase p, dirty := queue.dirty.erase p.slot, pending := p.slot.scope :: queue.pending } smaller (covered_fired covered)
+              rw [one] at walkOn
+              rw [roundOf_cons_some _ rfl offered]
+              exact ⟨congrArg ((p.slot :: ·) <$> ·) walkOn.1, walkOn.2⟩
       · have drop : (queue.dirty[p.slot]? != some p) = true := by simp [liveP]
         rw [ite_eq_left drop, ← live_stale liveP]
         exact sweep_spec fuel { queue with places := queue.places.erase p } smaller (covered_stale covered liveP)
@@ -340,23 +343,17 @@ theorem offerKeys_sorted {ctx : Ctx} {log : RunLog} {state : State} (tagged : Ta
 
 /-! ## The read off the queue -/
 
-/-- **The walk's offer is `Step.reoffer?`'s** from a queue that covers the state. -/
-theorem firstOf_live_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue}
+/-- **The walk's round is `Step.readyJoins`'s** from a queue that covers the state. -/
+theorem roundOf_live_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue}
     (tagged : Tagged state.slots.parkedIndex) (issuers : ctx.issuerOrder = issuerOrder ctx.program.options.branchSchedule log)
     (covered : Covered hooks ctx log state queue) (clear : queue.pending = []) :
-    firstOf (fun p => slotTry hooks ctx state p.slot) (live queue) = reoffer? hooks ctx state := by
-  rw [reoffer?_def, offerSlots_def, firstOf_filterMap (slotPick ctx state)]
-  change firstOf (fun p : OfferPlace => slotTry hooks ctx state p.slot) (live queue) =
-    firstOf (slotTry hooks ctx state) (offerKeys ctx state)
-  rw [show firstOf (fun p : OfferPlace => slotTry hooks ctx state p.slot) (live queue) =
-      firstOf (slotTry hooks ctx state) ((live queue).map (·.slot)) from (firstOf_map _ _ _).symm]
-  rw [firstOf_filter (slotTry hooks ctx state) (fun k => decide (k ∈ joinSlots state)) _ (fun k _ outside => by
-      have : slotPick ctx state k = none := by
+    roundOf (oneAtATime ctx.program.options.branchSchedule) (offerSlot hooks ctx state) ((live queue).map (·.slot)) = readyJoins hooks ctx state := by
+  rw [readyJoins_def, roundOf_filter (offer := offerSlot hooks ctx state) (fun k => decide (k ∈ joinSlots state)) _
+      (fun k _ outside => offerSlot_none (by
         cases picked : slotPick ctx state k with
         | none => rfl
-        | some _ => exact absurd (slotPick_joinSlots tagged picked) (by simpa using outside)
-      simp [slotTry, this]),
-    firstOf_filter (slotTry hooks ctx state)
+        | some _ => exact absurd (slotPick_joinSlots tagged picked) (by simpa using outside))),
+    roundOf_filter (offer := offerSlot hooks ctx state)
       (fun k => (queue.dirty[k]?).isSome) (offerKeys ctx state) (fun k inside unmarked =>
         covered.refused k (mem_offerKeys.mp inside) (by rw [clear]; exact List.not_mem_nil) (by
           cases h : queue.dirty[k]? with
@@ -519,17 +516,17 @@ theorem markPending_covered {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : 
       exact ⟨named, places _ (.inl inside), fun join _ =>
         placed join (fun pending => inM (pendingSlot slot join pending))⟩
 
-/-- **`Step.reofferIndexed` reads `Step.reoffer?`'s offer** off a queue that covers the state, and leaves one that
-covers it with none pending. -/
-theorem reofferIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue}
+/-- **`Step.readyIndexed` reads `Step.readyJoins`'s round** off a queue that covers the state, and leaves one that
+covers it. -/
+theorem readyIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue}
     (tagged : Tagged state.slots.parkedIndex) (issuers : ctx.issuerOrder = issuerOrder ctx.program.options.branchSchedule log)
     (cover : Covered hooks ctx log state queue) :
-    (reofferIndexed hooks ctx log state queue).1 = reoffer? hooks ctx state ∧
-      Covered hooks ctx log state (reofferIndexed hooks ctx log state queue).2 := by
-  unfold reofferIndexed
+    (readyIndexed hooks ctx log state queue).1 = readyJoins hooks ctx state ∧
+      Covered hooks ctx log state (readyIndexed hooks ctx log state queue).2 := by
+  unfold readyIndexed
   obtain ⟨covered, clear⟩ := markPending_covered tagged cover
   have spec := sweep_spec _ _ (Nat.le_refl _) covered
-  exact ⟨spec.1.trans (firstOf_live_eq tagged issuers covered clear), spec.2⟩
+  exact ⟨spec.1.trans (roundOf_live_eq tagged issuers covered clear), spec.2⟩
 
 /-- `OfferQueue.markReported` restated: unchanged when the state it left parks nothing, and otherwise with pending each
 scope occurrence the unit's micro-step to `state` reported or parked under the unit. -/

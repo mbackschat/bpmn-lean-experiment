@@ -21,11 +21,13 @@ export const IncidentListApiErrorCodes = [
 
 export type IncidentDetailApiErrorCode =
   | IncidentListApiErrorCode
-  | typeof PublicApiErrorCode.NotFound;
+  | typeof PublicApiErrorCode.NotFound
+  | typeof PublicApiErrorCode.InstanceDeleted;
 
 export const IncidentDetailApiErrorCodes = [
   ...IncidentListApiErrorCodes,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
 ] as const satisfies readonly IncidentDetailApiErrorCode[];
 
 export type IncidentActionApiErrorCode =
@@ -34,7 +36,10 @@ export type IncidentActionApiErrorCode =
   | typeof PublicApiErrorCode.UnsupportedMediaType
   | typeof PublicApiErrorCode.PayloadTooLarge
   | typeof PublicApiErrorCode.Conflict
+  | typeof PublicApiErrorCode.CancelUnderway
   | typeof PublicApiErrorCode.Forbidden
+  | typeof PublicApiErrorCode.NotFound
+  | typeof PublicApiErrorCode.InstanceDeleted
   | typeof PublicApiErrorCode.IncidentSnapshotUnavailable
   | typeof PublicApiErrorCode.InternalFailure;
 
@@ -44,7 +49,10 @@ export const IncidentActionApiErrorCodes = [
   PublicApiErrorCode.UnsupportedMediaType,
   PublicApiErrorCode.PayloadTooLarge,
   PublicApiErrorCode.Conflict,
+  PublicApiErrorCode.CancelUnderway,
   PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
   PublicApiErrorCode.IncidentSnapshotUnavailable,
   PublicApiErrorCode.InternalFailure,
 ] as const satisfies readonly IncidentActionApiErrorCode[];
@@ -53,12 +61,14 @@ export type IncidentAuditApiErrorCode =
   | typeof PublicApiErrorCode.InvalidRequest
   | typeof PublicApiErrorCode.MethodNotAllowed
   | typeof PublicApiErrorCode.Forbidden
+  | typeof PublicApiErrorCode.OperatorNeeded
   | typeof PublicApiErrorCode.InternalFailure;
 
 export const IncidentAuditApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.OperatorNeeded,
   PublicApiErrorCode.InternalFailure,
 ] as const satisfies readonly IncidentAuditApiErrorCode[];
 

@@ -2,10 +2,12 @@ module
 
 public import Kernel.Step.Commit
 public import Kernel.Laws.State.Issue
+public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Rename
 public import Kernel.Laws.Step.Raised
 import all Kernel.Step.Commit
+import Kernel.Laws.Hooks
 import Kernel.Laws.State
 import Kernel.Laws.Step.Order
 
@@ -58,7 +60,7 @@ theorem instanceLive_def (state : State) (name : InstanceName) : instanceLive st
 
 theorem idleCandidates_def (state : State) : idleCandidates state =
     (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
-      state.scopeMap.contains := by
+      fun scope => (state.scopeMap[scope]?).any (!·.frame) := by
   unfold idleCandidates; rfl
 
 theorem commitSeed_def (state : State) : commitSeed state =
@@ -72,8 +74,7 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
     {state : State} :
     journalDraft unit cause element owner state = { state with
       transitions := state.transitions.insert unit
-        { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated, instances := state.draft.instances },
+        (state.draft.transition cause element owner),
       offerRounds := state.offerCounted unit, draft := {}, writes := [] } := by
   simp only [journalDraft]
 
@@ -81,7 +82,8 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
 the draft emptied, so no unit key outlives its closure (DC4) but the seed unit's idle reports (`Step.idleSeed`), the
 counters of the instances it left dropped (DC24), and the offer seed the commit leaves (`Step.commitSeed`). -/
 abbrev ordered (log : RunLog) (state : State) : State :=
-  { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
+  { state.dropTransients with
+               journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
                transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
                idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))
                  (idleCandidates state)
@@ -107,17 +109,131 @@ theorem pruneLeft_eq (state : State) : pruneLeft state = state.leftInstances.toL
   unfold pruneLeft
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
 
-/-- The identity bound passes a commit on as it is, or refuses it (`Step.boundIdentities`). -/
-theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}
-    (ran : (boundIdentities bound =<< committed) = .ok after) : committed = .ok after := by
+/-- **The commit judges every called instance's name the closure entered, and nothing else of the state**: it passes
+exactly where each instance the journal records entering, other than the process instance itself, has an identifier
+within `bound`. -/
+theorem boundIdentities_ok {bound : Nat} {state after : State} :
+    boundIdentities bound state = .ok after ↔ after = state ∧ ∀ transition ∈ state.journal, ∀ fact ∈ transition.instances,
+      fact.processInstanceId ≠ .named state.instanceId → fact.processInstanceId.text.utf8ByteSize ≤ bound := by
+  unfold boundIdentities
+  split
+  · rename_i refused
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at refused
+    refine ⟨fun ran => (nomatch ran), fun ⟨_, within⟩ => ?_⟩
+    obtain ⟨transition, inJournal, fact, ⟨entered, foreign, long⟩⟩ := refused
+    exact absurd (within transition inJournal fact entered foreign) (by omega)
+  · rename_i passed
+    refine ⟨fun ran => ⟨(Except.ok.inj ran).symm, fun transition inJournal fact entered foreign => ?_⟩,
+      fun ⟨same, _⟩ => same ▸ rfl⟩
+    refine Nat.not_lt.mp fun long => passed ?_
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq]
+    exact ⟨transition, inJournal, fact, entered, foreign, long⟩
+
+/-- What `Step.keyRefusal?` reads: the answer to a delivery that names no key. -/
+theorem keyRefusal?_eq {hooks : Hooks} {ctx : Ctx} {state : State} {item : OpenItem} :
+    keyRefusal? hooks ctx state item = item.kind.view.channel.bind fun channel =>
+      match hooks.correlates ctx item channel [] state with
+      | .error failure => some failure
+      | .ok _ => none := by
+  unfold keyRefusal?; rfl
+
+/-- Every open keyed wait of `after` has a usable key, or already stood in `before` without one. It speaks of the two
+states alone, so two closures of one input that settle in one state are both committed or both refused, whatever order
+their units ran in. -/
+def KeysUsable (hooks : Hooks) (ctx : Ctx) (before : Option State) (after : State) : Prop :=
+  ∀ item ∈ keyedWaits ctx after, keyRefusal? hooks ctx after item = none ∨
+    ∃ was stood failure, before = some was ∧ was.openItems[item.id]? = some stood ∧ keyRefusal? hooks ctx was stood = some failure
+
+/-- Every open item whose subscription models a key is among the waits the commit asks. -/
+theorem keyedWaits_mem {ctx : Ctx} {state : State} (indexed : Laws.State.ElementsIndexed state) {item : OpenItem}
+    (stands : item ∈ itemList state.openItems) {subscription : Subscription}
+    (subscribed : subscription? ctx item.element = some subscription) (keyed : subscription.trigger.modeledKeys ≠ []) :
+    item ∈ keyedWaits ctx state := by
+  unfold keyedWaits keyedElements
+  refine List.mem_flatMap.mpr ⟨item.element, List.mem_map.mpr ⟨(item.element, subscription),
+    List.mem_filter.mpr ⟨Laws.Hooks.subscription?_listed subscribed, ?_⟩, rfl⟩, ?_⟩
+  · simpa only [Bool.not_eq_true', List.isEmpty_eq_false_iff] using keyed
+  · rw [Laws.State.itemsIn_eq indexed]
+    exact List.mem_filter.mpr ⟨stands, by simp only [Laws.State.byElement_def, beq_self_eq_true]⟩
+
+/-- Refusals leave a least one, unless there are none. -/
+theorem leastRefusal_none {refusals : List Failure} : leastRefusal refusals = none ↔ refusals = [] := by
+  have kept : ∀ (rest : List Failure) (least : Failure), rest.foldl (init := some least) (fun least failure => match least with
+      | some kept => match failure.code?, kept.code? with
+        | some code, some keptCode => if code < keptCode then some failure else some kept
+        | _, _ => some kept
+      | none => some failure) ≠ none := by
+    intro rest
+    induction rest with
+    | nil => exact fun least gone => nomatch (show some least = none from gone)
+    | cons failure rest next =>
+      intro least
+      rw [List.foldl_cons]
+      dsimp only
+      split
+      · split <;> exact next _
+      · exact next _
+  constructor
+  · intro none_
+    cases refusals with
+    | nil => rfl
+    | cons failure rest =>
+      unfold leastRefusal at none_
+      split at none_
+      · cases none_
+      · exact absurd none_ (kept rest failure)
+  · rintro rfl
+    rfl
+
+/-- **The commit refuses exactly a wait left without a usable key that had one or did not stand**: it passes where every
+open keyed wait is usable, or was unusable before the input (`KeysUsable`). -/
+theorem usableKeys_ok {hooks : Hooks} {ctx : Ctx} {before : Option State} {state after : State} :
+    usableKeys hooks ctx before state = .ok after ↔ after = state ∧ KeysUsable hooks ctx before state := by
+  have clear : ((keyedWaits ctx state).filterMap fun item => (keyRefusal? hooks ctx state item).filter fun _ =>
+      (before.bind fun was => (was.openItems[item.id]?).bind (keyRefusal? hooks ctx was)).isNone) = [] ↔
+        KeysUsable hooks ctx before state := by
+    rw [List.filterMap_eq_nil_iff]
+    refine forall_congr' fun item => forall_congr' fun _ => ?_
+    cases keyRefusal? hooks ctx state item with
+    | none => simp
+    | some failure =>
+      cases before with
+      | none => simp
+      | some was =>
+        cases found : was.openItems[item.id]? with
+        | none => simp [found]
+        | some stood => cases refused : keyRefusal? hooks ctx was stood <;> simp [found, refused]
+  rw [← clear, ← leastRefusal_none]
+  unfold usableKeys
+  dsimp only
+  split
+  · rename_i failure least
+    exact ⟨fun ran => (nomatch ran), fun ⟨_, none_⟩ => nomatch least.symm.trans none_⟩
+  · rename_i least
+    exact ⟨fun ran => ⟨(Except.ok.inj ran).symm, least⟩, fun ⟨same, _⟩ => same ▸ rfl⟩
+
+/-- A commit passes the checks (`Step.checkedCommit`) as it is, with its open waits' keys usable. -/
+theorem checked_keys {hooks : Hooks} {ctx : Ctx} {before : Option State} {committed : Outcome} {after : State}
+    (ran : (checkedCommit hooks ctx before =<< committed) = .ok after) :
+    committed = .ok after ∧ KeysUsable hooks ctx before after := by
   cases committed with
   | error failure => exact nomatch ran
   | ok state =>
-    change boundIdentities bound state = .ok after at ran
-    unfold boundIdentities at ran
-    split at ran
-    · cases ran
-    · cases ran; rfl
+    change checkedCommit hooks ctx before state = .ok after at ran
+    unfold checkedCommit at ran
+    cases bounded : boundIdentities ctx.program.options.bounds.instanceIdentityBytes state with
+    | error failure => rw [bounded] at ran; exact nomatch ran
+    | ok passed =>
+      rw [bounded] at ran
+      change usableKeys hooks ctx before passed = .ok after at ran
+      obtain ⟨rfl, usable⟩ := usableKeys_ok.mp ran
+      obtain ⟨rfl, _⟩ := boundIdentities_ok.mp bounded
+      exact ⟨rfl, usable⟩
+
+/-- The commit's checks pass a commit on as it is, or refuse it. -/
+theorem checked_ok {hooks : Hooks} {ctx : Ctx} {before : Option State} {committed : Outcome} {after : State}
+    (ran : (checkedCommit hooks ctx before =<< committed) = .ok after) : committed = .ok after :=
+  (checked_keys ran).1
 
 /-- The commit's compaction as the laws state it: `Step.compact` with the whole state renamed (`State.renameState`), which
 `Step.compact`'s renaming at the closure's touched entries meets wherever they cover the state (`compact_eq_spec`). -/
@@ -438,16 +554,12 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
   unfold instanceItem?
-  simp only [role, found, Option.bind_some, on, Continuation.body?, run]
-  rw [findIdx?_of at_ (by simp) fun j y held hit => ?_]
+  simp only [role, Laws.State.ActivationRole.isElement_element, Bool.not_true, Bool.false_eq_true, ↓reduceIte, found,
+    Option.bind_some, on, Continuation.body?_multiInstance, run]
+  rw [findIdx?_of at_ (by simp only [Laws.State.runningIn?_active, BEq.rfl]) fun j y held hit => ?_]
   · rfl
-  · cases y with
-    | waiting => simp at hit
-    | completed _ => simp at hit
-    | active scope =>
-      simp only [beq_iff_eq] at hit
-      subst hit
-      exact own j held
+  · obtain rfl := Laws.State.runningIn?_eq.mp (beq_iff_eq.mp hit)
+    exact own j held
 
 /-- Under `orderInvariant` every activation claim stands in the tagging with its instance item. -/
 theorem taggedActivations_at {state : State} {claims : List (Issue × ClaimSlot)} {claim : Issue × ActivationSlot}
@@ -583,6 +695,15 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
     exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def],
       Nat.le_max_right _ _⟩
   all_goals exact .refl state
+
+/-- The counters' advance leaves the transient variables alone. -/
+theorem advanceCounters_transients (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
+    (advanceCounters r next renamed).transients = renamed.transients := by
+  unfold advanceCounters
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  refine foldl_holds (Q := fun s : State => s.transients = renamed.transients) _ (fun state x _ held => ?_) _ rfl
+  obtain ⟨slot, ordinal⟩ := x
+  cases slot <;> dsimp only <;> (try split) <;> exact held
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
     Raised renamed (advanceCounters r next renamed) := by
@@ -984,17 +1105,10 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     exact apart rfl
 
 
-/-- `Continuation.body?`'s equations, for modules that cannot open `Kernel.Step.Commit`'s bodies. -/
-@[simp] theorem _root_.Kernel.Continuation.body?_flow : Continuation.flow.body? = none := by
-  simp only [Continuation.body?]
-
-@[simp] theorem _root_.Kernel.Continuation.body?_multiInstance (body : OccurrenceId) :
-    (Continuation.multiInstance body).body? = some body := by
-  simp only [Continuation.body?]
-
-@[simp] theorem _root_.Kernel.Continuation.body?_compensation (run : ScopeOccurrenceId) :
-    (Continuation.compensation run).body? = none := by
-  simp only [Continuation.body?]
+/-- A continuation names a body exactly when it continues into one. -/
+theorem _root_.Kernel.Continuation.body?_isSome {continuation : Continuation} :
+    continuation.body?.isSome = true ↔ ∃ body, continuation = .multiInstance body := by
+  cases continuation <;> simp
 
 /-- `Continuation.rekey`'s equations, for the commit's clause laws over occurrences' continuations. -/
 @[simp] theorem _root_.Kernel.Continuation.rekey_flow (occurrence : OccurrenceId → OccurrenceId)
@@ -1010,6 +1124,12 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) (run : ScopeOccurrenceId) :
     (Continuation.compensation run).rekey occurrence scope = .compensation (scope run) := by
   simp only [Continuation.rekey]
+
+/-- A renamed continuation continues into the renamed body, if into any. -/
+theorem _root_.Kernel.Continuation.body?_rekey (occurrence : OccurrenceId → OccurrenceId)
+    (scope : ScopeOccurrenceId → ScopeOccurrenceId) (continuation : Continuation) :
+    (continuation.rekey occurrence scope).body? = continuation.body?.map occurrence := by
+  cases continuation <;> simp
 
 /-- The commit's compaction leaves the specified one's queues, transitions, outboxes and journal: it differs only in
 the families it moves at the touched entries (`Laws.State.renameTouched_frame`). -/

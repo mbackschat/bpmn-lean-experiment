@@ -1,6 +1,6 @@
 import {
-  decodePublicFormValue,
   structuredTaskFormSchemaVersion,
+  type PublicEmptyCompletion,
   type PublicFormField,
   type PublicFormValue,
   type PublicTaskDetail,
@@ -8,18 +8,24 @@ import {
   type PublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
 
+import { formValueVersion, publicFormValueOf } from "./engine-form-value.js";
+import type { EngineInputVariable } from "./engine-form-value.js";
 import {
-  projectStructuredCurrentFieldValues,
+  readStructuredCurrentFieldValues,
 } from "./structured-form-computation.js";
 import {
   type ActorVisibleSystemWorkTask,
   type ExactCurrentActorVisibleWorkTask,
   type WorkExactTaskDetailReader,
+  type WorkStructuredTaskReader,
   type WorkVisibleTaskReader,
+  unreadableTasks,
   WorkSnapshotUnavailableError,
+  WorkTaskNotKnownError,
 } from "./work-service.js";
+import { isSameTask } from "./work-task-projection.js";
 
-type WorkDetailGatewayPort = Readonly<{
+export type WorkDetailGatewayPort = Readonly<{
   readWorkDetail(request: Readonly<{
     locator: string;
     hostingProcessInstanceId: string;
@@ -30,16 +36,19 @@ type WorkDetailGatewayPort = Readonly<{
         status: "found";
         detail: Readonly<{
           task: PublicWorkTask["task"];
-          inputVariables: readonly unknown[];
+          inputVariables: readonly EngineInputVariable[];
         }>;
       }>
+    | Readonly<{ status: "unreadable"; cause: unknown }>
     | Readonly<{ status: "notFound" | "closed" | "unknown" | "unavailable" }>
   >;
 }>;
 
 type WorkTaskDetailServiceOptions = Readonly<{
-  work: WorkVisibleTaskReader | WorkExactTaskDetailReader;
+  work: (WorkVisibleTaskReader & WorkStructuredTaskReader) | WorkExactTaskDetailReader;
   gateway: WorkDetailGatewayPort;
+  /** What completing this task, which has no form, means beyond its end (`emptyCompletion`); without it nobody can tell. */
+  emptyCompletion?: (task: ActorVisibleSystemWorkTask) => Promise<PublicEmptyCompletion | undefined>;
 }>;
 
 export type ActorVisibleWorkTaskDetail = ActorVisibleSystemWorkTask & Readonly<{
@@ -72,8 +81,9 @@ export class WorkTaskDetailService {
       current = withoutInputVariables(exact);
       inputVariables = exact.inputVariables;
     } else {
-      const visible = await this.#options.work.findVisibleTask(structuredClone(taskId));
-      if (visible === null) return null;
+      const listed = await this.#options.work.findVisibleTask(structuredClone(taskId));
+      if (listed === null) return null;
+      const visible = await withItsForm(listed, this.#options.work);
       const result = await this.#readDetail(visible, inputVariableNamesFor(visible));
       if (result === null) return null;
       current = visible;
@@ -82,11 +92,7 @@ export class WorkTaskDetailService {
 
     const structuredTask = current.structuredTask;
     if (structuredTask !== null) {
-      const fields = projectStructuredCurrentFieldValues(
-        structuredTask.taskDefinition,
-        inputVariables,
-      );
-      if (fields === null) throw new WorkSnapshotUnavailableError();
+      const fields = readable(() => readStructuredCurrentFieldValues(structuredTask.taskDefinition, inputVariables));
       return {
         ...current,
         detail: {
@@ -96,24 +102,30 @@ export class WorkTaskDetailService {
             catalogIdentity: structuredTask.catalogIdentity,
             taskDefinition: structuredTask.taskDefinition,
             fields,
+            valueVersions: fields.map(({ key, currentValue }, index) =>
+              formValueVersion(currentValue, valueNamed(inputVariables, key), structuredTask.taskDefinition.form.fields[index]?.defaultValue)),
           },
         },
       };
     }
     const metadata = current.task.metadata;
     if (metadata === undefined || !("form" in metadata)) {
-      if (inputVariables.length !== 0) throw new WorkSnapshotUnavailableError();
+      if (inputVariables.length !== 0) {
+        throw new WorkSnapshotUnavailableError(new TypeError("a task without a form has input variables"));
+      }
+      const { emptyCompletion: meaningOf } = this.#options;
+      const emptyCompletion = meaningOf === undefined ? { kind: "notKnown" } as const : await meaningOf(current);
       return {
         ...current,
-        detail: { workTask: current.publicTask, form: null },
+        detail: { workTask: current.publicTask, form: null, ...(emptyCompletion === undefined ? {} : { emptyCompletion }) },
       };
     }
-    const field = metadata.form.fields[0];
+    const field = projectField(metadata.form.fields[0], inputVariables);
     return {
       ...current,
       detail: {
         workTask: current.publicTask,
-        form: { fields: [projectField(field, inputVariables)] },
+        form: { fields: [field], valueVersions: [formValueVersion(field.currentValue, valueNamed(inputVariables, field.key))] },
       },
     };
   }
@@ -134,18 +146,32 @@ export class WorkTaskDetailService {
         return null;
       case "unknown":
       case "unavailable":
-        throw new WorkSnapshotUnavailableError();
+        throw new WorkTaskNotKnownError();
+      case "unreadable":
+        throw unreadableTasks(current.registration, result.cause);
       case "found":
-        if (!sameTask(result.detail.task, current.task)) {
-          throw new WorkSnapshotUnavailableError();
+        if (!isSameTask(result.detail.task, current.task)) {
+          throw new WorkTaskNotKnownError();
         }
         return { inputVariables: result.detail.inputVariables };
     }
   }
 }
 
+/** A listed task without a form may be one whose catalog could not be read for the list (`readListedHumanTaskDefinition`). */
+async function withItsForm(listed: ActorVisibleSystemWorkTask, work: WorkStructuredTaskReader): Promise<ActorVisibleSystemWorkTask> {
+  const { publicTask } = listed;
+  if (listed.structuredTask !== null) return listed;
+  const structuredTask = await work.readFormOf(listed);
+  return structuredTask === null ? listed : {
+    ...listed,
+    structuredTask,
+    publicTask: { ...publicTask, catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } },
+  };
+}
+
 function isExactTaskDetailReader(
-  reader: WorkVisibleTaskReader | WorkExactTaskDetailReader,
+  reader: (WorkVisibleTaskReader & WorkStructuredTaskReader) | WorkExactTaskDetailReader,
 ): reader is WorkExactTaskDetailReader {
   return "findVisibleTaskDetail" in reader;
 }
@@ -173,7 +199,9 @@ function projectField(
   declared: Readonly<{ key: string; type: "string" | "boolean" }>,
   variables: readonly unknown[],
 ): PublicFormField {
-  if (variables.length > 1) throw new WorkSnapshotUnavailableError();
+  if (variables.length > 1) {
+    throw new WorkSnapshotUnavailableError(new TypeError("a form field has several input variables"));
+  }
   const value = variables[0] === undefined
     ? { kind: "absent" } as const
     : decodeVariable(variables[0], declared.key);
@@ -188,6 +216,7 @@ function projectField(
         case "boolean":
         case "integer":
         case "stringList":
+        case "unsupported":
           return { ...exact, currentValue: value, compatibility: "incompatible" };
       }
     }
@@ -201,26 +230,33 @@ function projectField(
         case "string":
         case "integer":
         case "stringList":
+        case "unsupported":
           return { ...exact, currentValue: value, compatibility: "incompatible" };
       }
     }
   }
 }
 
+function valueNamed(variables: readonly unknown[], name: string): unknown {
+  const variable = variables.find((candidate) => isExactRecord(candidate, ["name", "value"]) && candidate.name === name);
+  return isExactRecord(variable, ["name", "value"]) ? variable.value : undefined;
+}
+
 function decodeVariable(value: unknown, expectedName: string): PublicFormValue {
-  if (!isExactRecord(value, ["name", "value"]) || value.name !== expectedName) {
-    throw new WorkSnapshotUnavailableError();
-  }
-  const rawValue = value.value;
-  if (!isRecord(rawValue) || typeof rawValue.kind !== "string") {
-    throw new WorkSnapshotUnavailableError();
-  }
+  return readable(() => {
+    if (!isExactRecord(value, ["name", "value"]) || value.name !== expectedName) {
+      throw new TypeError("the input variable is not the form field's");
+    }
+    return publicFormValueOf(value.value);
+  });
+}
+
+/** The value `read` finds, or the snapshot's unavailability with why it cannot be read. */
+function readable<T>(read: () => T): T {
   try {
-    const decoded = decodePublicFormValue(rawValue, "Work task detail input variable value");
-    if (decoded.kind === "absent") throw new TypeError("engine variable cannot be absent");
-    return decoded;
-  } catch {
-    throw new WorkSnapshotUnavailableError();
+    return read();
+  } catch (error: unknown) {
+    throw new WorkSnapshotUnavailableError(error);
   }
 }
 
@@ -242,13 +278,6 @@ function hasExactKeys(
   const keys = Object.keys(value).sort();
   return keys.length === expected.length &&
     [...expected].sort().every((key, index) => keys[index] === key);
-}
-
-function sameTask(
-  left: PublicWorkTask["task"],
-  right: PublicWorkTask["task"],
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function compareStrings(left: string, right: string): number {

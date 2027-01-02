@@ -12,6 +12,7 @@ import {
   IncidentAuditSearchService,
   SqliteIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
+import { wholeEvents } from "./support/audit-repository-contract.ts";
 
 const incidentId = {
   effectId: {
@@ -22,9 +23,8 @@ const incidentId = {
   generation: 1,
 } as const;
 
-const event = (
-  overrides: Partial<IncidentAuditEvent> = {},
-): IncidentAuditEvent => ({
+type IncidentEvent = Extract<IncidentAuditEvent, Readonly<{ incidentId: unknown }>>;
+const event = (overrides: Partial<IncidentEvent> = {}): IncidentEvent => ({
   eventId: "event-1",
   actorId: "operator-1",
   recordedAt: "2026-08-14T10:00:00.000Z",
@@ -83,6 +83,8 @@ test("stores equivalent retries once and survives reopen", async () => {
     assert.deepEqual(await new IncidentAuditSearchService(reopened).search({ limit: 50 }), {
       events: [event()],
       nextCursor: null,
+      marks: [],
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     reopened.close();
   } finally {
@@ -93,10 +95,10 @@ test("stores equivalent retries once and survives reopen", async () => {
 test("rejects partial incident filters at the repository boundary", async () => {
   await withRepository(async (repository) => {
     await assert.rejects(
-      repository.search({
+      wholeEvents(repository.search({
         incidentId: { effectId: { processInstanceId: "process-1" } },
         limit: 50,
-      } as never),
+      } as never)),
       /public fields/u,
     );
   });
@@ -186,6 +188,8 @@ test("takes one bounded hosting-instance snapshot in source-local order", async 
     assert.deepEqual(snapshot, {
       headEventId: "event-2",
       events: [event(), later],
+      marks: [],
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     await repository.record({ ordinal: 4, event: event({
       eventId: "event-3",
@@ -232,6 +236,75 @@ test("rejects malformed or equivalent noncanonical cursors before search", async
   });
 });
 
+test("opens a store of each epoch with narrower events, keeps each of them, and takes the events it did not know", async () => {
+  const { incidentId: _, ...common } = event({ eventId: "event-3", actionId: "action-3" });
+  const release = {
+    ...common, actionKind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: incidentId.effectId },
+  } as const;
+  const cancellation = { ...common, eventId: "event-4", actionId: "action-4", actionKind: "cancelInstance" } as const;
+  for (const epoch of [4, 5] as const) {
+    const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+    const databaseFile = join(directory, "incident-audit.sqlite");
+    const incidents = [event(), event({ eventId: "event-2", actionId: "action-2", outcome: "outcomeUnknown" })];
+    const earlier = epoch === 4 ? incidents : [...incidents, release];
+    const all = [...incidents, release, cancellation];
+    try {
+      const writer = new SqliteIncidentAuditRepository(databaseFile);
+      for (const [index, item] of earlier.entries()) await writer.record({ ordinal: index + 1, event: item });
+      writer.close();
+      narrowEvents(databaseFile, epoch);
+      for (let opened = 0; opened < 2; opened += 1) {
+        const repository = new SqliteIncidentAuditRepository(databaseFile);
+        if (opened === 0) assert.deepEqual((await wholeEvents(repository.search({ limit: 50 }))).map(({ event: stored }) => stored), earlier);
+        for (const [index, item] of all.entries()) await repository.record({ ordinal: index + 1, event: item });
+        assert.deepEqual((await wholeEvents(repository.search({ limit: 50 }))).map(({ event: stored }) => stored), all);
+        repository.close();
+      }
+      const { DatabaseSync } = requireSqlite();
+      const database = new DatabaseSync(databaseFile);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 6);
+      database.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+});
+
+/** Gives the store the event table of epoch 4 or 5, with the events it holds. */
+function narrowEvents(databaseFile: string, epoch: 4 | 5): void {
+  const [kinds, generation, heldStep] = epoch === 4
+    ? ["'retryIncident', 'cancelIncidentProcess'", "INTEGER NOT NULL", ""]
+    : ["'retryIncident', 'cancelIncidentProcess', 'releaseHeldStep'", "INTEGER", "held_step_life TEXT, held_step_number INTEGER,"];
+  const columns = `ordinal, event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+    incident_activation, incident_generation, action_kind, ${epoch === 4 ? "" : "held_step_life, held_step_number, "}action_id, outcome, event_json`;
+  const { DatabaseSync } = requireSqlite();
+  const database = new DatabaseSync(databaseFile);
+  database.exec(`
+    ALTER TABLE incident_audit_events RENAME TO later_incident_audit_events;
+    CREATE TABLE incident_audit_events (
+      ordinal INTEGER PRIMARY KEY,
+      event_id TEXT NOT NULL UNIQUE,
+      actor_id TEXT NOT NULL,
+      hosting_process_instance_id TEXT NOT NULL,
+      incident_process_instance_id TEXT NOT NULL,
+      incident_element_id TEXT NOT NULL,
+      incident_activation INTEGER NOT NULL,
+      incident_generation ${generation},
+      action_kind TEXT NOT NULL CHECK (action_kind IN (${kinds})),
+      ${heldStep}
+      action_id TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      event_json TEXT NOT NULL,
+      UNIQUE (action_id, outcome)
+    ) STRICT;
+    INSERT INTO incident_audit_events (${columns}) SELECT ${columns} FROM later_incident_audit_events;
+    DROP TABLE later_incident_audit_events;
+    CREATE INDEX incident_audit_host_ordinal ON incident_audit_events (hosting_process_instance_id, ordinal);
+    PRAGMA user_version = ${epoch};
+  `);
+  database.close();
+}
+
 test("rejects a divergent extra schema object", () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
   const databaseFile = join(directory, "incident-audit.sqlite");
@@ -244,14 +317,14 @@ test("rejects a divergent extra schema object", () => {
     database.close();
     assert.throws(
       () => new SqliteIncidentAuditRepository(databaseFile),
-      /exact supported epoch/u,
+      /does not have the schema of this release/u,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("fails searches and snapshots closed for a second gapped incident audit instance", async () => {
+test("refuses a history with an entry behind its head", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
   const databaseFile = join(directory, "incident-audit.sqlite");
   try {
@@ -267,12 +340,74 @@ test("fails searches and snapshots closed for a second gapped incident audit ins
     database.prepare("UPDATE incident_audit_events SET ordinal = 3 WHERE ordinal = 2").run();
     database.close();
     const reopened = new SqliteIncidentAuditRepository(databaseFile);
-    await assert.rejects(reopened.search({ limit: 50 }), /invalid/u);
+    await assert.rejects(wholeEvents(reopened.search({ limit: 50 })), /invalid/u);
     await assert.rejects(
       reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
-      /complete prefix|invalid/u,
+      /invalid/u,
     );
     reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("marks an entry whose column contradicts its event, which the filter would hide", async () => {
+  const contradictions = [
+    ["actor_id", "another", { actorId: "operator-1" }],
+    ["hosting_process_instance_id", "another", { hostingProcessInstanceId: "process-1" }],
+    ["incident_process_instance_id", "another", { incidentId }],
+    ["incident_element_id", "another", { incidentId }],
+    ["incident_activation", 7, { incidentId }],
+    ["incident_generation", 7, { incidentId }],
+    ["action_kind", "cancelIncidentProcess", { actionKind: "retryIncident" }],
+  ] as const;
+  for (const [column, value, filter] of contradictions) {
+    const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+    const databaseFile = join(directory, "incident-audit.sqlite");
+    try {
+      const repository = new SqliteIncidentAuditRepository(databaseFile);
+      await repository.record({ ordinal: 1, event: event() });
+      await repository.record({ ordinal: 2, event: event({ eventId: "event-2", actionId: "action-2" }) });
+      repository.close();
+      const { DatabaseSync } = requireSqlite();
+      const database = new DatabaseSync(databaseFile);
+      database.prepare(`UPDATE incident_audit_events SET ${column} = ? WHERE ordinal = 1`).run(value);
+      database.close();
+      const reopened = new SqliteIncidentAuditRepository(databaseFile);
+      try {
+        const { entries, completeness } = await reopened.search({ ...filter, limit: 50 });
+        assert.deepEqual(entries.map(({ ordinal, kind }) => [ordinal, kind]), [[1, "inDoubt"], [2, "whole"]], column);
+        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0, notCopied: 0 });
+        assert.deepEqual(await reopened.search({ ...filter, afterOrdinal: 1, limit: 50 }), { entries: entries.slice(1), completeness }, column);
+        const snapshot = await reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 });
+        assert.deepEqual([snapshot.events.length, snapshot.marks, snapshot.completeness], [1, [{ kind: "inDoubt", position: 0, versions: [event()] }], completeness], `${column}, export`);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+});
+
+test("marks an entry without a step whose event names an incident, which the filter would hide", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+  const databaseFile = join(directory, "incident-audit.sqlite");
+  try {
+    const repository = new SqliteIncidentAuditRepository(databaseFile);
+    await repository.record({ ordinal: 1, event: event() });
+    repository.close();
+    const { DatabaseSync } = requireSqlite();
+    const database = new DatabaseSync(databaseFile);
+    database.exec(`UPDATE incident_audit_events SET action_kind = 'cancelInstance', incident_process_instance_id = NULL,
+      incident_element_id = NULL, incident_activation = NULL, incident_generation = NULL`);
+    database.close();
+    const reopened = new SqliteIncidentAuditRepository(databaseFile);
+    try {
+      assert.deepEqual((await reopened.search({ incidentId, limit: 50 })).entries, [{ ordinal: 1, kind: "inDoubt", versions: [event()] }]);
+    } finally {
+      reopened.close();
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -286,11 +421,11 @@ test("rejects the previous incident-audit schema epoch without migration", () =>
     repository.close();
     const { DatabaseSync } = requireSqlite();
     const database = new DatabaseSync(databaseFile);
-    database.exec("PRAGMA user_version = 1");
+    database.exec("PRAGMA user_version = 3");
     database.close();
     assert.throws(
       () => new SqliteIncidentAuditRepository(databaseFile),
-      /exact supported epoch/u,
+      /does not have the schema of this release/u,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });

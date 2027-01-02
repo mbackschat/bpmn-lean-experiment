@@ -28,6 +28,8 @@ const rowOf = (key: string): Row => {
   if (row === undefined) throw new Error(`no ledger row ${key}`);
   return row;
 };
+/** A row as a gap of stage C, which the ledger holds none of once stage C closes: the seed of a gap's resolution. */
+const asGapC = (row: Row): Row => ({ ...row, verdict: "gap", stage: "C" });
 const at = (row: Row): string => `${row.file}:${row.line} ${row.key}`;
 const strip = (row: Row): Row => ({ ...row, reason: row.reason.replaceAll(/ ?\[R-[0-9A-Z]{2}\]/gu, "") });
 /** The row with `keys` cited in its current reason, ahead of any prior classification. */
@@ -125,7 +127,7 @@ test("a code no disposition selects and a selector no code matches turn the code
 });
 
 test("a staged gap without a family, a gap citing an Out row, a cited family an outside class contradicts or an unknown family turns the resolution red", () => {
-  const modification = rowOf("RuntimeService.createModification(String)");
+  const modification = asGapC(rowOf("RuntimeService.createModification(String)"));
   const history = rowOf("HistoryService.createHistoricActivityInstanceQuery()");
   const cached = rowOf("AbstractVariableScope.cachedElContext");
   const filter = rowOf("FilterEntity.id");
@@ -154,7 +156,7 @@ test("a staged gap without a family, a gap citing an Out row, a cited family an 
 test("a refused mapped row without a family or an admission code, a CIB-LIM row without a family and a gap citing a permanent class turn the resolution red", () => {
   const property = rowOf("camunda:src@attributeNS#BpmnParse.parsePropertyCustomExtensions");
   const formProperty = rowOf("(none):default@attribute#DefaultFormHandler.parseFormProperties");
-  const modification = rowOf("RuntimeService.createModification(String)");
+  const modification = asGapC(rowOf("RuntimeService.createModification(String)"));
   const asyncThrow = rowOf("camunda:async@attributeNS#BpmnParse.parseSignalEventDefinition");
   const seeded: Row[] = [strip(property), strip(formProperty), citing(modification, "[R-P1]")];
   assert.deepEqual(resolveRows(seeded, register, refusals).findings, [

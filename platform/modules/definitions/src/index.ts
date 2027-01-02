@@ -3,8 +3,20 @@ export {
   DefinitionDeploymentStatus,
   DefinitionDeploymentIntegrityError,
   DefinitionEngineRegistrationError,
+  DefinitionEngineVersionsUntoldError,
+  DefinitionNotRestorableError,
+  DefinitionCallsUnfitError,
+  DefinitionRegistrationNotTakenError,
+  DefinitionVersionPendingError,
+  versionReplacedCode,
+  DefinitionRegistrationUndecidedError,
+  DefinitionStartFailingError,
   DefinitionStartIntegrityError,
+  DefinitionStartUndecidedError,
   DefinitionVersionStartStatus,
+  HeldStartAddress,
+  KeptBackStart,
+  StartKeptBackError,
 } from "./contracts.js";
 export type {
   DeployedDefinitionDeployment,
@@ -12,10 +24,19 @@ export type {
   DefinitionDeploymentRequest,
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
+  DefinitionNotice,
+  CallerPlace,
+  DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
+  DefinitionNumberRepository,
   DefinitionEngineRegistration,
+  DefinitionDeploymentNumberRepository,
+  UnregisteredVersion,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionReference,
+  PendingDefinitionReference,
+  DefinitionEngineNames,
   DefinitionRepository,
   DefinitionStartCapabilities,
   DefinitionSourceIdentity,
@@ -30,10 +51,14 @@ export type {
   RejectedDefinitionVersionStart,
   RejectedDefinitionDeployment,
   StartedDefinitionVersionStart,
+  StoredDecisionFile,
 } from "./contracts.js";
 export { DefinitionDeploymentService } from "./definition-deployment-service.js";
+export { announcingRegistrations } from "./definition-engine-registration.js";
 export { DefinitionStartService } from "./definition-start-service.js";
-export type { ProcessInstanceIdGenerator } from "./definition-start-service.js";
+export { UnsentStarts } from "./unsent-starts.js";
+export { GrowingPauses } from "@bpmn-lean/platform-recovery-runtime";
+export type { DefinitionStartReference, StartedProcessInstanceId } from "./definition-start-service.js";
 export {
   DefinitionCorrelatedMessageIntegrityError,
   DefinitionCorrelatedMessagePublishStatus,
@@ -45,19 +70,24 @@ export type {
   DefinitionCorrelatedMessagePublishResult,
   DefinitionCorrelatedMessageServiceDependencies,
 } from "./definition-correlated-message-contracts.js";
+export { DefinitionStepNameService } from "./definition-step-name-service.js";
+export { DefinitionUserTaskService } from "./definition-user-task-service.js";
 export {
   DefinitionCorrelatedMessageService,
 } from "./definition-correlated-message-service.js";
 export {
   DefinitionCorrelatedMessageHttpRoutes,
+  unansweredCorrelatedMessage,
 } from "./definition-correlated-message-http-routes.js";
 export {
   ConfirmedProcessInstanceIntegrityError,
+  ConfirmedProcessInstanceRefusedError,
   ConfirmedProcessInstanceState,
   ConfirmedProcessInstanceStoredValueError,
 } from "./confirmed-process-instance-contracts.js";
 export type {
   ConfirmedProcessInstanceOperateSubscriber,
+  ConfirmedProcessInstanceOperatePublication,
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceRepository,
@@ -68,6 +98,7 @@ export type {
   DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
   DirectProcessInstanceIntent,
+  DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
   ProcessWorkLocatorFactory,
 } from "./confirmed-process-instance-contracts.js";
@@ -82,6 +113,8 @@ export {
 } from "./confirmed-process-instance-operate-bootstrap.js";
 export type {
   ConfirmedProcessInstanceOperateBootstrapDependencies,
+  ConfirmedProcessInstanceDamage,
+  ConfirmedProcessInstanceStore,
 } from "./confirmed-process-instance-operate-bootstrap.js";
 export {
   InMemoryConfirmedProcessInstanceRepository,
@@ -92,7 +125,7 @@ export {
 export {
   PostgresqlConfirmedProcessInstanceRepository,
 } from "./postgresql-confirmed-process-instance-repository.js";
-export { DefinitionHttpRoutes } from "./http-routes.js";
+export { DefinitionHttpRoutes, unansweredDefinitionRequest } from "./http-routes.js";
 export type {
   DefinitionHttpRoutesOptions,
   DefinitionPresentationResolver,
@@ -122,14 +155,21 @@ export { SqliteDefinitionRepository } from "./sqlite-definition-repository.js";
 export {
   PostgresqlDefinitionRepository,
 } from "./postgresql-definition-repository.js";
-export { DefinitionSchemaResetRequiredError } from "./database-schema-epoch.js";
+export { DefinitionSchemaResetRequiredError, definitionSqliteStore } from "./database-schema-epoch.js";
 export {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
+  DefinitionScheduleNotInForceError,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
+  definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 export type {
   DefinitionSchedule,
@@ -164,9 +204,12 @@ export {
 export {
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,
+  MessageStartPublicationProgramChangedError,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 export type {
@@ -200,8 +243,8 @@ export {
   PostgresqlDefinitionsRecoveryFailureCode,
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryIntermediateResult,
-  PostgresqlDefinitionsRecoveryRetryReason,
   PostgresqlDefinitionsRecoveryStepKind,
+  startGivenUp,
 } from "./postgresql-definitions-recovery-step.js";
 export type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -242,6 +285,32 @@ export type {
   MessageStartPublicationHost,
   MessageStartPublicationHostRequest,
   MessageStartPublicationHostStartResult,
+  MessageStartPublicationReadiness,
   MessageStartPublicationPreparationResult,
   MessageStartPublicationServiceDependencies,
 } from "./message-start-publication-contracts.js";
+export { storedVersionRegistration } from "./definition-values.js";
+export { EngineDeploymentVersions } from "./engine-deployment-versions.js";
+export type {
+  DefinitionTimerStartRepository,
+  DueTimerProcesses,
+  NewTimerStart,
+  ProcessTimerStarts,
+  StartByHand,
+  StoredTimerStart,
+  TimerStartChange,
+  TimerStartChangeOutcome,
+  TimerStartMark,
+} from "./definition-timer-start-contracts.js";
+export { timerReadIntervals } from "./definition-timer-start-contracts.js";
+export { DefinitionTimerRejectedError, isKnownLoss } from "./definition-timer-start-rules.js";
+export { DefinitionTimerStartService } from "./definition-timer-start-service.js";
+export type { TimerStartChanged, TimerStartMarked } from "./definition-timer-start-service.js";
+export { DefinitionTimerStartHttpRoutes } from "./definition-timer-start-http-routes.js";
+export { SqliteDefinitionTimerStartRepository } from "./sqlite-definition-timer-start-repository.js";
+export { PostgresqlDefinitionTimerStartRepository } from "./postgresql-definition-timer-start-repository.js";
+export { noteDeletions } from "./postgresql-deletion-note.js";
+export { MissingHistoryDays, unreadHistoryDaysRestMs } from "./postgresql-history-days.js";
+export { PostgresqlHistoryDaysRecoveryStep } from "./postgresql-history-days-recovery-step.js";
+export { PostgresqlTimerStartRecoveryStep } from "./postgresql-timer-start-recovery-step.js";
+export { readCalledDefinition, readCalledDefinitionToKeep } from "./definition-calls.js";

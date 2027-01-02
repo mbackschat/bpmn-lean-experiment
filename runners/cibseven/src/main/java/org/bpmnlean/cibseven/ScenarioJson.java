@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -111,20 +112,23 @@ public final class ScenarioJson {
   // AA-13 requires lexical admission before Jackson's tree or long coercion can erase spelling.
   private static void rejectInvalidWireTokens(String json)
       throws JsonProcessingException {
+    var negative = false;
     try (var parser = MAPPER.createParser(json)) {
       while (parser.nextToken() != null) {
         switch (parser.currentToken()) {
           case FIELD_NAME, VALUE_STRING -> requireUnicodeScalars(parser.getText(), parser);
           case VALUE_NUMBER_FLOAT -> throw new JsonParseException(
-              parser, "wire integers require canonical unsigned decimal digits");
+              parser, "wire integers require canonical decimal digits");
           case VALUE_NUMBER_INT -> {
             var token = parser.getText();
+            var magnitude = token.replaceFirst("^-", "");
             var maximum = Long.toString(ScenarioProtocol.MAX_SAFE_WIRE_INTEGER);
-            if (!token.matches("0|[1-9][0-9]*")
-                || token.length() > maximum.length()
-                || (token.length() == maximum.length() && token.compareTo(maximum) > 0)) {
+            if (!token.matches("0|-?[1-9][0-9]*")
+                || magnitude.length() > maximum.length()
+                || (magnitude.length() == maximum.length() && magnitude.compareTo(maximum) > 0)) {
               throw new JsonParseException(parser, "wire integer is noncanonical or outside the safe domain");
             }
+            negative |= token.startsWith("-");
           }
           default -> {}
         }
@@ -134,6 +138,30 @@ public final class ScenarioJson {
         throw processingException;
       }
       throw new IllegalStateException("in-memory JSON scan failed", exception);
+    }
+    if (negative) {
+      requireUnsignedOutsideValues(MAPPER.readTree(json));
+    }
+  }
+
+  /**
+   * Refuses a wire integer below zero anywhere but as the `value` of a tagged Integer, as `scripts/strict-json.ts` does,
+   * so every other integer field keeps the scan's lower bound.
+   */
+  private static void requireUnsignedOutsideValues(JsonNode node) throws JsonProcessingException {
+    if (node.isIntegralNumber() && node.longValue() < 0) {
+      throw new JsonParseException(null, "wire document holds a negative integer outside an Integer value");
+    }
+    var integer = node.isObject() && node.path("kind").isTextual() && node.path("kind").textValue().equals("integer");
+    for (var member : node.properties()) {
+      if (!(integer && member.getKey().equals("value") && member.getValue().isIntegralNumber())) {
+        requireUnsignedOutsideValues(member.getValue());
+      }
+    }
+    if (node.isArray()) {
+      for (var item : node) {
+        requireUnsignedOutsideValues(item);
+      }
     }
   }
 

@@ -154,7 +154,7 @@ Admission runs entirely before Workflow start. No durable ingress, wait, timer, 
 
 Two things the preflight must state rather than assume. **Preserved material must not enter the Workflow argument**, or it would enter Event History and become a replay-compatibility surface that the pre-release policy forbids adding before a durable baseline; the admitted definition the Workflow receives stays the executed partition. And **the diagnostic list is not a Workflow input**: rejection happens before start, so a rejected definition never reaches Temporal at all.
 
-The residual risk is size, not semantics. Retaining exact source bytes for a modeler file is larger than the current fixtures, and the existing byte limit and parser deadline apply unchanged; the production bounded-Worker requirement for untrusted uploads is recorded in `CLAUDE.md` and is not resolved here.
+The residual risk is size, not semantics. Retaining exact source bytes for a modeler file is larger than the current fixtures, and the existing byte limit applies unchanged; the production bounded-Worker requirement for untrusted uploads is recorded in `CLAUDE.md` and is not resolved here.
 
 ## Profile versioning
 

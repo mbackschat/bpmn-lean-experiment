@@ -28,7 +28,7 @@ thrower asked.
 
 Under `ImplicitCompensation.everySubProcess` (I5) a completed Sub-Process without a handler that holds records is
 retained as one group record without a handler: compensating it runs its children as a nested run in a context holding
-the Sub-Process's own variables, which resumes the outer run once they all completed (`Resume.group`).
+the Sub-Process's own variables, which resumes the outer run once they all completed (`RunEnd.group`).
 
 A handler that an Error leaves uncaught fails the process instance: every token, item and occurrence is removed and
 the failure is published. BPMN 2.0.2 §13.3.2 leaves this open; it is the interpretation COMPH-FAIL-01 of the
@@ -48,26 +48,38 @@ def ownedScope? (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option S
 
 /-- Whether `occurrence` is an instance of a Multi-Instance Activity: it completes in its own iteration scope
 occurrence, the one `Iteration.active` names, holding its item and, under `cibLocals`, its `loopCounter`. -/
-def isInstance (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
-  ctx.runsAsInstance state occurrence.element occurrence.scope
+def isInstance (occurrence : Occurrence) (state : State) : Bool :=
+  runsAsInstance state occurrence.element occurrence.scope
+
+/-- Whether `occurrence` is the body of a loop that may not be compensated, since its end cancels instances it began
+(BPMN 2.0.2 §13.3.7; CIB-INT-0048). Its run still stands: the pipeline removes it with the occurrence, after
+`Hooks.completed`. -/
+def cancelledInstances (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
+  match ctx.program.options.cancelledInstanceCompensation with
+  | .notCompensable => (state.slots.multiInstanceMap[occurrence.id]?).any (·.cancelsInstances)
+  | .compensable => false
 
 /-- Where a completion retains its record, and with which handler (D6, I9): an instance of a Multi-Instance Activity
 completes in its own iteration scope occurrence, which `MultiInstance.instanceCompleted` leaves, so a Sub-Process
 instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task or
 Call instance retains none (`none`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
 record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
-which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A job's anchor retains
-none: it stands for no activity instance, and its element's own completion retained the record already. -/
+which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A body that ends while
+instances it began still run retains none under `CancelledInstanceCompensation.notCompensable` (`cancelledInstances`), so
+its instances' records go with the scope occurrence it owns. A Sub-Process an interrupting Event Sub-Process ended
+retains none, since it never completed (`State.interruptedIn`, §13.3.2). A job's anchor retains none: it stands for no activity
+instance, and its element's own completion retained the record already. -/
 def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Option ElementId × ScopeOccurrenceId) :=
   let element := ctx.program.element? occurrence.element
   -- Admission admits at most one handler (`compensation.handlerCount`).
   let handler := (element.bind (·.envelope?)).bind (·.compensationHandlers.head?)
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
-  if occurrence.role.isJob then none
-  else if isInstance ctx occurrence state then
+  if occurrence.role.isJob || state.interruptedIn occurrence.id then none
+  else if isInstance occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
+  else if cancelledInstances ctx occurrence state then none
   else if looping && isScope then some (none, occurrence.scope)
   else some (handler, occurrence.scope)
 
@@ -113,7 +125,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
         ((ctx.program.element? handler).bind (·.header.parent)) == some occurrence.element
       let locals (scope : ScopeOccurrenceId) := state.variables.getD scope ∅
       let own := (owned.map (locals ·.id)).getD ∅
-      let iteration := if isInstance ctx occurrence state then locals occurrence.scope else ∅
+      let iteration := if isInstance occurrence state then locals occurrence.scope else ∅
       let snapshot := if inside then iteration.foldl (fun kept name value => kept.insertIfNew name value) own else ∅
       let record : Compensable :=
         { subject := occurrence.element, handler, scope := target, occurrence := state.keyOf occurrence, completion,
@@ -135,18 +147,25 @@ def completedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
     (rankBefore record.rank other.rank ||
       record.rank == other.rank && structurallyBefore ctx.program record.subject other.subject)
 
+/-- Whether `reader` read nothing `writer` wrote in a process instance: `reader` begins there once (`beginsOnce`) and `writer` only
+after it (`beginsAfter`), so what it read as it began was there before, and `writer` writes nothing it may read later
+(`laterReads`). It asks the program only: a record's activation number changes as its closure commits, and the order may not. -/
+def readsBefore (program : Program) (reader writer : ElementId) : Bool :=
+  beginsOnce program reader && beginsAfter program reader writer && !(laterReads program reader).meets (subjectData program writer).writes
+
 /-- `record`'s subject ran before `other`'s in a way §13.5.5 orders, so `other`'s handler completes before `record`'s
 starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
 `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first
 (`completedBefore`) and (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a
-name `record`'s can write (`subjectData`), or (d) both are records of one subject. -/
+name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out what `other`
+cannot have read (`readsBefore`). -/
 def precedes (ctx : Ctx) (record other : Compensable) : Bool :=
-  let boundaries := (((ctx.program.element? record.subject).bind (·.envelope?)).map fun envelope =>
-    envelope.boundaries.map (·.id)).getD []
-  (record.subject != other.subject && flowReaches ctx.program boundaries other.subject) ||
+  (record.subject != other.subject && flowReaches ctx.program ((((ctx.program.element? record.subject).bind (·.envelope?)).map
+    fun envelope => envelope.boundaries.map (·.id)).getD []) other.subject) ||
     (completedBefore ctx record other &&
       (record.subject == other.subject || flowReaches ctx.program [record.subject] other.subject ||
-        (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes))
+        (!readsBefore ctx.program other.subject record.subject &&
+          (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes)))
 
 def position (ctx : Ctx) (element : ElementId) : Nat :=
   (ctx.program.elements.map (·.header.id)).idxOf element
@@ -200,29 +219,37 @@ ordinal. -/
 def joinReady (run : CompensationRun) (completion : Issue) : Signal :=
   .compensationReady run.scope run.trigger (run.joins.getD completion 0)
 
-/-- Under `BranchSchedule.orderInvariant`, the run holding the handler or group context `context` that leaving it ends:
-nothing else of it is pending or running, so its end, which lands in whichever of its handlers the closure completed
-last (probe P17 W2), runs as a readiness unit of its own, at the joins' length (`Signal.compensationReady`); the run
-holds the left context as running until then, so between the two it is neither settled nor ended. `none` under
+/-- Under `BranchSchedule.orderInvariant`, whether leaving the handler or group context `context` ends `owner`, the run
+holding it: nothing else of it is pending or running, so its end, which lands in whichever of its handlers the closure
+completed last (probe P17 W2), runs as a readiness unit of its own, at the joins' length (`Signal.compensationReady`);
+the run holds the left context as running until then, so between the two it is neither settled nor ended. Never under
 `declarationDepthFirst`, where CIB goes on in the operation that ends the last handler: it signals the waiting thrower
 there (`PvmExecutionImpl.java:415-426`), which leaves once no compensating execution remains
 (`CompensationEventActivityBehavior.java:66-77`). -/
-def ending? (ctx : Ctx) (context : ScopeOccurrenceId) (state : State) : Option CompensationRun :=
+def endsRun (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) : Bool :=
   match ctx.program.options.branchSchedule with
-  | .declarationDepthFirst => none
-  | .orderInvariant =>
-    (state.slots.compensation.holder? context).filter fun owner =>
-      owner.pending.isEmpty && (owner.running.erase context).isEmpty
+  | .declarationDepthFirst => false
+  | .orderInvariant => owner.pending.isEmpty && (owner.running.erase context).isEmpty
 
-/-- `context` left and its run's end queued as readiness work, the context held until then (`ending?`). -/
+/-- `context` left and its run's end queued as readiness work, the context held until then (`endsRun`). -/
 def holdEnd (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : State :=
   (state.leaveScope ctx.positionLe context).signal (.compensationReady owner.scope owner.trigger owner.joins.size)
+
+/-- The priority of the job `beginHandler` stands for `handler` in its context `context` (R-07, R-43), `none` where the
+handler stands none: CIB evaluates it as it creates the job on the compensating execution, whose variables are the
+snapshot the context holds. -/
+def handlerPriority (ctx : Ctx) (handler : ElementId) (context : ScopeOccurrenceId) (state : State) :
+    Except Failure (Option Int) :=
+  if ctx.program.standsHandler handler then
+    jobPriority ctx (state.evalContext ctx.program context) (ctx.program.jobPrioritySource handler false)
+  else .ok none
 
 mutual
 
 /-- Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
 the ones a throw inside the handler compensates. A group (I5) runs its children instead, as a nested run of that
-context, which resumes the run in `scope` once they all completed (`Resume.group`). -/
+context, which resumes the run in `scope` once they all completed (`RunEnd.group`). The context's snapshot is recorded
+once it began, a fact no later step of the begin reads. -/
 def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrenceId) (state : State)
     (record : Compensable) : Nat → Except Failure (State × ScopeOccurrenceId)
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
@@ -232,27 +259,34 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
       let (state, context) := state.enterScope record.subject scope record.snapshot.toList none
       let pending := (begunChildren record context).mergeSort (retainedBefore ctx)
       let nested : CompensationRun :=
-        { trigger, scope := context, pending := recordsOf pending, leave := none, resume := some (.group context)
+        { trigger, scope := context, pending := recordsOf pending, leave := none, onEnd := .group
           joins := joinsOf ctx pending }
       let state ← advance ctx context trigger (state.storeRun nested) fuel
-      .ok (state, context)
+      .ok (state.recordSnapshot record.occurrence record.snapshot, context)
     | some handler =>
       match ctx.program.element? handler with
       | none => .error (.semanticFailure .invariant "compensation-handler-missing")
       | some element =>
         if element.activity?.isNone && element.scope?.isNone then
           .error (.semanticFailure .invariant "compensation-handler-not-activity")
-        else
+        else do
           let (state, context) := state.enterScope handler scope record.snapshot.toList none
           let children := begunChildren record context
           let state := state.retain [] children
-          .ok (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }),
-            context)
+          -- R-07: a Compensation Event Sub-Process marked `asyncBefore` stands its job in the context, where CIB's
+          -- compensating execution holds it before the Event Sub-Process's scope exists; the job's run begins the
+          -- handler there (`Feature.Subscriptions.fireJob`).
+          let priority ← handlerPriority ctx handler context state
+          let state := if ctx.program.standsHandler handler then (state.openHandlerJob state.logicalTimeMs priority handler context).1
+            else state.signal (.begin
+              { element := handler, scope := context, continuation := .compensation (state.publishedIn ctx.program scope) })
+          .ok (state.recordSnapshot record.occurrence record.snapshot, context)
 
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
-(`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete its
-`resume`, a group's through its own context (`ending?`). Another run in the same scope neither delays nor ends it.
+(`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then do what
+`onEnd` says, a group's nested run leaving the group's context, its own scope occurrence (`release`). Another run in the
+same scope neither delays nor ends it.
 Leaving a group's context that still holds anything but what the run left there is the invariant failure
 `compensation-context-left-busy`, never a silent drop of that work: a context stands for a completed subject's place,
 where no path may run, and admission and the search refuse every entrance into one (`compensation.handlerBoundary`,
@@ -261,6 +295,8 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
   | fuel + 1 => do
     let compensation := state.slots.compensation
+    -- Every caller's state holds the run (`Proofs.Compensation.startRun_found`, `storeRun_found`, `unhold_found`,
+    -- `release_found`), so the lookup never fails.
     let found ← match (compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
       | some run => .ok run
       | none => .error (.semanticFailure .invariant "compensation-run-missing")
@@ -274,15 +310,21 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
       let state := match run.leave with
         | some occurrence => state.signal (.cancel occurrence)
         | none => state
-      match run.resume with
-        | some (.complete occurrence leave) => .ok (state.signal (.complete occurrence leave [] .outward))
-        | some (.occur element at_ leave) => .ok (state.signal (.occur element at_ leave [] .outward))
-        | some (.group context) =>
-          if !state.idle context then .error (.semanticFailure .invariant "compensation-context-left-busy") else
-          match ending? ctx context state with
-          | some owner => .ok (holdEnd ctx context owner state)
-          | none => release ctx context state fuel
-        | none => .ok state
+      match run.onEnd with
+        | .resume (some (.complete occurrence leave)) => .ok (state.signal (.complete occurrence leave (.values []) .outward))
+        | .resume (some (.occur element at_ leave)) => .ok (state.signal (.occur element at_ leave [] .outward []))
+        | .resume (some (.raise code message decided)) =>
+          match state.exitOwner? scope with
+          | some owner => .ok (state.signal (.raise (.error code message) (State.exitOrigin owner decided)))
+          | none => .error (.semanticFailure .invariant "compensation-exit-owner-missing")
+        | .resume none => .ok state
+        | .group =>
+          if !state.idle scope then .error (.semanticFailure .invariant "compensation-context-left-busy") else
+          -- Some run holds the context where the queued readiness work fits its run (`Proofs.Compensation.hooks_find_runs`,
+          -- under `ReadinessFits`), which the state alone does not say, so unlike the lookup above this one stays a check.
+          match state.slots.compensation.holder? scope with
+          | none => .error (.semanticFailure .invariant "compensation-run-missing")
+          | some owner => release ctx scope owner state fuel
     -- dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
     else if ready.isEmpty && run.running.isEmpty && run.readied.isEmpty then .error (.unsupported "compensation-dependency-cycle")
     else
@@ -296,68 +338,84 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
       let state := state.storeRun { run with pending := run.pending.filter fun _ record => !startable record, running := started }
       .ok ((newlyReady ctx found).foldl (fun state completion => state.signal (joinReady run completion)) state)
 
-/-- The handler or group that ran in `context` is done: the context is left and the run holding it, found by that
-context and never by its scope, which a second run may share (#103), starts what that releases. -/
-def release (ctx : Ctx) (context : ScopeOccurrenceId) (state : State) : Nat → Outcome
+/-- The handler or group that ran in `context` is done: the context is left and `owner`, the run holding it, starts what
+that releases, or queues its end as readiness work where that ends it (`endsRun`). A caller finds `owner` by the context
+and never by its scope, which a second run may share (#103). -/
+def release (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : Nat → Outcome
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
   | fuel + 1 =>
-    match state.slots.compensation.holder? context with
-    | none => .error (.semanticFailure .invariant "compensation-run-missing")
-    | some owner => advance ctx owner.scope owner.trigger (leaveContext ctx context owner state) fuel
+    if endsRun ctx context owner then .ok (holdEnd ctx context owner state)
+    else advance ctx owner.scope owner.trigger (leaveContext ctx context owner state) fuel
 
 end
 
 /-- The scope occurrences whose records a throw in `scope` sees (I2, D15): the Activities "visible" from it, those at
 its own level or, from a Compensation Event Sub-Process, in the Sub-Process containing it (BPMN 2.0.2 Tables 10.88 and
-10.89). The walk goes outward from `scope` through Event Sub-Process occurrences up to and including the first scope
-occurrence of another kind, as CIB's does (`CompensationUtil.java:184-206`); a compensation handler's context ends it,
-included, since `beginHandler` moved the records of the handler's subject there. -/
-def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
+10.89). The walk goes outward from `scope` through the throw's own frame (`State.eventFrame`), which is no level of the
+process, and Event Sub-Process occurrences up to and including the first scope occurrence of another kind, as CIB's does
+(`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
+records of the handler's subject there. -/
+def visibleScopes (program : Program) (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
   let rec go : Nat → ScopeOccurrenceId → List ScopeOccurrenceId
     | 0, _ => []
     | fuel + 1, id =>
       let entry := state.scopeOf? id
-      let eventSubProcess := ((entry.bind (·.element)).bind ctx.program.element?).bind (·.scope?) |>.any
-        fun (_, payload) => (ctx.eventStart payload).isSome
+      let eventSubProcess := ((entry.bind (·.element)).bind program.element?).bind (·.scope?) |>.any
+        fun (_, payload) => payload.kind.start?.isSome
       match entry.bind (·.parent) with
       | some parent =>
-        if ctx.scopeRole state id != .compensationHandler && eventSubProcess then id :: go fuel parent else [id]
+        if scopeRole state id != .compensationHandler &&
+            (eventSubProcess || entry.any (State.eventFrame program)) then id :: go fuel parent
+        else [id]
       | none => [id]
   go (state.scopeMap.size + 1) scope
 
-/-- `Signal.compensate`: take into a new run in `scope` every record the throw sees (`visibleScopes`), or only
+/-- The scope occurrences whose records a run that `trigger` starts in `scope` takes: an Error exit's (R-22), whose
+trigger is issued on the `errorExit` counter, only the level the Error leaves, "all contained Activities of that
+Sub-Process" (BPMN 2.0.2 §10.7.3), per left occurrence and across levels innermost first, so an Event Sub-Process the
+Error leaves never takes the records of a parent its catch keeps (INTERP-R-22-Q1); a throw every scope it sees
+(`visibleScopes`, D15), which is no level an Error leaves. -/
+def coveredScopes (program : Program) (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) :
+    List ScopeOccurrenceId :=
+  if trigger.role.sharesCounter .errorExit then [scope] else visibleScopes program state scope
+
+/-- `Signal.compensate`: take into a new run in `scope` every record its trigger covers (`coveredScopes`), or only
 `activity`'s when one is named (I3). A run in progress does not hold it back: the records that run claimed, pending ones
 included, are Compensating from its trigger (BPMN 2.0.2 §13.5.5, Figure 13.2) and no longer retained, so the new run
 takes only what is left, an empty set included (COMPH-EXCLUSIVE-01, #103). -/
 def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
     (leave : Option OccurrenceId) (resume : Option Resume) (state : State) : Outcome :=
   let compensation := state.slots.compensation
-  let covered := visibleScopes ctx state scope
+  let covered := coveredScopes ctx.program state scope trigger
   let selected := ((compensation.retainedWithin covered).filter fun record => activity.all (· == record.subject)).mergeSort
     (retainedBefore ctx)
   advance ctx scope trigger
-    (state.startRun { trigger, scope, pending := recordsOf selected, leave, resume, joins := joinsOf ctx selected })
+    (state.startRun { trigger, scope, pending := recordsOf selected, leave, onEnd := .resume resume, joins := joinsOf ctx selected })
     (runBound ctx scope)
 
 /-- `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
 context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
-A run that leaving it ends queues its end as readiness work instead (`ending?`). A context that still holds anything
-once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`. -/
+A run that leaving it ends queues its end as readiness work instead (`endsRun`). A context that still holds anything
+once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`. No run holds the
+context once a catcher that interrupts the run's scope occurrence has decided (`dropWithin`): the handler then ends while
+its removal is still queued, work an interruption overtakes, which `Step.stale` refuses with the same code. -/
 def handlerCompleted (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   if !state.idle occurrence.scope then .error (.semanticFailure .invariant "compensation-context-left-busy") else
-  match ending? ctx occurrence.scope state with
-  | some owner => .ok (holdEnd ctx occurrence.scope owner state)
-  | none => release ctx occurrence.scope state (runBound ctx occurrence.scope)
+  match state.slots.compensation.holder? occurrence.scope with
+  -- dynamic-only(mechanism CIB-LIM-0055): whether a run still holds the context depends on what was raised meanwhile.
+  | none => .error (.unsupported "interrupted-before-wait")
+  | some owner => release ctx occurrence.scope owner state (runBound ctx occurrence.scope)
 
 /-- `Signal.compensationReady`: the readiness work at `ordinal` of the run `trigger` started in `scope` (DC30). Below the
 joins' length it begins the join there, which waited for two or more of the run's handlers, all done; at it the run
-ends, releasing the context it held (`ending?`). A join some pending or running handler of the run still blocks is an
+ends, releasing the context it held (`endsRun`). A join some pending or running handler of the run still blocks is an
 invariant failure: none starts after the join was readied. A run that went meanwhile, dropped by a catcher that interrupts
-`scope` (`dropWithin`), begins nothing. -/
+`scope` (`dropWithin`), is work an interruption overtakes, as in `handlerCompleted`. -/
 def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) (state : State) :
     Outcome :=
   match (state.slots.compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
-  | none => .ok state
+  -- dynamic-only(mechanism CIB-LIM-0055): whether the run still stands depends on what was raised meanwhile.
+  | none => .error (.unsupported "interrupted-before-wait")
   | some owner =>
     match owner.joins.foldl (fun found completion at_ => if at_ == ordinal then some completion else found) none with
     | some completion =>
@@ -385,53 +443,56 @@ handler before then. -/
 def dropWithin (_ : Ctx) (scope : ScopeOccurrenceId) (state : State) : State :=
   state.dropRuns (state.inside scope)
 
-/-- The record whose handler or group runs in the context `context`, of the first run holding it as `Step.scopeRole`
+/-- Where an Error leaving levels compensates first under `ErrorExitCompensation.compensatesContained` (R-22,
+`Propagation.PropagationHooks.exitRetained`): the innermost level the Error from `origin`, caught at `catcher`, leaves
+that still retains records of its own, walking outward from the thrower's scope occurrence. `catcher` is left only by a
+boundary's catch (`inclusive`), which interrupts its host; an Event Sub-Process's catch leaves only what lies inside it.
+A level is a scope occurrence an occurrence owns, which stays to raise the Error again (`State.exitOwner?`), and no
+called root, whose Error leaves the called instance whole; admission refuses the shapes beyond these. Records retained
+in a nested Sub-Process's completed record count for the level holding that record, and a run in progress has claimed
+its own, so the next call after a level's compensation names the next level out and none twice. -/
+def exitRetained (_ : Ctx) (origin : Origin) (catcher : ScopeOccurrenceId) (inclusive : Bool) (state : State) :
+    Option ScopeOccurrenceId :=
+  let rec go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
+    | 0, _ => none
+    | fuel + 1, id =>
+      if id == catcher && !inclusive then none
+      else if (state.exitOwner? id).isSome && !state.calledRoot id &&
+          !(state.slots.compensation.retainedWithin [id]).isEmpty then some id
+      else if id == catcher then none
+      else ((state.scopeOf? id).bind (·.parent)).bind (go fuel)
+  go (state.scopeMap.size + 1) origin.scope
+
+/-- The record whose handler or group runs in the context `context`, of the first run holding it as `scopeRole`
 reads it (`Propagation.PropagationHooks.handlerRecord`): its scope is where the record was retained, which a group's
 children name as the group's context. -/
 def runningRecord (_ : Ctx) (context : ScopeOccurrenceId) (state : State) : Option Compensable :=
   state.slots.compensation.restoredIn? context
 
-/-- `Hooks.handlerEnded`: a handler left without completing, raised away by an event. Under `propagatesFromHandler`
-(I11) the run goes on as `handlerCompleted` does unless the catcher interrupts a scope occurrence holding it, which drops
-the run when the catch is decided (`dropWithin`), before the handler's leave arrives here; with no catcher, or one that
-does not interrupt, the run goes on. Under `failsInstance` the failure that follows ends the instance, so nothing
-changes. -/
+/-- `Hooks.handlerEnded`: a handler left without completing, raised away by an event. It has reached a final state
+(BPMN 2.0.2 §13.3.2) and its record is consumed, so under every profile the run goes on as `handlerCompleted` does (I11),
+unless a catcher that interrupts a scope occurrence holding the run dropped it when the catch was decided (`dropWithin`).
+A handler whose Error ends the instance never arrives here: it goes with the instance (`Propagation.hostLeaves`). -/
 def handlerEnded (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
-  match ctx.program.options.compensationHandlerFailure with
-  | .propagatesFromHandler =>
-    if state.slots.compensation.held occurrence.scope then
-      handlerCompleted ctx occurrence state
-    else .ok state
-  | .failsInstance | .selected _ => .ok state
+  if state.slots.compensation.held occurrence.scope then handlerCompleted ctx occurrence state else .ok state
 
-/-- `Signal.compensationFailed`: an Error raised at `origin`, an effect's reported Error or an Error End Event inside a
-handler Sub-Process, left the handler context `handler` uncaught (COMPH-FAIL-01). The handler's public occurrence is the
+/-- What an Error raised at `origin`, an effect's reported Error or an Error End Event inside a handler Sub-Process,
+names in the failure of its instance when it leaves the handler context `context` uncaught (COMPH-FAIL-01,
+`Propagation.PropagationHooks.handlerFailed`): the run's trigger and the handler. The handler's public occurrence is the
 raising Activity itself or, for a Sub-Process handler, its occurrence in that context. -/
-def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (message : Option String)
-    (origin : Origin) (state : State) : Outcome := do
-  let context ← match state.scopeOf? handler with
-    | some context => .ok context
-    | none => .error (.semanticFailure .invariant "compensation-handler-gone")
-  let run ← match state.slots.compensation.holder? handler with
-    | some run => .ok run
-    | none => .error (.semanticFailure .invariant "compensation-handler-without-run")
-  let element ← match context.element with
-    | some element => .ok element
-    | none => .error (.semanticFailure .invariant "compensation-handler-without-element")
-  let (handlerActivation, handlerRole) ←
-    if origin.element == element then .ok (origin.activation, ActivationRole.element)
-    -- A pass over every occurrence, linear by necessity: the failure this queues ends the instance, whose clearing
-    -- removes every occurrence anyway (`Step.endInstance`).
-    else match state.occurrences.find? (fun candidate => candidate.scope == handler && candidate.element == element) with
-      | some occurrence => .ok (occurrence.activation, occurrence.role)
-      | none => .error (.semanticFailure .invariant "compensation-handler-not-started")
-  let handlerInstance := state.instanceOf handler
-  let failure : InstanceFailure :=
-    { code, message
-      occurrence := { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
-                      role := .element }
-      related := [("trigger", run.trigger),
-        ("handler", { processInstanceId := handlerInstance, element, activation := handlerActivation, role := handlerRole })] }
-  .ok (state.signal (.endInstance .failed (some failure)))
+def handlerFailed (_ : Ctx) (context : ScopeOccurrenceId) (origin : Origin) (state : State) :
+    Except Failure (List (String × OccurrenceName)) :=
+  match state.slots.compensation.holder? context, state.slots.compensation.restoredIn? context with
+  | some run, some record => do
+    let element := record.handler.getD record.subject
+    let (activation, role) ←
+      if origin.element == element then .ok (origin.activation, ActivationRole.element)
+      -- A pass over every occurrence, linear by necessity: the failure these name ends the instance, whose clearing
+      -- removes every occurrence anyway (`Step.endInstance`).
+      else match state.occurrences.find? (fun candidate => candidate.scope == context && candidate.element == element) with
+        | some occurrence => .ok (occurrence.activation, occurrence.role)
+        | none => .error (.semanticFailure .invariant "compensation-handler-not-started")
+    .ok [("trigger", run.trigger), ("handler", { processInstanceId := state.instanceOf context, element, activation, role })]
+  | _, _ => .error (.semanticFailure .invariant "compensation-handler-without-run")
 
 end Kernel.Feature.Compensation

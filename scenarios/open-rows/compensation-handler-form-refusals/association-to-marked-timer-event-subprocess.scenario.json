@@ -1,0 +1,32 @@
+{
+  "kind": "scenario",
+  "id": "compensation-handler-form-refusals-association-to-marked-timer-event-subprocess",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-handler-form-refusals-association-to-marked-timer-event-subprocess",
+    "relativePath": "scenarios/open-rows/compensation-handler-form-refusals/association-to-marked-timer-event-subprocess.bpmn",
+    "sha256": "b342ace322c5dd71bf5f6fefcc87bf7600bbe12252aa579b4277190ee1ae893f",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.7",
+      "BPMN 2.0.2 §10.7.1",
+      "BPMN 2.0.2 §13.5.5",
+      "BPMN 2.0.2 §10.3.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/event/compensate/CompensationEventParseInvalidProcessTest.java"
+    ]
+  }
+}

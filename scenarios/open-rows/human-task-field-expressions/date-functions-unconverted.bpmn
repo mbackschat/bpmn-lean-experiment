@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DateFunctionsUnconverted" targetNamespace="urn:bpmn-lean:scenarios:human-task-field-expressions:date-functions-unconverted">
+  <process id="Process_DateFunctionsUnconverted" name="A due date left as a Joda object" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <userTask id="Review" name="Review request" camunda:dueDate="${dateTime().plusWeeks(1)}" />
+    <endEvent id="EndEvent_Done" />
+    <sequenceFlow id="Flow_StartEvent_Start_Review" sourceRef="StartEvent_Start" targetRef="Review" />
+    <sequenceFlow id="Flow_Review_EndEvent_Done" sourceRef="Review" targetRef="EndEvent_Done" />
+  </process>
+</definitions>

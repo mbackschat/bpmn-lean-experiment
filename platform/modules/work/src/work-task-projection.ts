@@ -1,24 +1,178 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
+  candidateGroupOf,
+  decodeCatalogIdentity,
   decodeHumanTaskCatalogV1,
   decodePublicWorkTask,
+  decodeUnsupportedEntries,
+  decodeUnsupportedTask,
+  isFormOfTask,
+  isWorkMetadataIdentity,
   parseStrictJson,
+  publicUnreadInstances,
+  publicUnsupportedEntries,
+  UndecodableValueError,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicWorkTask,
+  UnsupportedTask,
+  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ActorResolver,
+  OperationsAuthorizationPolicy,
+  TaskAuthorizationDecision,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
   isTaskClaimable,
   isTaskVisible,
+  OperationsAuthorizationDecision,
+  OperationsAuthorizationSurface,
 } from "@bpmn-lean/platform-identity-policy";
 
+import type { EntrySearch } from "./instance-business-keys.js";
+import { searchedTask } from "./task-business-keys.js";
+import type { WorkClaimSnapshot } from "./work-contracts.js";
+import { claimInForce } from "./work-transition-values.js";
 import type {
   ActorVisibleSystemWorkTask,
+  SystemWorkSnapshot,
   SystemWorkTask,
 } from "./work-service.js";
+
+export type WorkTaskPolicies = Readonly<{
+  actors: ActorResolver;
+  authorization: TaskAuthorizationPolicy;
+  operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
+}>;
+
+/** Which tasks a list is of. */
+export const WorkTaskList = {
+  /** Those that the actor may see, to work on. */
+  Inbox: "inbox",
+  /** All that anybody has claimed, for whoever may free them. */
+  Claimed: "claimed",
+} as const;
+export type WorkTaskList = typeof WorkTaskList[keyof typeof WorkTaskList];
+
+/** The actor may not see who has claimed what, nor free a task from somebody else. */
+export class ClaimsForbiddenError extends Error {
+  constructor() {
+    super("the claims of others are for the operations group alone");
+    this.name = "ClaimsForbiddenError";
+  }
+}
+
+/** The one place that decides who sees the tasks that others have claimed, and frees them. */
+export function requireClaimOverseer({ actors, operationsAuthorization }: Pick<WorkTaskPolicies, "actors" | "operationsAuthorization">): void {
+  if (operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.ClaimedTasks) !== OperationsAuthorizationDecision.Permitted) {
+    throw new ClaimsForbiddenError();
+  }
+}
+
+/** Who holds the task, by a claim or because its model names them. */
+export const holdingOf = ({ task, storedClaim }: Pick<SystemWorkTask, "task" | "storedClaim">): WorkClaimSnapshot => claimInForce(storedClaim, task.namedPerson);
+
+/** What a search looks at of the list, `tasks` in its order and before the cut. */
+type ListedEntries = Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: SystemWorkSnapshot["unsupportedTasks"] }>;
+
+/**
+ * The `list` of those entries that `search` finds, or of all without one. It gets the entries that the actor may see and no other, so
+ * that nothing in the answer comes from a hidden one, and all of these, however many the list shows.
+ */
+export async function findWorkTasks(
+  system: SystemWorkSnapshot, policies: WorkTaskPolicies, shownTasks: number, search?: EntrySearch, list: WorkTaskList = WorkTaskList.Inbox,
+): Promise<WorkTaskSnapshot> {
+  const visible = list === WorkTaskList.Claimed ? claimedEntries(system, policies) : visibleEntries(system, policies);
+  if (search === undefined) return listOf(system, visible, policies, shownTasks);
+  const { matches, hasAllKeys } = await search([
+    ...visible.tasks.map((item) => searchedTask(item.task, item.registration.instance, list === WorkTaskList.Claimed ? holdingOf(item).claim?.actorId : undefined)),
+    ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
+      hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
+      texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
+    })),
+  ]);
+  return {
+    ...listOf(system, {
+      tasks: visible.tasks.filter((_, index) => matches[index]),
+      unsupportedTasks: visible.unsupportedTasks.filter((_, index) => matches[visible.tasks.length + index]),
+    }, policies, shownTasks),
+    ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }),
+  };
+}
+
+/**
+ * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the
+ * operations group gets it. That instances are missing concerns everybody who relies on the list; which ones, only that group.
+ * Of more tasks than `shownTasks` the rest is counted. The actor's own ones come before any other, so that whoever claimed a
+ * task finds it again. The others follow by priority and then by the place of their instance in `system`, which has the
+ * instances as they were registered. A new instance's task therefore takes the place of none that waits with the same
+ * priority; by an identity, which is random, it would push shown tasks out of the list that nobody has worked on.
+ */
+function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
+  const { actors, authorization } = policies;
+  const { id: actorId } = actors.resolveActor();
+  const isOwn = (item: SystemWorkTask) => holdingOf(item).claim?.actorId === actorId;
+  const visible = system.tasks.filter((item) => isTaskVisible(decideTask(item, actors, authorization)));
+  const byUrgency = compareUrgency(visible);
+  const tasks = visible.toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) || byUrgency(left, right));
+  return { tasks, unsupportedTasks: isOperator(policies) ? system.unsupportedTasks : [] };
+}
+
+/**
+ * Every claimed task, by who holds it, also one that its model gives to a person. The actor's own are among them: whoever left a group no longer finds in Work what they claimed
+ * as its member, and can free it here.
+ */
+function claimedEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
+  requireClaimOverseer(policies);
+  // Each name is compared with other names, not each task with other tasks: a few people can hold very many, and the server has one thread.
+  const claimed: SystemWorkTask[] = [];
+  const heldBy = new Map<string, SystemWorkTask[]>();
+  for (const item of system.tasks) {
+    const holder = holdingOf(item).claim?.actorId;
+    if (holder === undefined) continue;
+    claimed.push(item);
+    const held = heldBy.get(holder);
+    if (held === undefined) heldBy.set(holder, [item]);
+    else held.push(item);
+  }
+  const byUrgency = compareUrgency(claimed);
+  const tasks = [...heldBy].toSorted(([left], [right]) => compareUnicodeScalarStrings(left, right)).flatMap(([, held]) => held.toSorted(byUrgency));
+  return { tasks, unsupportedTasks: [] };
+}
+
+/** By priority, then by the place of the instance among `tasks`, which stand as their instances were registered, then within one instance. */
+function compareUrgency(tasks: readonly SystemWorkTask[]): (left: SystemWorkTask, right: SystemWorkTask) => number {
+  const places = new Map<string, number>();
+  for (const { registration: { instance } } of tasks) {
+    if (!places.has(instance.processInstanceId)) places.set(instance.processInstanceId, places.size);
+  }
+  const placeOf = ({ registration: { instance } }: SystemWorkTask) => places.get(instance.processInstanceId) ?? places.size;
+  return (left, right) => priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right);
+}
+
+function isOperator({ actors, operationsAuthorization }: WorkTaskPolicies): boolean {
+  return operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks) === OperationsAuthorizationDecision.Permitted;
+}
+
+function listOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }: ListedEntries, policies: WorkTaskPolicies, shownTasks: number): WorkTaskSnapshot {
+  const { actors, authorization } = policies;
+  const unsupportedTasks = publicUnsupportedEntries(entries);
+  const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
+  return {
+    tasks: tasks.slice(0, shownTasks).map((item) => ({
+      ...publicWorkTask(item, actors, authorization), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
+    })),
+    ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
+    ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
+    ...(system.aged === undefined ? {} : { aged: system.aged }),
+    ...(system.everyInstanceAskedSinceEpochMs === undefined ? {} : { everyInstanceAskedSinceEpochMs: system.everyInstanceAskedSinceEpochMs }),
+    ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
+    ...(unread === null ? {} : { unread: isOperator(policies) ? unread : { causes: unread.causes } }),
+  };
+}
 
 /** Applies actor policy only after one complete system task image has been obtained. */
 export function projectVisibleSystemWorkTask(
@@ -26,49 +180,51 @@ export function projectVisibleSystemWorkTask(
   actors: ActorResolver,
   authorization: TaskAuthorizationPolicy,
 ): ActorVisibleSystemWorkTask | null {
-  const actor = actors.resolveActor();
-  const decision = authorization.decideTask(actor, {
-    candidateGroupId: item.task.metadata?.assignment.candidates[0].id ?? null,
-    claimActorId: item.claim.claim?.actorId ?? null,
-  });
-  if (!isTaskVisible(decision)) return null;
+  return isTaskVisible(decideTask(item, actors, authorization)) ? { ...item, publicTask: publicWorkTask(item, actors, authorization) } : null;
+}
+
+/** The task without what is private of its instance, as a copy, since many persons share what `item` is of. */
+function publicWorkTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): PublicWorkTask {
+  const { task: { namedPerson: _private, ...task }, registration, structuredTask } = item;
+  const { claimGeneration, claim } = holdingOf(item);
+  const isLost = claim?.actorId === actors.resolveActor().id && !isTaskClaimable(decideTask(item, actors, authorization, null));
   return {
-    ...item,
-    publicTask: {
-      task: structuredClone(item.task),
-      hostingInstance: structuredClone(item.registration.instance),
-      claimGeneration: item.claim.claimGeneration,
-      claim: structuredClone(item.claim.claim),
-      claimableByCurrentActor: isTaskClaimable(decision),
-      ...(item.structuredTask === null
-        ? {}
-        : {
-            catalogPresentation: {
-              worklistPriority: item.structuredTask.taskDefinition.worklistPriority,
-            },
-          }),
-    },
+    task: structuredClone(task),
+    hostingInstance: structuredClone(registration.instance),
+    claimGeneration,
+    claim: structuredClone(claim),
+    claimableByCurrentActor: isTaskClaimable(decideTask(item, actors, authorization)),
+    ...(isLost ? { lostByRelease: true } : {}),
+    ...(structuredTask === null ? {} : { catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } }),
   };
 }
 
-export function sortPublicWorkTasks(tasks: PublicWorkTask[]): void {
-  tasks.sort(compareWorkTasks);
+function decideTask(
+  item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy, claimActorId = holdingOf(item).claim?.actorId ?? null,
+): TaskAuthorizationDecision {
+  return authorization.decideTask(actors.resolveActor(), {
+    candidateGroupId: candidateGroupOf(item.task),
+    claimActorId,
+    namedPersonId: item.task.namedPerson,
+  });
 }
 
-export function compareUnicodeScalarStrings(left: string, right: string): number {
-  const leftScalars = [...left];
-  const rightScalars = [...right];
-  const length = Math.min(leftScalars.length, rightScalars.length);
+/** In the order of the characters' code points. It copies neither text, since a sort asks it very often. */
+function compareUnicodeScalarStrings(left: string, right: string): number {
+  const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index += 1) {
-    const difference = Number(leftScalars[index]?.codePointAt(0)) -
-      Number(rightScalars[index]?.codePointAt(0));
-    if (difference !== 0) return difference;
+    const [leftUnit, rightUnit] = [left.charCodeAt(index), right.charCodeAt(index)];
+    if (leftUnit === rightUnit) continue;
+    // Half of a pair stands for a character above every one that takes a single unit.
+    return Number(isHalfOfPair(leftUnit)) - Number(isHalfOfPair(rightUnit)) || leftUnit - rightUnit;
   }
-  return leftScalars.length - rightScalars.length;
+  return left.length - right.length;
 }
 
-/** The Product 1 open-task fields the Work contract owns and republishes. */
-const ownedEngineTaskKeys = ["id", "name", "state", "metadata"] as const;
+const isHalfOfPair = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdfff;
+
+/** The Product 1 open-task fields the Work contract owns and republishes, and `namedPerson`, which stays here. */
+const ownedEngineTaskKeys = ["id", "name", "state", "metadata", "calledProcess", "namedPerson"] as const;
 
 /**
  * Narrows one engine-observed open task to the fields the Work contract owns.
@@ -98,18 +254,28 @@ export function projectEngineOpenWorkTask(
   );
 }
 
-/** Normalizes an untrusted Product 1 task into the exact public task contract. */
+/** Whether both tell the same of a task. The engine and the decoder name its parts in orders of their own. */
+export function isSameTask(left: SystemWorkTask["task"], right: SystemWorkTask["task"]): boolean {
+  return isDeepStrictEqual(left, right);
+}
+
+/** Normalizes an untrusted Product 1 task into the exact public task contract, and the name that it can have besides. */
 export function snapshotOpenWorkTask(
   value: unknown,
   hostingInstance: SystemWorkTask["registration"]["instance"],
 ): SystemWorkTask["task"] {
-  return decodePublicWorkTask({
-    task: structuredClone(value),
+  const namesPerson = typeof value === "object" && value !== null && Object.hasOwn(value, "namedPerson");
+  const { namedPerson, ...published } = namesPerson ? value as Readonly<{ namedPerson: unknown }> : { namedPerson: undefined };
+  const { task } = decodePublicWorkTask({
+    task: structuredClone(namesPerson ? published : value),
     hostingInstance: structuredClone(hostingInstance),
     claimGeneration: 0,
     claim: null,
     claimableByCurrentActor: false,
-  }).task;
+  });
+  if (!namesPerson) return task;
+  if (typeof namedPerson !== "string" || !isWorkMetadataIdentity(namedPerson)) throw new UndecodableValueError("the person that a task names cannot be anybody's name");
+  return { ...task, namedPerson };
 }
 
 export function decodeStoredOpenWorkTask(
@@ -122,9 +288,30 @@ export function decodeStoredOpenWorkTask(
     hostingInstance,
   );
   if (JSON.stringify(decoded) !== text) {
-    throw new TypeError("stored Work snapshot task is not exact canonical JSON");
+    throw new UndecodableValueError("stored Work snapshot task is not exact canonical JSON");
   }
   return decoded;
+}
+
+export function decodeStoredUnsupportedTasks(encoded: unknown): readonly UnsupportedTask[] {
+  const text = requireStoredJsonText(encoded, "stored Work snapshot notices");
+  const decoded = decodeUnsupportedEntries(
+    parseStrictJson(new TextEncoder().encode(text)),
+    "stored Work snapshot notices",
+    decodeUnsupportedTask,
+  );
+  if (JSON.stringify(decoded) !== text) {
+    throw new UndecodableValueError("stored Work snapshot notices are not exact canonical JSON");
+  }
+  return decoded;
+}
+
+/** The stored text of a form. That of a called task names its version, which the hosting instance does not tell. */
+export function encodeStructuredTask({ task, structuredTask }: Pick<SystemWorkTask, "task" | "structuredTask">): string | null {
+  if (structuredTask === null) return null;
+  const { catalogIdentity: { processId, version, sourceSha256, semanticProfile }, taskDefinition } = structuredTask;
+  return JSON.stringify(task.calledProcess === undefined ? taskDefinition
+    : { catalogIdentity: { processId, version, sourceSha256, semanticProfile }, taskDefinition });
 }
 
 export function decodeStoredStructuredTask(
@@ -133,51 +320,48 @@ export function decodeStoredStructuredTask(
 ): SystemWorkTask["structuredTask"] {
   if (encoded === null) return null;
   const text = requireStoredJsonText(encoded, "stored Work structured task");
-  const taskDefinitionValue = parseStrictJson(new TextEncoder().encode(text));
-  const identity = item.registration.instance.definition;
+  const stored = parseStrictJson(new TextEncoder().encode(text));
+  const { definition } = item.registration.instance;
+  const catalogIdentity = item.task.calledProcess === undefined
+    ? { processId: definition.processId, version: definition.version, sourceSha256: definition.source.sha256, semanticProfile: definition.semanticProfile }
+    : decodeCatalogIdentity(ownValue(stored, "catalogIdentity"));
   const catalog = decodeHumanTaskCatalogV1({
     schemaVersion: "bpmn-lean-human-task-catalog/v1",
-    processId: identity.processId,
-    semanticProfile: identity.semanticProfile,
-    sourceSha256: identity.source.sha256,
-    tasks: [taskDefinitionValue],
+    processId: catalogIdentity.processId,
+    semanticProfile: catalogIdentity.semanticProfile,
+    sourceSha256: catalogIdentity.sourceSha256,
+    tasks: [item.task.calledProcess === undefined ? stored : ownValue(stored, "taskDefinition")],
   });
   const taskDefinition = catalog.tasks[0];
-  if (taskDefinition === undefined || taskDefinition.elementId !== item.task.id.elementId) {
-    throw new TypeError("stored Work structured task disagrees with its task element");
+  if (taskDefinition === undefined || !isFormOfTask(item.task, definition, { catalogIdentity, elementId: taskDefinition.elementId })) {
+    throw new UndecodableValueError("stored Work structured task disagrees with its task element");
   }
-  if (JSON.stringify(taskDefinition) !== text) {
-    throw new TypeError("stored Work structured task is not exact canonical JSON");
+  const structuredTask = { catalogIdentity, taskDefinition };
+  if (encodeStructuredTask({ task: item.task, structuredTask }) !== text) {
+    throw new UndecodableValueError("stored Work structured task is not exact canonical JSON");
   }
-  return {
-    catalogIdentity: {
-      processId: identity.processId,
-      version: identity.version,
-      sourceSha256: identity.source.sha256,
-      semanticProfile: identity.semanticProfile,
-    },
-    taskDefinition,
-  };
+  return structuredTask;
 }
 
-function compareWorkTasks(left: PublicWorkTask, right: PublicWorkTask): number {
-  return (right.catalogPresentation?.worklistPriority ?? 50) -
-      (left.catalogPresentation?.worklistPriority ?? 50) ||
-    compareUnicodeScalarStrings(
-      left.hostingInstance.processInstanceId,
-      right.hostingInstance.processInstanceId,
-    ) ||
-    compareUnicodeScalarStrings(
-      left.task.id.processInstanceId,
-      right.task.id.processInstanceId,
-    ) ||
+function ownValue(value: unknown, name: string): unknown {
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, name)) throw new UndecodableValueError(`stored Work structured task has no ${name}`);
+  return Reflect.get(value, name);
+}
+
+function priorityOf({ structuredTask }: SystemWorkTask): number {
+  return structuredTask?.taskDefinition.worklistPriority ?? 50;
+}
+
+/** The later of two tasks of one element comes behind the earlier one. */
+function compareWithinInstance(left: SystemWorkTask, right: SystemWorkTask): number {
+  return compareUnicodeScalarStrings(left.task.id.processInstanceId, right.task.id.processInstanceId) ||
     compareUnicodeScalarStrings(left.task.id.elementId, right.task.id.elementId) ||
     left.task.id.activation - right.task.id.activation;
 }
 
 function requireStoredJsonText(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError(`${label} must be nonempty text`);
+    throw new UndecodableValueError(`${label} must be nonempty text`);
   }
   return value;
 }

@@ -3,38 +3,39 @@
  * turns the draft into one `Transition` of the closure, keyed by the unit that ran it, and `orderJournal` commits a
  * settled closure: its transitions and intents in run order, read from the run log (`runPosition`), every family keyed by
  * a unit key emptied, so no unit key outlives its closure (DC4), and every identity the closure issued renamed to its
- * committed ordinal (`compact`, DC12). `step.ts#conclude` applies the first before it tells the features what the
- * micro-step removed and wrote, since only `step.ts` calls those hooks (guard 17). The renaming itself writes the state,
- * so it is `state/rename.ts`'s, which takes the continuation renaming from here: `continuationRekey` and
- * `continuationBody` are `step.ts`'s matches on `Continuation`.
+ * committed ordinal (`compact`, DC12). `step.ts#conclude` applies the first once it has told the features what the
+ * micro-step removed and wrote, since what they add to the draft (a dropped firing) is this micro-step's; only `step.ts`
+ * calls those hooks (guard 17). The renaming itself writes the state, so it is `state/rename.ts`'s, which takes the
+ * continuation renaming from here: `continuationRekey` is `step.ts`'s match on `Continuation`.
  */
-import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
 import {
-  committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId,
+  assertNever, BranchSchedule, compareStrings, type ElementId, type Program,
+  utf8ByteSize,
+} from "../il/types.js";
+import {
+  committed, type Continuation, ContinuationTag, compareUnitKey, draftTransition, emptyDraft, type OccurrenceId,
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
   failed, FailureTag, type Issued, SemanticCause, type BroadcastIntent, type Cause,
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
+  ActivationRole, activationRoleIsElement, iterationList, runningIn, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope,
+  occurrenceIdScope, continuationBody, instanceFacts, compareItemKey, type Failure, failedWith, haltCode, itemByElement, itemsIn, type OpenItem, openKindView,
 } from "../state.js";
-import { offerCounted } from "../hooks.js";
+import { type Ctx, type Hooks, offerCounted, subscribers, triggerModeledKeys } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
+import { dropTransients } from "../state/variables.js";
 import { renameId, type Rename, renameScope, renameTouched, touchedArrivals } from "../state/rename.js";
 import { orderKey, runPositions, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
-  const { draft } = state;
-  const transition: Transition = { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready,
-    activated: draft.activated, ...(draft.instances === undefined ? {} : { instances: draft.instances }) };
   return {
-    ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), offerRounds: offerCounted(state, unit),
+    ...state, transitions: orderedInsert(state.transitions, unit, draftTransition(state.draft, cause, element, owner), compareUnitKey), offerRounds: offerCounted(state, unit),
     draft: emptyDraft, writes: [],
   };
 }
@@ -47,18 +48,6 @@ function byRun<T>(position: (unit: UnitKey) => number, entries: OrderedMap<UnitK
 
 // Compaction at commit (DC12)
 
-/** Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`. */
-export function continuationBody(continuation: Continuation): OccurrenceId | null {
-  switch (continuation.tag) {
-    case ContinuationTag.MultiInstance:
-      return continuation.body;
-    case ContinuationTag.Flow:
-    case ContinuationTag.Compensation:
-      return null;
-  }
-  return assertNever(continuation);
-}
-
 /** Lean's `Continuation.rekey`: a continuation with its identities renamed. */
 function continuationRekey(
   occurrence: (id: OccurrenceId) => OccurrenceId, scope: (key: ScopeOccurrenceId) => ScopeOccurrenceId, continuation: Continuation,
@@ -69,7 +58,7 @@ function continuationRekey(
     case ContinuationTag.MultiInstance:
       return { ...continuation, body: occurrence(continuation.body) };
     case ContinuationTag.Compensation:
-      return { ...continuation, run: scope(continuation.run) };
+      return { ...continuation, home: scope(continuation.home) };
   }
   return assertNever(continuation);
 }
@@ -234,25 +223,17 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
  * occurrence carrying the activation is found under its public key in the reference index (`refs`), one lookup.
  */
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
-  switch (slot.role) {
-    case ActivationRole.MultiInstanceBody:
-    case ActivationRole.Job:
-      return null;
-    case ActivationRole.Element: {
-      const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
-        compareOccurrenceKey);
-      const occurrence = id === undefined ? null : occurrenceOf(state, id);
-      if (occurrence === null) return null;
-      const body = continuationBody(occurrence.continuation);
-      if (body === null) return null;
-      const run = lookupRun(state.slots.multiInstances, body);
-      if (run === null) return null;
-      const item = iterationList(run).findIndex((iteration) =>
-        iteration.tag === IterationTag.Active && compareScopeOccurrenceId(iteration.scope, occurrence.scope) === 0);
-      return item < 0 ? null : [body, item] as const;
-    }
-  }
-  return assertNever(slot.role);
+  if (!activationRoleIsElement(slot.role)) return null;
+  const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
+    compareOccurrenceKey);
+  const occurrence = id === undefined ? null : occurrenceOf(state, id);
+  if (occurrence === null) return null;
+  const body = continuationBody(occurrence.continuation);
+  if (body === null) return null;
+  const run = lookupRun(state.slots.multiInstances, body);
+  if (run === null) return null;
+  const item = iterationList(run).findIndex((iteration) => runningIn(iteration) === occurrence.scope);
+  return item < 0 ? null : [body, item] as const;
 }
 
 /**
@@ -467,31 +448,123 @@ function pruneLeft(state: State): State["activations"] {
 }
 
 /**
- * Lean's `boundIdentities`: refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes`
- * (OD14). A Call refuses such an instance when it invokes it (`invoke`) by the number its activation takes if no unit
- * yet to run issues another of its counter before it, which under `orderInvariant` the commit may raise
- * (`ctxProvisional`); this refuses that rest once the commit has resolved the name. It reads only the names the
- * closure's journal starts an occurrence in that a standing scope occurrence still calls (`calledIn`), each a lookup,
- * and none when the state calls no instance: a called instance the closure entered that still stands began its none
- * start in this closure under its name (`invoke` signals that begin in the root it enters), and every name its start
- * state calls is within the bound, as the commit that made that state, or the host's decode of it, checked.
+ * Lean's `boundIdentities`: refuse a closure that entered a called instance whose name the commit resolves past
+ * `Bounds.instanceIdentityBytes` (OD14), whether the instance still stands or ended in the closure, and no schedule
+ * changes the number the commit gives its Call's activation. The journal's instance facts give the name of every
+ * instance the closure entered (`enterCalled`), one that begins nothing in the closure included, as a called start marked
+ * `asyncBefore` stands its job instead (`invoke`, R-37); reading them, not the standing scope occurrences, keeps the
+ * check to what the closure created (DC21). A name the start state calls is within the bound, as the commit that made
+ * that state, or the host's decode of it, checked. The process instance's own name is the host's. Under
+ * `declarationDepthFirst` the Call refused such a name already (`ctxNameFits`).
  */
-export function boundIdentities(bound: number, state: State): Outcome {
-  if (state.calledIn !== null && state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
-    orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound))) {
+function boundIdentities(bound: number, state: State): Outcome {
+  if (state.journal.some((transition) => instanceFacts(transition).some(({ processInstanceId: name }) =>
+    !sameInstanceName(name, state.instanceId) && utf8ByteSize(instanceText(name)) > bound))) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): a Call's activation number grows with its closure
   }
   return committed(state);
 }
 
 /**
+ * The first refusal without a code (a request a scan reached), before any other, so a publication that asks the host
+ * is left to `refused`'s harness failure whatever else it refuses; otherwise the refusal with the least code (`code`)
+ * in the codes' string order (`compareStrings`, Lean's `String` order), so the code a scan of open items reports never
+ * depends on the order it scans them in. Of two refusals with one code the first is kept, which only a scan's refusal
+ * kinds could tell apart, and a scan refuses only as `unsupported` (Lean's `leastRefusal`). Generic over the refusal's
+ * form for the hosted driver, which reaches it as `leastScanRefusal`.
+ */
+export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
+  const request = refusals.find((refusal) => code(refusal) === null);
+  if (request !== undefined) return request;
+  let least: R | null = null;
+  let leastCode: string | null = null;
+  for (const refusal of refusals) {
+    const refusalCode = code(refusal);
+    if (refusalCode === null) continue;
+    if (leastCode === null || compareStrings(refusalCode, leastCode) < 0) {
+      least = refusal;
+      leastCode = refusalCode;
+    }
+  }
+  return least;
+}
+
+/** Each program's `keyedElements`, found once per program object, which is immutable. */
+const keyedElementLists = new WeakMap<Program, readonly ElementId[]>();
+
+/**
+ * Lean's `keyedElements`: the elements whose subscription models a correlation key, of all that open an item with one
+ * (`subscribers`), read by the definition `Hooks.correlates` reads (`triggerModeledKeys`), so a key admission comes to
+ * allow on another kind of element is among them. Read off the program alone, so a model without a key has none, whatever
+ * stands open; the hooks' reading of an Event Sub-Process's start is one for every context of a program.
+ */
+function keyedElements(ctx: Ctx): readonly ElementId[] {
+  const held = keyedElementLists.get(ctx.program);
+  if (held !== undefined) return held;
+  const keyed = subscribers(ctx).filter(([, subscription]) => triggerModeledKeys(subscription.trigger).length > 0).map(([id]) => id);
+  keyedElementLists.set(ctx.program, keyed);
+  return keyed;
+}
+
+/** Lean's `keyedWaits`: the open items of the elements that model a key, read off the element index (DC21): each keyed wait once, and nothing of the other open items. */
+function keyedWaits(ctx: Ctx, state: State): OpenItem[] {
+  return keyedElements(ctx).flatMap((element) => itemsIn(state.elements, state.openItems, itemByElement, element, compareStrings));
+}
+
+/**
+ * Lean's `keyRefusal?`: why no Message can be matched with the waiting `item` of `state`, or `null`: a key it models that
+ * is outside the key domain. A delivery that names no key evaluates every one the wait models (`Hooks.correlates`) and
+ * compares none.
+ */
+function keyRefusal(hooks: Hooks, ctx: Ctx, state: State, item: OpenItem): Failure | null {
+  const channel = openKindView(item.kind).channel;
+  if (channel === null) return null;
+  const matched = hooks.correlates(ctx, item, channel, [], state);
+  return matched.ok ? null : matched.failure;
+}
+
+/**
+ * Lean's `usableKeys`: refuse a step that leaves a wait open whose modelled key is unbound, empty or no String, one that
+ * opens it so and one that takes the key of a standing wait alike: a publication that reaches such a wait is refused
+ * whole (`messageReceivers`), so one instance would keep the Message from every other. A wait that was unusable in
+ * `before` refuses no step, or nothing could run on its instance any more, not even what cures it. The refusal is a
+ * function of the settled state and `before`, never of the order the closure's units ran in: it reads no run log and no
+ * journal, and of several refusals the least code stands (`leastRefusal`).
+ *
+ * Every commit reads each open keyed wait once, whatever the step touched: the one pass of a commit that departs from
+ * DC21. Asking only the waits the step opened, or whose variable it wrote, would take the answer from what the closure did,
+ * which the refusal must not depend on, and a second reading of which variables a wait's key reads. An instance whose
+ * model has no key pays nothing.
+ */
+function usableKeys(hooks: Hooks, ctx: Ctx, before: State | null, state: State): Outcome {
+  const refusals = keyedWaits(ctx, state).flatMap((item) => {
+    const refusal = keyRefusal(hooks, ctx, state, item);
+    if (refusal === null) return [];
+    const stood = before === null ? undefined : orderedGet(before.openItems, item.id, compareItemKey);
+    return before !== null && stood !== undefined && keyRefusal(hooks, ctx, before, stood) !== null ? [] : [refusal];
+  });
+  const least = leastRefusal(refusals, haltCode);
+  return least === null ? committed(state) : failedWith(least);
+}
+
+/**
+ * Lean's `checkedCommit` on a settled closure's commit: what it must satisfy as a whole, checked on the compacted state of
+ * the input that ran on `before`: the called instances' names (`boundIdentities`), then the open waits' keys
+ * (`usableKeys`).
+ */
+export function checkedCommit(hooks: Hooks, ctx: Ctx, before: State | null, settled: Outcome): Outcome {
+  const bounded = settled.ok ? boundIdentities(ctx.program.options.bounds.instanceIdentityBytes, settled.value) : settled;
+  return bounded.ok ? usableKeys(hooks, ctx, before, bounded.value) : bounded;
+}
+
+/**
  * Lean's `idleCandidates`: the scope occurrences a settled closure may leave idle, those `state` reports under any unit
  * (the seed unit's in `idleSeed`) and those its queued tokens, which the commit drops (`dropped`), kept busy; the ones
- * standing.
+ * standing that are no frame (`idleSeedOf`).
  */
 function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): ScopeOccurrenceId[] {
   return [...orderedEntries(state.idleSeed).map(([scope]) => scope), ...idleReportedScopes(state.idled), ...dropped]
-    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId) !== undefined);
+    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId)?.frame === false);
 }
 
 /**
@@ -522,7 +595,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
   const dropped = allTokens(state).slice(0, orderedSize(state.queuedTokens));
   const busyCount = busyUnmark(state.busyCount, dropped.map((token) => token.scope));
   return compactAt(schedule, start, position, {
-    ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
+    ...dropTransients(state), journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
     transitions: null, offerRounds: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,

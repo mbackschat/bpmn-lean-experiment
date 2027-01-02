@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  ScriptFailure,
   decodeIncidentActionRequest,
   decodeIncidentActionResult,
   decodeIncidentActionApiResponse,
@@ -19,6 +20,7 @@ import {
   IncidentSnapshotUnavailableMessage,
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 const source = {
   kind: "bpmnSource",
@@ -61,7 +63,7 @@ const incident = {
     effect: {
       id: occurrence,
       descriptor: { protocol: "cibDelegate", operation: "fail" },
-      arguments: [],
+      withheldInputs: 0,
     },
   },
   availableInteractions: [retry, cancel],
@@ -72,6 +74,69 @@ test("decodes the exact incident and canonical snapshot", () => {
   assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [incident] }), {
     incidents: [incident],
   });
+});
+
+test("an incident counts the input values of its step, and has no member for one or for its name", () => {
+  const given = (effect: object) => ({ ...incident, incident: { ...incident.incident, effect: { ...incident.incident.effect, ...effect } } });
+  for (const withheldInputs of [0, 1, 3, Number.MAX_SAFE_INTEGER]) assert.deepEqual(decodePublicIncident(given({ withheldInputs })), given({ withheldInputs }));
+  for (const withheldInputs of [-1, 0.5, "3", null, undefined, [], ["secret"]]) assert.throws(() => decodePublicIncident(given({ withheldInputs })), TypeError);
+  for (const other of [{ arguments: [] }, { arguments: ["secret"] }, { names: ["secret"] }]) assert.throws(() => decodePublicIncident(given(other)), TypeError);
+  assert.throws(() => decodePublicIncidentSnapshot({
+    incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { processInstanceId: "process-1", elementId: "Step", reason: "effectArguments" } }],
+  }), TypeError, "input values are no reason for a notice");
+});
+
+test("an incident and a notice tell how a Script failed in the engine's fixed words, and nothing else", () => {
+  const step = { processInstanceId: "process-1", elementId: "Step", reason: "occurrenceRole" };
+  const list = (scriptFailure: unknown) => ({
+    incidents: [{ ...incident, incident: { ...incident.incident, script: true, scriptFailure } }],
+    unsupportedIncidents: [{ hostingInstance, entry: { ...step, scriptFailure } }],
+  });
+  for (const failure of Object.values(ScriptFailure)) assert.deepEqual(decodePublicIncidentSnapshot(list(failure)), list(failure));
+  for (const wrong of ["scriptValue", "script-error-thrown", "Error: secret", null, undefined]) {
+    const { incidents, unsupportedIncidents } = list(wrong);
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents }), TypeError);
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents }), TypeError);
+  }
+});
+
+test("an incident of a Script says so with or without a reason, and no other one has a reason", () => {
+  const of = (more: object) => ({ ...incident, incident: { ...incident.incident, ...more } });
+  assert.deepEqual(decodePublicIncident(of({ script: true })), of({ script: true }));
+  for (const wrong of [{ script: false }, { script: undefined }, { script: "javascript" }, { scriptFailure: "scriptThrew" }]) {
+    assert.throws(() => decodePublicIncident(of(wrong)), TypeError);
+  }
+});
+
+test("only an incident of a list says that it may be over, and only that it may", () => {
+  const listed = (mayBeOver: unknown) => ({ incidents: [{ ...incident, mayBeOver }] });
+  assert.deepEqual(decodePublicIncidentSnapshot(listed(true)), listed(true));
+  for (const wrong of [false, null, "retryIncident"]) assert.throws(() => decodePublicIncidentSnapshot(listed(wrong)), TypeError);
+  assert.throws(() => decodePublicIncident({ ...incident, mayBeOver: true }), TypeError, "neither a stored incident nor one read by itself does");
+});
+
+test("each entry of the list may name its step and the business keys by which a search found it, and no entry read by itself does", () => {
+  const key = { processId: "Order", businessKey: "4711" };
+  const texts = { stepName: "Charge the card", businessKeys: { thisProcess: key } };
+  const step = { processInstanceId: "process-child", elementId: "Step" };
+  const listed = (over: object) => ({
+    incidents: [{ ...incident, ...over }],
+    heldSteps: [{ hostingInstance, heldStep: { id: { life: "life-1", number: 1, occurrence: { ...step, activation: 1 } }, heldAt: "2026-12-28T01:02:03.004Z", reason: "stepFailed", received: "none" }, ...over }],
+    unsupportedIncidents: [{ hostingInstance, entry: { ...step, reason: "timer" }, ...over }],
+  });
+  const marks = { lostStepNames: true, unsearchedBusinessKeys: true, unsearchedStepNames: true };
+  for (const snapshot of [listed(texts), listed({ ...texts, mayBeOver: undefined }), { ...listed({}), ...marks }]) {
+    const own = JSON.parse(JSON.stringify(snapshot)) as typeof snapshot;
+    assert.deepEqual(decodePublicIncidentSnapshot(own), own);
+  }
+  const { incidents: _none, ...called } = listed({ businessKeys: { between: [key], originalProcess: key } });
+  assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [], ...called }), { incidents: [], ...called });
+  for (const wrong of [{ stepName: "" }, { stepName: null }, { businessKeys: {} }, { businessKeys: { thisProcess: "4711" } }, { name: "Charge" }]) {
+    for (const member of ["incidents", "heldSteps", "unsupportedIncidents"] as const) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [member]: listed(wrong)[member] }), TypeError);
+  }
+  assert.throws(() => decodePublicIncidentSnapshot({ incidents: [{ ...incident, businessKeys: { originalProcess: key } }] }), TypeError, "an incident of the started instance has no other process");
+  for (const mark of ["lostStepNames", "unsearchedBusinessKeys", "unsearchedStepNames"]) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [mark]: false }), TypeError);
+  assert.throws(() => decodePublicIncident({ ...incident, stepName: "Charge the card" }), TypeError);
 });
 
 test("decodes an incident of any positive generation and ties its interactions to that generation", () => {
@@ -120,7 +185,7 @@ test("rejects nested identity drift and private locator fields", () => {
   );
 });
 
-test("rejects Cancel Process identity drift and nonempty effect arguments", () => {
+test("rejects Cancel Process identity drift", () => {
   assert.throws(
     () => decodePublicIncident({
       ...incident,
@@ -129,21 +194,29 @@ test("rejects Cancel Process identity drift and nonempty effect arguments", () =
         { ...cancel, processInstanceId: "another-process" },
       ],
     }),
-    /Cancel Process identity must equal the incident Process identity/u,
+    /Cancel Process identity must equal the hosting Process identity/u,
   );
-  assert.throws(
-    () => decodePublicIncident({
-      ...incident,
-      incident: {
-        ...incident.incident,
-        effect: {
-          ...incident.incident.effect,
-          arguments: [{ name: "private", value: "payload" }],
-        },
-      },
-    }),
-    /arguments must be empty/u,
-  );
+});
+
+test("an incident in a called instance keeps both identities, its Cancel names the hosting one, and a process of another file is told", () => {
+  const incidentId = { effectId: { ...occurrence, processInstanceId: "call:9:process-1:3:Pay:1" }, generation: 1 };
+  const calledProcess = { processId: "Payment", version: 2, sourceSha256: "a".repeat(64) };
+  const called = (more: object, processInstanceId: string = hostingInstance.processInstanceId) => ({
+    hostingInstance,
+    incident: { ...incident.incident, id: incidentId, effect: { ...incident.incident.effect, id: incidentId.effectId }, ...more },
+    availableInteractions: [{ ...retry, incidentId }, { ...cancel, processInstanceId, incidentId }],
+  });
+  for (const given of [called({}), called({ calledProcess })]) {
+    assert.deepEqual(decodePublicIncident(given), given);
+    assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [given, incident] }).incidents, [given, incident]);
+    for (const interaction of given.availableInteractions) assert.deepEqual(decodeIncidentActionRequest(interaction), interaction);
+  }
+  assert.throws(() => decodePublicIncident(called({}, incidentId.effectId.processInstanceId)), /hosting Process identity/u, "a called instance is not cancelled alone");
+  for (const wrong of [null, { processId: "Payment", version: 2 }, { ...calledProcess, version: 0 }, { ...calledProcess, deployment: 7 }]) {
+    assert.throws(() => decodePublicIncident(called({ calledProcess: wrong })), TypeError);
+    const entry = { processInstanceId: "called", elementId: "Step", reason: "timer" };
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { ...entry, calledProcess: wrong } }] }), TypeError);
+  }
 });
 
 test("requires strict scalar-order incident snapshots", () => {
@@ -182,17 +255,27 @@ test("requires strict scalar-order incident snapshots", () => {
   );
 });
 
+test("a snapshot tells incidents it cannot present by step and fixed reason alone, in canonical order", () => {
+  const notice = (elementId: string, reason: string) => ({
+    hostingInstance, entry: { processInstanceId: "process-child", elementId, reason },
+  });
+  const twice = notice("Step", "timer");
+  const snapshot = { incidents: [], unsupportedIncidents: [twice, twice, notice("Step_B", "timer")] };
+  assert.deepEqual(decodePublicIncidentSnapshot(snapshot), snapshot);
+  for (const invalid of [
+    [],
+    [notice("Step_B", "timer"), twice],
+    [notice("Step", "weather")],
+    [{ ...twice, entry: { ...twice.entry, value: "private" } }],
+    null,
+  ]) {
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents: invalid }), TypeError);
+  }
+});
+
 test("decodes only exact published action requests and closed results", () => {
   assert.deepEqual(decodeIncidentActionRequest(retry), retry);
   assert.deepEqual(decodeIncidentActionRequest(cancel), cancel);
-  assert.throws(
-    () => decodeIncidentActionRequest({
-      ...cancel,
-      processInstanceId: "another-process",
-    }),
-    /Cancel Process identity must equal the incident Process identity/u,
-  );
-
   const results = [
     { state: "committed", actionId: "action-1", interaction: retry },
     {
@@ -208,6 +291,7 @@ test("decodes only exact published action requests and closed results", () => {
       engineResult: { kind: "processClosed", status: "cancelled" },
     },
     { state: "indeterminate", actionId: "action-4", interaction: retry },
+    { state: "outcomeUnknown", actionId: "action-6", interaction: retry },
     {
       state: "rejected",
       actionId: "action-5",
@@ -238,7 +322,7 @@ test("decodes canonical incident audit and rejects partial exact identity filter
     actionKind: "retryIncident",
     outcome: "reserved",
   } as const;
-  const page = { events: [auditEvent], nextCursor: "v1.MQ" } as const;
+  const page = { events: [auditEvent], nextCursor: "v1.MQ", ...wholeHistory } as const;
   assert.deepEqual(decodeIncidentAuditPage(page), page);
   assert.deepEqual(decodeIncidentAuditRequest({
     actorId: "operator-1",
@@ -279,12 +363,13 @@ test("decodes canonical incident audit and rejects partial exact identity filter
     () => decodeIncidentAuditPage({
       events: [{ ...auditEvent, recordedAt: "2026-08-14T09:30:00Z" }],
       nextCursor: null,
+      ...wholeHistory,
     }),
     /canonical millisecond UTC instant/u,
   );
 });
 
-test("keeps exact route error subsets and the unavailable canonical message", () => {
+test("keeps exact route error subsets, and takes every sentence with a code of the route", () => {
   assert.deepEqual(IncidentListApiErrorCodes, [
     "invalidRequest",
     "methodNotAllowed",
@@ -295,6 +380,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
   assert.deepEqual(IncidentDetailApiErrorCodes, [
     ...IncidentListApiErrorCodes,
     "notFound",
+    "instanceDeleted",
   ]);
   assert.deepEqual(IncidentActionApiErrorCodes, [
     "invalidRequest",
@@ -302,7 +388,10 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     "unsupportedMediaType",
     "payloadTooLarge",
     "conflict",
+    "cancelUnderway",
     "forbidden",
+    "notFound",
+    "instanceDeleted",
     "incidentSnapshotUnavailable",
     "internalFailure",
   ]);
@@ -310,6 +399,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     "invalidRequest",
     "methodNotAllowed",
     "forbidden",
+    "operatorNeeded",
     "internalFailure",
   ]);
 
@@ -320,15 +410,10 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     },
   } as const;
   assert.deepEqual(decodeIncidentListApiResponse(unavailable), unavailable);
-  assert.throws(
-    () => decodeIncidentListApiResponse({
-      error: {
-        code: PublicApiErrorCode.IncidentSnapshotUnavailable,
-        message: "drifted",
-      },
-    }),
-    /canonical message/u,
-  );
+  const entryNotKnown = { error: { ...unavailable.error, message: "Whether this incident is still current is not known." } };
+  for (const decode of [decodeIncidentListApiResponse, decodeIncidentDetailApiResponse, decodeIncidentActionApiResponse]) {
+    assert.deepEqual(decode(entryNotKnown), entryNotKnown);
+  }
   assert.throws(
     () => decodeIncidentDetailApiResponse({
       error: { code: "payloadTooLarge", message: "not a detail error" },
@@ -342,7 +427,7 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
   });
   assert.throws(
     () => decodeIncidentActionApiResponse({
-      error: { code: "notFound", message: "Action routes do not publish 404." },
+      error: { code: "workSnapshotUnavailable", message: "Not of this route." },
     }),
     /not allowed by this route/u,
   );

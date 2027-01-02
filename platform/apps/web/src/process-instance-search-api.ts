@@ -4,6 +4,7 @@ import {
   decodePublicApiErrorResponse,
   processInstancesPath,
   LegacyPublicApiErrorCodes,
+  PublicApiErrorCode,
   parseWireJson,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -12,6 +13,7 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import {
   DefinitionApiError,
   DefinitionProtocolError,
@@ -37,7 +39,7 @@ export class ProcessInstanceSearchApiClient implements ProcessInstanceSearchApi 
       throw new TypeError("Process-instance search API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async search(
@@ -80,7 +82,7 @@ export class ProcessInstanceSearchApiClient implements ProcessInstanceSearchApi 
   async #throwApiError(response: Response): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, [...LegacyPublicApiErrorCodes, PublicApiErrorCode.Forbidden]),
       "Process-instance search API error response",
     );
     throw new DefinitionApiError(

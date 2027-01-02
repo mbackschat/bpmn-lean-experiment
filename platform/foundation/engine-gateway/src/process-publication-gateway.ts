@@ -5,15 +5,23 @@
  */
 import {
   EnginePublicationStatus,
+  EngineStop,
+  EngineStopReason,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   parseEngineProcessLocator,
+  type EngineCommittedState,
+  type EngineExecutionPublicationResult,
   type EngineHost,
+  type EngineOccurrenceBatch,
   type EnginePublicationRequest,
+  type EnginePublicationResult,
 } from "@bpmn-lean/engine-api";
 import {
   ExecutionPublicationResultKind,
   FlowNodeOccurrencePublicationResultKind,
+  ProcessStop,
+  ProcessStopReason,
   type CommittedTransitionBatch,
   type CurrentCommittedExecution,
   type ExecutionPublicationResult,
@@ -37,7 +45,7 @@ export type ProcessPublicationObservationRequest = Readonly<{
 export type ProcessExecutionPublicationObservationResult = ExecutionPublicationResult;
 export type ProcessFlowNodeOccurrenceObservationResult = FlowNodeOccurrencePublicationResult;
 
-function engineRequest(host: EngineHost, request: ProcessPublicationObservationRequest): EnginePublicationRequest {
+export function engineRequest(host: EngineHost, request: ProcessPublicationObservationRequest): EnginePublicationRequest {
   return {
     host,
     locator: parseEngineProcessLocator(request.locator),
@@ -63,18 +71,76 @@ function pageFrame(
   };
 }
 
-/** The contract result of an engine status other than an available page. */
-function unavailablePage(status: Exclude<EnginePublicationStatus, EnginePublicationStatus.Available>) {
-  switch (status) {
+/** The contract's result, in either publication, for an engine's answer without a page. */
+function withoutPage(result: Exclude<EnginePublicationResult<never>, { status: EnginePublicationStatus.Available }>) {
+  switch (result.status) {
     case EnginePublicationStatus.Gap:
-      return ExecutionPublicationResultKind.Gap;
+      return { kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: result.retainedAfterRevision, early: result.early };
     case EnginePublicationStatus.Unknown:
-      return ExecutionPublicationResultKind.NotFound;
+      return { kind: ExecutionPublicationResultKind.NotFound };
     case EnginePublicationStatus.Unavailable:
-      return ExecutionPublicationResultKind.Unavailable;
+      return {
+        kind: ExecutionPublicationResultKind.Unavailable,
+        ...(result.stopped === undefined ? {} : { stopped: ProcessStop.EndedOutsideEngine }),
+        ...(result.paused === undefined ? {} : { paused: true as const }),
+      };
     case EnginePublicationStatus.IntegrityFailure:
-      return ExecutionPublicationResultKind.IntegrityFailure;
+      return { kind: ExecutionPublicationResultKind.IntegrityFailure };
   }
+}
+
+/** The answer for a chain that has not committed a step: Temporal knows it, but there is no page to give. */
+const nothingCommitted = { kind: ExecutionPublicationResultKind.Unavailable, paused: true } as const;
+
+const processStops: Readonly<Record<EngineStop, ProcessStop>> = {
+  [EngineStop.StoppedByEngine]: ProcessStop.StoppedByEngine,
+  [EngineStop.EndedOutsideEngine]: ProcessStop.EndedOutsideEngine,
+  [EngineStop.StoppedUnknown]: ProcessStop.StoppedUnknown,
+};
+
+const processStopReasons: Readonly<Record<EngineStopReason, ProcessStopReason>> = {
+  [EngineStopReason.WaitingInstancesFull]: ProcessStopReason.WaitingInstancesFull,
+  [EngineStopReason.WaitedAddressesFull]: ProcessStopReason.WaitedAddressesFull,
+  [EngineStopReason.RecordPartFull]: ProcessStopReason.RecordPartFull,
+  [EngineStopReason.EarlierEntry]: ProcessStopReason.EarlierEntry,
+  [EngineStopReason.IdentityTooLong]: ProcessStopReason.IdentityTooLong,
+};
+
+function currentExecution({ revision, state, stopped, stopReason }: EngineCommittedState): CurrentCommittedExecution {
+  return {
+    revision,
+    state: structuredClone(state) as unknown as CurrentCommittedExecution["state"],
+    ...(stopped === undefined ? {} : { stopped: processStops[stopped] }),
+    ...(stopReason === undefined ? {} : { stopReason: processStopReasons[stopReason] }),
+  };
+}
+
+/** The execution page that `result` answers `request` with. */
+export function processExecution(result: EngineExecutionPublicationResult, request: ProcessPublicationObservationRequest): ProcessExecutionPublicationObservationResult {
+  if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
+  if (result.headRevision === 0) return nothingCommitted;
+  const batches = structuredClone(result.batches) as unknown as CommittedTransitionBatch[];
+  return {
+    kind: ExecutionPublicationResultKind.Available,
+    page: {
+      ...pageFrame(request, result.headRevision, batches),
+      batches,
+      current: result.current === null ? null : currentExecution(result.current),
+    },
+  };
+}
+
+/** The page of flow-node occurrences that `result` answers `request` with. */
+export function processOccurrences(
+  result: EnginePublicationResult<EngineOccurrenceBatch>, request: ProcessPublicationObservationRequest,
+): ProcessFlowNodeOccurrenceObservationResult {
+  if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
+  if (result.headRevision === 0) return nothingCommitted;
+  const batches = structuredClone(result.batches) as unknown as FlowNodeOccurrenceBatch[];
+  return {
+    kind: FlowNodeOccurrencePublicationResultKind.Available,
+    page: { ...pageFrame(request, result.headRevision, batches), batches },
+  };
 }
 
 export class BpmnProcessExecutionPublicationGateway {
@@ -85,19 +151,7 @@ export class BpmnProcessExecutionPublicationGateway {
   }
 
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessExecutionPublicationObservationResult> {
-    const result = await observeEngineProcessExecution(engineRequest(this.#host, request));
-    if (result.status !== EnginePublicationStatus.Available) return { kind: unavailablePage(result.status) };
-    // A chain whose start never committed has published nothing, which the contract names as no instance.
-    if (result.headRevision === 0) return { kind: ExecutionPublicationResultKind.NotFound };
-    const batches = structuredClone(result.batches) as unknown as CommittedTransitionBatch[];
-    return {
-      kind: ExecutionPublicationResultKind.Available,
-      page: {
-        ...pageFrame(request, result.headRevision, batches),
-        batches,
-        current: structuredClone(result.current) as unknown as CurrentCommittedExecution | null,
-      },
-    };
+    return processExecution(await observeEngineProcessExecution(engineRequest(this.#host, request)), request);
   }
 }
 
@@ -109,13 +163,6 @@ export class BpmnProcessFlowNodeOccurrenceGateway {
   }
 
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessFlowNodeOccurrenceObservationResult> {
-    const result = await observeEngineProcessFlowNodeOccurrences(engineRequest(this.#host, request));
-    if (result.status !== EnginePublicationStatus.Available) return { kind: unavailablePage(result.status) };
-    if (result.headRevision === 0) return { kind: FlowNodeOccurrencePublicationResultKind.NotFound };
-    const batches = structuredClone(result.batches) as unknown as FlowNodeOccurrenceBatch[];
-    return {
-      kind: FlowNodeOccurrencePublicationResultKind.Available,
-      page: { ...pageFrame(request, result.headRevision, batches), batches },
-    };
+    return processOccurrences(await observeEngineProcessFlowNodeOccurrences(engineRequest(this.#host, request)), request);
   }
 }

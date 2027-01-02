@@ -27,6 +27,7 @@ import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.Diagnostics;
 import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.EffectExecutionSnapshot;
 import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.PhaseTimings;
 import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.PvmDefinitionProjection;
+import org.bpmnlean.cibseven.ScenarioProtocol.CancelInstance;
 import org.bpmnlean.cibseven.ScenarioProtocol.CanonicalObservation;
 import org.bpmnlean.cibseven.ScenarioProtocol.Command;
 import org.bpmnlean.cibseven.ScenarioProtocol.CommandObservation;
@@ -91,6 +92,11 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
 
   static CibSevenEngineScenarioRunner create(boolean incidentCreationEnabled) {
     return new CibSevenEngineScenarioRunner(CibSevenEngineBundleFactory.create(incidentCreationEnabled));
+  }
+
+  /** The runner's effect test double, for a test that reads what its calls saw. */
+  CibSevenScriptedEffect effects() {
+    return effects;
   }
 
   public synchronized ScenarioResult run(
@@ -390,6 +396,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
       case Deliver deliver -> executor.deliver(engineRootId, stableRootId, deliver);
       case TimerFire fire -> executor.timerFire(engineRootId, stableRootId, fire);
       case EffectResult result -> executor.effectResult(engineRootId, stableRootId, result);
+      case CancelInstance cancel -> executor.cancelInstance(engineRootId, stableRootId, cancel);
       case Start ignored -> throw new IllegalStateException("A scenario starts exactly once");
     };
   }

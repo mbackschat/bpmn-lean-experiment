@@ -36,7 +36,6 @@ export default defineConfig({
       command: "./scripts/pnpm.sh run showcase:m3-human-work:host",
       cwd: projectRoot,
       env: {
-        PLATFORM_PARSER_DEADLINE_MS: "5000",
         PLATFORM_PORT: String(apiPort),
         PLATFORM_TEMPORAL_TASK_QUEUE: "bpmn-m3-human-work",
       },

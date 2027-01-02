@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ScriptLongBeyondSafeReturned" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-long-beyond-safe-returned">
+  <process id="Process_ScriptLongBeyondSafeReturned" name="Script Task that returns a Long beyond 2^53" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="large">${9007199254740993}</camunda:inputParameter>
+          <camunda:inputParameter name="returned">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Returned" sourceRef="StartEvent_Hold" targetRef="ScriptTask_Returned" />
+      <scriptTask id="ScriptTask_Returned" name="Return the large number unchanged" scriptFormat="javascript" camunda:resultVariable="returned">
+        <script>large</script>
+      </scriptTask>
+      <sequenceFlow id="Flow_Returned_Inspect" sourceRef="ScriptTask_Returned" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="returnedText">returned=${returned}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

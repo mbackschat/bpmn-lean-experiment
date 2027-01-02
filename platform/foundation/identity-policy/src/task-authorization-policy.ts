@@ -3,8 +3,11 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import type { ActorContext } from "./actor-context.js";
 
 export type TaskAuthorizationFacts = DeepReadonly<{
+  /** `null` where the model names no group. */
   candidateGroupId: string | null;
   claimActorId: string | null;
+  /** Whom the model names for the task. */
+  namedPersonId?: string | undefined;
 }>;
 
 export enum TaskAuthorizationDecision {
@@ -18,16 +21,24 @@ export enum AuditActorSelectionDecision {
   Forbidden = "forbidden",
 }
 
-/** Applies the selected exact-group, self-claim, and self-audit policy. */
+/**
+ * Applies the selected exact-group, self-claim, and self-audit policy. The operations group stands in where the model names no
+ * group, since such a task would else wait until a program completes it or an operator cancels its instance. Whom the model names needs
+ * no group for the task as long as they hold it; once it is freed, the name gives no right to it any more.
+ */
 export class TaskAuthorizationPolicy {
+  readonly #operationsGroupId: string;
+
+  constructor(operationsGroupId: string) {
+    this.#operationsGroupId = operationsGroupId;
+  }
+
   decideTask(
     actor: ActorContext,
     facts: TaskAuthorizationFacts,
   ): TaskAuthorizationDecision {
-    if (
-      facts.candidateGroupId === null
-      || !actor.groups.includes(facts.candidateGroupId)
-    ) {
+    const isNamedHolder = facts.claimActorId === actor.id && facts.namedPersonId === actor.id;
+    if (!isNamedHolder && !actor.groups.includes(facts.candidateGroupId ?? this.#operationsGroupId)) {
       return TaskAuthorizationDecision.Hidden;
     }
     if (facts.claimActorId === null) {

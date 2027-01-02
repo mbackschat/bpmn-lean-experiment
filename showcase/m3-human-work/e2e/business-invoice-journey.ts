@@ -8,7 +8,7 @@ import {
   decodeDefinitionDeployResult,
   decodeExecutionPublicationExport,
   decodeProcessInstanceStartResult,
-  definitionVersionStartPath,
+  definitionVersionsPath,
   executionPublicationExportPath,
   publicationIdentityForPublicProcessInstance,
   workTaskPath,
@@ -16,7 +16,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity, PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 
-import { listWorkTasks, readTaskDetail, readWorkAudit } from "../test/http-support.ts";
+import { httpDeadlineMs, listWorkTasks, readTaskDetail, readWorkAudit } from "../test/http-support.ts";
 import { navigate } from "./workspace-navigation.ts";
 
 type StringBindings = readonly (readonly [name: string, value: string])[];
@@ -91,7 +91,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
       }), apiOrigin), {
         method: "DELETE",
         headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(httpDeadlineMs),
       });
       expect(released.status).toBe(200);
       await released.arrayBuffer();
@@ -99,7 +99,8 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
       await tasks.getByRole("button", { name: "Complete task", exact: true }).click();
       expect((await refusal).status()).toBe(404);
       await expect(tasks.getByRole("alert")).toBeFocused();
-      await expect(tasks.getByRole("button", { name: "Retry completion", exact: true })).toHaveCount(0);
+      await expect(tasks.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u })).toHaveCount(0);
+      page.once("dialog", (question) => { void question.accept(); });
       await tasks.getByRole("button", { name: "Back to tasks", exact: false }).click();
       await tasks.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(row).toContainText("Unclaimed");
@@ -111,7 +112,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
     await expect(tasks.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
     completed.push(id);
     await expect.poll(async () => {
-      const response = await fetch(new URL(workTaskPath(id), apiOrigin), { signal: AbortSignal.timeout(5_000) });
+      const response = await fetch(new URL(workTaskPath(id), apiOrigin), { signal: AbortSignal.timeout(httpDeadlineMs) });
       await response.arrayBuffer();
       return response.status;
     }).toBe(404);
@@ -152,10 +153,10 @@ async function deployAndStart(page: Page, journey: InvoiceJourney): Promise<Publ
   expect(deployed.definition.source.sha256).toBe(modelDigest);
   expect(deployed.definition.sourceOverlay).toEqual({ id: "invoice-handlers", sha256: overlayDigest });
   await expect(page.getByText("Admitted and deployed", { exact: true })).toBeVisible();
-  const startPath = definitionVersionStartPath(deployed.definition.processId, deployed.definition.version);
+  const startsPath = `${definitionVersionsPath(deployed.definition.processId)}/${deployed.definition.version}/starts/`;
   let startRequests = 0;
   page.on("request", (request) => {
-    if (request.method() === "POST" && new URL(request.url()).pathname === startPath) startRequests += 1;
+    if (request.method() === "PUT" && new URL(request.url()).pathname.startsWith(startsPath)) startRequests += 1;
   });
   for (const [index, [name, value]] of journey.initialVariables.entries()) {
     await page.getByRole("button", { name: "Add input", exact: true }).click();
@@ -169,12 +170,12 @@ async function deployAndStart(page: Page, journey: InvoiceJourney): Promise<Publ
     await input.getByLabel("String value", { exact: true }).fill(value);
   }
   const startResponse = page.waitForResponse((response) =>
-    response.request().method() === "POST" && new URL(response.url()).pathname === startPath
+    response.request().method() === "PUT" && new URL(response.url()).pathname.startsWith(startsPath)
   );
   await page.getByRole("button", { name: `Start version ${deployed.definition.version}`, exact: true }).click();
   const started = decodeProcessInstanceStartResult(await (await startResponse).json());
   expect(started.status).toBe("started");
-  if (started.status !== "started") throw new Error(started.failure.evidence);
+  if (started.status !== "started") throw new Error(JSON.stringify(started));
   expect(started.instance.definition).toEqual(deployed.definition);
   await expect(page.getByText("Process instance started", { exact: true })).toBeVisible();
   await expect(page.getByTestId("started-instance-id")).toHaveText(started.instance.processInstanceId);
@@ -189,7 +190,7 @@ async function proveCompletion(
   completed: readonly PublicWorkTaskId[],
 ): Promise<void> {
   const response = await fetch(new URL(executionPublicationExportPath(instance.processInstanceId), apiOrigin), {
-    signal: AbortSignal.timeout(5_000),
+    signal: AbortSignal.timeout(httpDeadlineMs),
   });
   expect(response.status).toBe(200);
   const publication = decodeExecutionPublicationExport(await response.json(), publicationIdentityForPublicProcessInstance(instance));

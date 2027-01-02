@@ -2,21 +2,21 @@ import {
   readOwn,
   requireExactKeys,
   requireNonemptyString,
+  requireNonnegativeSafeInteger,
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodePublicAgedReadings } from "./aged-readings.js";
+import { decodeCalledProcess } from "./called-process.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
-import { PublicApiErrorCode } from "./definitions.js";
-import type {
-  PublicApiErrorCatalogCode,
-  PublicApiErrorResponse,
-} from "./definitions.js";
+import { decodePublicHeldStepId, decodePublicHeldSteps } from "./held-steps.js";
 import {
   IncidentActionApiErrorCodes,
   IncidentDetailApiErrorCodes,
   IncidentListApiErrorCodes,
-  IncidentSnapshotUnavailableMessage,
 } from "./incident-errors.js";
+import { decodeListEntry } from "./later-action-mark.js";
+import { decodeListedStep } from "./listed-step-texts.js";
 import {
   comparePublicIncidents,
 } from "./incidents.js";
@@ -34,7 +34,13 @@ import type {
   PublicIncidentSnapshot,
   PublicRetryIncidentInteraction,
 } from "./incidents.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
+import { decodePublicUnreadInstances } from "./unread-instances.js";
+import { decodeScriptFailure } from "./script-failures.js";
+import { decodePublicUnsupportedIncidents } from "./unsupported-entries.js";
+import { decodePublicUntakenSteps } from "./untaken-steps.js";
+import { decodePublicWaitingSteps } from "./waiting-steps.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Decodes one complete public incident identity. */
 export function decodePublicEffectOccurrenceId(
@@ -75,34 +81,34 @@ export function decodePublicEffectIncidentId(
   };
 }
 
-/** Decodes one exact payload-free effect failure. */
+/** Decodes one exact effect failure, which has no member for a value. */
 export function decodePublicEffectIncident(
   value: unknown,
   label = "effect incident",
 ): PublicEffectIncident {
   requireObject(value, label);
-  requireExactKeys(value, label, ["effect", "id", "kind"]);
+  const failed = Object.hasOwn(value, "scriptFailure");
+  const isScript = failed || Object.hasOwn(value, "script");
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "effect", "id", "kind", ...(isScript ? ["script"] : []), ...(failed ? ["scriptFailure"] : [])]);
+  if (isScript && readOwn(value, "script") !== true) throw new UndecodableValueError(`${label}.script must be true where it is present`);
   if (readOwn(value, "kind") !== "effectExecutionFailed") {
-    throw new TypeError(`${label}.kind must be effectExecutionFailed`);
+    throw new UndecodableValueError(`${label}.kind must be effectExecutionFailed`);
   }
   const id = decodePublicEffectIncidentId(readOwn(value, "id"), `${label}.id`);
   const effect = readOwn(value, "effect");
   requireObject(effect, `${label}.effect`);
-  requireExactKeys(effect, `${label}.effect`, ["arguments", "descriptor", "id"]);
+  requireExactKeys(effect, `${label}.effect`, ["descriptor", "id", "withheldInputs"]);
   const effectId = decodePublicEffectOccurrenceId(
     readOwn(effect, "id"),
     `${label}.effect.id`,
   );
   if (!effectOccurrenceIdsEqual(effectId, id.effectId)) {
-    throw new TypeError(`${label}.effect identity must equal incident identity`);
+    throw new UndecodableValueError(`${label}.effect identity must equal incident identity`);
   }
   const descriptor = readOwn(effect, "descriptor");
   requireObject(descriptor, `${label}.effect.descriptor`);
   requireExactKeys(descriptor, `${label}.effect.descriptor`, ["operation", "protocol"]);
-  const argumentsValue = readOwn(effect, "arguments");
-  if (!Array.isArray(argumentsValue) || argumentsValue.length !== 0) {
-    throw new TypeError(`${label}.effect.arguments must be empty`);
-  }
   return {
     kind: "effectExecutionFailed",
     id,
@@ -118,12 +124,15 @@ export function decodePublicEffectIncident(
           `${label}.effect.descriptor.operation`,
         ),
       },
-      arguments: [],
+      withheldInputs: requireNonnegativeSafeInteger(readOwn(effect, "withheldInputs"), `${label}.effect.withheldInputs`),
     },
+    ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
+    ...(isScript ? { script: true } : {}),
+    ...(failed ? { scriptFailure: decodeScriptFailure(readOwn(value, "scriptFailure"), `${label}.scriptFailure`) } : {}),
   };
 }
 
-/** Decodes Retry or incident-scoped root Cancel without constructing either identity. */
+/** Decodes Retry, incident-scoped root Cancel, the cancellation of an instance or the release of a held step without constructing an identity. */
 export function decodeIncidentActionRequest(
   value: unknown,
   label = "incident action request",
@@ -150,15 +159,16 @@ export function decodeIncidentActionRequest(
         readOwn(value, "incidentId"),
         `${label}.incidentId`,
       );
-      if (processInstanceId !== incidentId.effectId.processInstanceId) {
-        throw new TypeError(
-          `${label}.Cancel Process identity must equal the incident Process identity`,
-        );
-      }
       return { kind, processInstanceId, incidentId };
     }
+    case "cancelInstance":
+      requireExactKeys(value, label, ["kind", "processInstanceId"]);
+      return { kind, processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`) };
+    case "releaseHeldStep":
+      requireExactKeys(value, label, ["heldStepId", "kind"]);
+      return { kind, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`) };
     default:
-      throw new TypeError(`${label}.kind is not a public incident action`);
+      throw new UndecodableValueError(`${label}.kind is not a public incident action`);
   }
 }
 
@@ -181,15 +191,12 @@ export function decodePublicIncident(
     readOwn(value, "incident"),
     `${label}.incident`,
   );
-  if (hostingInstance.processInstanceId !== incident.id.effectId.processInstanceId) {
-    throw new TypeError(`${label}.hosting identity must equal the incident Process identity`);
-  }
   const availableInteractions = readOwn(value, "availableInteractions");
   if (
     !Array.isArray(availableInteractions) ||
     (availableInteractions.length !== 1 && availableInteractions.length !== 2)
   ) {
-    throw new TypeError(`${label}.availableInteractions must contain Retry and optional Cancel`);
+    throw new UndecodableValueError(`${label}.availableInteractions must contain Retry and optional Cancel`);
   }
   const retry = decodeRetryInteraction(
     availableInteractions[0],
@@ -205,39 +212,96 @@ export function decodePublicIncident(
   );
   requireIncidentIdEqual(cancel.incidentId, incident.id, `${label} Cancel`);
   if (cancel.processInstanceId !== hostingInstance.processInstanceId) {
-    throw new TypeError(
-      `${label}.Cancel Process identity must equal the incident Process identity`,
+    throw new UndecodableValueError(
+      `${label}.Cancel Process identity must equal the hosting Process identity`,
     );
   }
   return { hostingInstance, incident, availableInteractions: [retry, cancel] };
 }
 
-/** Decodes one complete snapshot and verifies its canonical strict order. */
+/** Decodes one snapshot and verifies its canonical strict order. */
 export function decodePublicIncidentSnapshot(
   value: unknown,
 ): PublicIncidentSnapshot {
   requireObject(value, "public incident snapshot");
-  requireExactKeys(value, "public incident snapshot", ["incidents"]);
+  const hasAged = Object.hasOwn(value, "aged");
+  const tellsAsked = Object.hasOwn(value, "everyInstanceAskedSinceEpochMs");
+  const omitsIncidents = Object.hasOwn(value, "omittedIncidents");
+  const omitsHeldSteps = Object.hasOwn(value, "omittedHeldSteps");
+  const lostRecords = Object.hasOwn(value, "lostRecords");
+  const lostTaskRecords = Object.hasOwn(value, "lostTaskRecords");
+  const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
+  const hasUnread = Object.hasOwn(value, "unread");
+  const hasHeldSteps = Object.hasOwn(value, "heldSteps");
+  const hasUntakenSteps = Object.hasOwn(value, "untakenSteps");
+  const hasWaitingSteps = Object.hasOwn(value, "waitingSteps");
+  const unsearched = (["lostStepNames", "unsearchedBusinessKeys", "unsearchedStepNames"] as const).filter((mark) => Object.hasOwn(value, mark));
+  requireExactKeys(value, "public incident snapshot", [
+    ...(hasAged ? ["aged"] : []),
+    ...(tellsAsked ? ["everyInstanceAskedSinceEpochMs"] : []),
+    ...(hasHeldSteps ? ["heldSteps"] : []),
+    "incidents",
+    ...(lostRecords ? ["lostRecords"] : []),
+    ...(lostTaskRecords ? ["lostTaskRecords"] : []),
+    ...(omitsHeldSteps ? ["omittedHeldSteps"] : []),
+    ...(omitsIncidents ? ["omittedIncidents"] : []),
+    ...(hasUnread ? ["unread"] : []),
+    ...unsearched,
+    ...(hasUnsupported ? ["unsupportedIncidents"] : []),
+    ...(hasUntakenSteps ? ["untakenSteps"] : []),
+    ...(hasWaitingSteps ? ["waitingSteps"] : []),
+  ]);
+  for (const mark of unsearched) if (readOwn(value, mark) !== true) throw new UndecodableValueError(`public incident snapshot.${mark} must be true where it is present`);
   const incidentsValue = readOwn(value, "incidents");
   if (!Array.isArray(incidentsValue)) {
-    throw new TypeError("public incident snapshot.incidents must be an array");
+    throw new UndecodableValueError("public incident snapshot.incidents must be an array");
   }
   const incidents = incidentsValue.map((incident, index) =>
-    decodePublicIncident(incident, `public incident snapshot.incidents[${index}]`)
+    decodeListedStep(incident, `public incident snapshot.incidents[${index}]`, (entry, label) => decodeListEntry(entry, label, decodePublicIncident),
+      ({ hostingInstance, incident: { id } }) => id.effectId.processInstanceId !== hostingInstance.processInstanceId)
   );
   for (let index = 1; index < incidents.length; index += 1) {
     const previous = incidents[index - 1];
     const current = incidents[index];
     if (previous === undefined || current === undefined) {
-      throw new TypeError("public incident snapshot contains an unreachable sparse position");
+      throw new UndecodableValueError("public incident snapshot contains an unreachable sparse position");
     }
     if (comparePublicIncidents(previous, current) >= 0) {
-      throw new TypeError(
+      throw new UndecodableValueError(
         "public incident snapshot.incidents must use canonical strict ascending order",
       );
     }
   }
-  return { incidents };
+  return {
+    incidents,
+    ...(omitsIncidents ? { omittedIncidents: requirePositiveSafeInteger(readOwn(value, "omittedIncidents"), "public incident snapshot.omittedIncidents") } : {}),
+    ...(omitsHeldSteps ? { omittedHeldSteps: requirePositiveSafeInteger(readOwn(value, "omittedHeldSteps"), "public incident snapshot.omittedHeldSteps") } : {}),
+    ...(lostRecords ? { lostRecords: requirePositiveSafeInteger(readOwn(value, "lostRecords"), "public incident snapshot.lostRecords") } : {}),
+    ...(lostTaskRecords ? { lostTaskRecords: requirePositiveSafeInteger(readOwn(value, "lostTaskRecords"), "public incident snapshot.lostTaskRecords") } : {}),
+    ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "public incident snapshot.aged") } : {}),
+    ...(tellsAsked
+      ? { everyInstanceAskedSinceEpochMs: requireNonnegativeSafeInteger(readOwn(value, "everyInstanceAskedSinceEpochMs"), "public incident snapshot.everyInstanceAskedSinceEpochMs") }
+      : {}),
+    ...(hasUnsupported
+      ? { unsupportedIncidents: decodePublicUnsupportedIncidents(
+          readOwn(value, "unsupportedIncidents"),
+          "public incident snapshot.unsupportedIncidents",
+        ) }
+      : {}),
+    ...(hasHeldSteps
+      ? { heldSteps: decodePublicHeldSteps(readOwn(value, "heldSteps"), "public incident snapshot.heldSteps") }
+      : {}),
+    ...(hasUntakenSteps
+      ? { untakenSteps: decodePublicUntakenSteps(readOwn(value, "untakenSteps"), "public incident snapshot.untakenSteps") }
+      : {}),
+    ...(hasWaitingSteps
+      ? { waitingSteps: decodePublicWaitingSteps(readOwn(value, "waitingSteps"), "public incident snapshot.waitingSteps") }
+      : {}),
+    ...(hasUnread
+      ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "public incident snapshot.unread") }
+      : {}),
+    ...Object.fromEntries(unsearched.map((mark) => [mark, true as const])),
+  };
 }
 
 export function decodeIncidentActionResult(value: unknown): IncidentActionResult {
@@ -246,6 +310,7 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
   switch (state) {
     case "committed":
     case "indeterminate":
+    case "outcomeUnknown":
       requireExactKeys(value, "incident action result", [
         "actionId",
         "interaction",
@@ -262,27 +327,33 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
           "incident action result.interaction",
         ),
       };
-    case "rejected":
+    case "rejected": {
       requireExactKeys(value, "incident action result", [
         "actionId",
         "engineResult",
         "interaction",
         "state",
       ]);
+      const interaction = decodeIncidentActionRequest(
+        readOwn(value, "interaction"),
+        "incident action result.interaction",
+      );
+      const engineResult = decodeRejectedEngineResult(readOwn(value, "engineResult"));
+      if (!isEngineResultOf(engineResult.kind, interaction.kind)) {
+        throw new UndecodableValueError("incident action engine result.kind tells of something the action does not name");
+      }
       return {
         state,
         actionId: requireNonemptyString(
           readOwn(value, "actionId"),
           "incident action result.actionId",
         ),
-        interaction: decodeIncidentActionRequest(
-          readOwn(value, "interaction"),
-          "incident action result.interaction",
-        ),
-        engineResult: decodeRejectedEngineResult(readOwn(value, "engineResult")),
+        interaction,
+        engineResult,
       };
+    }
     default:
-      throw new TypeError("incident action result.state is not public");
+      throw new UndecodableValueError("incident action result.state is not public");
   }
 }
 
@@ -290,7 +361,7 @@ export function decodeIncidentListApiResponse(
   value: unknown,
 ): IncidentListApiResponse {
   return hasError(value)
-    ? decodeIncidentError(value, IncidentListApiErrorCodes)
+    ? decodePublicApiErrorResponse(value, IncidentListApiErrorCodes)
     : decodePublicIncidentSnapshot(value);
 }
 
@@ -298,7 +369,7 @@ export function decodeIncidentDetailApiResponse(
   value: unknown,
 ): IncidentDetailApiResponse {
   return hasError(value)
-    ? decodeIncidentError(value, IncidentDetailApiErrorCodes)
+    ? decodePublicApiErrorResponse(value, IncidentDetailApiErrorCodes)
     : decodePublicIncident(value);
 }
 
@@ -306,7 +377,7 @@ export function decodeIncidentActionApiResponse(
   value: unknown,
 ): IncidentActionApiResponse {
   return hasError(value)
-    ? decodeIncidentError(value, IncidentActionApiErrorCodes)
+    ? decodePublicApiErrorResponse(value, IncidentActionApiErrorCodes)
     : decodeIncidentActionResult(value);
 }
 
@@ -316,7 +387,7 @@ function decodeRetryInteraction(
 ): PublicRetryIncidentInteraction {
   const interaction = decodeIncidentActionRequest(value, label);
   if (interaction.kind !== "retryIncident") {
-    throw new TypeError(`${label} must be Retry`);
+    throw new UndecodableValueError(`${label} must be Retry`);
   }
   return interaction;
 }
@@ -327,14 +398,30 @@ function decodeCancelInteraction(
 ): PublicCancelIncidentProcessInteraction {
   const interaction = decodeIncidentActionRequest(value, label);
   if (interaction.kind !== "cancelIncidentProcess") {
-    throw new TypeError(`${label} must be Cancel`);
+    throw new UndecodableValueError(`${label} must be Cancel`);
   }
   return interaction;
 }
 
+type RejectedEngineResult = Extract<IncidentActionResult, { state: "rejected" }>["engineResult"];
+
+/** Whether a refusal of `result` can end an action of `action`: only a release names a hold, and only a cancellation can be too large. */
+export function isEngineResultOf(result: RejectedEngineResult["kind"], action: IncidentActionRequest["kind"]): boolean {
+  switch (result) {
+    case "heldStepOver":
+      return action === "releaseHeldStep";
+    case "tooManyOpenSteps":
+      return action === "cancelInstance";
+    case "semantic":
+    case "processClosed":
+    case "processStopped":
+      return true;
+  }
+}
+
 function decodeRejectedEngineResult(
   value: unknown,
-): Extract<IncidentActionResult, { state: "rejected" }>["engineResult"] {
+): RejectedEngineResult {
   requireObject(value, "incident action engine result");
   const kind = readOwn(value, "kind");
   switch (kind) {
@@ -348,7 +435,7 @@ function decodeRejectedEngineResult(
         case "unsupported":
           return { kind, outcome };
         default:
-          throw new TypeError("incident action engine result.outcome is not public");
+          throw new UndecodableValueError("incident action engine result.outcome is not public");
       }
     }
     case "processClosed": {
@@ -358,34 +445,24 @@ function decodeRejectedEngineResult(
         case "completed":
         case "cancelled":
         case "failed":
+        case "terminated":
           return { kind, status };
         default:
-          throw new TypeError("incident action engine result.status is not terminal");
+          throw new UndecodableValueError("incident action engine result.status is not terminal");
       }
     }
+    case "processStopped":
+    case "heldStepOver":
+    case "tooManyOpenSteps":
+      requireExactKeys(value, "incident action engine result", ["kind"]);
+      return { kind };
     default:
-      throw new TypeError("incident action engine result.kind is not public");
+      throw new UndecodableValueError("incident action engine result.kind is not public");
   }
 }
 
 function hasError(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.hasOwn(value, "error");
-}
-
-function decodeIncidentError<Code extends PublicApiErrorCatalogCode>(
-  value: unknown,
-  allowedCodes: readonly Code[],
-): PublicApiErrorResponse<Code> {
-  const decoded = decodePublicApiErrorResponse(value, allowedCodes);
-  if (
-    decoded.error.code === PublicApiErrorCode.IncidentSnapshotUnavailable &&
-    decoded.error.message !== IncidentSnapshotUnavailableMessage
-  ) {
-    throw new TypeError(
-      "incidentSnapshotUnavailable must use its canonical message",
-    );
-  }
-  return decoded;
 }
 
 function requireIncidentIdEqual(
@@ -397,7 +474,7 @@ function requireIncidentIdEqual(
     actual.generation !== expected.generation ||
     !effectOccurrenceIdsEqual(actual.effectId, expected.effectId)
   ) {
-    throw new TypeError(`${label} incident identity must equal the published incident`);
+    throw new UndecodableValueError(`${label} incident identity must equal the published incident`);
   }
 }
 

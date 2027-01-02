@@ -4,8 +4,8 @@
  * What a throw Event does when its occurrence arrives (`Hooks.arriveThrow`), the half of `feature/propagation.ts` that
  * owns matching on `Throw`. A none End Event consumes its token; a none intermediate throw passes it on. A Terminate End
  * Event clears the scope occurrence it ends in, which `step.ts` then completes: inside a Sub-Process the Sub-Process
- * completes normally and its parent continues, at the process level the instance completes (BPMN 2.0.2 §13.5.6). An
- * Error or Cancel End Event consumes its token and an Escalation throw stands; each queues a `Signal.raise`, which
+ * completes normally and its parent continues, at the process level the instance ends, terminated where its root's
+ * abnormal end ends it (`ctxEndsInstance`) and else completed (BPMN 2.0.2 §13.5.6). An Error or Cancel End Event consumes its token and an Escalation throw stands; each queues a `Signal.raise`, which
  * `feature/propagation.ts#raise` takes, so a throw never searches for a catcher itself. A Compensation throw hands its
  * scope occurrence to `feature/compensation.ts` through `Signal.compensate`; a Signal throw delivers its broadcast; a
  * Message throw opens its effect item.
@@ -15,12 +15,10 @@ import {
   SignalNames,
   ThrowTag,
   ValueSourceTag,
-  ValueTag,
   VariableCopyTag,
   assertNever,
   copiedMappings,
   BranchSchedule,
-  compareStrings,
   mergeSort,
   valueSourceLiteral,
   type CompensationThrow,
@@ -35,6 +33,7 @@ import {
   DeliveryTriggerTag,
   FailureTag,
   FiredTag,
+  InstanceStatus,
   RaisedTag,
   ResumeTag,
   SemanticCause,
@@ -44,14 +43,15 @@ import {
   committed,
   compareInstanceName,
   completeSignal,
-  type InstanceName,
   failed,
   failedWith,
   instanceOf,
+  instanceSuspended,
   leaveFlows,
   leaveOutgoing,
   openItem,
   openKindView,
+  ownScope,
   OpenKindTag,
   semanticFailure,
   signal,
@@ -74,10 +74,13 @@ import {
   type State,
   orderedSelect,
   requested,
+  outputValues,
+  ActivationRole, roleMember,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossed, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxPositionLe, ctxRecordedIssuer, ctxSpliceCopies, evalContext,
   type Ctx,
+  TextViewTag, asText,
 } from "../../hooks.js";
 
 /** How a throw Event leaves once it has done its work. */
@@ -94,25 +97,31 @@ export function throwLeave(payload: EventPayload): Leave {
 /**
  * The public identity of a trigger: the thrower's occurrence, as `origin` names it. A thrower is a throw Event's
  * occurrence or the Activity occurrence an effect's item waits for, each numbered under its element's own counter
- * (`Laws.State.ItemRoles`), never a Multi-Instance body, which throws nothing itself.
+ * (`Laws.State.ItemRoles`), or the occurrence a flow's take listener raised after, a Multi-Instance body included, under
+ * its own counter (`Origin.role`).
  */
 export function throwerRef(state: State, origin: Origin): OccurrenceName {
-  return { processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation };
+  return {
+    processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation,
+    ...roleMember(origin.role ?? ActivationRole.Element),
+  };
 }
 
 /**
  * A Compensation throw compensates the Activities retained in its scope occurrence, or only its `activityRef`'s, and
- * continues once all handlers have completed; only the synchronous form is implemented (`throw.compensation.asynchronous`
- * at admission).
+ * continues once all handlers have completed. The run lies in the throw's own frame (R-16), so a handler reads the throw's
+ * inputs and a write of such a name ends with the throw, as CIB's compensating executions are the throwing one's children
+ * (`CompensationUtil.java:55-76`); only the synchronous form is implemented (`throw.compensation.asynchronous` at
+ * admission).
  */
 function throwCompensation(header: Header, payload: EventPayload, thrown: CompensationThrow, occurrence: Occurrence, state: State): Outcome {
   if (!thrown.waitForCompletion) return failed(FailureTag.Unsupported, "throw-compensation-asynchronous");
   const triggered = throwerRef(state, {
-    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [],
+    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [], decided: null,
   });
   return committed(signal(state, {
     tag: SignalTag.Compensate,
-    scope: occurrence.scope,
+    scope: ownScope(state, occurrence.id, occurrence.scope),
     activity: thrown.activity,
     trigger: triggered,
     leave: null,
@@ -129,29 +138,15 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
 // item gone by its turn is skipped (`step.ts`'s `fire`), and the thrower leaves before any receiver's cancellation (#151).
 
 /**
- * The payload (CIB-EXT-0040): the copy list in document order, a `variables="all"` entry copying every variable `seen`
- * from the throw where it stands, a later target replacing an earlier (`VariableMap.put`). Every such entry copies the
- * same names (a `local="true"` one is refused, `throw.signal.localVariables`), so only the last one's place decides what
- * stays. `seen` lists the innermost frame first, and CIB collects a name from the nearest frame that holds it
- * (`AbstractVariableScope.java:110-125`), so the copy is reversed: a shadowed name's innermost binding comes last and
- * `lastWrites` keeps it.
+ * The payload (CIB-EXT-0040): the copy list in document order (`ctxSpliceCopies`), a `variables="all"` entry copying every
+ * variable `seen` from the throw where it stands (a `local="true"` one is refused, `throw.signal.localVariables`). Only a
+ * Data Association's source is unavailable, so an unavailable list is the model's failure.
  */
 function signalPayload(ctx: Ctx, context: EvalContext, seen: readonly Binding[], record: SignalThrow): Result<readonly Binding[]> {
-  const last = record.payload.reduce((found, entry, index) => {
-    switch (entry.tag) {
-      case VariableCopyTag.AllVariables:
-        return index;
-      case VariableCopyTag.Copy:
-        return found;
-    }
-    return assertNever(entry);
-  }, -1);
-  const position = last === -1 ? record.payload.length : last;
-  const before = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(0, position)));
-  if (!before.ok) return failedWith(before.failure);
-  const after = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(position)));
-  if (!after.ok) return failedWith(after.failure);
-  return committed(lastWrites([...before.value, ...(last === -1 ? [] : [...seen].reverse()), ...after.value]));
+  const spliced = ctxSpliceCopies(ctx, context, () => seen, record.payload);
+  if (!spliced.ok) return failedWith(spliced.failure);
+  if (spliced.value === null) return semanticFailure(SemanticCause.Model, "mapping-source-unavailable");
+  return committed(spliced.value);
 }
 
 /**
@@ -177,28 +172,20 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
           const evaluation = ctx.evaluate(context, name.body);
           switch (evaluation.tag) {
             case EvaluationTag.Value: {
-              const result = evaluation.result;
-              switch (result.tag) {
-                case ValueTag.String:
+              const text = asText(evaluation.result);
+              if (!text.ok) return text;
+              switch (text.value.tag) {
+                case TextViewTag.Text:
                   // dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
-                  if (!nameWithinBound(result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
-                  return committed({ tag: SignalAddressTag.Named, name: result.value });
-                case ValueTag.Null:
+                  if (!nameWithinBound(text.value.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
+                  return committed({ tag: SignalAddressTag.Named, name: text.value.value });
+                case TextViewTag.Null:
                   // dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-null");
-                case ValueTag.Double:
-                case ValueTag.Date:
-                  // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-                  return failed(FailureTag.Unsupported, "value-kind");
-                case ValueTag.Bool:
-                case ValueTag.Int:
-                case ValueTag.Decimal:
-                case ValueTag.StringList:
-                case ValueTag.List:
-                case ValueTag.Map:
+                case TextViewTag.Other:
                   return failed(FailureTag.RolledBack, "signal-name-type");
               }
-              return assertNever(result);
+              return assertNever(text.value);
             }
             case EvaluationTag.Failure:
               return failed(FailureTag.RolledBack, evaluation.code);
@@ -217,39 +204,38 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
 }
 
 /**
- * Lean's `ownReceivers`: the open items of `address` in the thrower's own State, by process instance, then in arming
- * order, the order the linearization of the population fixes for CIB's unordered `HashSet`
- * (`EventSubscriptionManager.java:111-126`): under `declarationDepthFirst` by the instance's prospective identifier,
- * exact there, under `orderInvariant` by its name (KD1's structural key, P09), which no schedule changes.
+ * Lean's `ownReceivers`: the open items of `address` in the thrower's own State of an instance not suspended, as CIB's
+ * query of a Signal's subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), in arming
+ * order, the kernel's choice for CIB's unordered `HashSet` (`EventSubscriptionManager.java:111-126`): across instances
+ * too under `declarationDepthFirst`; under `orderInvariant`, where two instances may arm in either order, by the
+ * instance's name first (KD1's structural key, P09), which no schedule changes.
  */
 function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly OpenItem[] {
   // Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   const reached = orderedSelect(state.openItems, (item) => {
     const detail = openKindView(item.kind).signal;
-    return detail !== null && signalAddressMatches(address, detail.address);
+    return detail !== null && signalAddressMatches(address, detail.address) && !instanceSuspended(state, item.scope);
   });
   const positionLe = ctxPositionLe(ctx, state);
-  const compareInstances = instanceOrder(ctx, state);
-  return mergeSort(reached, (left, right) => {
-    const order = compareInstances(instanceOf(state, left.scope), instanceOf(state, right.scope));
-    return order < 0 || (order === 0 && positionLe(left.position, right.position));
-  });
-}
-
-/** `ownReceivers`' order of process instances under the schedule. */
-function instanceOrder(ctx: Ctx, state: State): (left: InstanceName, right: InstanceName) => number {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return (left, right) => compareStrings(ctxNameText(ctx, state, left), ctxNameText(ctx, state, right));
+      return mergeSort(reached, (left, right) => positionLe(left.position, right.position));
     case BranchSchedule.OrderInvariant:
-      return compareInstanceName;
+      return mergeSort(reached, (left, right) => {
+        const order = compareInstanceName(instanceOf(state, left.scope), instanceOf(state, right.scope));
+        return order < 0 || (order === 0 && positionLe(left.position, right.position));
+      });
   }
   return assertNever(ctx.program.options.branchSchedule);
 }
 
-/** The firing a throw hands each receiver: a broadcast of `address` with the thrown variables. */
-function thrownFiring(address: SignalAddress, variables: readonly Binding[]): SignalFiring {
-  return { trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast }, payload: null, variables };
+/**
+ * The firing a throw hands each receiver: a broadcast of `address` with the thrown variables, `Scheduled` for a throw
+ * with `camunda:async` (R-35), whose own-instance catches each take a delivery job.
+ */
+function thrownFiring(address: SignalAddress, variables: readonly Binding[], asynchronous: boolean): SignalFiring {
+  const reach = asynchronous ? SignalReach.Scheduled : SignalReach.Broadcast;
+  return { trigger: { tag: DeliveryTriggerTag.Signal, address, reach }, payload: null, variables };
 }
 
 /**
@@ -259,10 +245,11 @@ function thrownFiring(address: SignalAddress, variables: readonly Binding[]): Si
  * the job each lies, and the branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139).
  */
 function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origin: Origin, occurrence: Occurrence, state: State): Outcome {
-  const context = evalContext(state, ctx.program, occurrence.scope);
+  const inside = ownScope(state, occurrence.id, occurrence.scope);
+  const context = evalContext(state, ctx.program, inside);
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "signal-business-key-type", record.businessKey);
   if (!businessKey.ok) return failedWith(businessKey.failure);
-  const variables = signalPayload(ctx, context, visible(state, ctx.program, occurrence.scope), record);
+  const variables = signalPayload(ctx, context, visible(state, ctx.program, inside), record);
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);
@@ -274,7 +261,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   for (const item of ownReceivers(ctx, state, address.value)) {
     fired = signal(fired, {
       tag: SignalTag.Fire, item: item.id,
-      fired: { tag: FiredTag.Signal, firing: thrownFiring(address.value, variables.value) },
+      fired: { tag: FiredTag.Signal, firing: thrownFiring(address.value, variables.value, record.asynchronous) },
     });
   }
   const intent: BroadcastIntent = {
@@ -282,7 +269,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
     issuer: issuer.value,
   };
   return committed(signal({ ...fired, batchIntents: [...fired.batchIntents, intent] },
-    completeSignal(occurrence.id, throwLeave(payload), [], WriteRule.Outward)));
+    completeSignal(occurrence.id, throwLeave(payload), outputValues([]), WriteRule.Outward)));
 }
 
 /**
@@ -307,16 +294,20 @@ function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, le
 
 export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thrown: Throw, occurrence: Occurrence, state: State): Outcome {
   const origin: Origin = {
-    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [],
+    element: header.id, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id, host: null, patch: [], decided: null,
   };
-  const leave = (current: State): State => signal(current, completeSignal(occurrence.id, throwLeave(payload), [], WriteRule.Outward));
+  const leave = (current: State): State => signal(current, completeSignal(occurrence.id, throwLeave(payload), outputValues([]), WriteRule.Outward));
   const raiseEvent = (event: Raised): Outcome => committed(signal(leave(state), { tag: SignalTag.Raise, event, origin }));
   switch (thrown.tag) {
     case ThrowTag.None:
       return committed(leave(state));
-    case ThrowTag.Terminate:
-      return committed(signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
-        completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward)));
+    case ThrowTag.Terminate: {
+      const left = signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
+        completeSignal(occurrence.id, leaveFlows([]), outputValues([]), WriteRule.Outward));
+      return committed(ctxEndsInstance(ctx, occurrence.scope)
+        ? signal(left, { tag: SignalTag.EndInstance, status: InstanceStatus.Terminated, failure: null })
+        : left);
+    }
     case ThrowTag.Error: {
       const code = thrown.payload.code;
       if (code === null) return failed(FailureTag.Unsupported, "throw-error-without-code");

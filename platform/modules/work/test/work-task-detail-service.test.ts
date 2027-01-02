@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
@@ -14,6 +15,7 @@ import {
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
 } from "@bpmn-lean/platform-work";
+import type { EngineInputVariable } from "@bpmn-lean/platform-work";
 
 const definition = {
   processId: "Review_Process",
@@ -65,6 +67,18 @@ test("preserves absent, null, Boolean false, and string false without coercion",
   }
 });
 
+test("keeps why a current value could not be read as the cause", async () => {
+  const { service } = createDetailService([
+    { name: "approved", value: { kind: "integer", value: "125" } },
+  ]);
+  await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError);
+    assert.ok(error.cause instanceof TypeError);
+    assert.doesNotMatch(error.cause.message, /125/u);
+    return true;
+  });
+});
+
 test("preserves Boolean false as incompatible with a string declaration", async () => {
   const stringTask: PublicWorkTask["task"] = {
     ...task,
@@ -98,9 +112,28 @@ test("preserves Boolean false as incompatible with a string declaration", async 
   });
 });
 
+test("tells detail values nobody expects, which carry a cause, from a task that only changed", async () => {
+  const causeOf = async (service: WorkTaskDetailService): Promise<unknown> => {
+    let cause: unknown;
+    await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
+      assert.ok(error instanceof WorkSnapshotUnavailableError);
+      cause = error.cause;
+      return true;
+    });
+    return cause;
+  };
+  const approved = { name: "approved", value: { kind: "null" } };
+  for (const values of [[approved, approved], [{ name: "other", value: { kind: "null" } }], [{ name: "approved", value: 1 }]]) {
+    assert.ok(await causeOf(createDetailService(values).service) instanceof TypeError, JSON.stringify(values));
+  }
+  const formless = { ...task, metadata: { assignment: task.metadata.assignment } } as PublicWorkTask["task"];
+  assert.ok(await causeOf(createDetailService([approved], formless, formless).service) instanceof TypeError);
+  assert.equal(await causeOf(createDetailService([], { ...task, name: "Changed" }).service), undefined);
+});
+
 test("projects exact catalog-ordered structured current values without applying defaults", async () => {
   const structuredTask = {
-    id: task.id,
+    id: { ...task.id, processInstanceId: "host-1" },
     name: task.name,
     state: task.state,
     metadata: { assignment: task.metadata.assignment },
@@ -153,24 +186,31 @@ test("projects exact catalog-ordered structured current values without applying 
     }],
   };
   const requestedNames: string[][] = [];
+  let flags: EngineInputVariable["value"] = { kind: "stringList", value: ["low", "high"] };
   const registration = {
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
     observation: "active" as const,
   };
   const work = new WorkService({
+    ends: { hasKnownEnd: async () => false },
+    hasUnrecordedInstances: async () => false,
     repository: {
-      listProcessRegistrations: async () => [registration],
+      listNonclosed: async () => [registration],
+      listUnreadable: async () => [],
+      getProcessRegistration: async (id) => id === "host-1" ? registration : null,
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
     gateway: {
-      observeOpenWork: async () => ({ status: "open" as const, openUserTasks: [structuredTask] }),
+      observeOpenWork: async () => ({ status: "open" as const, openUserTasks: [structuredTask], unsupportedTasks: [] }),
     },
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
-    authorization: new TaskAuthorizationPolicy(),
-    catalogs: { readHumanTaskCatalog: async () => catalog },
+    authorization: new TaskAuthorizationPolicy("operators"),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+    catalogs: { readHumanTaskCatalog: async () => catalog, readCalledDefinition: async () => null },
     limits: { maxProcesses: 10, maxTasks: 10 },
+    reportUnread: (failure) => assert.fail(failure),
   });
   const service = new WorkTaskDetailService({
     work,
@@ -181,14 +221,14 @@ test("projects exact catalog-ordered structured current values without applying 
           status: "found" as const,
           detail: {
             task: structuredTask,
-            inputVariables: [{ name: "flags", value: { kind: "stringList", value: ["low", "high"] } }],
+            inputVariables: [{ name: "flags", value: flags }],
           },
         };
       },
     },
   });
 
-  const detail = await service.getTaskDetail(task.id);
+  const detail = await service.getTaskDetail(structuredTask.id);
   assert.deepEqual(requestedNames, [["amount", "flags"]]);
   assert.ok(detail !== null && detail.form !== null && "schemaVersion" in detail.form);
   if (detail === null || detail.form === null || !("schemaVersion" in detail.form)) return;
@@ -202,6 +242,13 @@ test("projects exact catalog-ordered structured current values without applying 
     compatibility: "incompatible",
   }]);
   assert.deepEqual(detail.form.taskDefinition, catalog.tasks[0]);
+
+  flags = { kind: "stringList", value: "high" };
+  await assert.rejects(service.getTaskDetail(structuredTask.id), (error: unknown) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError);
+    assert.ok(error.cause instanceof TypeError);
+    return true;
+  });
 });
 
 test("fails closed when detail drifts from the freshly observed occurrence", async () => {
@@ -228,7 +275,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
   const current = {
     registration,
     task: metadataFreeTask,
-    claim: { claimGeneration: 0, claim: null },
+    storedClaim: { claimGeneration: 0, claim: null },
     structuredTask: null,
     publicTask: {
       task: metadataFreeTask,
@@ -239,7 +286,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
     },
   };
   const service = new WorkTaskDetailService({
-    work: { findVisibleTask: async () => structuredClone(current) },
+    work: { findVisibleTask: async () => structuredClone(current), readStructuredTask: async () => null, readFormOf: async () => null },
     gateway: {
       readWorkDetail: async () => {
         detailCalls += 1;
@@ -260,6 +307,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
       claimableByCurrentActor: false,
     },
     form: null,
+    emptyCompletion: { kind: "notKnown" },
   });
   assert.equal(detailCalls, 1);
 });
@@ -275,18 +323,24 @@ function createDetailService(
     observation: "active" as const,
   };
   const work = new WorkService({
+    ends: { hasKnownEnd: async () => false },
+    hasUnrecordedInstances: async () => false,
     repository: {
-      listProcessRegistrations: async () => [structuredClone(registration)],
+      listNonclosed: async () => [structuredClone(registration)],
+      listUnreadable: async () => [],
+      getProcessRegistration: async (id) => id === "host-1" ? structuredClone(registration) : null,
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
     gateway: {
-      observeOpenWork: async () => ({ status: "open", openUserTasks: [structuredClone(observedTask)] }),
+      observeOpenWork: async () => ({ status: "open", openUserTasks: [structuredClone(observedTask)], unsupportedTasks: [] }),
     },
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
-    authorization: new TaskAuthorizationPolicy(),
-    catalogs: { readHumanTaskCatalog: async () => null },
+    authorization: new TaskAuthorizationPolicy("operators"),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     limits: { maxProcesses: 10, maxTasks: 10 },
+    reportUnread: (failure) => assert.fail(failure),
   });
   return {
     service: new WorkTaskDetailService({
@@ -296,7 +350,7 @@ function createDetailService(
           status: "found",
           detail: {
             task: structuredClone(detailTask),
-            inputVariables: structuredClone(inputVariables),
+            inputVariables: structuredClone(inputVariables) as readonly EngineInputVariable[],
           },
         }),
       },

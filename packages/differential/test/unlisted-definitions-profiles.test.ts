@@ -84,7 +84,7 @@ for (const [description, body, code] of cases) {
 
 test("an Event Sub-Process without a start Event is refused under every profile", async () => {
   // Without a start it declares no `isInterrupting` and reads as interrupting, so a profile that refuses an interrupting
-  // Event Sub-Process at a level without outflow refuses the program for that first; every other profile names the
+  // Event Sub-Process refuses the program for that first; every other profile names the
   // missing trigger.
   const refusals = new Set<string>();
   for (const profile of profiles) {
@@ -93,5 +93,5 @@ test("an Event Sub-Process without a start Event is refused under every profile"
     refusals.add((admitted as { refusal: string }).refusal);
   }
   assert.ok(refusals.has("scope.eventSubProcess.withoutTrigger"), [...refusals].join(", "));
-  assert.deepEqual([...refusals].filter((code) => code !== "scope.eventSubProcess.withoutTrigger" && code !== "profile.abnormalScopeEnd.withoutOutflow"), []);
+  assert.deepEqual([...refusals].filter((code) => code !== "scope.eventSubProcess.withoutTrigger" && code !== "profile.interruptedScopeEnd.terminated"), []);
 });

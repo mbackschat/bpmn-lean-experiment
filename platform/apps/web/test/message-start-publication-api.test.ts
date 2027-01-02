@@ -18,6 +18,9 @@ import {
   DefinitionApiError,
   DefinitionProtocolError,
 } from "../src/definitions-api.ts";
+import { createBrowserFetch } from "../src/browser-fetch.ts";
+import { nothingDone } from "../src/open-requests.ts";
+import { PagePerson } from "../src/page-person.ts";
 
 const definition = {
   processId: "Process_Message",
@@ -311,6 +314,17 @@ test("gets one exact publication and reuses canonical public API failures", asyn
   );
 });
 
+test("a start of which nothing is known yet is told to a person in the page's words, for a publication and for a reading", async () => {
+  const error = { code: "startUndecided", message: "Wait, then send exactly the same PUT again." };
+  const client = new MessageStartPublicationApiClient("https://platform.test/", async () => jsonResponse(503, { error }));
+  const [messageStart] = definition.startCapabilities.messageStarts;
+  const told = (words: RegExp) => (thrown: unknown) => thrown instanceof DefinitionApiError &&
+    thrown.status === 503 && thrown.code === error.code && words.test(thrown.message) && !thrown.message.includes("PUT");
+  await assert.rejects(client.publish(publicationId, definition, messageStart),
+    told(/not known yet whether this publication started an instance.+publish again under the same publication ID/u));
+  await assert.rejects(client.get(publicationId, definition, messageStart), told(/not known yet what became of this publication.+refresh it again/u));
+});
+
 test("accepts the documented public lifecycle and HTTP status combinations", async () => {
   const publications = [
     [200, accepted],
@@ -324,6 +338,12 @@ test("accepts the documented public lifecycle and HTTP status combinations", asy
       ...accepted,
       status: MessageStartPublicationStatus.Indeterminate,
       instance: null,
+    }],
+    [422, {
+      ...accepted,
+      status: MessageStartPublicationStatus.Refused,
+      instance: null,
+      refusal: { outcome: "rejected", code: "host.capacity.pendingTimers", reason: "tooManyTimers" },
     }],
   ] as const;
 
@@ -364,3 +384,34 @@ function retargetAccepted(
     },
   };
 }
+
+test("a publication carries the business key it is given, and one that no start takes is refused before anything is sent", async () => {
+  const bodies: unknown[] = [];
+  const client = new MessageStartPublicationApiClient("https://platform.test/", async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return jsonResponse(201, accepted);
+  });
+  const [messageStart] = definition.startCapabilities.messageStarts;
+  assert.deepEqual(await client.publish(publicationId, definition, messageStart, { businessKey: "4711" }), accepted);
+  await client.publish(publicationId, definition, messageStart, {});
+  await assert.rejects(client.publish(publicationId, definition, messageStart, { businessKey: "x".repeat(256) }), /1 to 255 characters/u);
+  const target = { definition: { processId: definition.processId, version: definition.version }, messageStart };
+  assert.deepEqual(bodies, [{ ...target, businessKey: "4711" }, target]);
+});
+
+test("a connection that drops at a publication says what that leaves open, and that another ID can deliver twice", async (context) => {
+  context.mock.method(globalThis, "fetch", async () => { throw new TypeError("Failed to fetch"); });
+  const client = new MessageStartPublicationApiClient("http://platform.example");
+  await assert.rejects(client.publish(publicationId, definition, definition.startCapabilities.messageStarts[0]), {
+    name: "MessageStartPublicationUnansweredError",
+    message: "No answer came back, so nobody knows whether this publication started an instance. Publish again under the same publication ID with the same business key: the platform then tells what became of it and starts no second instance. Under another publication ID it can.",
+  });
+});
+
+test("a publication that an ended sign-in stopped is told as one that did nothing, and is not kept as open", async (context) => {
+  context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  const client = new MessageStartPublicationApiClient("http://platform.example", createBrowserFetch(new PagePerson()));
+  const failure = await client.publish(publicationId, definition, definition.startCapabilities.messageStarts[0]).then(() => null, (cause: unknown) => cause);
+  assert.match(String(failure), /^NotAdmittedError: This did nothing, because your sign-in has ended\./u);
+  assert.equal(nothingDone(failure, false), true);
+});

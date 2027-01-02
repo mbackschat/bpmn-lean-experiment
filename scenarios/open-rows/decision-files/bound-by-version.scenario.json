@@ -1,0 +1,43 @@
+{
+  "kind": "scenario",
+  "id": "decision-files-bound-by-version",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "decision-files-bonus-by-version-process",
+    "relativePath": "scenarios/open-rows/decision-files/bonus-by-version.bpmn",
+    "sha256": "e0df71b7f847b13524d303baaa6220059795894b043d4eaa5e929a051620e2fa",
+    "sourceOverlay": null,
+    "decisions": [
+      {
+        "relativePath": "scenarios/open-rows/decision-files/reduced-to-the-table.dmn",
+        "sha256": "36ad3952ec1ab62a8e21fe0b26bd637e83f40eef5360dd4557a8bbc0029e94a3"
+      }
+    ]
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Customer_1",
+      "variables": [
+        {
+          "name": "customerClass",
+          "value": {
+            "kind": "string",
+            "value": "gold"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/DecisionEvaluationUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/CallableElementUtil.java"
+    ]
+  }
+}

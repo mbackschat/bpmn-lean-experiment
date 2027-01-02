@@ -17,7 +17,7 @@
     "@bpmn-lean/platform-server": "workspace:*",
     "@bpmn-lean/platform-web": "workspace:*",
     "@bpmn-lean/temporal-host": "workspace:*",
-    "@playwright/test": "1.62.1",
-    "@temporalio/worker": "1.21.0"
+    "@playwright/test": "1.65.2",
+    "@temporalio/worker": "1.27.0"
   }
 }

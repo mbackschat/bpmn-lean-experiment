@@ -2,21 +2,25 @@
  * The measured half of guard 15 and the growth probe of guard 22
  * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation), for the hosted lanes.
  *
- * `lean` builds a fresh clone of HEAD and fails on a clean executable build above the open stage's bound (`cleanBuildBound`), a body or interface edit of
- * the largest feature or admission module above 30 seconds, or any single module above 30 seconds. It also proves
- * `scripts/kernel-dispatch.lean` against a seeded violation (guard 23), which only a built kernel can show.
- * `growth` builds the single kernel clean, then copies every feature and admission module three times under renamed
- * namespaces and holds the copies' build to a bound per copy (`budgetSeconds.featureCopy`) and the fourfold kernel to the
- * same edit and module bounds: build cost that grows with the features fails here, while the code is still small.
+ * `clean` builds a fresh clone of HEAD and records its clean executable build as one reading of the run's mean
+ * (`cleanBoundFindings`), or, with no record target, holds it to the open stage's bound (`cleanBuildBound`).
+ * `increments` measures what builds on a built kernel, in a clone of HEAD given this checkout's built `.lake`: a body or
+ * interface edit of the largest feature or admission module to 30 seconds; then it copies every feature and admission
+ * module three times under renamed namespaces and holds the copies' build to a bound per 1,000 copied lines
+ * (`budgetSeconds.featureThousandLines`) and the fourfold kernel to the same edit bounds: build cost that grows with the features
+ * fails here, while the code is still small.
+ * Every Lean build holds any single module to 30 seconds, and every time bound warns within `failingOverrun` times its
+ * value and blocks past it.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
- * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean`, `growth` and `typescript` hold their timings
- * to the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
+ * `calibrate` builds a pinned reference and prints its CPU seconds, so `clean`, `increments` and `typescript` hold their
+ * timings to the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by
+ * up to 1.7x.
  *
- * Scope: reads the repository and writes only inside one temporary clone, removed on exit; never a repository file.
- * Effect: none on the working tree. Bounds change only by owner decision.
+ * Scope: reads the repository and its `.lake`, and writes only inside temporary clones, each removed on exit; never a
+ * repository file. Effect: none on the working tree. Bounds change only by owner decision.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, loadavg, tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -26,13 +30,14 @@ import { loadTree, repositoryRoot } from "./kernel-guard-scan.ts";
 import { branchCommits, reportLines } from "./kernel-guard-report.ts";
 
 /**
- * Guard 15's fixed bounds, and guard 22's bound on the build of one feature copy (`featureCopy`), which the owner set on
- * 2026-12-02 after DC21's laws took the fourfold kernel to 211.7 s on the reference runner (hosted run 46871279475, AMD
- * EPYC 7763) against an absolute 210 s, while one copy of every feature and admission module still cost 10.1 s: the
- * growth was shared law volume, which an absolute fourfold bound charged twice, and the probe now bounds what grows with
- * the features. The clean build's bound is the open stage's (`cleanBuildBound`).
+ * Guard 15's fixed bounds, and guard 22's bound on the build of 1,000 lines of a feature copy (`featureThousandLines`),
+ * which the owner set on 2026-12-26 in place of 15 s for a whole copy (2026-12-02). A whole copy's cost rises with every
+ * feature however well it is built: the copied lines grew by 62% from 2 to 26 December and the copy from 10.1 s to 14.9 s,
+ * while 1,000 lines fell from 1.24 s to 1.03-1.20 s (45 hosted readings, 22 to 26 December). The bound sits above those
+ * readings and still catches a cost per line that rises with the features. The clean build's bound is the open stage's
+ * (`cleanBuildBound`).
  */
-export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60, capacityTests: 30 } as const;
+export const budgetSeconds = { featureThousandLines: 1.3, edit: 30, singleModule: 30, typeCheck: 10, tests: 60, capacityTests: 30 } as const;
 
 /** One stage's clean-build budget: its baseline, a hosted calibrated clean build, and the seconds the owner approved on top. */
 export type StageBudget = Readonly<{
@@ -48,6 +53,25 @@ export type StageBudget = Readonly<{
 
 /** The run-to-run noise every budget includes: about 2% of the clean build (2026-12-04, hosted calibrated runs). */
 export const noiseAllowanceSeconds = 4;
+
+/**
+ * A time bound blocks only past `failingOverrun` times its value (owner, 2026-12-12): a build or test a few percent over
+ * its budget is a missed budget whose root cause is resolved, not a broken build, so within that band its finding is a
+ * `Warning`, which the lane prints as a GitHub annotation and passes; every other finding blocks.
+ */
+export const failingOverrun = 1.5;
+
+/** The annotation title of every time-budget warning, which `scripts/time-budget-warnings.ts` reads back. */
+export const timeBudgetTitle = "time budget";
+
+export type Warning = Readonly<{ warning: string }>;
+export type Finding = string | Warning;
+
+/** The finding `text` of `seconds` against `bound`: none within it, a warning up to `failingOverrun` times it, else blocking. */
+export function overrun(text: string, seconds: number, bound: number): Finding[] {
+  if (!(seconds > bound)) return [];
+  return seconds > bound * failingOverrun ? [text] : [{ warning: text }];
+}
 
 /**
  * Guard 15's clean-build budget per stage, the open stage last (owner, 2026-12-04). Planned proof volume outgrows any one
@@ -73,6 +97,10 @@ export const stageBudgets: readonly StageBudget[] = [
     stage: "K5b", approved: "2026-12-10", baselineRun: 48484936270, baselineSeconds: 230, budgetSeconds: 15,
     note: "the owner set K5a's bound plus 15 s (O-K5b-1), the baseline at K5a's bound as K5a's row took A2's: J's head read 229.1 and 222.7 s and K5b's keyed completions with the retained-record index 229.6 and 232.6 s, 2,848 net Lean lines for about 5.2 s, inside K5a's 1.5-2.2 s per 1,000 lines, with no module above the 30 s bound, so no restructuring recovers it; K5b's footprint, U1, E-unit and settle-agreement volume reprices this row when K5b re-takes its unit count",
   },
+  {
+    stage: "C", approved: "2026-12-19", baselineRun: 48896973004, baselineSeconds: 245, budgetSeconds: 55,
+    note: "the owner raised the budget to 55 s (O-C-2, 2026-12-19): at 091b75863 the hosted mean read 285.5 s (Verify 50408177858) after 31,123 net Lean lines since bfd0b8a04, about 1.3 s per 1,000 lines, inside K5a's rate, with a 57 s longest chain in about 400 s of local module time and no module above 13 s, so the overrun is the stage's volume and restructuring recovers under 5%; the 55 s covers that reading plus 8-22 s for the stage's remaining rows at 1.3-2.2 s per 1,000 lines. Before that, the owner set K5b's bound plus 15 s (O-C-1), the baseline at K5b's bound as K5b's row took K5a's: stage C's shapes, charged to K5b's row, read 247.3 and 245.6 s at bfd0b8a04 (this row's run), about 15 s over 2,202 net Lean lines since K5b's baseline, near 7 s per 1,000 lines against K5a's 1.5-2.2 s within the noise of a mean of two readings, with no module above the 30 s bound and the build bound by its total module time rather than its longest chain (a local profile read a 90 s chain in 675 s), so no restructuring recovers it; a spike on what the slowest proofs shed reprices this row",
+  },
 ];
 
 /** The clean-build bound of the open stage of `budgets`: its baseline plus its budget, in reference-runner seconds. */
@@ -83,16 +111,16 @@ export function cleanBuildBound(budgets: readonly StageBudget[] = stageBudgets):
 }
 
 /**
- * Guard 15's clean-build bound over one Verify run: the mean of its calibrated clean builds (the Lean checks job's and
- * the growth probe's), since one reading carries its reference build's noise. Verify run 47531521624 read one commit at
+ * Guard 15's clean-build bound over one Verify run: the mean of its calibrated clean builds (one from each of the two
+ * clean-build jobs), since one reading carries its reference build's noise. Verify run 47531521624 read one commit at
  * 201.7 s and 185.3 s, with the same build CPU as the run before; eight readings of one kernel shape spread 182-202 s
  * (2026-12-05). The bound and its noise allowance are unchanged.
  */
-export function cleanBoundFindings(readings: readonly number[], bound: number = cleanBuildBound()): string[] {
+export function cleanBoundFindings(readings: readonly number[], bound: number = cleanBuildBound()): Finding[] {
   if (readings.length === 0) return ["G23 kernel clean build: no calibrated reading reached the bound"];
   if (!readings.every(Number.isFinite)) return ["G23 kernel clean build: a reading is not a finite number of seconds"];
   const mean = readings.reduce((sum, reading) => sum + reading, 0) / readings.length;
-  return mean > bound ? [`G15 kernel clean build: the mean of ${readings.length} calibrated readings, ${mean.toFixed(1)} s, is above the ${bound} s bound`] : [];
+  return overrun(`G15 kernel clean build: the mean of ${readings.length} calibrated readings, ${mean.toFixed(1)} s, is above the ${bound} s bound`, mean, bound);
 }
 
 /**
@@ -149,7 +177,7 @@ export const calibration = {
   referenceCpuSeconds: 55.2,
 } as const;
 
-/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean`, `growth` and `typescript`. */
+/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `clean`, `increments` and `typescript`. */
 export const referenceCpuVariable = "KERNEL_BUILD_REFERENCE_CPU";
 
 /**
@@ -182,12 +210,11 @@ export function moduleTimes(output: string): ModuleTime[] {
  * Guard 15: the findings of one build's wall clock and module times, each scaled by `factor` to the reference runner
  * (`runnerScale`) before it meets its bound. A build that printed no timing fails (guard 23).
  */
-export function buildFindings(label: string, seconds: number, limit: number, modules: readonly ModuleTime[], factor = 1): string[] {
-  const findings: string[] = [];
-  if (seconds * factor > limit) findings.push(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`);
+export function buildFindings(label: string, seconds: number, limit: number, modules: readonly ModuleTime[], factor = 1): Finding[] {
+  const findings: Finding[] = [...overrun(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`, seconds * factor, limit)];
   if (modules.length === 0) findings.push(`G23 ${label}: read no module timings from the build output`);
   for (const { module, seconds: moduleSeconds } of modules) {
-    if (moduleSeconds * factor > budgetSeconds.singleModule) findings.push(`G15 ${label}: ${module} took ${timing(moduleSeconds, factor)}, above ${budgetSeconds.singleModule} s`);
+    findings.push(...overrun(`G15 ${label}: ${module} took ${timing(moduleSeconds, factor)}, above ${budgetSeconds.singleModule} s`, moduleSeconds * factor, budgetSeconds.singleModule));
   }
   return findings;
 }
@@ -221,9 +248,9 @@ function procTicks(): { cpu: number | null; steal: number | null } {
  * A Lean command's wall time, and on Linux its CPU time and the host's steal time over it: identical code built in
  * 162.5-179.7 s on one hosted CPU model (2026-11-30), so each timing says whether its build or its host took the time.
  */
-type Lean = (args: readonly string[]) => { status: number; output: string; seconds: number; cpuSeconds: number | null; stealSeconds: number | null };
+export type Lean = (args: readonly string[]) => { status: number; output: string; seconds: number; cpuSeconds: number | null; stealSeconds: number | null };
 
-function leanIn(directory: string): Lean {
+export function leanIn(directory: string): Lean {
   return (args) => {
     const [started, before] = [performance.now(), procTicks()];
     const result = spawnSync("./scripts/lake.sh", [...args], { cwd: directory, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -236,7 +263,7 @@ function leanIn(directory: string): Lean {
   };
 }
 
-function clone(): string {
+export function clone(): string {
   const directory = mkdtempSync(path.join(tmpdir(), "kernel-build-budget-"));
   const result = spawnSync("git", ["clone", "--quiet", "--no-hardlinks", repositoryRoot, directory], { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`clone failed: ${result.stderr}`);
@@ -249,15 +276,25 @@ function leanFiles(directory: string): string[] {
     .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
+/** The layers guard 22's probe copies: the ones every feature adds to. */
+const copiedLayers = ["Feature", "Admission"] as const;
+
+/** The lines, blank ones included, of the modules one copy of `kernelDirectory`'s feature and admission layers holds. */
+export function copiedLines(kernelDirectory: string): number {
+  return copiedLayers
+    .flatMap((layer) => leanFiles(path.join(kernelDirectory, layer)))
+    .reduce((lines, file) => lines + (readFileSync(file, "utf8").match(/\n/gu)?.length ?? 0), 0);
+}
+
 /** The largest feature or admission source, the module whose edits are the slowest to re-elaborate. */
 export function worstModule(directory: string): string {
-  const candidates = ["Feature", "Admission"].flatMap((layer) => leanFiles(path.join(directory, "Kernel", layer)));
+  const candidates = copiedLayers.flatMap((layer) => leanFiles(path.join(directory, "Kernel", layer)));
   if (candidates.length === 0) throw new Error("G23: no feature or admission module to edit");
   const size = (file: string): number => readFileSync(file, "utf8").split("\n").filter((line) => line.trim() !== "").length;
   return candidates.reduce((best, file) => (size(file) > size(best) ? file : best));
 }
 
-function edited(file: string, addition: string, action: () => void): void {
+export function edited(file: string, addition: string, action: () => void): void {
   const original = readFileSync(file, "utf8");
   writeFileSync(file, `${original}\n${addition}\n`);
   try {
@@ -267,14 +304,14 @@ function edited(file: string, addition: string, action: () => void): void {
   }
 }
 
-const kernelTargets = ["build", "Kernel", "kernelRun"] as const;
+export const kernelTargets = ["build", "Kernel", "kernelRun"] as const;
 // A private declaration leaves the module's public interface unchanged, so only that module rebuilds.
 const bodyEdit = "private def kernelBudgetProbeBody : Nat := 1";
 const interfaceEdit = "def kernelBudgetProbeInterface : Nat := 1";
 
-function measureEdits(lean: Lean, directory: string, label: string, factor: number): string[] {
+function measureEdits(lean: Lean, directory: string, label: string, factor: number): Finding[] {
   const file = worstModule(directory);
-  const findings: string[] = [];
+  const findings: Finding[] = [];
   for (const [kind, addition] of [["body", bodyEdit], ["interface", interfaceEdit]] as const) {
     edited(file, addition, () => {
       const build = lean(kernelTargets);
@@ -287,20 +324,21 @@ function measureEdits(lean: Lean, directory: string, label: string, factor: numb
 }
 
 /**
- * Guard 22: the findings of the copies' build on top of the built single kernel, its seconds per copy scaled by
- * `factor` to the reference runner, and each copied module held to guard 15's module bound. A build that printed no
- * timing fails (guard 23).
+ * Guard 22: the findings of the copies' build on top of the built single kernel, its seconds per 1,000 of the `lines` one
+ * copy holds scaled by `factor` to the reference runner, and each copied module held to guard 15's module bound. A build
+ * that printed no timing, or copies without a line, fail (guard 23).
  */
-export function copyFindings(seconds: number, copies: number, modules: readonly ModuleTime[], factor = 1): string[] {
+export function copyFindings(seconds: number, copies: number, lines: number, modules: readonly ModuleTime[], factor = 1): Finding[] {
+  if (lines === 0) return ["G23: the growth probe counted no feature or admission line"];
   const perCopy = seconds / copies;
-  const findings = perCopy * factor > budgetSeconds.featureCopy
-    ? [`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, above the ${budgetSeconds.featureCopy} s bound`]
-    : [];
+  const perThousandLines = perCopy * factor * 1000 / lines;
+  const findings = overrun(`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, ${perThousandLines.toFixed(2)} s per 1,000 of its ${lines} lines, above the ${budgetSeconds.featureThousandLines} s bound`,
+    perThousandLines, budgetSeconds.featureThousandLines);
   return [...findings, ...buildFindings("fourfold kernel copies build", seconds, Number.POSITIVE_INFINITY, modules, factor)];
 }
 
 /** The clean build's findings; its wall clock meets the bound here only when no record target defers it to the run. */
-function cleanBuild(lean: Lean, label: string, bound: number, factor: number): string[] {
+function cleanBuild(lean: Lean, label: string, bound: number, factor: number): Finding[] {
   const build = lean(kernelTargets);
   const host = build.cpuSeconds === null ? "" : `, CPU ${build.cpuSeconds.toFixed(1)} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`;
   console.log(`${label} clean build: ${timing(build.seconds, factor)}, ${moduleTimes(build.output).length} modules${host}`);
@@ -309,124 +347,40 @@ function cleanBuild(lean: Lean, label: string, bound: number, factor: number): s
   return buildFindings(`${label} clean build`, build.seconds, deferred ? Number.POSITIVE_INFINITY : bound, moduleTimes(build.output), factor);
 }
 
+/** The targets a Lake build ran rather than replayed: Lake prints a job it ran as `Built`, and a replayed one never so. */
+export function builtTargets(output: string): string[] {
+  return [...output.matchAll(/\[\d+\/\d+\] Built (\S+)/gu)].map((match) => match[1] ?? "");
+}
+
+/**
+ * Give `directory`, a clone of HEAD, this checkout's built `.lake` and show it up to date. Lake v4.34.1 decides
+ * freshness by a trace hash that mixes content hashes, the toolchain's commit, the platform and the build options, never
+ * a path (`BuildTrace.mix` in Lake/Build/Trace.lean mixes hashes only, the paths stay in captions; `-I` and `-L` are
+ * untraced `weakArgs` in Lake/Build/Common.lean), so HEAD's tree built elsewhere replays here. A target that builds
+ * anyway would charge a base rebuild to the increments' timings, so it fails the probe instead (guard 23).
+ */
+function adoptBuiltTree(lean: Lean, directory: string): Finding[] {
+  const source = path.join(repositoryRoot, ".lake");
+  if (!existsSync(source)) return [`G23 increments: no built .lake in the checkout; the Lean library lane builds it first`];
+  const target = path.join(directory, ".lake");
+  mkdirSync(target, { recursive: true });
+  const started = performance.now();
+  const copy = spawnSync("cp", ["-a", `${source}/.`, target], { encoding: "utf8" });
+  if (copy.status !== 0) return [`G23 increments: copying the built .lake failed\n${copy.stderr}`];
+  const copied = (performance.now() - started) / 1000;
+  const build = lean(kernelTargets);
+  const rebuilt = builtTargets(build.output);
+  console.log(`built tree: copied in ${copied.toFixed(1)} s; ${kernelTargets.slice(1).join(" ")} up to date in ${build.seconds.toFixed(1)} s, ${rebuilt.length} targets built`);
+  if (build.status !== 0) return [`G23 increments: the built tree failed to build\n${build.output}`];
+  if (rebuilt.length > 0) return [`G23 increments: the built tree is not up to date with HEAD, ${rebuilt.length} targets built (${rebuilt.slice(0, 10).join(", ")})`];
+  return [];
+}
+
 /** `bound <seconds>...`: the run's calibrated clean builds against the open stage's bound. */
-function boundRun(): string[] {
+function boundRun(): Finding[] {
   const readings = process.argv.slice(3).map(Number);
   console.log(`kernel clean build readings: ${process.argv.slice(3).join(", ") || "none"}; bound ${cleanBuildBound()} s`);
   return cleanBoundFindings(readings);
-}
-
-/** Guard 23: the dispatch scan rejects a match on a guarded type in a module that does not own it, a `Laws` module
- * matching another family's type included, and a hand-written match in the `Laws` module of the type's defining
- * module, whose exemption covers only the lemmas the compiler generates there, and a guarded type matched inside an
- * `Option` outside its owner; it accepts one in a codec submodule. A `Laws.Admission.<F>` module matches exactly what
- * its `Admission.<F>` module may: the scan accepts `Laws.Admission.Subscriptions` matching `Trigger` and rejects it
- * matching `ScopeKind`, and rejects `Laws.Admission.Profile` matching `Trigger`. It rejects a catch-all nested over a
- * guarded type in its owner and over the unowned `Value`, and accepts an exhaustive `Value` match in any module. Its guard 9 part
- * rejects a nested and a mutual inductive in an IL module, the OD2 (4) mark on a type other than `Value` with a field
- * nesting outside the admitted arms, and `Value` once its mark is gone, which it reads from the source, so that seed
- * needs no rebuild. */
-function proveDispatchScan(lean: Lean, directory: string): string[] {
-  const file = path.join(directory, "Kernel", "Feature", "Data.lean");
-  // Fully qualified: the seed lands outside the module's namespace, where an unqualified `Element` auto-binds.
-  const seeded = "def seededDispatchViolation : Kernel.Element → Nat\n  | .activity .. => 1\n  | _ => 0\n" +
-    // `Value` has no owner, so any module may match it, but never with a catch-all, a nested one included.
-    "def seededValueMatch : Kernel.Value → Nat\n  | .null _ => 0\n  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => 1\n" +
-    "def seededValueCatchAll : Option Kernel.Value → Nat\n  | some (.string _) => 1\n  | _ => 0\n" +
-    // `Kernel.Feature.Data` owns `JuelUnary`, so only the catch-all nested inside the `Option` is a violation.
-    "def seededGuardedCatchAll : Option Kernel.JuelUnary → Nat\n  | some .not => 1\n  | _ => 0\n" +
-    // Exhaustive, so its only violation is matching `ScopeKind`, which `Kernel.Feature.Scopes` owns, below the top level.
-    "def seededNestedDispatchViolation : Option Kernel.ScopeKind → Nat\n  | some .embedded => 1\n  | some (.transaction _) => 2\n" +
-    "  | some (.eventSubProcess _ _) => 3\n  | none => 0";
-  // A `Laws` module matches only its own family's guarded types: Flow's laws may match `GatewayKind`, never `ScopeKind`.
-  const lawsFile = path.join(directory, "Kernel", "Laws", "Flow.lean");
-  const seededLaws = "def seededLawsDispatchViolation : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n  | .eventSubProcess _ _ => 3";
-  // The IL defines `ScopeKind`, yet its `Laws` module may not match it by hand.
-  const ilLawsFile = path.join(directory, "Kernel", "Laws", "IL.lean");
-  const seededIlLaws = "def seededIlLawsDispatchViolation : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n  | .eventSubProcess _ _ => 3";
-  // `Laws.Admission.Subscriptions` may match `Trigger`, which `Admission.Subscriptions` owns, and nothing else.
-  const admissionLawsFile = path.join(directory, "Kernel", "Laws", "Admission", "Subscriptions.lean");
-  const seededAdmissionLaws = "def seededAdmissionLawsOwnMatch : Kernel.Trigger → Nat\n  | .timer _ => 1\n  | .message _ => 2\n" +
-    "  | .signal _ => 3\n  | .condition _ => 4\n  | .error _ => 5\n  | .escalation _ => 6\n  | .compensation => 7\n" +
-    "  | .cancel => 8\n  | .unlisted _ => 9\n" +
-    "def seededAdmissionLawsDispatchViolation : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n" +
-    "  | .eventSubProcess _ _ => 3";
-  // `Admission.Profile` owns no guarded type, so its `Laws.Admission` module may not match `Trigger` either.
-  const profileLawsFile = path.join(directory, "Kernel", "Laws", "Admission", "Profile.lean");
-  const seededProfileLaws = "def seededForeignAdmissionLawsMatch : Kernel.Trigger → Nat\n  | .timer _ => 1\n  | .message _ => 2\n" +
-    "  | .signal _ => 3\n  | .condition _ => 4\n  | .error _ => 5\n  | .escalation _ => 6\n  | .compensation => 7\n" +
-    "  | .cancel => 8\n  | .unlisted _ => 9";
-  // Every codec module may match a guarded type, `Kernel.IL.Codec`'s submodules included.
-  const codecFile = path.join(directory, "Kernel", "IL", "Codec", "Decision.lean");
-  const seededCodec = "def seededCodecSubmoduleMatch : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n  | .eventSubProcess _ _ => 3";
-  // Guard 9's nesting rule covers every IL module, a codec's included: a nested, a marked non-`Value` and a mutual type.
-  const seededNesting = [
-    "inductive SeededNestedTree where\n  | leaf\n  | node (children : List SeededNestedTree)",
-    "-- guard-exception(9): OD2 (4) seeded on a type the owner did not admit",
-    "inductive SeededMarkedValue where\n  | list (items : List SeededMarkedValue)\n  | wrapped (inner : Option SeededMarkedValue)",
-    "mutual\ninductive SeededEven where\n  | zero\n  | next (odd : SeededOdd)\ninductive SeededOdd where\n  | next (even : SeededEven)\nend",
-  ].join("\n");
-  const valueFile = path.join(directory, "Kernel", "IL", "Types", "Expression.lean");
-  let findings: string[] = [];
-  edited(file, seeded, () => edited(lawsFile, seededLaws, () => edited(ilLawsFile, seededIlLaws, () => edited(admissionLawsFile, seededAdmissionLaws, () =>
-    edited(profileLawsFile, seededProfileLaws, () => edited(codecFile, `${seededCodec}\n${seededNesting}`, () => {
-    const build = lean(kernelTargets);
-    if (build.status !== 0) {
-      findings = [`G23: the seeded dispatch violation did not compile\n${build.output}`];
-      return;
-    }
-    const scan = lean(["run", "scripts/kernel-dispatch.lean"]);
-    if (scan.status === 0 || !scan.output.includes("Kernel.Element")) findings = [`G23: kernel-dispatch.lean did not reject the seeded violation\n${scan.output}`];
-    if (!/Kernel\.Laws\.Flow \S+: matches guarded Kernel\.ScopeKind/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject the seeded Laws violation\n${scan.output}`);
-    }
-    if (!/Kernel\.Laws\.IL \S+: matches guarded Kernel\.ScopeKind/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject the seeded IL Laws violation\n${scan.output}`);
-    }
-    if (!/seededValueCatchAll: catch-all alternative over Kernel\.Value/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject the seeded nested catch-all over Value\n${scan.output}`);
-    }
-    if (!/seededNestedDispatchViolation: matches guarded Kernel\.ScopeKind outside its owner/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject a guarded type matched inside an Option outside its owner\n${scan.output}`);
-    }
-    if (!/seededGuardedCatchAll: catch-all alternative over guarded Kernel\.JuelUnary/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject the seeded nested catch-all over a guarded type\n${scan.output}`);
-    }
-    if (scan.output.includes("seededValueMatch")) {
-      findings.push(`G23: kernel-dispatch.lean rejected an exhaustive match on the unowned Value\n${scan.output}`);
-    }
-    if (!/Kernel\.Laws\.Admission\.Subscriptions \S+: matches guarded Kernel\.ScopeKind/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject a Laws.Admission module matching another family's type\n${scan.output}`);
-    }
-    if (!/Kernel\.Laws\.Admission\.Profile \S+: matches guarded Kernel\.Trigger/u.test(scan.output)) {
-      findings.push(`G23: kernel-dispatch.lean did not reject a Laws.Admission module matching a type its admission module may not\n${scan.output}`);
-    }
-    if (scan.output.includes("seededAdmissionLawsOwnMatch")) {
-      findings.push(`G23: kernel-dispatch.lean rejected a Laws.Admission module matching its admission module's type\n${scan.output}`);
-    }
-    if (scan.output.includes("seededCodecSubmoduleMatch")) {
-      findings.push(`G23: kernel-dispatch.lean rejected a match in a codec submodule\n${scan.output}`);
-    }
-    for (const expected of [/SeededNestedTree: is a nested inductive/u, /SeededMarkedValue: carries the guard-exception\(9\): OD2 \(4\) mark/u,
-      /SeededMarkedValue: SeededMarkedValue\.wrapped nests it through Option/u, /SeededEven: is a mutual inductive/u]) {
-      if (!expected.test(scan.output)) findings.push(`G23: kernel-dispatch.lean did not report ${expected.source}\n${scan.output}`);
-    }
-    if (scan.output.includes("SeededMarkedValue.list")) {
-      findings.push(`G23: kernel-dispatch.lean rejected a marked type's admitted list arm\n${scan.output}`);
-    }
-    // The mark is read from the source at scan time, so editing it needs no rebuild.
-    const valueSource = readFileSync(valueFile, "utf8");
-    try {
-      writeFileSync(valueFile, valueSource.replace("guard-exception(9): OD2 (4)", "guard-exception(9): seeded removal"));
-      const unmarked = lean(["run", "scripts/kernel-dispatch.lean"]);
-      if (!/Kernel\.Value: is a nested inductive/u.test(unmarked.output)) {
-        findings.push(`G23: kernel-dispatch.lean admitted Value without its OD2 (4) mark\n${unmarked.output}`);
-      }
-    } finally {
-      writeFileSync(valueFile, valueSource);
-    }
-  }))))));
-  return findings;
 }
 
 /**
@@ -445,7 +399,7 @@ function identify(lean: Lean, directory: string): void {
   console.log(JSON.stringify({ commit, toolchain, leanBuildThreads: manifest.config?.leanBuildThreads ?? null, host: buildHost() }));
 }
 
-function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
+function inClone(body: (lean: Lean, directory: string) => Finding[]): Finding[] {
   const directory = clone();
   try {
     const lean = leanIn(directory);
@@ -458,10 +412,10 @@ function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
 
 /**
  * Build the calibration reference (`calibration`) in a fresh clone and print its CPU seconds alone on stdout, which
- * `verify.sh` hands to the timed mode its lane runs, `lean`, `growth` or `typescript` (`referenceCpuVariable`). Without
+ * `verify.sh` hands to the timed mode its lane runs, `clean`, `increments` or `typescript` (`referenceCpuVariable`). Without
  * `/proc` it prints nothing; `runnerScale` then fails the hosted lane and leaves a local run uncalibrated.
  */
-function calibrate(): string[] {
+function calibrate(): Finding[] {
   const directory = clone();
   try {
     const checkout = spawnSync("git", ["checkout", "--quiet", calibration.commit], { cwd: directory, encoding: "utf8" });
@@ -476,13 +430,9 @@ function calibrate(): string[] {
   }
 }
 
-function measureLean(): string[] {
-  console.log(reportLines(loadTree(), branchCommits()).join("\n"));
+function measureClean(): Finding[] {
   const scale = runnerScale(process.env);
-  return [...scale.findings, ...inClone((lean, directory) => {
-    const findings = [...cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor), ...measureEdits(lean, directory, "kernel", scale.factor)];
-    return [...findings, ...proveDispatchScan(lean, directory)];
-  })];
+  return [...scale.findings, ...inClone((lean) => cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor))];
 }
 
 /** Copy every module of a layer `count` times under renamed module and namespace paths; returns the new module names. */
@@ -509,31 +459,45 @@ export function inflateLayer(kernelDirectory: string, layer: string, copies: rea
   return created;
 }
 
-function growthProbe(): string[] {
+/** Guard 22's growth probe on the built single kernel in `directory`: the copies' build, then the fourfold kernel's edits. */
+function growthProbe(lean: Lean, directory: string, factor: number): Finding[] {
+  const copies = [2, 3, 4];
+  const kernel = path.join(directory, "Kernel");
+  const lines = copiedLines(kernel);
+  const created = copiedLayers.flatMap((layer) => inflateLayer(kernel, layer, copies));
+  if (created.length === 0) return ["G23: the growth probe copied no feature or admission module"];
+  const rootFile = path.join(directory, "Kernel.lean");
+  const root = readFileSync(rootFile, "utf8");
+  writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
+  const build = lean(kernelTargets);
+  console.log(`fourfold kernel copies build: ${timing(build.seconds, factor)}, ${timing(build.seconds / copies.length, factor)} per copy of ${lines} lines, ${moduleTimes(build.output).length} modules`);
+  if (build.status !== 0) return [`G22 fourfold kernel: the copies' build failed\n${build.output}`];
+  return [...copyFindings(build.seconds, copies.length, lines, moduleTimes(build.output), factor), ...measureEdits(lean, directory, "fourfold kernel", factor)];
+}
+
+/**
+ * `increments`: guard 15's edits of the single kernel and guard 22's growth probe, on the built tree `adoptBuiltTree`
+ * shows up to date. The copies build on top of the built single kernel, so their build holds only their own cost: two
+ * clean builds, subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02).
+ */
+function measureIncrements(): Finding[] {
+  console.log(reportLines(loadTree(), branchCommits()).join("\n"));
   const scale = runnerScale(process.env);
   return [...scale.findings, ...inClone((lean, directory) => {
-    // The copies build on top of the built single kernel, so their build holds only their own cost: two clean builds,
-    // subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02), and a second clean build
-    // would not fit the job's 10 minutes.
-    const single = cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor);
-    if (single.some((finding) => finding.startsWith("G15 kernel: clean build failed"))) return single;
-    const copies = [2, 3, 4];
-    const kernel = path.join(directory, "Kernel");
-    const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, copies));
-    if (created.length === 0) return [...single, "G23: the growth probe copied no feature or admission module"];
-    const rootFile = path.join(directory, "Kernel.lean");
-    const root = readFileSync(rootFile, "utf8");
-    writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
-    const build = lean(kernelTargets);
-    console.log(`fourfold kernel copies build: ${timing(build.seconds, scale.factor)}, ${timing(build.seconds / copies.length, scale.factor)} per copy, ${moduleTimes(build.output).length} modules`);
-    if (build.status !== 0) return [...single, `G22 fourfold kernel: the copies' build failed\n${build.output}`];
-    return [...single, ...copyFindings(build.seconds, copies.length, moduleTimes(build.output), scale.factor), ...measureEdits(lean, directory, "fourfold kernel", scale.factor)];
+    const adopted = adoptBuiltTree(lean, directory);
+    if (adopted.length > 0) return adopted;
+    const single = measureEdits(lean, directory, "kernel", scale.factor);
+    // Reverting the interface edit leaves its cone to rebuild; built untimed here, the copies' build never absorbs it.
+    const rebuild = lean(kernelTargets);
+    console.log(`kernel rebuild after its edits, untimed: ${rebuild.seconds.toFixed(1)} s here`);
+    if (rebuild.status !== 0) return [...single, `G15 kernel: the rebuild after its edits failed\n${rebuild.output}`];
+    return [...single, ...growthProbe(lean, directory, scale.factor)];
   })];
 }
 
 /** Guard 15 on a TypeScript timing: its wall clock scaled by `factor` to the reference runner, as `buildFindings` does. */
-export function typeScriptFindings(label: string, seconds: number, limit: number, factor = 1): string[] {
-  return seconds * factor > limit ? [`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`] : [];
+export function typeScriptFindings(label: string, seconds: number, limit: number, factor = 1): Finding[] {
+  return overrun(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`, seconds * factor, limit);
 }
 
 /**
@@ -560,9 +524,9 @@ export function kernelTestGroupFindings(files: readonly string[]): string[] {
   return findings;
 }
 
-function measureTypeScript(): string[] {
+function measureTypeScript(): Finding[] {
   const scale = runnerScale(process.env);
-  const run = (command: string, args: readonly string[], label: string, limit: number): string[] => {
+  const run = (command: string, args: readonly string[], label: string, limit: number): Finding[] => {
     const started = performance.now();
     const result = spawnSync(command, [...args], { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     const seconds = (performance.now() - started) / 1000;
@@ -575,19 +539,28 @@ function measureTypeScript(): string[] {
     ...run("./node_modules/.bin/tsc", ["-p", "packages/kernel/tsconfig.json", "--noEmit"], "kernel type check", budgetSeconds.typeCheck),
     ...kernelTestGroupFindings(readdirSync(path.join(repositoryRoot, "packages/kernel/test"))),
     // Node expands the glob itself; a file list here would be a census guard 14 forbids.
+    // One process for a group: a process per file loads the kernel again for each, 38 s of the suite's 52 s on 2026-12-17.
+    // No kernel test keeps state another file reads; the pairing lane still runs the files in processes of their own.
     ...kernelTestGroups.flatMap(({ label, suffix, limit }) =>
-      run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", `packages/kernel/test/*${suffix}`], label, limit)),
+      run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-isolation=none", `packages/kernel/test/*${suffix}`], label, limit)),
   ];
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const modes: Readonly<Record<string, () => string[]>> = { calibrate, lean: measureLean, growth: growthProbe, bound: boundRun, typescript: measureTypeScript };
+  const modes: Readonly<Record<string, () => Finding[]>> = { calibrate, clean: measureClean, increments: measureIncrements, bound: boundRun, typescript: measureTypeScript };
   const mode = modes[process.argv[2] ?? ""];
   if (mode === undefined) {
-    console.error("usage: node scripts/kernel-build-budget.ts calibrate|lean|growth|bound <seconds>...|typescript");
+    console.error("usage: node scripts/kernel-build-budget.ts calibrate|clean|increments|bound <seconds>...|typescript");
     process.exit(2);
   }
   const findings = mode();
-  for (const line of findings) console.error(line);
-  process.exitCode = findings.length === 0 ? 0 : 1;
+  const warnings = findings.flatMap((finding) => typeof finding === "string" ? [] : [finding.warning]);
+  const blocking = findings.filter((finding) => typeof finding === "string");
+  // A warning is never dropped: the annotation marks the run, and the step summary lists it for the root-cause fix.
+  for (const line of warnings) console.log(`::warning title=${timeBudgetTitle}::${line.replaceAll("\n", "%0A")}`);
+  if (warnings.length > 0 && process.env.GITHUB_STEP_SUMMARY !== undefined) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, warnings.map((line) => `- time budget missed (within ${failingOverrun}x, not blocking): ${line}\n`).join(""));
+  }
+  for (const line of blocking) console.error(line);
+  process.exitCode = blocking.length === 0 ? 0 : 1;
 }

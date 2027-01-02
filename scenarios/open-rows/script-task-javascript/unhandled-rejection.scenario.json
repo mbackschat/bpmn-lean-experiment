@@ -1,0 +1,30 @@
+{
+  "kind": "scenario",
+  "id": "script-task-javascript-unhandled-rejection",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-unhandled-rejection",
+    "relativePath": "scenarios/open-rows/script-task-javascript/script-unhandled-rejection.bpmn",
+    "sha256": "dfbdc2be1d357bb8eea70886a6979ccb174f241bb1fb99d928147b8677230332",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Order_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/engine/CamundaScriptEngineManager.java"
+    ]
+  }
+}

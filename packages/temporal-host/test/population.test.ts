@@ -10,15 +10,20 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, compareStrings, fanOutBegin, PendingTag, timerInstanceId, type FanOutEntry,
-  type FanOutMachine, type Program, type State,
+  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, compareStrings, fanOutBegin, keptDouble, PendingTag, timerInstanceId, type FanOutEntry,
+  type FanOutMachine, type Program, type State, type Value,
 } from "@bpmn-lean/kernel";
 
+import type { Action, Answer } from "../src/population.ts";
 import type { PopulationChain } from "../src/population-memory.ts";
 import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.ts";
+import { cibProgram } from "./fixtures/capacity-journey.ts";
+import { advancedPastRecords, answeredAndRecorded } from "./fixtures/records.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const { emptyKeyShard: keys0, keyShardRead, keyShardWrite, noRecords } =
   await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
@@ -26,22 +31,25 @@ const binding = await import(new URL("../dist/population-port.js", import.meta.u
 const { MemoryPopulation } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
-const { emptyIngress, enqueueEmit, populationCapacity, takeAnswer } = population;
+const { emptyIngress, enqueueEmit, populationCapacity } = population;
+const { packReceivers } = await import(new URL("../dist/population-scan.js", import.meta.url).href) as typeof import("../src/population-scan.ts");
+const { populationResult, takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
+  typeof import("../src/population-record.ts");
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const { chainCapacity } = capacity;
 const { heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 
 /** The ingress argument beside its state, as a population named `P` with external scheduling carries it. */
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 type IngressState = import("../src/population.ts").IngressState<Wire>;
-const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState, atMs: number) => population.advance(kernel, frame, state, atMs);
+const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState, atMs: number) => advancedPastRecords(population, kernel, frame, state, atMs);
 const answerWith = (kernel: PopulationPort<never, never, Wire>, state: IngressState, given: import("../src/population.ts").Answer) =>
-  population.answer(kernel, frame, state, given, populationCapacity.receivers);
+  answeredAndRecorded(population, kernel, frame, state, given, populationCapacity.receivers);
 const registerDeployment = (kernel: PopulationPort<never, never, Wire>, state: IngressState, ...rest: [string, string,
-  import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, noRecords, ...rest);
+  import("../src/population-registration.ts").DeploymentCandidate, number]) => registrations.registerDeployment(kernel, frame, state, noRecords, ...rest);
 /** A command accepted for the queue, as `[state, ticket]`, or `[state, null]` when the ingress refused it. */
 function enqueueCommand(state: IngressState, commandId: string, kind: string, command: JsonValue, digest: string): readonly [IngressState, number | null] {
   const enqueued = population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
@@ -109,6 +117,121 @@ test("a fan-out machine of 10,000 pending items crosses the wire flat and comes 
   assert.equal(decoded.budget, machine.budget);
 });
 
+const negativeZero = 0x8000000000000000n;
+const outside = { kind: "double", bits: String(negativeZero) };
+
+test("a command is refused for a number no value can hold wherever it carries one", () => {
+  const values = [{ name: "x", value: { kind: "list", value: [outside] } }];
+  const publish = { commandId: "c", address: { name: "M" }, criteria: [], variables: [], mode: "any" };
+  const cases: readonly (readonly [string, JsonValue])[] = [
+    ["publish", { ...publish, variables: values }], ["publish", { ...publish, payload: outside }],
+    ["publish", { ...publish, localVariables: values }], ["publish", { ...publish, triggeredScopeVariables: values }],
+    ["publish", { ...publish, criteria: [{ target: { kind: "processVariable", name: "x" }, expected: outside }] }],
+    ["broadcast", { commandId: "c", address: { name: "S" }, variables: values }], ["evaluateConditions", { commandId: "c", variables: values }],
+  ];
+  for (const [kind, command] of cases) {
+    assert.throws(() => binding.populationPort.decodeCommand(kind, command), /codec\.valueOutsideDomain/u, JSON.stringify(command));
+  }
+});
+
+test("the readings an ingress carries refuse a name's criterion only where names address, and a channel's under any", () => {
+  const code = "profile-message-correlation-api-criteria";
+  const refusals = (readings: readonly string[], address: JsonValue) => ["processInstance", "businessKey", "localVariable"].map((kind) => {
+    const target = kind === "localVariable" ? { kind, name: "x" } : { kind };
+    const sent = { commandId: "c", address, criteria: [{ target, expected: { kind: "string", value: "I" } }], variables: [], mode: "any" };
+    const registry = { counts: [], current: [], readings } as unknown as Wire;
+    const refusal = binding.populationPort.publicationRefusal(registry, binding.populationPort.decodeCommand("publish", sent).command);
+    return refusal === null ? null : (refusal as { readonly code: string }).code;
+  });
+  const channel = { channel: { kind: "directMessage", messageId: "M" } };
+  const none = [null, null, null], all = [code, code, code];
+  assert.deepEqual(refusals(["apiCriteria", "modeledKey"], { name: "M" }), none);
+  assert.deepEqual(refusals(["modeledKey"], { name: "M" }), none);
+  assert.deepEqual(refusals(["apiCriteria", "modeledKey"], channel), all);
+  assert.deepEqual(refusals(["apiCriteria"], channel), none);
+});
+
+// The ingress registers deployments while a command is in flight. The kernel's `publish` asks the criteria of every
+// deployment the sought receiver comes from, so one arriving between the first answer and the receiver is asked too.
+test("a deployment arriving during a publication has its reading asked before an instance starts or a wait is reached", async () => {
+  type Chains = Map<string, PopulationChain<Program, State>>;
+  type Memory = InstanceType<typeof MemoryPopulation<Program, State, FanOutMachine>>;
+  const bpmn = (key: string, start: string, rest: string) => cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><message id="M" name="order"/>
+  <process id="${key}" isExecutable="true"><startEvent id="S">${start}</startEvent><sequenceFlow id="f1" sourceRef="S" targetRef="N"/>${rest}</process>
+</definitions>`)) as Promise<{ readonly options: object }>;
+  const byMessage = '<messageEventDefinition messageRef="M"/>';
+  const started = await bpmn("Orders", byMessage, '<endEvent id="N"/>');
+  const waiting = await bpmn("Waits", "", `<intermediateCatchEvent id="N">${byMessage}</intermediateCatchEvent><sequenceFlow id="f2" sourceRef="N" targetRef="E"/><endEvent id="E"/>`);
+  const read = (program: object) => kernelPort.decodeProgram(program as JsonValue);
+  const addressed = read(started);
+  const keyed = read({ ...await bpmn("Keyed", "", '<endEvent id="N"/>'),
+    options: { ...started.options, messageNames: "description", messageCorrelation: "modeledKey" } });
+  const sent = (first: Program, during: Action["kind"], arrive: (memory: Memory, chains: Chains) => void, overrides: object) => {
+    const chains: Chains = new Map();
+    const memory = new MemoryPopulation(binding.populationPort, kernelPort.hostView, populationCapacity.receivers, heldChains(chains), frame);
+    memory.deploy("first", "first", first, 0);
+    const driven = memory as unknown as { perform: (action: Action, atMs: number) => Answer };
+    const perform = driven.perform.bind(memory);
+    let arrived = false;
+    driven.perform = (action, atMs) => {
+      if (action.kind === during && !arrived) {
+        arrived = true;
+        arrive(memory, chains);
+      }
+      return perform(action, atMs);
+    };
+    const command = { kind: "publish", commandId: "c", address: { name: "order" }, criteria: [], variables: [], mode: "any", ...overrides };
+    const { resolution } = answerOf(memory.command("c", "publish", command, "c", 1)) as { resolution: JsonValue };
+    assert.ok(arrived, `no ${during} in this publication`);
+    return resolution;
+  };
+  const criterion = (target: object, expected: object) => ({ criteria: [{ target, expected }] });
+  const local = { kind: "localVariable", name: "x" };
+  const deploys = (program: Program) => (memory: Memory) => void memory.deploy("arriving", "arriving", program, 1);
+
+  const waits = read(waiting);
+  assert.deepEqual([
+    sent(keyed, "scanMessage", deploys(addressed), criterion(local, { kind: "stringList", value: ["a"] })),
+    sent(keyed, "readRegistry", deploys(addressed), { ...criterion(local, { kind: "string", value: "a" }), mode: "startOnly",
+      address: { name: "order", definition: { processKey: "Orders" } } }),
+    // An instance that began to wait only after the keyed deployment: no order of the three lets the Message reach it.
+    sent(waits, "scanMessage", (memory, chains) => {
+      memory.deploy("arriving", "arriving", keyed, 1);
+      const begun = kernelPort.step(waits, null, kernelPort.decodeStimulus({ kind: "start", commandId: "I", instanceId: "I", variables: [] }).input);
+      if (!begun.committed) throw new Error(`the instance did not start: ${begun.code}`);
+      chains.set("I", { deploymentId: 1, program: waits, state: begun.state });
+      memory.committed("I", 1, waits, begun.state, "I");
+    }, { address: { channel: { kind: "directMessage", messageId: "M" } }, ...criterion({ kind: "processInstance" }, { kind: "string", value: "I" }) }),
+  ], [
+    { kind: "unsupported", code: "correlation-criterion-not-primitive" },
+    { kind: "rejected", code: "criteria-start-only" },
+    { kind: "unsupported", code: "profile-message-correlation-api-criteria" },
+  ]);
+});
+
+// A queue holds a command as it came and decodes it on use, and a Run that continues rebuilds the broadcast it was in.
+test("a queued command with a number no value can hold stops the ingress instead of being skipped", () => {
+  const command = { commandId: "c", address: { name: "S" }, variables: [{ name: "x", value: outside }] };
+  const [queued, ticket] = enqueueCommand(emptyIngress, "c", "broadcast", command, "d");
+  assert.notEqual(ticket, null);
+  assert.throws(() => advance(binding.populationPort as never, queued, 0), /codec\.valueOutsideDomain/u);
+});
+
+test("a broadcast under way whose stored state holds a number no value can hold is not resumed", () => {
+  const kept = keptDouble(0x3ff8000000000000n);
+  assert.ok(kept !== null);
+  const machine = fanOutBegin("c", [{ tag: PendingTag.Intent, emitter: "I", intent: {
+    address: { tag: SignalAddressTag.Named, name: "S" }, variables: [["x", { tag: "double", bits: kept } as unknown as Value]], businessKey: null,
+    origin: { processInstanceId: "I", element: "Throw", activation: 1 }, issuer: null,
+  } }], populationCapacity.receivers);
+  const stored = JSON.stringify(binding.machineToWire(machine));
+  assert.equal(JSON.stringify(binding.machineToWire(binding.machineFromWire(JSON.parse(stored) as Wire))), stored);
+  const damaged = stored.replace(String(kept), String(negativeZero));
+  assert.notEqual(damaged, stored);
+  assert.throws(() => binding.machineFromWire(JSON.parse(damaged) as Wire), /state-decode-value/u);
+});
+
 test("a full queue refuses a command before acceptance, and an emit is not counted against the queue's command capacity", () => {
   let state: IngressState = emptyIngress;
   for (let index = 0; index < populationCapacity.queue; index += 1) {
@@ -117,10 +240,10 @@ test("a full queue refuses a command before acceptance, and an emit is not count
     state = next;
   }
   assert.equal(enqueueCommand(state, "over", "broadcast", {}, "d")[1], null);
-  const offered = enqueueEmit(frame, state, { workflowId: "W", commandId: "i1", count: 1, digest: "" }, []);
+  const offered = enqueueEmit(frame, state, { workflowId: "W", revision: 1, commandId: "i1", count: 1, digest: "" }, []);
   assert.ok("state" in offered);
   assert.equal(offered.state.queue.length, populationCapacity.queue + 1);
-  assert.deepEqual(enqueueEmit(frame, offered.state, { workflowId: "W", commandId: "i1", count: 1, digest: "" }, []), offered,
+  assert.deepEqual(enqueueEmit(frame, offered.state, { workflowId: "W", revision: 1, commandId: "i1", count: 1, digest: "" }, []), offered,
     "a repeated emit is one hand-off");
 });
 
@@ -139,14 +262,14 @@ test("a deployment request answers once, conflicts with other content, and super
   });
   let keys = keys0;
   const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
-  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, []]] };
+  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, 0, []]] };
   // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
   let records: import("../src/population-keys.ts").DeploymentRequestRecord[] = [];
-  const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
+  const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population-registration.ts").DeploymentCandidate, atMs: number) => {
     const known = records.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
     const read = "summary" in candidate ? keyShardRead(keys, { keys: [String(candidate.summary)], names: [] }) : noRecords;
-    const registered = population.requestAnswered(state, digest,
-      population.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
+    const registered = registrations.requestAnswered(state, digest,
+      registrations.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
     state = registered.state;
     if (registered.writes !== null) [keys] = keyShardWrite(keys, registered.writes);
     if (registered.writes !== null) records = [...records, ...registered.writes.requests];
@@ -156,12 +279,12 @@ test("a deployment request answers once, conflicts with other content, and super
   assert.deepEqual(deployed, { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 });
   const first = state;
   assert.deepEqual(deploy("r1", "d1", orders, 5), deployed);
-  assert.deepEqual(deploy("r1", "other", orders, 5), { refused: population.deploymentRequestConflictCode });
+  assert.deepEqual(deploy("r1", "other", orders, 5), { refused: registrations.deploymentRequestConflictCode });
   assert.equal(state, first, "a repeated request changes nothing");
   const refusal = deploy("r2", "d2", { refused: "deployment.messageStartName" }, 5);
   assert.deepEqual(refusal, { refused: "deployment.messageStartName" });
   assert.equal(state.deployments, 2, "a refused deployment takes its ordinal");
-  assert.deepEqual(population.registeredDeploymentIds(state), [1]);
+  assert.deepEqual(registrations.registeredDeploymentIds(state), [1]);
   assert.equal(state.timers.length, 1);
   assert.deepEqual(deploy("r3", "d3", orders, 10), { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
   assert.deepEqual(deploy("r2", "d2", { refused: "deployment.messageStartName" }, 15), refusal, "a refused request answers alike");
@@ -171,10 +294,11 @@ test("a deployment request answers once, conflicts with other content, and super
 
 test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, projectedRegistry: () => null,
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "command" }), timerStartCheck: () => null, projectedRegistry: () => null,
     summaryKey: () => "K", timerStartIndex: () => 0, nextTimerOccurrence: () => null });
-  // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
-  const timers: import("../src/population-timers.ts").TimerLedger = [[1, 0, null, Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1)]];
+  // The starts of other deployments fill the ledger; the firing would add an entry for its own.
+  const timers: import("../src/population-timers.ts").TimerLedger =
+    Array.from({ length: populationCapacity.timerOccurrences }, (_, index) => [index + 2, 0, 60_000, 0, []]);
   const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1], timers }, "fire", "timerStart", {}, "d");
   assert.ok(ticket !== null);
   const [reading, read] = advance(kernel, state, 60_000);
@@ -191,7 +315,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const snapshot = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
   const kernel = port({
-    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => snapshot, broadcastBegin: () => "machine",
   });
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -208,7 +332,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
 test("a broadcast scan beyond the receivers one command may reach is refused for the cap before its variables are checked", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: true };
   const kernel = port({
-    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => [], broadcastBegin: () => "machine",
   });
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -230,7 +354,7 @@ test("a publication whose scan passed the Run's history budget is refused with t
   assert.ok(ticket !== null);
   const [scanning, scan] = advance(kernel, state, 0);
   assert.equal(scan?.kind, "scanMessage");
-  const answered = answerWith(kernel, scanning, { kind: "historyBudget", least: null });
+  const answered = answerWith(kernel, scanning, { kind: "historyBudget" });
   assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "m", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.historyBudgetCode }, chain: null });
   assert.deepEqual(advance(kernel, answered, 0)[1], null, "nothing is delivered or started after the refusal");
 });
@@ -248,35 +372,45 @@ test("a publication two chains refuse answers the least refusal code, not the fi
     { workflowId: "W2", scan: { kind: "refused", refusal: { kind: "unsupported", code: "correlation-key-empty" } } },
   ] });
   assert.deepEqual(takeAnswer(answered, ticket)?.[1],
-    { commandId: "p", ordinal: 1, atMs: 0, resolution: { kind: "unsupported", code: "correlation-key-empty" }, chain: null });
+    { commandId: "p", ordinal: 1, atMs: 0, resolution: { kind: "unsupported", code: "correlation-key-empty" }, chain: "W2" }, "with the chain that has it");
 });
 
 test("a caller whose chain configuration differs from the ingress's is refused, never run under the other", () => {
-  const held = { scheduling: "durable", effectStartToCloseMs: 10_000, historyEventBudget: null } as const;
+  const held = { scheduling: "durable", historyEventBudget: null } as const;
   assert.equal(population.configurationConflict(held as never, { ...held } as never), null);
-  assert.equal(population.configurationConflict(held as never, { ...held, effectStartToCloseMs: 5_000 } as never),
+  assert.equal(population.configurationConflict(held as never, { ...held, historyEventBudget: 5 } as never),
     population.configurationConflictCode);
 });
 
-test("an ingress continuing as new releases every waiting Update, so no answer outlives the Update it was for", () => {
+test("a Run continuing as new carries no answer beside its ledger, and stays for a young one the ledger has no room for", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => [],
     broadcastBegin: () => null });
   let [state] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
   [state] = enqueueCommand(state, "c", "broadcast", {}, "d");
   [state] = advance(kernel, state, 0);
-  const released = carry.releaseHandlers(state);
-  assert.deepEqual([released.current?.item.ticket, ...released.queue.map((item) => item.ticket)], [null, null]);
-  const answered = answerWith(kernel, released, { kind: "signalScan", chains: [], starts: [] });
-  assert.deepEqual(answered.answers, [], "a released command settles into the ledger only");
-  assert.equal(answered.ledger.length, 1);
+  const answered = answerWith(kernel, state, { kind: "signalScan", chains: [], starts: [] });
+  assert.deepEqual(answered.answers, [[1, answered.ledger[0]]]);
+  assert.deepEqual(carry.withoutAnswers(answered).answers, []);
+  const settledAt = new Map([[1, 5_000]]);
+  assert.equal(carry.unreadUntil(answered, settledAt, 30_000), 0, "the ledger carries it");
+  assert.equal(carry.unreadUntil({ ...answered, ledger: [] }, settledAt, 30_000), 35_000);
+  const yielded = { ...answered, ledger: [] };
+  assert.deepEqual(carry.withUnread(yielded, settledAt, 4_999).ledger, answered.ledger);
+  assert.deepEqual(carry.withUnread(yielded, settledAt, 5_000).ledger, [], "its client had its time");
+  assert.equal(carry.withUnread(answered, settledAt, 0), answered, "a held entry is not carried twice");
+  assert.equal(carry.unreadUntil({ ...answered, answers: [], ledger: [] }, settledAt, 30_000), 0, "its Update returned it");
+  // The next Run's ledger may yield what it carried, so that Run holds it as its own.
+  const resumed = carry.resumedState({ ...kernel, machineOf: (machine: Wire) => machine } as never, carry.withoutAnswers(answered));
+  assert.deepEqual(resumed.answers, [[0, answered.ledger[0]]]);
+  assert.deepEqual(populationResult({ ...resumed, ledger: [] }, "b"), { kind: "settled", answer: answered.ledger[0]?.kind === "command" ? answered.ledger[0].answer : null });
 });
 
 test("a population start whose instance identity a directly started chain holds is refused, never attached or waited on", async () => {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/timer-start-event/process.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -311,7 +445,7 @@ test("a population start whose instance identity a directly started chain holds 
 test("a chain a population delivery steps keeps the registration that delivery made", async () => {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/message-key-correlation/unbound-key.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -322,7 +456,7 @@ test("a chain a population delivery steps keeps the registration that delivery m
     messageId: "Message_SettlementConfirmed" };
   let state: State | null = null;
   for (const stimulus of [
-    { kind: "start", commandId: "start", instanceId: "I", variables: [] },
+    { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "Property_SettlementReference", value: { kind: "string", value: "s-7" } }] },
     { kind: "deliver", commandId: "bind", occurrence: { processInstanceId: "I", elementId: "MessageCatch_InitialSettlement", activation: 1 },
       trigger: { kind: "message", channel }, payload: { kind: "string", value: "s-42" } },
   ]) {
@@ -360,7 +494,7 @@ test("a Timer start fan-out whose start raises a Conditional contest answers it 
   </bpmn:process>
 </bpmn:definitions>`;
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -381,7 +515,7 @@ async function echoPopulation(kernel: PopulationPort<Program, State, FanOutMachi
   store: (chains: Map<string, PopulationChain<Program, State>>) => import("../src/population-memory.ts").PopulationChains<Program, State>) {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/open-rows/signal-broadcast-population/echo-relay.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -458,13 +592,18 @@ function refusingAfter(commits: number) {
   return (chains: Map<string, PopulationChain<Program, State>>) => {
     let stored = 0;
     return {
+      taken: (workflowId: string) => chains.has(workflowId),
       get: (workflowId: string) => chains.get(workflowId),
       set: (workflowId: string, chain: PopulationChain<Program, State>) => {
-        if (stored >= commits) return "host.capacity.state";
+        if (stored >= commits) return { kind: "failed" as const, failure: binding.populationPort.capacityFailure("host.capacity.state") };
         stored += 1;
         chains.set(workflowId, chain);
         return null;
       },
+      refused: () => null,
+      unstarted: () => undefined,
+      answered: () => undefined,
+      instant: (_: State, atMs: number) => atMs,
     };
   };
 }
@@ -520,9 +659,10 @@ test("a cascade whose snapshot passed the Run's history budget stops at the rece
   assert.ok(first.kind === "occurrence" && first.occurrence.processInstanceId === "Echo_B", "the whole snapshot reaches Echo_B first");
   const reaching = answers.filter((chain) => chain.receivers.length > 0);
   const least = reaching.filter((chain) => reaching.every((other) => compareStrings(chain.instanceId, other.instanceId) <= 0));
-  const stopped = population.answer(real, frame, scanning, { kind: "historyBudget", least: { kind: "signalScan", chains: least, starts: [] } },
-    populationCapacity.receivers);
-  const [settled, next] = population.advance(real, frame, stopped, 10);
+  assert.throws(() => population.answer(real, frame, scanning, { kind: "closed", passed: 0, first: null, lost: null }, populationCapacity.receivers), TypeError);
+  const stopped = population.answer(real, frame, scanning, { kind: "closed", passed: 0, lost: null,
+    first: { kind: "signalScan", chains: least.map((chain) => ({ ...chain, receivers: packReceivers(chain.receivers as readonly JsonValue[]) })), starts: [] } }, populationCapacity.receivers);
+  const [settled, next] = advancedPastRecords(population, real, frame, stopped, 10);
   assert.equal(next, null, "the cascade reaches no receiver after its stop");
   const answer = settled.ledger.find((entry) => entry.kind === "command" && entry.commandId === "echo");
   type Reference = { readonly processInstanceId?: string };
@@ -552,7 +692,7 @@ async function relayPopulation(identityBytes: number | null) {
   </process>
 </definitions>`;
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const decoded = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -568,32 +708,53 @@ async function relayPopulation(identityBytes: number | null) {
   return { memory, answer, entries };
 }
 
-// Each instance a cascade starts takes an identity that embeds its emitter's (`cascadeInstanceId`, #126), so it grows
-// with the cascade's depth until a start would pass the identity bound (OD14).
-test("a cascade of Signal starts that rethrow their Signal stops at the identity bound, and the ingress goes on", async () => {
-  const { memory, entries } = await relayPopulation(null);
-  assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.instanceIdentityBoundCode]);
+async function takesTheNextCommand(memory: Awaited<ReturnType<typeof relayPopulation>>["memory"]) {
   const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
     { resolution: { kind: string; code?: string } };
   assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
-});
+}
 
-// Under a bound of 16 KiB the answer, whose entries grow with the depth, reaches the Query bound first: about 900 KB at
-// 200 receivers (measured 2026-11-13).
+// The instances' names stay short however deep the cascade is (`derivedInstanceId`), so the room of its answer bounds it:
+// 753 instances (measured 2026-12-31).
 test("a cascade of Signal starts that rethrow their Signal stops at the Query bound, and the ingress goes on", async () => {
-  const { memory, answer, entries } = await relayPopulation(16_384);
+  const { memory, answer, entries } = await relayPopulation(null);
   assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.fanOutCapacityCode]);
   assert.ok(entries.length < populationCapacity.receivers, `the bytes stop it before the receiver cap (${String(entries.length)} entries)`);
   assert.ok(capacity.canonicalBytes({ kind: "settled", answer }) <= chainCapacity.queryBytes, "the answer fits the Query bound");
-  const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
-    { resolution: { kind: string; code?: string } };
-  assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
+  await takesTheNextCommand(memory);
+});
+
+test("a cascade of Signal starts whose names pass a deployment's own identity bound stops there, and the ingress goes on", async () => {
+  const { memory, entries } = await relayPopulation(96);
+  assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.instanceIdentityBoundCode]);
+  await takesTheNextCommand(memory);
+});
+
+// The kernel refuses a broadcast's and a Conditional evaluation's form before anything else
+// (`broadcastFormRefusal`, `evaluationFormRefusal`); the ingress asks the same functions, so it skips neither.
+test("a broadcast or a Conditional evaluation that marks a variable transient or names a tenant settles refused before any scan", async () => {
+  const { memory } = await echoPopulation(binding.populationPort, populationCapacity.receivers, heldChains);
+  const address = { signalRef: { id: "Signal_Echo", namespace: "urn:bpmn-lean:scenarios:signal-broadcast-population:echo-relay" } };
+  const go = [{ name: "go", value: { kind: "boolean", value: true } }];
+  const forms: readonly (readonly [JsonValue, JsonValue])[] = [
+    [{ variables: go, transients: [{ name: "go" }], tenant: { tenantId: "a" } }, { kind: "rejected", code: "transient-variables-not-admitted" }],
+    [{ variables: [], tenant: { tenantId: "a" } }, { kind: "unsupported", code: "command-tenant-selector" }],
+    [{ variables: [], tenant: { withoutTenantId: true } }, { kind: "unsupported", code: "command-tenant-selector" }],
+  ];
+  forms.forEach(([form, expected], index) => {
+    const sent = { kind: "broadcast", commandId: `b${String(index)}`, address, ...(form as object) } as JsonValue;
+    const evaluated = { kind: "evaluateConditions", commandId: `e${String(index)}`, ...(form as object) } as JsonValue;
+    const broadcast = answerOf(memory.command(`b${String(index)}`, "broadcast", sent, `b${String(index)}`, 20)) as { resolution: JsonValue };
+    const evaluation = answerOf(memory.command(`e${String(index)}`, "evaluateConditions", evaluated, `e${String(index)}`, 20)) as
+      { resolution: JsonValue };
+    assert.deepEqual([broadcast.resolution, evaluation.resolution], [expected, expected]);
+  });
 });
 
 test("a job definition's overriding priority settles unsupported with the kernel's code and reads nothing", () => {
   const command = { commandId: "o", deploymentId: 1, definition: { element: "S", subject: "element", kind: "timer" }, priority: "7", cascade: false };
   const decoded = binding.populationPort.decodeCommand("overrideJobPriority", command);
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view: decoded.view, command: null }) });
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view: decoded.view, command: "command" }) });
   const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1] }, "o", "overrideJobPriority", {}, "d");
   assert.ok(ticket !== null);
   const [settled, action] = advance(kernel, state, 10);

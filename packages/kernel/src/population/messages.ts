@@ -3,8 +3,11 @@
  * across the population with exact cardinality, to a waiting subscription, else to a root Message start
  * ([specification](../../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
-import { MessageNames, assertNever, compareStrings, programPublicId, valueSourceLiteral, type ElementId, type Program } from "../il/types.js";
+import {
+  MessageNames, assertNever, programPublicId, valueSourceLiteral, type ElementId, type MessageCorrelation, type Program,
+} from "../il/types.js";
 import { ctxPositionLe, messageTriggerChannel, type Hooks } from "../hooks.js";
+import { leastRefusal } from "../step/commit.js";
 import {
   compareScopeOccurrenceId,
   orderedGet,
@@ -20,7 +23,7 @@ import {
   recorded,
   type CorrelationMatch,
   FailureTag,
-  HaltTag,
+  haltCode,
   type Failure,
   type Input,
   type MessageChannel,
@@ -35,7 +38,7 @@ import {
   issueNumber,
   roleMember,
 } from "../state.js";
-import { criteriaRefusal, startCriteriaRefusal } from "../state/criteria.js";
+import { criteriaRefusal, readingAsked, startCriteriaRefusal } from "../state/criteria.js";
 import { step } from "../step.js";
 import { issuerContext } from "../step/context.js";
 import {
@@ -59,6 +62,9 @@ import {
   type Refusable,
   type Resolution,
 } from "./deploy.js";
+
+// `Kernel/Population/Messages.lean` imports `State.Criteria` publicly: a publication's refusals are the population's.
+export { startCriteriaRefusal } from "../state/criteria.js";
 
 // `Kernel/Population/Messages.lean` imports `Deploy` publicly, so `Signals` and `Timers` read it through Messages.
 export {
@@ -99,33 +105,12 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
   };
 }
 
-/** The code a refusal carries (Lean's `refusalCode`); a request is no refusal and carries none. */
-export function refusalCode(failure: Failure): string | null {
-  return failure.tag === HaltTag.Request ? null : failure.code;
-}
-
 /**
- * The first refusal without a code (a request a scan reached), before any other, so a publication that asks the host
- * is left to `refused`'s harness failure whatever else it refuses; otherwise the refusal with the least code (`code`)
- * in the codes' string order (`compareStrings`, Lean's `String` order), so the code a publication reports never depends
- * on the order its candidates are scanned in. Of two refusals with one code the first is kept, which only a scan's
- * refusal kinds could tell apart, and a scan refuses only as `unsupported` (Lean's `leastRefusal`). Generic over the
- * refusal's form, so the hosted driver orders its chains' refusals by this one rule.
+ * The one refusal that `refusals`, those of a publication's scans over waits or instances, refuse it with, `null` without any
+ * (`leastRefusal`). The hosted driver, whose instances answer one by one, takes it from here, in a form of its own.
  */
-export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
-  const request = refusals.find((refusal) => code(refusal) === null);
-  if (request !== undefined) return request;
-  let least: R | null = null;
-  let leastCode: string | null = null;
-  for (const refusal of refusals) {
-    const refusalCode = code(refusal);
-    if (refusalCode === null) continue;
-    if (leastCode === null || compareStrings(refusalCode, leastCode) < 0) {
-      least = refusal;
-      leastCode = refusalCode;
-    }
-  }
-  return least;
+export function leastScanRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
+  return leastRefusal(refusals, code);
 }
 
 /**
@@ -133,9 +118,12 @@ export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => st
  * names: those on the publication's channel, or, for a name, those that resolved that name when they opened (only under
  * `MessageNames.addresses`, CIB-LIM-0022), that belong, when the publication carries a business key, to an instance with
  * that key, a called instance's own (CIB `processInstanceBusinessKey`), and that accept the criteria
- * (`Hooks.correlates`). A reached subscription whose acceptance is refused, a modeled key outside the key domain,
- * refuses the publication with the least such refusal (`leastRefusal`): the refusal is the command's, never read as no
- * match. Criteria `criteriaRefusal` refuses are the command's refusal too, which the caller decides before this scan.
+ * (`Hooks.correlates`). A reached subscription whose acceptance is refused refuses the publication with the least such
+ * refusal (`leastScanRefusal`): the refusal is the command's, never read as no match. It refuses for a modeled key outside
+ * the key domain, the backstop for a state no step of this kernel made, since no step opens such a subscription
+ * (`usableKeys` in `step/commit.ts`), and, reached by name under `ModeledKey`, for a criterion that names no modeled key
+ * (`readingAsked`). Criteria `publicationCriteriaRefusal` refuses are the command's refusal too, which the caller decides
+ * before this scan.
  */
 export function messageReceivers(
   hooks: Hooks,
@@ -161,7 +149,7 @@ export function messageReceivers(
     if (!accepts.ok) refusals.push(accepts.failure);
     else if (accepts.value) receivers.push([occurrence(program, state, item), channel]);
   }
-  const refusal = leastRefusal(refusals, refusalCode);
+  const refusal = leastScanRefusal(refusals, haltCode);
   return refusal === null ? committed(receivers) : failedWith(refusal);
 }
 
@@ -265,10 +253,11 @@ function startFor(
 
 /**
  * A publication's form that CIB's correlation builder offers and no stage admits yet: correlating every receiver it
- * reaches (`correlateAll`), or variables set locally or on the triggered scope. Refused before anything else, since the
+ * reaches (`correlateAll`), or variables set locally, on the triggered scope or for the transaction alone. Refused before anything else, since the
  * form decides what the rest of the publication means.
  */
 export function publicationFormRefusal(publication: Publication): Failure | null {
+  if ((publication.transients ?? []).length > 0) return { tag: FailureTag.Rejected, code: "transient-variables-not-admitted" };
   // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
   if (publication.cardinality === PublicationCardinality.All) return { tag: FailureTag.Unsupported, code: "publication-correlate-all" };
   if (publication.localVariables.length > 0) {
@@ -279,28 +268,46 @@ export function publicationFormRefusal(publication: Publication): Failure | null
     // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
     return { tag: FailureTag.Unsupported, code: "publication-variables-triggered-scope" };
   }
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (publication.tenant !== undefined) return { tag: FailureTag.Unsupported, code: "command-tenant-selector" };
   return null;
 }
 
 /**
- * A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`) or
- * a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
- * harness defect.
+ * Why `publication`'s criteria refuse it under the `readings` of the registered deployments, or `null`: the first refusal
+ * (`criteriaRefusal`) of a reading its address asks (`readingAsked`).
  */
-function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
-  const tag = failure.tag;
-  switch (tag) {
+export function publicationCriteriaRefusal(readings: readonly MessageCorrelation[], publication: Publication): Failure | null {
+  const byName = publication.message.tag === MessageAddressTag.Name;
+  return criteriaRefusal(readings.filter((reading) => readingAsked(byName, reading)), publication.mode === PublishMode.StartOnly,
+    publication.criteria);
+}
+
+/**
+ * Lean's `refusalOf`: a command-level refusal as its resolution, a publication's criteria's (`publicationCriteriaRefusal`,
+ * `startCriteriaRefusal`), a reached subscription's (`messageReceivers`) or a command's form's. Each only rejects or
+ * refuses as unsupported, so another failure is a harness defect.
+ */
+export function refusalOf(failure: Failure): Refusable<Resolution> {
+  const record = recorded(failure);
+  if (!record.ok) return { ok: false, error: "publication-request-unanswered" };
+  const refusal = record.value;
+  switch (refusal.tag) {
     case FailureTag.Rejected:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Rejected, code: failure.code }, null] };
+      return { ok: true, value: { tag: ResolutionTag.Rejected, code: refusal.code } };
     case FailureTag.Unsupported:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: failure.code }, null] };
+      return { ok: true, value: { tag: ResolutionTag.Unsupported, code: refusal.code } };
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
       return { ok: false, error: "publication-refusal-not-command-level" };
-    case HaltTag.Request:
-      return { ok: false, error: "publication-request-unanswered" };
   }
-  return assertNever(tag);
+  return assertNever(refusal.tag);
+}
+
+/** A publication's refusal (`refusalOf`) with its instances unchanged and no delivered instance. */
+function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
+  const resolution = refusalOf(failure);
+  return resolution.ok ? { ok: true, value: [instances, resolution.value, null] } : resolution;
 }
 
 /**
@@ -309,11 +316,10 @@ function refused(instances: readonly Instance[], failure: Failure): Refusable<re
  * executions-only, start its sole start candidate. The delivery or start takes the command's logical time, so the step it
  * causes evaluates `now` and arms Timers from it. Zero is `noMatch` and several are `ambiguous`, either leaving every
  * instance unchanged; candidate order never picks a winner. A form `publicationFormRefusal` refuses refuses the command
- * first. Criteria `criteriaRefusal` refuses under the reading of any
- * registered deployment refuse the command before any receiver or start is sought (`rejected criteria-duplicate` or
- * `criteria-start-only`, or `unsupported`, which CIB answers by rolling the correlation back), a selector naming no
+ * first. Criteria `publicationCriteriaRefusal` refuses under the readings of the registered deployments refuse the command
+ * before any receiver or start is sought (`rejected criteria-duplicate` or `criteria-start-only`, or `unsupported`, which CIB answers by rolling the correlation back), a selector naming no
  * registered deployment `rejected definition-not-deployed`, and a reached subscription whose modeled key lies outside the
- * key domain `unsupported` with the least code any instance's scan refuses with (`messageReceivers`, `leastRefusal`),
+ * key domain `unsupported` with the least code any instance's scan refuses with (`messageReceivers`, `leastScanRefusal`),
  * whatever the instances' order; the sole start candidate it falls through to starts only if
  * `startCriteriaRefusal` admits the criteria under that deployment's reading. A delivery also answers its receiver's root instance, whose committed step's
  * intents cascade next.
@@ -330,7 +336,7 @@ export function publish(
   const formRefusal = publicationFormRefusal(publication);
   if (formRefusal !== null) return refused(instances, formRefusal);
   const readings = registry.map((deployment) => deployment.program.options.messageCorrelation);
-  const refusal = criteriaRefusal(readings, publication.mode === PublishMode.StartOnly, publication.criteria);
+  const refusal = publicationCriteriaRefusal(readings, publication);
   if (refusal !== null) return refused(instances, refusal);
   const scope = selected(registry, publication.definition);
   if (scope === undefined) return answer({ tag: ResolutionTag.Rejected, code: "definition-not-deployed" });
@@ -344,7 +350,7 @@ export function publish(
       else reached.push(...receivers.value.map(([target, channel]) => [index, target, channel] as const));
     }
   }
-  const scanRefusal = leastRefusal(refusals, refusalCode);
+  const scanRefusal = leastScanRefusal(refusals, haltCode);
   if (scanRefusal !== null) return refused(instances, scanRefusal);
   const sole = reached[0];
   if (reached.length > 1) return answer({ tag: ResolutionTag.Ambiguous });

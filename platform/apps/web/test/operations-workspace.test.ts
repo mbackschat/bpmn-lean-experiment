@@ -26,6 +26,10 @@ const detailCss = await readFile(
   new URL("../src/incident-detail-workspace.module.css", import.meta.url),
   "utf8",
 );
+const cancelDialog = await readFile(
+  new URL("../src/cancel-process-dialog.tsx", import.meta.url),
+  "utf8",
+);
 const auditCss = await readFile(
   new URL("../src/incident-audit-panel.module.css", import.meta.url),
   "utf8",
@@ -36,9 +40,9 @@ test("uses the approved Operations information architecture and complete respons
   assert.match(workspace, /label: "Incidents"/u);
   assert.match(workspace, /label: "Action history"/u);
   assert.match(workspace, /ProcessInstanceSearchPanel/u);
-  assert.match(collection, /aria-label="Current incidents"/u);
+  assert.match(collection, /label = "Current incidents"/u);
   assert.match(collection, /DataTableResponsiveMode\.Cards/u);
-  assert.doesNotMatch(collection, /Retry[^\n]*onPress|Cancel Process[^\n]*onPress/u);
+  assert.doesNotMatch(collection, /Retry[^\n]*on(?:Press|Click)|Cancel Process[^\n]*on(?:Press|Click)/u);
 });
 
 test("uses the Operations container width for embedded detail and audit reflow", () => {
@@ -47,20 +51,15 @@ test("uses the Operations container width for embedded detail and audit reflow",
   assert.doesNotMatch(`${detailCss}\n${auditCss}`, /@media/u);
 });
 
-test("keeps detail full width with exact overview, diagram highlight, audit, and safe Cancel", () => {
+test("keeps detail full width with exact overview, diagram, audit, and safe Cancel", () => {
   assert.match(detail, /data-ui="incident-detail"/u);
   assert.match(detail, /label: "Overview"/u);
   assert.match(detail, /label: "Diagram"/u);
   assert.match(detail, /label: "Audit"/u);
-  assert.match(
-    detail,
-    /elementId: current\.incident\.effect\.id\.elementId,\s*markerKind: BpmnDiagramMarkerKind\.Incident/u,
-  );
-  assert.match(detail, /cancelLabel="Keep Process running"/u);
-  assert.match(detail, /title="Cancel root Process\?"/u);
-  assert.match(detail, /remaining live work/u);
-  assert.match(detail, /committed data is preserved/u);
-  assert.match(detail, /Rejected, no longer current/u);
+  assert.match(detail, /<CancelProcessDialog/u);
+  assert.match(cancelDialog, /cancelLabel="Keep Process running"/u);
+  assert.match(cancelDialog, /title="Cancel root Process\?"/u);
+  assert.match(detail, /rootProcessOverMessage\(engineResult\.kind === "processClosed" \? engineResult\.status : null\)/u);
   assert.match(detail, /retainedIncidentActionLabel\(retainedKind\)/u);
   assert.doesNotMatch(detail, /operation\.hasRetainedAction/u);
 });

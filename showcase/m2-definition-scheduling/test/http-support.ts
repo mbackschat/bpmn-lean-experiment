@@ -1,6 +1,9 @@
 /** Strict HTTP-only support for the M2 definition-scheduling witness. */
+import { setTimeout as delay } from "node:timers/promises";
+
 import {
   DefinitionDeployStatus,
+  DefinitionScheduleStatus,
   PublicApiErrorCode,
   decodeDefinitionDeployResult,
   decodeDefinitionSchedule,
@@ -8,20 +11,25 @@ import {
   decodeDefinitionScheduleListResponse,
   decodeDefinitionScheduleOccurrenceListResponse,
   decodePublicApiErrorResponse,
+  decodeTimerStartResponse,
   definitionScheduleOccurrencesPath,
   definitionSchedulePath,
   definitionSchedulesPath,
+  definitionTimerStartPath,
   definitionsCollectionPath,
 } from "@bpmn-lean/platform-contracts";
+import { defaultAnswerLimitMs } from "@bpmn-lean/platform-server";
 import type {
   DefinitionSchedule,
   DefinitionScheduleConflictErrorResponse,
   DefinitionScheduleListResponse,
   DefinitionScheduleOccurrenceListResponse,
   DeployedDefinitionVersion,
+  PublicTimerStart,
 } from "@bpmn-lean/platform-contracts";
 
-const httpDeadlineMs = 5_000;
+/** Longer than the server takes for any answer: whoever breaks a request off before that never reads what a slow one tells. */
+const httpDeadlineMs = defaultAnswerLimitMs + 5_000;
 
 export type CapturedJson<Result> = Readonly<{
   status: number;
@@ -115,6 +123,49 @@ export async function listScheduleOccurrences(
     text: captured.text,
     value: decodeDefinitionScheduleOccurrenceListResponse(captured.json),
   };
+}
+
+/** The states an entry no longer leaves. */
+const settledStatuses: ReadonlySet<DefinitionSchedule["status"]> = new Set([
+  DefinitionScheduleStatus.Started, DefinitionScheduleStatus.Refused, DefinitionScheduleStatus.Missed, DefinitionScheduleStatus.Cancelled,
+]);
+
+/**
+ * Does `work`, whose calls have to be over before its date has come, with a listed date of a repeating Timer start. Where it fails and
+ * the date has come meanwhile, as on a machine under load, that says nothing of the product: `work` is done anew with a later date,
+ * twice as far ahead, once what it left has settled. A failure before the date is one. `attempt` tells the IDs of one date from those of another.
+ */
+export async function withDateAhead<Result>(
+  origin: string,
+  definition: DeployedDefinitionVersion,
+  work: (dueAt: string, attempt: number) => Promise<Result>,
+): Promise<Result> {
+  for (let attempt = 1, aheadMs = 3_000; ; attempt += 1, aheadMs *= 2) {
+    const { value: { occurrences: [next] } } = await listScheduleOccurrences(origin, definition, { from: new Date(Date.now() + aheadMs).toISOString(), limit: 1 });
+    if (next === undefined) throw new Error("the Timer start of the version does not repeat");
+    try {
+      return await work(next.dueAt, attempt);
+    } catch (error: unknown) {
+      if (attempt === 5 || Date.now() < Date.parse(next.dueAt)) throw error;
+    }
+    for (const endsAt = Date.now() + httpDeadlineMs; ; await delay(100)) {
+      const { value: { schedules } } = await listDefinitionSchedules(origin, definition);
+      if (schedules.every(({ status }) => settledStatuses.has(status))) break;
+      if (Date.now() >= endsAt) throw new Error(`what was planned for ${next.dueAt} did not settle: ${JSON.stringify(schedules)}`);
+    }
+  }
+}
+
+export async function getTimerStart(
+  origin: string,
+  definition: DeployedDefinitionVersion,
+): Promise<PublicTimerStart> {
+  const captured = await requestJson(
+    new URL(definitionTimerStartPath(definition.processId, definition.version), origin),
+    { headers: { accept: "application/json" } },
+  );
+  requireStatus(captured, [200]);
+  return decodeTimerStartResponse(captured.json).timerStart;
 }
 
 export function getDefinitionSchedule(

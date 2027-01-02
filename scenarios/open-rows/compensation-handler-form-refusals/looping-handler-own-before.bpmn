@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_LoopingHandlerOwnBefore"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-handler-form-refusals:looping-handler-own-before">
+  <bpmn:process id="Process_LoopingHandlerOwnBefore" name="A looping Sub-Process as a compensation handler, itself marked asyncBefore" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:userTask id="UserTask_Book" name="Book the trip" />
+    <bpmn:boundaryEvent id="Boundary_Book" attachedToRef="UserTask_Book">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Book" />
+    </bpmn:boundaryEvent>
+    <bpmn:subProcess id="SubProcess_Undo" name="Undo the booking" isForCompensation="true" camunda:asyncBefore="true">
+      <bpmn:multiInstanceLoopCharacteristics id="Loop_Undo">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+      <bpmn:startEvent id="StartEvent_Undo" />
+      <bpmn:userTask id="UserTask_Undo" name="Undo one part" />
+      <bpmn:endEvent id="EndEvent_Undo" />
+      <bpmn:sequenceFlow id="Flow_StartUndo_Undo" sourceRef="StartEvent_Undo" targetRef="UserTask_Undo" />
+      <bpmn:sequenceFlow id="Flow_Undo_EndUndo" sourceRef="UserTask_Undo" targetRef="EndEvent_Undo" />
+    </bpmn:subProcess>
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_Undo">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="UserTask_After" name="Continue after compensation" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Book" sourceRef="StartEvent_Start" targetRef="UserTask_Book" />
+    <bpmn:sequenceFlow id="Flow_Book_Undo" sourceRef="UserTask_Book" targetRef="IntermediateThrow_Undo" />
+    <bpmn:sequenceFlow id="Flow_Undo_After" sourceRef="IntermediateThrow_Undo" targetRef="UserTask_After" />
+    <bpmn:sequenceFlow id="Flow_After_Done" sourceRef="UserTask_After" targetRef="EndEvent_Done" />
+    <bpmn:association id="Association_Undo" associationDirection="One" sourceRef="Boundary_Book" targetRef="SubProcess_Undo" />
+  </bpmn:process>
+</bpmn:definitions>

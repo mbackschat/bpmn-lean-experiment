@@ -1,0 +1,10 @@
+.losses {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.losses h3,
+.losses p {
+  margin: 0;
+}

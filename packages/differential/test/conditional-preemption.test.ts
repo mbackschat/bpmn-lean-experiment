@@ -16,10 +16,10 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, step, stimulusFromJson } from "../../kernel/test/lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { readCaseSource } from "./kernel-program.ts";
+import { cibCumulativeProfile, readCaseSource } from "./kernel-program.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 
 type Json = Record<string, any>;
@@ -52,7 +52,7 @@ const setGo = (element: string, choices: readonly string[] = []): Json => ({
 /** `bytes` read and decoded under the CIB profile. */
 async function programOf(bytes: Uint8Array): Promise<Program> {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, "cibseven-2.2.0");
+  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, cibCumulativeProfile());
   assert.equal(read.kind, "read", JSON.stringify(read));
   const decoded = decodeProgram((read as Extract<typeof read, { kind: "read" }>).program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
@@ -67,7 +67,7 @@ async function begun(bytes: Uint8Array, stimuli: readonly Json[]): Promise<strin
   for (const stimulus of stimuli) {
     const parsed = stimulusFromJson(stimulus);
     assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
-    const outcome = step(hooks, program, state, parsed.value[1]);
+    const outcome = step(program, state, parsed.value[1]);
     assert.ok(outcome.ok, outcome.ok ? "" : JSON.stringify(outcome.failure));
     state = outcome.value;
     out.push(state.journal.flatMap((transition) => transition.started.map((fact) => fact.occurrence.element)));
@@ -82,7 +82,7 @@ async function refused(bytes: Uint8Array, stimuli: readonly Json[]): Promise<unk
   for (const [index, stimulus] of stimuli.entries()) {
     const parsed = stimulusFromJson(stimulus);
     assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
-    const outcome = step(hooks, program, state, parsed.value[1]);
+    const outcome = step(program, state, parsed.value[1]);
     if (index === stimuli.length - 1) return outcome.ok ? null : outcome.failure;
     assert.ok(outcome.ok, outcome.ok ? "" : JSON.stringify(outcome.failure));
     state = outcome.value;

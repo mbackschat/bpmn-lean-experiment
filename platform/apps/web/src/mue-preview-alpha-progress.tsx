@@ -19,6 +19,8 @@ const terminalOutputName = "DataObject_OutputResults";
 
 export type MuePreviewAlphaProgressProps = Readonly<{
   batches: readonly CommittedTransitionBatch[];
+  /** Whether `batches` hold every step, so that a list made of them is whole. */
+  isWhole: boolean;
   current: CurrentCommittedExecution;
   definition: MuePreviewAlphaIdentity;
 }>;
@@ -26,6 +28,7 @@ export type MuePreviewAlphaProgressProps = Readonly<{
 /** Presents only exact committed facts of the MUE Preview Alpha model and ephemeral browser samples. */
 export function MuePreviewAlphaProgress({
   batches,
+  isWhole,
   current,
   definition,
 }: MuePreviewAlphaProgressProps) {
@@ -61,7 +64,7 @@ export function MuePreviewAlphaProgress({
       </header>
 
       <ObservedRevisions samples={samples} />
-      <CommittedTimerFirings firings={firedTimers} />
+      <CommittedTimerFirings firings={firedTimers} isWhole={isWhole} />
       {current.state.status === ProcessStatus.Running ? null : (
         <TerminalOutput output={terminalOutput?.value} />
       )}
@@ -93,18 +96,19 @@ type TimerFiring = Readonly<{
   revision: number;
 }>;
 
-function CommittedTimerFirings({ firings }: Readonly<{ firings: readonly TimerFiring[] }>) {
-  if (firings.length === 0) return null;
+function CommittedTimerFirings({ firings, isWhole }: Readonly<{ firings: readonly TimerFiring[]; isWhole: boolean }>) {
+  if (firings.length === 0 && isWhole) return null;
   return (
     <div className={styles.evidence}>
       <p className={styles.secondaryLabel}>Committed Timer firings</p>
-      <ul aria-label="Committed Timer firings">
+      {isWhole ? null : <p>Some may be missing here, since the history of this instance is incomplete.</p>}
+      {firings.length === 0 ? null : <ul aria-label="Committed Timer firings">
         {firings.map((firing) => (
           <li key={firing.revision}>
             Revision {firing.revision}: <code>timerFire</code> {firing.element === null ? null : <>at <code>{firing.element}</code></>} in command <code>{firing.commandId}</code>
           </li>
         ))}
-      </ul>
+      </ul>}
     </div>
   );
 }

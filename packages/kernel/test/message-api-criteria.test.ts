@@ -53,7 +53,7 @@ function started(program: Program, over: Json = {}): State {
   const outcome = step(program, null, stimulus({
     kind: "start", instanceId: "I",
     variables: [
-      { name: "note", value: nothing }, { name: "orderId", value: string("A-1") }, { name: "ticket", value: integer(41) },
+      { name: "debt", value: integer(-41) }, { name: "note", value: nothing }, { name: "orderId", value: string("A-1") }, { name: "ticket", value: integer(41) },
     ],
     ...over,
   }));
@@ -87,8 +87,9 @@ const cases: ReadonlyArray<readonly [string, Json, Json]> = [
   ["a null matches a present null, never an absent name", criterion(processVariable("remark"), nothing), criterion(processVariable("note"), nothing)],
   ["a criterion names the instance's business key", criterion({ kind: "businessKey" }, string("ORD-9")), criterion({ kind: "businessKey" }, string("ORD-7"))],
   ["a criterion names the public Process instance", criterion({ kind: "processInstance" }, string("I2")), criterion({ kind: "processInstance" }, string("I"))],
-  ["at the process level the local scope is the root",
-    criterion({ kind: "localVariable", name: "orderId" }, string("A-2")), criterion({ kind: "localVariable", name: "orderId" }, string("A-1"))],
+  ["a negative Integer compares with its sign", criterion(processVariable("debt"), integer(41)), criterion(processVariable("debt"), integer(-41))],
+  ["a catch's own scope is not the Process around it",
+    criterion({ kind: "localVariable", name: "orderId" }, string("A-1")), criterion(processVariable("orderId"), string("A-1"))],
 ];
 
 for (const [name, wrong, right] of cases) {
@@ -99,13 +100,22 @@ for (const [name, wrong, right] of cases) {
   });
 }
 
-test("a local variable is the waiting scope's own, without inheritance; a Process variable is the root's", () => {
+test("a local variable is the catch's own, without inheritance; a Process variable is any scope's, two criteria met in two", () => {
   const state = started(nested);
-  assert.deepEqual(deliver(nested, state, "C", [criterion({ kind: "localVariable", name: "orderId" }, string("A-1"))]), mismatch);
-  assert.deepEqual(deliver(nested, state, "C", [criterion(processVariable("local"), string("L-1"))]), mismatch);
+  for (const name of ["orderId", "local"]) {
+    const value = string(name === "local" ? "L-1" : "A-1");
+    assert.deepEqual(deliver(nested, state, "C", [criterion({ kind: "localVariable", name }, value)]), mismatch, name);
+  }
+  assert.deepEqual(deliver(nested, state, "C", [criterion(processVariable("local"), string("A-1"))]), mismatch);
   fired(deliver(nested, state, "C", [
-    criterion({ kind: "localVariable", name: "local" }, string("L-1")), criterion(processVariable("orderId"), string("A-1")),
+    criterion(processVariable("local"), string("L-1")), criterion(processVariable("orderId"), string("A-1")),
   ]), "C");
+});
+
+test("a name held in two scopes matches with either value", () => {
+  const shared = started(nested, { variables: [{ name: "local", value: string("L-0") }] });
+  for (const value of ["L-0", "L-1"]) fired(deliver(nested, shared, "C", [criterion(processVariable("local"), string(value))]), "C");
+  assert.deepEqual(deliver(nested, shared, "C", [criterion(processVariable("local"), string("L-2"))]), mismatch);
 });
 
 test("criteria form a conjunction, and an empty list matches", () => {
@@ -144,13 +154,17 @@ test("a Receive Task checks the criteria in its own scope and installs the deliv
     ["confirmedBy", { tag: "string", value: "ops" }]);
 });
 
-/** CIB's variable query refuses an Object value ("Object values cannot be used to query"), and the runner hands a
- * Decimal, a list and a map over as `BigDecimal`, `ArrayList` and `LinkedHashMap`, so CIB rolls such a correlation back. */
+/** CIB's variable query refuses an Object value ("Object values cannot be used to query") and a File and a Bytes value by
+ * name, and the runner hands a Decimal, a list and a map over as `BigDecimal`, `ArrayList` and `LinkedHashMap`, so CIB
+ * rolls such a correlation back. */
 const notPrimitive = { ok: false, failure: { tag: "unsupported", code: "correlation-criterion-not-primitive" } };
 const objectValues: ReadonlyArray<readonly [string, Json]> = [
   ["a list", { kind: "list", value: [string("A-1")] }],
   ["a decimal", { kind: "decimal", coefficient: "41", scale: 0 }],
   ["a map", { kind: "map", value: [{ name: "id", value: string("A-1") }] }],
+  ["a Date", { kind: "date", epochMs: "1798070400123" }],
+  ["a File value", { kind: "opaque", type: "file", digest: "sha256:00", size: 1 }],
+  ["a JSON value", { kind: "opaque", type: "json", digest: "sha256:00", size: 1 }],
 ];
 
 for (const [name, value] of objectValues) {

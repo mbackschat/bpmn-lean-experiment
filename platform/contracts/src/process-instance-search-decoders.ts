@@ -3,14 +3,21 @@ import {
   requireExactKeys,
   requireNonemptyString,
   requireObject,
+  requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
+import { decodeInstanceBusinessKey, decodeSearchedBusinessKey } from "./instance-business-keys.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type {
+  ListedInstanceBusinessKeys,
+  ListedInstanceStarter,
   ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
+  ReleasedProcessInstance,
 } from "./process-instance-search.js";
 
 const requestFields = new Set([
+  "businessKey",
   "cursor",
   "limit",
   "processId",
@@ -50,6 +57,9 @@ export function decodeProcessInstanceSearchRequest(
     ...(Object.hasOwn(value, "sourceSha256")
       ? { sourceSha256: decodeSourceSha256(readOwn(value, "sourceSha256")) }
       : {}),
+    ...(Object.hasOwn(value, "businessKey")
+      ? { businessKey: decodeSearchedBusinessKey(readOwn(value, "businessKey")) }
+      : {}),
     ...(Object.hasOwn(value, "cursor")
       ? { cursor: decodeOpaqueCursor(readOwn(value, "cursor"), "cursor") }
       : {}),
@@ -64,25 +74,100 @@ export function decodeProcessInstanceSearchPage(
   value: unknown,
 ): ProcessInstanceSearchPage {
   requireObject(value, "process instance search page");
+  const hasKeys = Object.hasOwn(value, "businessKeys");
+  const hasStarters = Object.hasOwn(value, "startedBy");
+  const lacksNames = Object.hasOwn(value, "unnamed");
   requireExactKeys(value, "process instance search page", [
+    ...(hasKeys ? ["businessKeys"] : []),
     "instances",
     "nextCursor",
+    "released",
+    ...(hasStarters ? ["startedBy"] : []),
+    "takenUp",
+    ...(lacksNames ? ["unnamed"] : []),
   ]);
   const instances = readOwn(value, "instances");
   if (!Array.isArray(instances)) {
     throw new TypeError("process instance search page.instances must be an array");
   }
   const nextCursor = readOwn(value, "nextCursor");
+  const takenUp = readOwn(value, "takenUp");
+  const decoded = Array.from(instances, (instance, index) =>
+    decodePublicProcessInstanceIdentity(instance, `process instance search page.instances[${index}]`));
+  const listed = new Set(decoded.map(({ processInstanceId }) => processInstanceId));
+  if (!Array.isArray(takenUp) || new Set(takenUp).size !== takenUp.length || !takenUp.every((id) => listed.has(id))) {
+    throw new TypeError("process instance search page.takenUp must name instances of the page, each once");
+  }
+  const releasedValue = readOwn(value, "released");
+  if (!Array.isArray(releasedValue)) throw new TypeError("process instance search page.released must be an array");
+  const released = Array.from(releasedValue, (entry, index) => decodeReleased(entry, `process instance search page.released[${index}]`));
+  const releasedIds = released.map(({ processInstanceId }) => processInstanceId);
+  if (new Set(releasedIds).size !== releasedIds.length || !releasedIds.every((id) => listed.has(id))) {
+    throw new TypeError("process instance search page.released must name instances of the page, each once");
+  }
   return {
-    instances: Array.from(instances, (instance, index) =>
-      decodePublicProcessInstanceIdentity(
-        instance,
-        `process instance search page.instances[${index}]`,
-      )
-    ),
+    instances: decoded,
+    takenUp: [...takenUp],
+    released,
+    ...(hasKeys ? { businessKeys: decodeListedBusinessKeys(readOwn(value, "businessKeys"), listed) } : {}),
+    ...(hasStarters ? { startedBy: decodeListedStarters(readOwn(value, "startedBy"), listed) } : {}),
+    ...(lacksNames ? { unnamed: requirePositiveSafeInteger(readOwn(value, "unnamed"), "process instance search page.unnamed") } : {}),
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueCursor(nextCursor, "process instance search page.nextCursor"),
+  };
+}
+
+function decodeListedBusinessKeys(value: unknown, listed: ReadonlySet<string>): readonly ListedInstanceBusinessKeys[] {
+  const label = "process instance search page.businessKeys";
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  const keys = Array.from(value, (entry, index) => {
+    const own = `${label}[${index}]`;
+    requireObject(entry, own);
+    const members = (["businessKey", "called"] as const).filter((member) => Object.hasOwn(entry, member));
+    requireExactKeys(entry, own, [...members, "processInstanceId"]);
+    if (members.length === 0) throw new TypeError(`${own} must name a key`);
+    return {
+      processInstanceId: requireNonemptyString(readOwn(entry, "processInstanceId"), `${own}.processInstanceId`),
+      ...(members.includes("businessKey") ? { businessKey: requireNonemptyString(readOwn(entry, "businessKey"), `${own}.businessKey`) } : {}),
+      ...(members.includes("called") ? { called: decodeInstanceBusinessKey(readOwn(entry, "called"), `${own}.called`) } : {}),
+    };
+  });
+  const ids = keys.map(({ processInstanceId }) => processInstanceId);
+  if (new Set(ids).size !== ids.length || !ids.every((id) => listed.has(id))) {
+    throw new TypeError(`${label} must name instances of the page, each once`);
+  }
+  return keys;
+}
+
+function decodeListedStarters(value: unknown, listed: ReadonlySet<string>): readonly ListedInstanceStarter[] {
+  const label = "process instance search page.startedBy";
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  const starters = Array.from(value, (entry, index) => {
+    const own = `${label}[${index}]`;
+    requireObject(entry, own);
+    requireExactKeys(entry, own, ["person", "processInstanceId"]);
+    const person = readOwn(entry, "person");
+    return {
+      processInstanceId: requireNonemptyString(readOwn(entry, "processInstanceId"), `${own}.processInstanceId`),
+      person: person === null ? null : requireNonemptyString(person, `${own}.person`),
+    };
+  });
+  const ids = starters.map(({ processInstanceId }) => processInstanceId);
+  if (new Set(ids).size !== ids.length || !ids.every((id) => listed.has(id))) {
+    throw new TypeError(`${label} must name instances of the page, each once`);
+  }
+  return starters;
+}
+
+function decodeReleased(value: unknown, label: string): ReleasedProcessInstance {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["lastReadAt", "processInstanceId", "releasedAt"]);
+  const lastReadAt = readOwn(value, "lastReadAt");
+  return {
+    processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
+    releasedAt: decodeCanonicalUtcInstant(readOwn(value, "releasedAt"), `${label}.releasedAt`),
+    lastReadAt: lastReadAt === null ? null : decodeCanonicalUtcInstant(lastReadAt, `${label}.lastReadAt`),
   };
 }
 

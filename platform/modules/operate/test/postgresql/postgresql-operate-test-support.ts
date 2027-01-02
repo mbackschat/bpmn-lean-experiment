@@ -10,6 +10,8 @@ import {
   runPostgresqlMigrations,
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
+import { emptyReadings } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
+
 export function createOperateTestRuntime(
   connectionString: string,
   applicationName: string,
@@ -52,21 +54,37 @@ export async function migrateOperateDatabase(connectionString: string): Promise<
 export async function resetOperateDatabase(
   runtime: PostgresqlRuntime,
 ): Promise<void> {
+  await runtime.query({ text: emptyReadings });
   await runtime.query({
     text: `
       TRUNCATE
-        bpmn_platform.operate_incident_snapshot_incidents,
-        bpmn_platform.operate_incident_snapshot_generation_items,
         bpmn_platform.operate_incident_snapshot_control,
-        bpmn_platform.operate_incident_snapshot_generations,
+        bpmn_platform.operate_step_contributions,
+        bpmn_platform.operate_step_population_totals,
+        bpmn_platform.operate_step_totals,
         bpmn_platform.operate_flow_node_occurrences,
         bpmn_platform.operate_flow_node_occurrence_batches,
         bpmn_platform.operate_flow_node_occurrence_publications,
         bpmn_platform.operate_execution_publication_records,
         bpmn_platform.operate_execution_publication_batches,
+        bpmn_platform.operate_engine_population,
+        bpmn_platform.operate_instance_search,
+        bpmn_platform.operate_unrecorded_instances,
+        bpmn_platform.operate_short_instance_search,
+        bpmn_platform.operate_unrecorded_deployments,
+        bpmn_platform.operate_taken_up_instances,
+        bpmn_platform.operate_released_instance_watch,
+        bpmn_platform.operate_released_instances,
+        bpmn_platform.operate_instance_releases,
+        bpmn_platform.operate_execution_history_gaps,
         bpmn_platform.operate_execution_publications,
         bpmn_platform.operate_incident_action_audit_outbox,
         bpmn_platform.operate_incident_actions,
+        bpmn_platform.operate_sent_commands,
+        bpmn_platform.operate_business_keys,
+        bpmn_platform.operate_reading_wishes,
+        bpmn_platform.operate_history_faults,
+        bpmn_platform.operate_history_deletion_held_back,
         bpmn_platform.operate_process_instances
       RESTART IDENTITY
     `,
@@ -74,8 +92,8 @@ export async function resetOperateDatabase(
   await runtime.query({
     text: `
       INSERT INTO bpmn_platform.operate_incident_snapshot_control (
-        singleton, population_head, next_generation, building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL);
+        singleton, population_head
+      ) VALUES (true, 0);
 
       UPDATE bpmn_platform.operate_incident_action_audit_source_head
       SET head = 0

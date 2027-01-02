@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MarkedMessageEventSubprocessAfterFailing"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-handler-form-refusals:marked-message-event-subprocess-after-failing">
+  <bpmn:message id="Message_Change" name="order-changed" />
+  <bpmn:process id="Process_MarkedMessageEventSubprocessAfterFailing" name="An interrupting Message Event Sub-Process marked isForCompensation and asyncAfter, before a gateway no flow leaves" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Order" name="Handle the order">
+      <bpmn:startEvent id="StartEvent_Order" />
+      <bpmn:userTask id="UserTask_Work" name="Work on the order" />
+      <bpmn:endEvent id="EndEvent_Order" />
+      <bpmn:sequenceFlow id="Flow_StartOrder_Work" sourceRef="StartEvent_Order" targetRef="UserTask_Work" />
+      <bpmn:sequenceFlow id="Flow_Work_EndOrder" sourceRef="UserTask_Work" targetRef="EndEvent_Order" />
+      <bpmn:subProcess id="EventSubProcess_Change" name="Take in the change" triggeredByEvent="true" isForCompensation="true" camunda:asyncAfter="true">
+        <bpmn:startEvent id="StartEvent_Change" isInterrupting="true">
+          <bpmn:messageEventDefinition id="MessageDefinition_Change" messageRef="Message_Change" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_Change" name="Record the change" />
+        <bpmn:endEvent id="EndEvent_Change" />
+        <bpmn:sequenceFlow id="Flow_StartChange_Change" sourceRef="StartEvent_Change" targetRef="UserTask_Change" />
+        <bpmn:sequenceFlow id="Flow_Change_EndChange" sourceRef="UserTask_Change" targetRef="EndEvent_Change" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:exclusiveGateway id="Gateway_Route" />
+    <bpmn:userTask id="UserTask_After" name="Continue after the order" />
+    <bpmn:userTask id="UserTask_Other" name="Take the other way" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Order" sourceRef="StartEvent_Start" targetRef="SubProcess_Order" />
+    <bpmn:sequenceFlow id="Flow_Order_Route" sourceRef="SubProcess_Order" targetRef="Gateway_Route" />
+    <bpmn:sequenceFlow id="Flow_Route_After" sourceRef="Gateway_Route" targetRef="UserTask_After"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${false}</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Route_Other" sourceRef="Gateway_Route" targetRef="UserTask_Other"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${false}</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Other_Done" sourceRef="UserTask_Other" targetRef="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_After_Done" sourceRef="UserTask_After" targetRef="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

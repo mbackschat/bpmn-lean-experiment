@@ -8,6 +8,7 @@ import {
   TransactionMethodTag,
   TransactionMethods,
   assertNever,
+  distinctCount,
   elementActivity,
   elementBeginsImplicitly,
   elementEnvelope,
@@ -18,6 +19,7 @@ import {
   programBoundary,
   programChildren,
   programElement,
+  triggerIsCompensation,
   type CalledProcess,
   type Element,
   type ElementId,
@@ -30,7 +32,6 @@ import {
   type Subscription,
   type TransactionScope,
 } from "../il/types.js";
-import { flowReaches, transits } from "../il/paths.js";
 
 /** Whether the Activity is begun by its parent Scope's implicit start. */
 export function implicitChild(program: Program, header: Header): boolean {
@@ -42,14 +43,15 @@ export function implicitChild(program: Program, header: Header): boolean {
 
 /**
  * A Scope without a none start Event begins its Activities without incoming flow; a Gateway or Event without one would
- * also begin (§13.3.4), which the kernel has no token for.
+ * also begin (§13.3.4), which the kernel has no token for. One with neither a start Event nor a child to begin, as an
+ * empty one, has no entry the clause defines, and `behaveSubProcess` begins none (`scope-without-start-event`).
  */
 function implicitStart(program: Program, header: Header): string | null {
   const children = programChildren(program, header.id);
   if (children.some((child) => elementStart(child) !== null)) return null;
-  const tokenless = children.some((child) =>
-    elementBeginsImplicitly(child) && elementActivity(child) === null && elementScope(child) === null);
-  return tokenless ? "scope.implicitStart" : null;
+  const begun = children.filter(elementBeginsImplicitly);
+  const tokenless = begun.some((child) => elementActivity(child) === null && elementScope(child) === null);
+  return begun.length === 0 || tokenless ? "scope.implicitStart" : null;
 }
 
 /** The Transaction a Scope is, `null` for any other Scope. */
@@ -205,13 +207,15 @@ export function rooted(program: Program, fuel: number, parent: ElementId | null)
  * sits in that Scope, and a called process lists only process-level children that no other called process lists: an
  * element outside its parent's list, or listed by a Scope it does not sit in, would be begun or cleared by one owner and
  * not the other, and a child two processes list would run in the first that lists it (`programProcessOf`), breaking
- * `Laws.IL.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
+ * `Laws.IL.ReferencesPlaced.processChildren` for the second. No list repeats a child, which would be begun or opened once
+ * per entry (`childrenOf`). Every parent chain reaches the process level within
  * fewer elements than the program holds (`rooted`): a chain longer than that repeats an element, a parent cycle no source
  * reads to, which Scopes listing each other would otherwise pass, and on which every reader that climbs a parent chain
  * on a fuel bound of the element count would answer for a chain cut short (`Kernel.Laws.Admission.Scopes`). Where a
  * compensation handler sits is `flow.ts` `handlerReference`.
  */
 export function membership(program: Program): string | null {
+  const distinct = (children: readonly ElementId[]): boolean => distinctCount(children) === children.length;
   const parentOf = (id: ElementId): ElementId | null | undefined => {
     const element = programElement(program, id);
     if (element !== null) return elementHeader(element).parent;
@@ -227,9 +231,9 @@ export function membership(program: Program): string | null {
   };
   const lists = (element: Element): boolean => {
     const scope = elementScope(element);
-    return scope === null || scope[1].children.every((child) => parentOf(child) === scope[0].id);
+    return scope === null || (distinct(scope[1].children) && scope[1].children.every((child) => parentOf(child) === scope[0].id));
   };
-  const called = (process: CalledProcess): boolean => process.children.every((child) => parentOf(child) === null);
+  const called = (process: CalledProcess): boolean => distinct(process.children) && process.children.every((child) => parentOf(child) === null);
   const shared = program.processes.some((process, index) =>
     program.processes.some((other, otherIndex) => index !== otherIndex && process.children.some((child) => other.children.includes(child))));
   const acyclic = program.elements.every((element) => rooted(program, Math.max(program.elements.length - 1, 0), elementHeader(element).parent));
@@ -238,56 +242,57 @@ export function membership(program: Program): string | null {
 }
 
 /**
+ * The levels whose records a throw in `level` takes, `null` a process level: its own and those outward through Event
+ * Sub-Processes, up to the first level of another kind (COMPENSATION-SEMANTICS-SPEC I2). A Compensation Event Sub-Process
+ * ends the walk: it is its Scope's own handler, whose throws compensate what the Scope kept (§10.7.1).
+ */
+function reachedFrom(program: Program, fuel: number, level: ElementId | null): readonly (ElementId | null)[] {
+  if (fuel === 0) return [];
+  if (level === null) return [null];
+  const element = programElement(program, level);
+  const scope = element === null ? null : elementScope(element);
+  const start = scope === null ? null : eventSubProcessOf(scope[1]);
+  const passed = scope !== null && start !== null && !triggerIsCompensation(start[0].trigger);
+  return [level, ...(passed ? reachedFrom(program, fuel - 1, scope[0].parent) : [])];
+}
+
+/**
  * When a Sub-Process completes, the records retained in it pass to its compensation handler or, without one, to its
  * parent (BPMN 2.0.2 §13.5.5); that implicit compensation is contradictory while BPMN21-403 is open. A subject is
- * refused when the Scope retaining it hands its records to the parent occurrence, where a throw that begins compensation
- * shares that parent, unless `ImplicitCompensation.EverySubProcess` keeps them there as the Scope's group (CIB-INT-0036). A Scope
- * with a handler keeps them for that handler, whose own throws compensate them recursively (§10.7.1). `throws` lists the
- * throws that begin compensation handlers: Compensation throws and Cancel Ends, which compensate their Transaction
+ * refused when the Scope retaining it hands its records to the parent occurrence, whose records a throw that begins
+ * compensation takes (`reachedFrom`), unless `ImplicitCompensation.EverySubProcess` keeps them there as the Scope's group
+ * (CIB-INT-0036). A throw inside the retaining Scope itself, an Event Sub-Process, finds them only in a later occurrence,
+ * which one that interrupts (`interrupts`) never has. A Scope with a handler keeps them for that handler, whose own
+ * throws compensate them recursively (§10.7.1). `throws` lists the throws that begin compensation handlers: Compensation throws and Cancel Ends, which compensate their Transaction
  * (§10.5.5 Cancel Event; `admission/propagation.ts` `throwReading`).
  */
-function handOn(program: Program, throws: readonly Element[], fuel: number, scope: ElementId | null): string | null {
+function handOn(
+  program: Program, interrupts: (payload: ScopePayload) => boolean, throws: readonly Element[], fuel: number, scope: ElementId | null,
+): string | null {
   if (fuel === 0 || scope === null) return null;
   const retaining = programElement(program, scope);
   if (retaining === null) return null;
   if ((elementEnvelope(retaining)?.compensationHandlers.length ?? 0) > 0) return null;
   const parent = elementHeader(retaining).parent;
   switch (program.options.implicitCompensation) {
-    case ImplicitCompensation.Refused:
-      if (throws.some((thrower) => elementHeader(thrower).parent === parent)) return "compensation.implicit";
-      return handOn(program, throws, fuel - 1, parent);
+    case ImplicitCompensation.Refused: {
+      const held = elementScope(retaining);
+      const once = held !== null && interrupts(held[1]);
+      const takes = (thrower: Element): boolean => {
+        const levels = reachedFrom(program, program.elements.length + 1, elementHeader(thrower).parent);
+        return levels.includes(parent) && !(once && levels.includes(scope));
+      };
+      if (throws.some(takes)) return "compensation.implicit";
+      return handOn(program, interrupts, throws, fuel - 1, parent);
+    }
     case ImplicitCompensation.EverySubProcess:
-      return handOn(program, throws, fuel - 1, parent);
+      return handOn(program, interrupts, throws, fuel - 1, parent);
   }
   return assertNever(program.options.implicitCompensation);
 }
 
-export function nestedCompensation(program: Program, throws: readonly Element[], header: Header, envelope: Envelope): string | null {
-  return envelope.compensationHandlers.length === 0 ? null : handOn(program, throws, program.elements.length + 1, header.parent);
-}
-
-/**
- * BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be
- * performed before compensation of A if that particular Event occurred." Compensation orders B's handler first whenever
- * a path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the
- * Event occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary
- * Event it starts at, one that `transits` does not pass; a compensable B whose origins include a boundary of a
- * compensable A and anything else is refused, since its record cannot show which arrival it stems from.
- */
-export function boundaryDependency(program: Program, header: Header, envelope: Envelope): string | null {
-  const origins = program.elements
-    .flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.id)])
-    .filter((id) => !transits(program, id) && flowReaches(program, [id], header.id));
-  const hosts = origins.map((origin) => {
-    const found = programBoundary(program, origin);
-    return found === null ? null : elementHeader(found[0]).id;
-  });
-  const compensable = (host: ElementId): boolean => {
-    const element = programElement(program, host);
-    return element !== null && (elementEnvelope(element)?.compensationHandlers.length ?? 0) > 0;
-  };
-  return envelope.compensationHandlers.length > 0 &&
-      hosts.some((host) => host !== null && compensable(host) && hosts.some((other) => other !== host))
-    ? "compensation.dependency.boundary"
-    : null;
+export function nestedCompensation(
+  program: Program, interrupts: (payload: ScopePayload) => boolean, throws: readonly Element[], header: Header, envelope: Envelope,
+): string | null {
+  return envelope.compensationHandlers.length === 0 ? null : handOn(program, interrupts, throws, program.elements.length + 1, header.parent);
 }

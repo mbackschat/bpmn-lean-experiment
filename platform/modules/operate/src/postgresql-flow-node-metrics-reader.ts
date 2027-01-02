@@ -2,65 +2,80 @@ import { Buffer } from "node:buffer";
 
 import {
   decodeDeployedDefinitionVersion,
-  FlowNodeMetricsResultKind,
+  ProcessStatus,
+  ProcessStop,
+  publicAgedReadings,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
   FlowNodeMetricsResult,
+  ProjectionFreshness,
+  ProjectionRead,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
+import { tooManyForMetrics, unavailableFlowNodeMetrics } from "./flow-node-metrics-aggregation-service.js";
+import type { FlowNodeMetricsAnswer } from "./flow-node-metrics-aggregation-service.js";
+import { FlowNodeMetricsTally, noStepTotals } from "./flow-node-metrics-tally.js";
+import type { StepTotals } from "./flow-node-metrics-tally.js";
 import {
-  ExecutionPublicationReconciliationKind,
-} from "./execution-publication-reconciliation-service.js";
-import {
-  createEmptyExecutionPublicationProjection,
-  projectionIdentityFromRegistration,
-} from "./execution-publication-projection.js";
-import { FlowNodeMetricsAggregationService } from "./flow-node-metrics-aggregation-service.js";
-import {
-  createEmptyFlowNodeOccurrenceProjection,
   FlowNodeOccurrenceProjectionStatus,
-  occurrenceIdentityFromRegistration,
 } from "./flow-node-occurrence-projection.js";
 import {
-  FlowNodeOccurrenceReconciliationKind,
-} from "./flow-node-occurrence-reconciliation-service.js";
-import {
-  decodePostgresqlOccurrenceSnapshotRow,
+  decodeRegistration,
 } from "./flow-node-occurrence-storage.js";
-import type {
-  PostgresqlOccurrenceSnapshot,
-} from "./flow-node-occurrence-storage.js";
+import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
   PostgresqlProjectionReadKind,
+  ProjectionNotCurrentError,
   requireProjectionMaximumAge,
+  stateConfirmedAt,
+  stateConfirmedAtSql,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
 import type { PostgresqlProjectionRead } from "./postgresql-projection-read.js";
+import { postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
+import { decodeStepContribution, stoppedColumns } from "./step-contribution.js";
+import type { StepContribution } from "./step-contribution.js";
+
+/** How many instances that the totals do not hold one statistics answer takes. */
+export const maximumOpenStoredInstances = 1_000;
+const nothingKnown = "The platform cannot count the steps of any Process instance of this version at the moment. This usually passes by itself while the engine answers. Where it does not, the Incidents page or the platform's log names the instances.";
 
 /** Configuration for one exact-definition PostgreSQL metrics reader. */
 export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
   /** Caller-owned runtime. Constructing or closing the reader never changes its lifecycle. */
   runtime: PostgresqlRuntime;
-  /** Required positive safe-integer age bound for every nonterminal projection watermark. */
+  /** From which age on the steps of an instance that has not ended are told as old, and for how long one that nobody read counts as new, a positive safe integer. */
   maxAgeMs: number;
 }>;
 
 /**
- * Aggregates one exact-definition population captured and verified by one SQL statement.
+ * Answers the statistics of one exact definition version from one SQL statement, and so from one PostgreSQL snapshot.
  *
- * The statement fixes the population head, registrations, E1 projections, occurrence projections,
- * and database clock in one PostgreSQL snapshot. An empty exact population is available with empty
- * metrics. Missing, stale, future-dated, incomplete, corrupt, or over-limit retained facts fail
- * closed as `Unavailable`; a database query failure still propagates as infrastructure failure.
- * Returned values are detached, and this reader neither owns nor closes the supplied runtime.
+ * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
+ * comes with its stored contribution, whose steps must be whole at its revision and confirmed there. So each counts at one moment of its
+ * own, however long ago: the age of the answer is that of the oldest one, and `aged` says how many are older than the maximum age. No history is read. An instance
+ * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
+ * steps were not read in full, or not counted yet by recovery, which cannot count damaged ones and then names the instance, or were last confirmed at a time that is not known, as after an update, or still to come, adds nothing and is
+ * only told of, so that it does not take away the numbers of the others; where that is so of each, there is no answer, unless all are new. One of whose steps some can no longer be reached is only
+ * told of too, however long ago that was. One that is closed without a stored end counts as it was read last. An
+ * empty exact population is available with empty metrics. Records of instances that are lost are told of by their number, with
+ * every version, since nobody knows which one they ran, until somebody has dealt with the loss. A version goes on telling of those
+ * that its totals still count: they may stand in them twice. Other missing, corrupt, or
+ * over-limit retained facts fail closed as `Unavailable`; a database query failure still propagates as infrastructure
+ * failure. The result carries the cause of what nobody expects, a stored value no writer leaves, which is judged for
+ * every member first, so that it is reported also while another member is only not current. Damage in the history of an
+ * instance that is already counted is not seen here. Returned values are detached, and this reader neither owns nor closes
+ * the supplied runtime.
  */
 export class PostgresqlFlowNodeMetricsReader {
   readonly #runtime: PostgresqlRuntime;
@@ -86,17 +101,29 @@ export class PostgresqlFlowNodeMetricsReader {
       ],
     });
     try {
-      return await decodeMetricsRead(result.rows, definition, this.#maxAgeMs);
-    } catch {
-      return unavailableProjectionRead();
+      return decodeMetricsRead(result.rows, definition, this.#maxAgeMs);
+    } catch (error: unknown) {
+      return unavailableProjectionRead(error);
     }
   }
 }
 
+/** The answer of the metrics route that `read` amounts to. */
+export function flowNodeMetricsAnswer(
+  read: PostgresqlProjectionRead<FlowNodeMetricsResult>,
+): FlowNodeMetricsAnswer | ProjectionRead<FlowNodeMetricsResult> {
+  return read.kind === PostgresqlProjectionReadKind.Available
+    ? read.read
+    : unavailableFlowNodeMetrics(read.kind === PostgresqlProjectionReadKind.Unavailable ? read : {});
+}
+
+const { contributions, population, steps } = postgresqlStepStatisticsTables;
+const exactVersion = "process_id = $1 AND definition_version = $2 AND source_sha256 = $3";
+
 /**
- * The limit of 101 is an overflow sentinel for the public 100-instance metrics ceiling. Keeping the
- * population cut and every projection pair in this statement prevents a registration committed
- * before the read from being omitted by a later per-instance query.
+ * One more row than the limit tells that there are too many. Keeping the population cut, the totals and every other
+ * instance's facts in this statement prevents an instance that is registered or finishes meanwhile from being left out or
+ * counted twice. The totals stand in the first row alone.
  */
 const metricsReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -107,7 +134,7 @@ const metricsReadSql = `
     FROM bpmn_platform.operate_incident_snapshot_control
     WHERE singleton = true
   ),
-  exact_population AS MATERIALIZED (
+  open_population AS MATERIALIZED (
     SELECT p.*
     FROM bpmn_platform.operate_process_instances AS p
     CROSS JOIN population_control AS control
@@ -115,14 +142,66 @@ const metricsReadSql = `
       AND p.process_id = $1
       AND p.definition_version = $2
       AND p.source_sha256 = $3
+      AND NOT p.counted
     ORDER BY p.population_ordinal
-    LIMIT 101
+    LIMIT ${String(maximumOpenStoredInstances + 1)}
+  ),
+  members AS MATERIALIZED (
+    SELECT
+      p.*,
+      row_number() OVER (ORDER BY p.population_ordinal) AS place,
+      contribution.contribution_json,
+      execution.status AS execution_status,
+      execution.head_revision AS execution_head_revision,
+      execution.producer_head_revision AS execution_producer_head_revision,
+      occurrence.status AS occurrence_status,
+      occurrence.head_revision AS occurrence_head_revision,
+      occurrence.producer_head_revision AS occurrence_producer_head_revision,
+      execution.current_process_status AS execution_process_status,
+      execution.current_stopped AS execution_stopped,
+      ${stateConfirmedAtSql("p", "execution")} AS confirmed_at_epoch_ms
+    FROM open_population AS p
+    LEFT JOIN ${contributions} AS contribution
+      ON contribution.process_instance_id = p.process_instance_id
+    LEFT JOIN bpmn_platform.operate_execution_publications AS execution
+      ON execution.process_instance_id = p.process_instance_id
+    LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+      ON occurrence.process_instance_id = p.process_instance_id
   )
   SELECT
     clock.now_epoch_ms::text,
     control.population_head::text,
     (SELECT count(*)::text FROM bpmn_platform.operate_process_instances) AS registration_count,
-    (SELECT count(*)::text FROM exact_population) AS exact_population_count,
+    (SELECT operate_records::text FROM bpmn_platform.lost_instance_records) AS lost_records,
+    (SELECT readings.last_answer_at_epoch_ms::text FROM (${readingsContextSql}) AS readings) AS last_answer_at_epoch_ms,
+    (
+      SELECT count(*)::text
+      FROM bpmn_platform.operate_process_instances AS exact
+      WHERE exact.population_ordinal <= (SELECT population_head FROM population_control) AND ${exactVersion}
+    ) AS exact_population_count,
+    CASE WHEN COALESCE(p.place, 1) = 1 THEN (
+      SELECT jsonb_build_object(
+        'instances', total.instances::text,
+        'stopped_by_engine', total.stopped_by_engine::text,
+        'ended_outside_engine', total.ended_outside_engine::text,
+        'stopped_unknown', total.stopped_unknown::text,
+        'without_steps', total.without_steps::text,
+        'with_gap', total.with_gap::text,
+        'released', total.released::text
+      )
+      FROM ${population} AS total
+      WHERE ${exactVersion}
+    ) END AS population_totals,
+    CASE WHEN COALESCE(p.place, 1) = 1 THEN COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'element_id_hex', encode(total.element_id, 'hex'),
+        'open_count', total.open_count::text,
+        'completed_count', total.completed_count::text,
+        'cancelled_count', total.cancelled_count::text
+      ))
+      FROM ${steps} AS total
+      WHERE ${exactVersion}
+    ), '[]'::jsonb) END AS step_totals,
     p.ordinal::text AS registration_ordinal,
     p.population_ordinal::text,
     p.process_instance_id,
@@ -132,145 +211,148 @@ const metricsReadSql = `
     p.public_identity_json,
     p.process_locator,
     p.observation,
-    e.identity_json AS execution_identity_json,
-    e.status AS execution_status,
-    e.head_revision::text AS execution_head_revision,
-    e.producer_head_revision::text AS execution_producer_head_revision,
-    e.current_json AS execution_current_json,
-    e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms,
-    e.current_process_status,
-    o.identity_json AS occurrence_identity_json,
-    o.status AS occurrence_status,
-    o.head_revision::text AS occurrence_head_revision,
-    o.producer_head_revision::text AS occurrence_producer_head_revision,
-    o.last_complete_observed_at_epoch_ms::text AS occurrence_observed_at_epoch_ms,
-    COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'from_revision', b.from_revision::text,
-        'through_revision', b.through_revision::text,
-        'command_id_hex', encode(b.command_id, 'hex'),
-        'batch_json', b.batch_json
-      ) ORDER BY b.from_revision)
-      FROM bpmn_platform.operate_execution_publication_batches AS b
-      WHERE b.process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) AS execution_batches,
-    COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'revision', r.revision::text,
-        'batch_from_revision', r.batch_from_revision::text,
-        'record_json', r.record_json
-      ) ORDER BY r.revision)
-      FROM bpmn_platform.operate_execution_publication_records AS r
-      WHERE r.process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) AS execution_records,
-    COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'from_revision', b.from_revision::text,
-        'through_revision', b.through_revision::text,
-        'command_id_hex', encode(b.command_id, 'hex'),
-        'batch_json', b.batch_json
-      ) ORDER BY b.from_revision)
-      FROM bpmn_platform.operate_flow_node_occurrence_batches AS b
-      WHERE b.process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) AS occurrence_batches,
-    COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'start_revision', n.start_revision::text,
-        'start_index', n.start_index::text,
-        'occurrence_json', n.occurrence_json
-      ) ORDER BY n.start_revision, n.start_index)
-      FROM bpmn_platform.operate_flow_node_occurrences AS n
-      WHERE n.hosting_process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) AS occurrence_rows
+    p.registered_at_epoch_ms::text,
+    p.contribution_json,
+    p.execution_status,
+    p.execution_process_status,
+    p.execution_stopped,
+    p.execution_head_revision::text,
+    p.execution_producer_head_revision::text,
+    p.occurrence_status,
+    p.occurrence_head_revision::text,
+    p.occurrence_producer_head_revision::text,
+    p.confirmed_at_epoch_ms::text
   FROM statement_clock AS clock
   LEFT JOIN population_control AS control ON true
-  LEFT JOIN exact_population AS p ON true
-  LEFT JOIN bpmn_platform.operate_execution_publications AS e
-    ON e.process_instance_id = p.process_instance_id
-  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS o
-    ON o.process_instance_id = p.process_instance_id
+  LEFT JOIN members AS p ON true
   ORDER BY p.population_ordinal ASC NULLS LAST
 `;
 
-async function decodeMetricsRead(
+function decodeMetricsRead(
   rows: readonly MetricsReadRow[],
   definition: DeployedDefinitionVersion,
   maxAgeMs: number,
-): Promise<PostgresqlProjectionRead<FlowNodeMetricsResult>> {
+): PostgresqlProjectionRead<FlowNodeMetricsResult> {
   const first = rows[0];
   if (first === undefined) throw new TypeError("metrics statement returned no context");
   const nowEpochMs = nonnegative(first.now_epoch_ms);
   const populationHead = nonnegative(first.population_head);
-  if (nonnegative(first.registration_count) !== populationHead) {
-    throw new TypeError("metrics population control drifted");
+  const everLost = populationHead - nonnegative(first.registration_count);
+  if (everLost < 0) throw new TypeError("metrics population control drifted");
+  const open = first.registration_ordinal === null ? [] : rows;
+  if (open.length > maximumOpenStoredInstances) return { kind: PostgresqlProjectionReadKind.Unavailable, why: tooManyForMetrics(maximumOpenStoredInstances) };
+  const totals = decodeTotals(first);
+  // The totals go on counting an instance whose record is lost, also beside itself once it is registered again.
+  const withoutRecord = totals.instances + open.length - nonnegative(first.exact_population_count);
+  if (withoutRecord < 0 || withoutRecord > everLost) {
+    throw new TypeError("metrics totals and the instances beside them are not the population");
   }
-  const populationCount = nonnegative(first.exact_population_count);
-  if (populationCount > 100) throw new TypeError("metrics population ceiling exceeded");
-  if (populationCount === 0) {
-    if (rows.length !== 1 || first.registration_ordinal !== null) {
-      throw new TypeError("empty population retained a member row");
-    }
-    return available(await aggregate(definition, []), nowEpochMs, maxAgeMs);
-  }
-  if (rows.length !== populationCount) throw new TypeError("metrics population is incomplete");
 
-  const snapshots: PostgresqlOccurrenceSnapshot[] = [];
-  const observedAt: number[] = [];
   const ordinals = new Set<number>();
-  for (const row of rows) {
-    const snapshot = decodePostgresqlOccurrenceSnapshotRow(row);
-    requireExactRegistration(row, snapshot, definition, populationHead, ordinals);
-    if (snapshot.registration.observation === "indeterminate") {
-      throw new TypeError("indeterminate registration cannot prove metrics coverage");
+  const members = open.map((row) => {
+    const member = decodeMember(row);
+    requireExactRegistration(row, member.registration, definition, populationHead, ordinals);
+    return { ...member, row };
+  });
+  const tally = new FlowNodeMetricsTally(totals);
+  const confirmed: number[] = [];
+  let isAnyCounted = totals.instances > 0;
+  let isAnyLeftOutForLong = false;
+  let observedAfterEpochMs = nowEpochMs;
+  for (const { registration, contribution, row } of members) {
+    if (registration.observation === "indeterminate") {
+      throw new ProjectionNotCurrentError("Nobody knows whether one of the Process instances of this version is still open.");
     }
-    if (snapshot.execution === null || snapshot.occurrence === null) {
-      throw new TypeError("metrics projection pair is incomplete");
+    const isWhole = contribution !== null && isReadInFull(row, registration, contribution);
+    const confirmedAt = !isWhole || isSettled(contribution) ? null : stateConfirmedAt(row.confirmed_at_epoch_ms, nowEpochMs);
+    if (!isWhole || typeof confirmedAt === "string") {
+      tally.addUnread();
+      const newSinceEpochMs = contribution === null ? registrationOfNew(row, nowEpochMs, maxAgeMs) : null;
+      // Nothing is known of a new one since its registration. The age of an old one is not that of the sum, which goes on without it.
+      if (newSinceEpochMs === null) isAnyLeftOutForLong = true;
+      else observedAfterEpochMs = Math.min(observedAfterEpochMs, newSinceEpochMs);
+      continue;
     }
-    const executionObserved = nonnegative(row.execution_observed_at_epoch_ms);
-    const occurrenceObserved = nonnegative(row.occurrence_observed_at_epoch_ms);
-    if (
-      snapshot.execution.status !== ExecutionPublicationProjectionStatus.Healthy ||
-      snapshot.execution.current === null ||
-      snapshot.execution.headRevision !== snapshot.execution.producerHeadRevision ||
-      snapshot.occurrence.status !== FlowNodeOccurrenceProjectionStatus.Healthy ||
-      snapshot.occurrence.headRevision !== snapshot.occurrence.producerHeadRevision ||
-      snapshot.occurrence.headRevision !== snapshot.execution.headRevision ||
-      row.current_process_status !== snapshot.execution.current.state.status ||
-      executionObserved > nowEpochMs ||
-      occurrenceObserved > nowEpochMs
-    ) {
-      throw new TypeError("metrics projection pair is not complete and aligned");
-    }
-    const terminal = snapshot.registration.observation === "closed" &&
-      (snapshot.execution.current.state.status === "completed" ||
-        snapshot.execution.current.state.status === "cancelled" ||
-        snapshot.execution.current.state.status === "failed") &&
-      snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null);
-    if (snapshot.registration.observation === "closed" && !terminal) {
-      throw new TypeError("closed metrics projection pair is not terminal");
-    }
-    if (!terminal) observedAt.push(executionObserved, occurrenceObserved);
-    snapshots.push(snapshot);
+    if (confirmedAt !== null) confirmed.push(confirmedAt);
+    isAnyCounted = true;
+    tally.add(contribution);
   }
-  if (snapshots.length !== populationCount || ordinals.size !== populationCount) {
-    throw new TypeError("metrics population membership drifted");
+  if (isAnyLeftOutForLong && !isAnyCounted) throw new ProjectionNotCurrentError(nothingKnown);
+  observedAfterEpochMs = confirmed.reduce((oldest, epochMs) => Math.min(oldest, epochMs), observedAfterEpochMs);
+  const aged = publicAgedReadings(confirmed, {
+    openInstances: members.filter(({ contribution, registration }) => contribution === null ? registration.observation !== "closed" : !contribution.final).length,
+    // What is counted was read, so nothing is told as read earlier than that.
+    lastReadingEpochMs: confirmed.reduce((last, epochMs) => Math.max(last, epochMs), Math.min(nowEpochMs, nonnegative(first.last_answer_at_epoch_ms))),
+    nowEpochMs, maxAgeMs,
+  });
+  return available(tally.result(definition, { lostRecords: Math.max(nonnegative(first.lost_records), withoutRecord), aged }), { observedAfterEpochMs, nowEpochMs, maxAgeMs });
+}
+
+function decodeTotals(row: MetricsReadRow): StepTotals {
+  const steps = objects(row.step_totals).map((total): StepTotals["steps"][number] => [
+    exactByteText(Buffer.from(exactText(total.element_id_hex), "hex")),
+    nonnegative(total.open_count), nonnegative(total.completed_count), nonnegative(total.cancelled_count),
+  ]);
+  if (row.population_totals === null) {
+    if (steps.length > 0) throw new TypeError("metrics step totals have no population");
+    return noStepTotals;
   }
-  const observedAfterEpochMs = observedAt.length === 0
-    ? nowEpochMs
-    : Math.min(...observedAt);
-  if (nowEpochMs - observedAfterEpochMs > maxAgeMs) {
-    throw new TypeError("metrics projection freshness expired");
-  }
-  return available(
-    await aggregate(definition, snapshots),
-    observedAfterEpochMs,
-    maxAgeMs,
-  );
+  const [total] = objects([row.population_totals]);
+  return {
+    instances: nonnegative(total!.instances),
+    stopped: {
+      [ProcessStop.StoppedByEngine]: nonnegative(total![stoppedColumns[ProcessStop.StoppedByEngine]]),
+      [ProcessStop.EndedOutsideEngine]: nonnegative(total![stoppedColumns[ProcessStop.EndedOutsideEngine]]),
+      [ProcessStop.StoppedUnknown]: nonnegative(total![stoppedColumns[ProcessStop.StoppedUnknown]]),
+    },
+    withoutSteps: nonnegative(total!.without_steps),
+    withGap: nonnegative(total!.with_gap),
+    released: nonnegative(total!.released),
+    steps,
+  };
+}
+
+/** One instance beside the totals: what it adds, or `null` where nothing is counted of it. */
+function decodeMember(row: MetricsReadRow): Readonly<{ registration: OperateProcessRegistration; contribution: StepContribution | null }> {
+  return {
+    registration: decodeRegistration(row),
+    contribution: row.contribution_json === null ? null : decodeStepContribution(row.contribution_json),
+  };
+}
+
+/** When an instance was registered of which nothing could be read yet, `null` where that is too long ago, or where a fault or nobody tells when. */
+function registrationOfNew(row: MetricsReadRow, nowEpochMs: number, maxAgeMs: number): number | null {
+  const isWithoutFault = row.occurrence_status === null &&
+    (row.execution_status === null || row.execution_status === ExecutionPublicationProjectionStatus.Healthy);
+  if (!isWithoutFault || row.registered_at_epoch_ms === null) return null;
+  const registeredAtEpochMs = nonnegative(row.registered_at_epoch_ms);
+  return registeredAtEpochMs <= nowEpochMs && nowEpochMs - registeredAtEpochMs <= maxAgeMs ? registeredAtEpochMs : null;
+}
+
+/** Nothing can be added to a final instance or to one with a gap. */
+function isSettled(contribution: StepContribution): boolean {
+  return contribution.final || contribution.gap !== undefined;
+}
+
+/**
+ * Whether the steps of an instance were whole at the revision that `contribution` was counted at, which they still stand at. The execution may
+ * have gone on since, even to its end: the instance then counts as it was, and so does one that is closed and whose end was never read. One
+ * whose end is stored at that revision lacks the end of a step.
+ */
+function isReadInFull(row: MetricsReadRow, registration: OperateProcessRegistration, contribution: StepContribution): boolean {
+  if (isSettled(contribution)) return true;
+  const { headRevision } = contribution;
+  const executionHead = row.execution_head_revision === null ? 0 : nonnegative(row.execution_head_revision);
+  const isOver = row.execution_process_status !== ProcessStatus.Running || row.execution_stopped !== null;
+  return row.execution_status === ExecutionPublicationProjectionStatus.Healthy && row.occurrence_status === FlowNodeOccurrenceProjectionStatus.Healthy &&
+    executionHead >= headRevision &&
+    [row.occurrence_head_revision, row.occurrence_producer_head_revision].every((head) => head !== null && nonnegative(head) === headRevision) &&
+    !(registration.observation === "closed" && isOver && executionHead === headRevision);
 }
 
 function requireExactRegistration(
   row: MetricsReadRow,
-  snapshot: PostgresqlOccurrenceSnapshot,
+  registration: OperateProcessRegistration,
   definition: DeployedDefinitionVersion,
   populationHead: number,
   ordinals: Set<number>,
@@ -279,78 +361,35 @@ function requireExactRegistration(
   if (
     populationOrdinal > populationHead ||
     ordinals.has(populationOrdinal) ||
-    exactByteText(row.process_instance_id) !== snapshot.registration.instance.processInstanceId ||
+    exactByteText(row.process_instance_id) !== registration.instance.processInstanceId ||
     exactByteText(row.process_id) !== definition.processId ||
     positive(row.definition_version) !== definition.version ||
     exactText(row.source_sha256) !== definition.source.sha256 ||
-    JSON.stringify(snapshot.registration.instance.definition) !== JSON.stringify(definition)
+    JSON.stringify(registration.instance.definition) !== JSON.stringify(definition)
   ) {
     throw new TypeError("metrics registration drifted from the exact-definition cut");
   }
   ordinals.add(populationOrdinal);
 }
 
-async function aggregate(
-  definition: DeployedDefinitionVersion,
-  snapshots: readonly PostgresqlOccurrenceSnapshot[],
-): Promise<FlowNodeMetricsResult> {
-  const byId = new Map(snapshots.map((snapshot) => [
-    snapshot.registration.instance.processInstanceId,
-    snapshot,
-  ]));
-  const service = new FlowNodeMetricsAggregationService({
-    definitions: { get: async () => structuredClone(definition) },
-    population: {
-      listExactDefinitionVersion: async () => snapshots.map(({ registration }) =>
-        structuredClone(registration)),
-    },
-    executions: {
-      reconcile: async (processInstanceId) => {
-        const snapshot = byId.get(processInstanceId);
-        return snapshot === undefined
-          ? { kind: ExecutionPublicationReconciliationKind.NotFound }
-          : {
-              kind: ExecutionPublicationReconciliationKind.Available,
-              projection: snapshot.execution ?? createEmptyExecutionPublicationProjection(
-                projectionIdentityFromRegistration(snapshot.registration),
-              ),
-            };
-      },
-    },
-    occurrences: {
-      reconcile: async (registration) => {
-        const snapshot = byId.get(registration.instance.processInstanceId)!;
-        return {
-          kind: FlowNodeOccurrenceReconciliationKind.Available,
-          projection: snapshot.occurrence ?? createEmptyFlowNodeOccurrenceProjection(
-            occurrenceIdentityFromRegistration(registration),
-          ),
-        };
-      },
-    },
-  });
-  const result = await service.get({
-    processId: definition.processId,
-    version: definition.version,
-  });
-  if (result === null || result.kind !== FlowNodeMetricsResultKind.Available) {
-    throw new TypeError("validated metrics cut did not aggregate");
-  }
-  return result;
-}
-
 function available(
   value: FlowNodeMetricsResult,
-  observedAfterEpochMs: number,
-  maxAgeMs: number,
+  freshness: ProjectionFreshness,
 ): PostgresqlProjectionRead<FlowNodeMetricsResult> {
   return {
     kind: PostgresqlProjectionReadKind.Available,
     read: {
       value: structuredClone(value),
-      freshness: { observedAfterEpochMs, maxAgeMs },
+      freshness,
     },
   };
+}
+
+function objects(value: unknown): readonly PostgresqlRow[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "object" || item === null)) {
+    throw new TypeError("metrics totals are invalid");
+  }
+  return value as readonly PostgresqlRow[];
 }
 
 function exactText(value: unknown): string {
@@ -370,7 +409,7 @@ function exactByteText(value: unknown): string {
   if (!(value instanceof Uint8Array) || value.byteLength === 0) {
     throw new TypeError("metrics byte text is invalid");
   }
-  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(value);
+  const decoded = decodeExactText(value);
   if (!Buffer.from(decoded, "utf8").equals(Buffer.from(value))) {
     throw new TypeError("metrics byte text is not exact UTF-8");
   }
@@ -402,14 +441,25 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   now_epoch_ms: unknown;
   population_head: unknown;
   registration_count: unknown;
+  last_answer_at_epoch_ms: unknown;
   exact_population_count: unknown;
+  population_totals: unknown;
+  step_totals: unknown;
   registration_ordinal: unknown;
   population_ordinal: unknown;
   process_instance_id: unknown;
   process_id: unknown;
   definition_version: unknown;
   source_sha256: unknown;
-  execution_observed_at_epoch_ms: unknown;
-  occurrence_observed_at_epoch_ms: unknown;
-  current_process_status: unknown;
+  registered_at_epoch_ms: unknown;
+  contribution_json: unknown;
+  execution_status: unknown;
+  execution_process_status: unknown;
+  execution_stopped: unknown;
+  execution_head_revision: unknown;
+  execution_producer_head_revision: unknown;
+  occurrence_status: unknown;
+  occurrence_head_revision: unknown;
+  occurrence_producer_head_revision: unknown;
+  confirmed_at_epoch_ms: unknown;
 }>;

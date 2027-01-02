@@ -106,19 +106,20 @@ const admitModel: CorpusAdmitter = async (model, bytes, scenario) => {
   return corpusAdmission(await readSourceFor(found.relativePath, source, found.document.profile));
 };
 
-/** Every discovered source by what admission reads: its profile, bytes and the overlay and decisions it binds. */
+/** What admission reads of a source: its profile, its bytes and the overlay and decisions it binds. */
+const sourceIdentity = (profile: string, source: CorpusScenario["sources"][number]): string =>
+  [profile, source.relativePath, source.sha256, source.sourceOverlay?.sha256 ?? "", ...(source.decisions ?? []).map(({ sha256 }) => sha256)].join("\0");
 const sourceDefinitions = new Map<string, { found: DiscoveredScenario; definition: SourceDefinition }>(discovered.flatMap((found) =>
   (found.kind === DiscoveredKind.Scenario ? [found.document.bpmn] : found.document.definitions.map(({ bpmn }) => bpmn))
     .map((definition): [string, { found: DiscoveredScenario; definition: SourceDefinition }] =>
-      [`${found.document.profile}\0${definition.relativePath}\0${definition.sha256}`, { found, definition }])));
+      [sourceIdentity(found.document.profile, definition), { found, definition }])));
 const sourceAdmissions = new Map<string, Promise<CorpusAdmission>>();
 
 /** The kernel's admission of one scenario source under the scenario's profile, once per distinct source. */
 export const admitSource: CorpusSourceAdmitter = (scenario, source) => {
-  const key = `${scenario.profile}\0${source.relativePath}\0${source.sha256}`;
-  const known = sourceDefinitions.get(key);
+  const identity = sourceIdentity(scenario.profile, source);
+  const known = sourceDefinitions.get(identity);
   assert.ok(known !== undefined, `${scenario.relativePath} binds no discovered source ${source.relativePath}`);
-  const identity = `${key}\0${known.definition.sourceOverlay?.sha256 ?? ""}\0${(known.definition.decisions ?? []).map(({ sha256 }) => sha256).join(",")}`;
   const admission = sourceAdmissions.get(identity) ??
     readSourceFor(known.found.relativePath, known.definition, known.found.document.profile).then(corpusAdmission);
   sourceAdmissions.set(identity, admission);

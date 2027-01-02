@@ -188,7 +188,7 @@
               "const": "committed"
             },
             "target": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             }
           }
         },

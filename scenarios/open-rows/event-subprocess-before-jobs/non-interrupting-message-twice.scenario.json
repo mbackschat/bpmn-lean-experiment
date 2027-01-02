@@ -1,0 +1,126 @@
+{
+  "kind": "scenario",
+  "id": "event-subprocess-before-jobs-non-interrupting-message-twice",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "event-subprocess-before-jobs-non-interrupting-message",
+    "relativePath": "scenarios/open-rows/event-subprocess-before-jobs/non-interrupting-message.bpmn",
+    "sha256": "6c8d066b9f83ab2f7205ec7eb305e8a8dc9bf865d5790c5615c00c63768b3c98",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Start_Amended",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Amended",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_OrderAmended"
+        }
+      }
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s03-deliver-Start_Amended",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Amended",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_OrderAmended"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s04-run-Amend-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Amend",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s05-run-Amend-job-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Amend",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-Revise",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Revise",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s07-complete-Revise-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Revise",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s08-complete-Register",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCreateConcurrentExecution.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

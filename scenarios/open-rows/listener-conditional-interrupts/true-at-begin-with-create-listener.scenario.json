@@ -1,0 +1,68 @@
+{
+  "kind": "scenario",
+  "id": "listener-conditional-interrupts-true-at-begin-with-create-listener",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-conditional-interrupts-true-at-begin-create-listener",
+    "relativePath": "scenarios/open-rows/listener-conditional-interrupts/true-at-begin-create-listener.bpmn",
+    "sha256": "132d90c0110be7c865d94c64d6e510fc19799144e99505bb565126d05a06944e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "ready",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Handler_Ready",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Ready",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Host_Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Host_Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 Table 10.95"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/operation/AbstractEventAtomicOperation.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityExecute.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/UserTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/TaskEntity.java"
+    ]
+  }
+}

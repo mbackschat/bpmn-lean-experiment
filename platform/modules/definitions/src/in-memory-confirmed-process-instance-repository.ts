@@ -8,18 +8,23 @@ import type {
   ConfirmedProcessInstanceRepository,
   ConfirmedProcessInstanceReservationResult,
   ConfirmedProcessInstanceSubscriber,
+  ConfirmedProcessInstanceStart,
+  DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
+  holdsStart,
   requireAllowedTransition,
-  requireDirectEvidencePair,
-  sameIntent,
-  samePublication,
-  sameStartCommandBytes,
+  requireDirectEvidence,
+  sameConfirmedRecord,
+  sameStart,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
   snapshotRecord,
+  starterMember,
+  takenOver,
 } from "./confirmed-process-instance-values.js";
 
 /** Focused-test repository with the same closed transitions as the SQLite owner. */
@@ -29,12 +34,15 @@ export class InMemoryConfirmedProcessInstanceRepository
 
   async confirm(
     publication: ConfirmedProcessInstancePublication,
+    intent: DirectProcessInstanceIntent | null = null,
+    starter?: InstanceStarter,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return this.#insert(
       publication,
-      null,
+      intent === null ? null : snapshotDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
+      starter,
     );
   }
 
@@ -46,6 +54,7 @@ export class InMemoryConfirmedProcessInstanceRepository
       snapshotDirectIntent(reservation.intent),
       snapshotStartCommandBytes(reservation.startCommandBytes),
       ConfirmedProcessInstanceState.Reserved,
+      reservation.starter,
     );
   }
 
@@ -56,7 +65,7 @@ export class InMemoryConfirmedProcessInstanceRepository
     return record === undefined ? null : snapshotRecord(record);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
+  async listForReconciliation(): Promise<ReadonlyArray<string>> {
     return [...this.#records.values()]
       .filter((record) =>
         record.state === ConfirmedProcessInstanceState.Reserved ||
@@ -70,10 +79,10 @@ export class InMemoryConfirmedProcessInstanceRepository
         const rightId = right.instance.processInstanceId;
         return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
       })
-      .map(snapshotRecord);
+      .map(({ instance }) => instance.processInstanceId);
   }
 
-  async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
+  async listConfirmed(): Promise<ReadonlyArray<string>> {
     return [...this.#records.values()]
       .filter((record) => record.state === ConfirmedProcessInstanceState.Confirmed)
       .sort((left, right) => {
@@ -81,17 +90,17 @@ export class InMemoryConfirmedProcessInstanceRepository
         const rightId = right.instance.processInstanceId;
         return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
       })
-      .map(snapshotRecord);
+      .map(({ instance }) => instance.processInstanceId);
   }
 
   async compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceState,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    requireAllowedTransition(expected, next);
+    requireAllowedTransition(judged.state, next);
+    const { processInstanceId } = judged.instance;
     const existing = this.#records.get(processInstanceId);
-    if (existing === undefined || existing.state !== expected) {
+    if (existing === undefined || !sameConfirmedRecord(existing, judged)) {
       return null;
     }
     const updated = {
@@ -105,14 +114,28 @@ export class InMemoryConfirmedProcessInstanceRepository
     return snapshotRecord(updated);
   }
 
+  async takeOver(
+    judged: ConfirmedProcessInstanceRecord,
+    held: ConfirmedProcessInstanceStart,
+  ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const taking = takenOver(judged, held);
+    const { processInstanceId } = judged.instance;
+    const existing = this.#records.get(processInstanceId);
+    if (existing === undefined || !sameConfirmedRecord(existing, judged)) return null;
+    this.#records.set(processInstanceId, taking);
+    return snapshotRecord(taking);
+  }
+
   async acknowledge(
-    processInstanceId: string,
+    delivered: ConfirmedProcessInstanceRecord,
     subscriber: ConfirmedProcessInstanceSubscriber,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const { processInstanceId } = delivered.instance;
     const existing = this.#records.get(processInstanceId);
     if (
       existing === undefined ||
-      existing.state !== ConfirmedProcessInstanceState.Confirmed
+      existing.state !== ConfirmedProcessInstanceState.Confirmed ||
+      !sameStart(existing, delivered)
     ) {
       return null;
     }
@@ -131,16 +154,13 @@ export class InMemoryConfirmedProcessInstanceRepository
     intent: ConfirmedProcessInstanceRecord["intent"],
     startCommandBytes: ConfirmedProcessInstanceRecord["startCommandBytes"],
     state: ConfirmedProcessInstanceState,
+    starter: InstanceStarter | undefined,
   ): ConfirmedProcessInstanceReservationResult {
     const exact = snapshotConfirmedPublication(publication);
-    requireDirectEvidencePair(intent, startCommandBytes, state);
+    requireDirectEvidence(intent, startCommandBytes, state);
     const existing = this.#records.get(exact.instance.processInstanceId);
     if (existing !== undefined) {
-      if (
-        !samePublication(existing, exact) ||
-        !sameIntent(existing.intent, intent) ||
-        !sameStartCommandBytes(existing.startCommandBytes, startCommandBytes)
-      ) {
+      if (!holdsStart(existing, { ...exact, intent, startCommandBytes })) {
         throw new ConfirmedProcessInstanceIntegrityError(
           exact.instance.processInstanceId,
         );
@@ -154,6 +174,7 @@ export class InMemoryConfirmedProcessInstanceRepository
       state,
       operatePending: state === ConfirmedProcessInstanceState.Confirmed,
       workPending: state === ConfirmedProcessInstanceState.Confirmed,
+      ...starterMember(starter),
     };
     this.#records.set(exact.instance.processInstanceId, record);
     return { inserted: true, record: snapshotRecord(record) };

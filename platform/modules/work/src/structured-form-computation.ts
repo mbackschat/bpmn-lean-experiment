@@ -1,8 +1,12 @@
 import { z } from "zod";
 
 import {
+  charactersToShorten,
+  engineValueMaximumBytes,
   FormValidationIssueCode,
+  textFieldRoom,
   workCompletionCanonicalJsonByteLength,
+  workCompletionPatchByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
@@ -13,20 +17,25 @@ import type {
   StructuredWorkCompletionRequestV1,
 } from "@bpmn-lean/platform-contracts";
 
+import { formValueVersion, publicFormValueOf } from "./engine-form-value.js";
+import type { WorkKeptValue } from "./work-contracts.js";
+
 export type ComputedWorkSubmittedValue = Exclude<
   PublicFormValue,
-  Readonly<{ kind: "absent" }>
+  Readonly<{ kind: "absent" | "unsupported" }>
 >;
 
 export type ComputedWorkSubmittedBinding = Readonly<{
   key: string;
-  value: ComputedWorkSubmittedValue;
+  value: ComputedWorkSubmittedValue | WorkKeptValue;
 }>;
 
 export type StructuredFormComputationResult =
   | Readonly<{
       kind: "accepted";
       resolutionActionId: string;
+      /** The fields the request named, in canonical order. */
+      submittedKeys: string[];
       submittedValues: readonly ComputedWorkSubmittedBinding[];
     }>
   | Readonly<{
@@ -34,22 +43,59 @@ export type StructuredFormComputationResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
-const publicValueByteLimit = 16_384;
 const bindingByteLimit = 20_480;
-const patchByteLimit = 65_536;
 const requestCandidateByteLimit = 131_072;
-const textByteLimit = 8_192;
+/** At least what the engine counts of a completion beside its values, its task and its identifier: the names of the members. */
+const commandByteReserve = 1_024;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
 /**
  * The sole server authority for Product 2 action selection, field validation,
- * default/current resolution, multiple-choice normalization, and patch bounds.
+ * default/current resolution, multiple-choice normalization, and patch bounds. A request that names what it was shown
+ * was compared with `currentFields` before ({@link changedSinceShown}). `actionId` is what the engine is sent it under.
  */
 export function computeStructuredFormCompletion(
   taskDefinition: HumanTaskDefinitionV1,
   currentFields: readonly PublicStructuredFormFieldValueV1[],
   request: StructuredWorkCompletionRequestV1,
+  actionId: string,
 ): StructuredFormComputationResult {
+  const room = workCompletionPatchByteLimit - commandByteReserve - [request.taskId, actionId].reduce((sum, part) => sum + workCompletionCanonicalJsonByteLength(part), 0);
+  return completionOf(taskDefinition, currentFields, request, { room });
+}
+
+/**
+ * Whether `request` asks for what an earlier one with the same identifier was accepted for, whatever is stored by now. A
+ * field that was kept has no value here, so the repeat has to leave it out as well or name the value it says it was shown.
+ */
+export function repeatsStructuredCompletion(
+  taskDefinition: HumanTaskDefinitionV1,
+  { submittedKeys, submittedValues }: Readonly<{ submittedKeys: readonly string[]; submittedValues: readonly ComputedWorkSubmittedBinding[] }>,
+  request: StructuredWorkCompletionRequestV1,
+): boolean {
+  const fieldKeys = new Set(taskDefinition.form.fields.map(({ key }) => key));
+  const kept = new Set(submittedValues.filter(({ value }) => value.kind === "kept").map(({ key }) => key));
+  const sent = projectStructuredCurrentFieldValues(taskDefinition,
+    submittedValues.filter(({ key }) => fieldKeys.has(key) && !kept.has(key)).map(({ key, value }) => ({ name: key, value })));
+  if (sent === null) return false;
+  const computation = completionOf(taskDefinition, sent, request, { kept });
+  // The stored values stand in for the fields the repeat leaves out, so the values alone cannot tell that it does.
+  return computation.kind === "accepted" && JSON.stringify(computation.submittedValues) === JSON.stringify(submittedValues) &&
+    JSON.stringify(computation.submittedKeys) === JSON.stringify(submittedKeys);
+}
+
+/**
+ * The completion `request` asks for: a first one within the `room` that the engine leaves its values, or the repeat of an
+ * accepted one, which `kept` those fields. Only the first decides what is kept, since a repeat sees what was sent and not what
+ * was stored, and only the first is judged by the room, since an earlier version accepted more.
+ */
+function completionOf(
+  taskDefinition: HumanTaskDefinitionV1,
+  currentFields: readonly PublicStructuredFormFieldValueV1[],
+  request: StructuredWorkCompletionRequestV1,
+  as: Readonly<{ room: number }> | Readonly<{ kept: ReadonlySet<string> }>,
+): StructuredFormComputationResult {
+  const keptBefore = "kept" in as ? as.kept : null;
   const action = taskDefinition.form.actions.find(
     ({ id }) => id === request.resolutionActionId,
   );
@@ -62,50 +108,58 @@ export function computeStructuredFormCompletion(
   const fieldsByKey = new Map(taskDefinition.form.fields.map((field) => [field.key, field]));
   const currentByKey = new Map(currentFields.map((field) => [field.key, field]));
   const issues: FormValidationIssue[] = [];
-  const submittedKeys = new Set(Object.keys(request.fields));
-  for (const key of [...submittedKeys].toSorted(compareScalarStrings)) {
+  const submittedKeys = Object.keys(request.fields).toSorted(compareScalarStrings);
+  for (const key of submittedKeys) {
     if (!fieldsByKey.has(key)) {
       issues.push(issue(FormValidationIssueCode.UnknownField, { kind: "field", key }));
     }
   }
   for (const field of taskDefinition.form.fields) {
-    if (submittedKeys.has(field.key) && !isVisible(field, action.id)) {
+    if (Object.hasOwn(request.fields, field.key) && !isVisible(field, action.id)) {
       const key = field.key;
       issues.push(issue(FormValidationIssueCode.HiddenField, { kind: "field", key }));
     }
   }
 
   const submittedValues: ComputedWorkSubmittedBinding[] = [];
-  for (const field of taskDefinition.form.fields) {
-    const current = currentByKey.get(field.key);
-    if (
-      current === undefined ||
-      current.compatibility !== "compatible" ||
-      !isCurrentValueCompatible(field, current.currentValue)
-    ) {
-      issues.push(issue(
-        FormValidationIssueCode.CurrentValueIncompatible,
-        { kind: "field", key: field.key },
-      ));
-      continue;
-    }
-    // The completion must name the task's whole OutputSet (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md), so a
-    // field hidden for this action is submitted as null rather than omitted.
+  // The fields whose stored value the completion writes again.
+  const unchanged = new Set<string>();
+  for (const [index, field] of taskDefinition.form.fields.entries()) {
+    // The completion must name the task's whole OutputSet (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md), so a field
+    // hidden for this action cannot be left out. The engine reads its value as it completes the task: one sent from
+    // here would undo what another branch wrote in between. The field shows nothing, so a value it could not show is kept too.
     if (!isVisible(field, action.id)) {
-      submittedValues.push({ key: field.key, value: { kind: "null" } });
+      submittedValues.push({ key: field.key, value: { kind: "kept" } });
       continue;
     }
+    const current = currentByKey.get(field.key)?.currentValue;
+    if (current === undefined) throw new TypeError("a form field has no current value");
     const supplied = Object.hasOwn(request.fields, field.key);
-    if (!supplied && field.requiredForActions.includes(action.id)) {
+    if (keptBefore?.has(field.key) === true && (!supplied || namesWhatItWasShown(field, index, request))) {
+      submittedValues.push({ key: field.key, value: { kind: "kept" } });
+      continue;
+    }
+    // Whoever names what they were shown answers for a stored value without repeating it, as a form does that shows it.
+    const isShown = request.shownVersions !== undefined && hasStoredValue(field, current);
+    if (!supplied && !isShown && field.requiredForActions.includes(action.id)) {
+      // A proposed value and the same value stored have one version, so the one shown may have been stored and is gone since.
+      const mayBeGone = request.shownVersions !== undefined && current.kind === "absent" && field.defaultValue !== null;
       issues.push(issue(
-        FormValidationIssueCode.RequiredFieldMissing,
+        mayBeGone ? FormValidationIssueCode.CurrentValueChanged : FormValidationIssueCode.RequiredFieldMissing,
         { kind: "field", key: field.key },
       ));
       continue;
     }
-    const raw = supplied
-      ? request.fields[field.key]
-      : effectiveExistingValue(field, current.currentValue);
+    let raw: unknown;
+    if (supplied) {
+      raw = request.fields[field.key];
+    } else if (current.kind === "unsupported" || !isCurrentValueCompatible(field, current)) {
+      // The person was told of a value that does not fit the field, and entered nothing: it stays.
+      submittedValues.push({ key: field.key, value: { kind: "kept" } });
+      continue;
+    } else {
+      raw = effectiveExistingValue(field, current);
+    }
     if (raw === null || raw === undefined) {
       if (field.requiredForActions.includes(action.id)) {
         issues.push(issue(
@@ -122,7 +176,9 @@ export function computeStructuredFormCompletion(
       issues.push(issue(classifyInvalidValue(field, raw), { kind: "field", key: field.key }));
       continue;
     }
-    submittedValues.push({ key: field.key, value: tagValue(field, parsed.data) });
+    const value = tagValue(field, parsed.data);
+    submittedValues.push({ key: field.key, value });
+    if (hasStoredValue(field, current) && (!supplied || (isShown && JSON.stringify(value) === JSON.stringify(current)))) unchanged.add(field.key);
   }
   if (issues.length > 0) return rejected(issues);
 
@@ -131,38 +187,103 @@ export function computeStructuredFormCompletion(
     value: { kind: "string", value: action.resolutionValue },
   });
   submittedValues.sort((left, right) => compareScalarStrings(left.key, right.key));
-  if (exceedsCanonicalCeiling(submittedValues, request)) {
-    return rejected([issue(
-      FormValidationIssueCode.ComputedPatchTooLarge,
-      { kind: "form" },
-    )]);
+  const room = "room" in as ? as.room : workCompletionPatchByteLimit;
+  if ("room" in as) keepLongest(submittedValues, unchanged, room);
+  if (exceedsCanonicalCeiling(submittedValues, request) || workCompletionCanonicalJsonByteLength(submittedValues) > room) {
+    return rejected([{
+      code: FormValidationIssueCode.ComputedPatchTooLarge,
+      target: { kind: "form" },
+      excessCharacters: excessOf(submittedValues.filter(({ key }) => key !== taskDefinition.form.resolutionVariable), workCompletionCanonicalJsonByteLength(submittedValues) - room),
+    }]);
   }
   return {
     kind: "accepted",
     resolutionActionId: action.id,
+    submittedKeys,
     submittedValues,
   };
 }
 
-/** Projects exact engine bindings into one catalog-ordered current-value record per field. */
+/**
+ * Sends `kept` for the longest of the `unchanged` fields until `submittedValues` takes `room` bytes: texts that stand in
+ * the instance already must not stop a person who added a word. The engine then reads such a value as it completes the
+ * task, so a change between the comparison with what was shown and that step stays, which the person did not see. Hence
+ * only a completion that would be too long pays that price.
+ */
+function keepLongest(submittedValues: ComputedWorkSubmittedBinding[], unchanged: ReadonlySet<string>, room: number): void {
+  let bytes = workCompletionCanonicalJsonByteLength(submittedValues);
+  const kept = { kind: "kept" } as const;
+  const candidates = submittedValues.flatMap(({ key, value }, index) => unchanged.has(key)
+    ? [{ index, saved: workCompletionCanonicalJsonByteLength(value) - workCompletionCanonicalJsonByteLength(kept) }] : [])
+    .toSorted((left, right) => right.saved - left.saved || left.index - right.index);
+  for (const { index, saved } of candidates) {
+    if (bytes <= room || saved <= 0) return;
+    submittedValues[index] = { key: submittedValues[index]!.key, value: kept };
+    bytes -= saved;
+  }
+}
+
+/** How many characters the texts of `values` have to lose, each what it is over its own limit and all of them `over` bytes. */
+function excessOf(values: readonly ComputedWorkSubmittedBinding[], over: number): number {
+  const texts = values.flatMap(({ value }) => value.kind === "string" ? [value] : []);
+  const alone = texts.reduce((sum, text) => sum + charactersToShorten([text.value], workCompletionCanonicalJsonByteLength(text) - engineValueMaximumBytes), 0);
+  return Math.max(1, alone, charactersToShorten(texts.map(({ value }) => value), over));
+}
+
+/** Whether `request` gives `field` the very value it says the form showed there. */
+function namesWhatItWasShown(field: StructuredFieldV1, index: number, { fields, shownVersions }: StructuredWorkCompletionRequestV1): boolean {
+  const parsed = schemaFor(field).safeParse(fields[field.key]);
+  return parsed.success && shownVersions?.[index] === formValueVersion(tagValue(field, parsed.data), null);
+}
+
+/** Whether the instance holds a value that `field` shows, which is neither its default nor a blank. */
+function hasStoredValue(field: StructuredFieldV1, current: PublicFormValue): boolean {
+  return current.kind !== "absent" && current.kind !== "null" && isCurrentValueCompatible(field, current);
+}
+
+/**
+ * The fields that the chosen action shows and whose stored value is not the one of the form the request was made from. The person
+ * answered for what was shown, so such a completion is stopped whether or not they touched the field: a value they left
+ * alone would undo the other change, and one they entered would replace a value they never saw.
+ */
+export function changedSinceShown(
+  { form }: HumanTaskDefinitionV1,
+  valueVersions: readonly string[],
+  { resolutionActionId, shownVersions }: StructuredWorkCompletionRequestV1,
+): FormValidationIssue[] {
+  if (shownVersions === undefined) return [];
+  return form.fields
+    .filter((field, index) => isVisible(field, resolutionActionId) && shownVersions[index] !== valueVersions[index])
+    .map(({ key }) => issue(FormValidationIssueCode.CurrentValueChanged, { kind: "field", key }));
+}
+
+/** As {@link readStructuredCurrentFieldValues}, or `null` for bindings that do not fit the form. */
 export function projectStructuredCurrentFieldValues(
   taskDefinition: HumanTaskDefinitionV1,
   inputVariables: readonly unknown[],
 ): readonly PublicStructuredFormFieldValueV1[] | null {
-  const catalogKeys = new Set(taskDefinition.form.fields.map(({ key }) => key));
-  const values = new Map<string, PublicFormValue>();
   try {
-    for (const variable of inputVariables) {
-      if (!isExactRecord(variable, ["name", "value"]) ||
-          typeof variable.name !== "string" ||
-          !catalogKeys.has(variable.name) ||
-          values.has(variable.name)) {
-        return null;
-      }
-      values.set(variable.name, decodeEngineValue(variable.value));
-    }
+    return readStructuredCurrentFieldValues(taskDefinition, inputVariables);
   } catch {
     return null;
+  }
+}
+
+/** Projects exact engine bindings into one catalog-ordered current-value record per field; throws where one does not fit. */
+export function readStructuredCurrentFieldValues(
+  taskDefinition: HumanTaskDefinitionV1,
+  inputVariables: readonly unknown[],
+): readonly PublicStructuredFormFieldValueV1[] {
+  const catalogKeys = new Set(taskDefinition.form.fields.map(({ key }) => key));
+  const values = new Map<string, PublicFormValue>();
+  for (const variable of inputVariables) {
+    if (!isExactRecord(variable, ["name", "value"]) ||
+        typeof variable.name !== "string" ||
+        !catalogKeys.has(variable.name) ||
+        values.has(variable.name)) {
+      throw new TypeError("an input variable is no single field of the form");
+    }
+    values.set(variable.name, publicFormValueOf(variable.value));
   }
   return taskDefinition.form.fields.map((field) => {
     const currentValue = values.get(field.key) ?? { kind: "absent" as const };
@@ -176,11 +297,17 @@ export function projectStructuredCurrentFieldValues(
   });
 }
 
+/**
+ * Whether the form can show `value` in `field`. An Integer outside the field's range is compatible: unless the request
+ * replaces it, the completion refuses that field with `valueOutOfRange`.
+ */
 export function isCurrentValueCompatible(
   field: StructuredFieldV1,
   value: PublicFormValue,
 ): boolean {
   if (value.kind === "absent" || value.kind === "null") return true;
+  if (value.kind === "unsupported") return false;
+  if (field.kind === "integer") return value.kind === "integer";
   const raw = untagValue(value);
   const parsed = schemaFor(field).safeParse(raw);
   if (!parsed.success) return false;
@@ -193,14 +320,11 @@ export function isCurrentValueCompatible(
 
 function schemaFor(field: StructuredFieldV1): z.ZodType {
   const wireString = z.string().refine(
-    (value) => value.isWellFormed() && utf8Bytes(value) <= textByteLimit,
+    (value) => value.isWellFormed() && textFieldRoom(value) >= 0,
   );
   switch (field.kind) {
     case "text":
-      return wireString.refine((value) => {
-        const length = [...value].length;
-        return length >= field.minLength && length <= field.maxLength;
-      });
+      return wireString.refine((value) => [...value].length >= field.minLength && textFieldRoom(value, field.maxLength) >= 0);
     case "boolean":
       return z.boolean();
     case "integer":
@@ -227,7 +351,7 @@ function schemaFor(field: StructuredFieldV1): z.ZodType {
 
 function effectiveExistingValue(
   field: StructuredFieldV1,
-  currentValue: PublicFormValue,
+  currentValue: Exclude<PublicFormValue, Readonly<{ kind: "unsupported" }>>,
 ): unknown {
   return currentValue.kind === "absent"
     ? field.defaultValue
@@ -270,7 +394,7 @@ function classifyInvalidValue(
   switch (field.kind) {
     case "text":
       if (typeof value !== "string") return FormValidationIssueCode.WrongValueKind;
-      return utf8BytesSafely(value) > textByteLimit
+      return !value.isWellFormed() || textFieldRoom(value) < 0
         ? FormValidationIssueCode.ValueTooLarge
         : FormValidationIssueCode.ValueOutOfRange;
     case "boolean":
@@ -306,12 +430,12 @@ function exceedsCanonicalCeiling(
 ): boolean {
   try {
     if (submittedValues.some(({ value }) =>
-      workCompletionCanonicalJsonByteLength(value) > publicValueByteLimit
+      workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes
     )) return true;
     if (submittedValues.some((binding) =>
       workCompletionCanonicalJsonByteLength(binding) > bindingByteLimit
     )) return true;
-    if (workCompletionCanonicalJsonByteLength(submittedValues) > patchByteLimit) return true;
+    if (workCompletionCanonicalJsonByteLength(submittedValues) > workCompletionPatchByteLimit) return true;
     return workCompletionCanonicalJsonByteLength({
       taskId: request.taskId,
       expectedClaimGeneration: request.expectedClaimGeneration,
@@ -322,46 +446,7 @@ function exceedsCanonicalCeiling(
   }
 }
 
-function decodeEngineValue(value: unknown): PublicFormValue {
-  if (!isRecord(value) || typeof value.kind !== "string") {
-    throw new TypeError("engine value is not tagged");
-  }
-  switch (value.kind) {
-    case "null":
-      if (!hasExactKeys(value, ["kind"])) throw new TypeError("invalid null value");
-      return { kind: "null" };
-    case "string":
-      if (!hasExactKeys(value, ["kind", "value"]) ||
-          typeof value.value !== "string" || !value.value.isWellFormed()) {
-        throw new TypeError("invalid string value");
-      }
-      return { kind: "string", value: value.value };
-    case "boolean":
-      if (!hasExactKeys(value, ["kind", "value"]) || typeof value.value !== "boolean") {
-        throw new TypeError("invalid Boolean value");
-      }
-      return { kind: "boolean", value: value.value };
-    case "integer":
-      if (!hasExactKeys(value, ["kind", "value"]) ||
-          typeof value.value !== "number" || !Number.isSafeInteger(value.value) ||
-          value.value < 0 || Object.is(value.value, -0)) {
-        throw new TypeError("invalid integer value");
-      }
-      return { kind: "integer", value: value.value };
-    case "stringList":
-      if (!hasExactKeys(value, ["kind", "value"]) || !Array.isArray(value.value) ||
-          value.value.length > 32 || value.value.some((item) =>
-            typeof item !== "string" || !item.isWellFormed() || utf8Bytes(item) > 1_024
-          )) {
-        throw new TypeError("invalid string-list value");
-      }
-      return { kind: "stringList", value: [...value.value] };
-    default:
-      throw new TypeError("unsupported engine value");
-  }
-}
-
-function untagValue(value: Exclude<PublicFormValue, { kind: "absent" }>): unknown {
+function untagValue(value: ComputedWorkSubmittedValue): unknown {
   return value.kind === "null" ? null : value.value;
 }
 
@@ -376,7 +461,7 @@ function issue(
   return { code, target };
 }
 
-function rejected(
+export function rejected(
   issues: readonly FormValidationIssue[],
 ): Extract<StructuredFormComputationResult, { kind: "formValidationFailed" }> {
   const [first, ...rest] = issues;
@@ -413,14 +498,6 @@ function compareScalarStrings(left: string, right: string): number {
     if (difference !== 0) return difference;
   }
   return a.length - b.length;
-}
-
-function utf8Bytes(value: string): number {
-  return new TextEncoder().encode(value).length;
-}
-
-function utf8BytesSafely(value: string): number {
-  return value.isWellFormed() ? utf8Bytes(value) : Number.POSITIVE_INFINITY;
 }
 
 function isExactRecord(

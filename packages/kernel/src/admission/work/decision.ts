@@ -2,14 +2,15 @@
  * Admission of Business Rule Tasks and the DMN decision tables they name, transcribed from
  * `Kernel/Admission/Work/Decision.lean`: the admitted subset of
  * [decision semantics](../../../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md) items 1 to 4. A Business Rule
- * Task names a carried decision literally with the latest binding, no tenant and a result variable other than CIB's
- * transient `decisionResult`; DMN 1.3 resources in FEEL are admitted whole, as CIB deploys and validates every resource
- * in its deployment; each decision is one table with a selected hit policy, typed bare-name inputs, named outputs and
- * entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
+ * Task names a carried decision literally with the binding latest or deployment, no tenant and a result variable other
+ * than CIB's transient `decisionResult`; DMN 1.3 resources in FEEL are admitted whole, as CIB deploys and validates
+ * every resource in its deployment; each decision is one table with a selected hit policy, typed bare-name inputs,
+ * outputs that are named where there are several or a map shows the name, and entries in the FEEL unary-test subset
+ * whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
-  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programDecision, utf8ByteSize,
-  withinJavaInt, type Bounds, type Envelope, type Program, type RuleWork,
+  BusinessRuleTask, CallBindingTag, DecisionResultMapping, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
+  isAscii, keptDouble, parseJavaLong, withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
   DecisionLogicTag,
@@ -23,6 +24,7 @@ import {
   significantDigits,
   type Decision,
   type DecisionInput,
+  type DecisionLogic,
   type DecisionOutput,
   type DecisionResource,
   type DecisionRule,
@@ -33,6 +35,8 @@ import {
   type TypeRef,
   type UnaryTest,
 } from "../../il/types/decision.js";
+import { decimalBound, digitCount, doubleNumeral, nearestDouble } from "../../il/double.js";
+import { localDateTime, portableInteger, zonedDateTime } from "../../il/values.js";
 
 /**
  * The DMN 1.3 model namespace (`DmnModelConstants.java:22-37`) and its FEEL namespace, the `expressionLanguage` CIB
@@ -51,10 +55,10 @@ function typeRef(ref: TypeRef): string | null {
     case TypeRefTag.String:
     case TypeRefTag.Integer:
     case TypeRefTag.Boolean:
-      return null;
     case TypeRefTag.Double:
     case TypeRefTag.Long:
     case TypeRefTag.Date:
+      return null;
     case TypeRefTag.Foreign:
       return "decision.typeRef";
   }
@@ -62,21 +66,22 @@ function typeRef(ref: TypeRef): string | null {
 }
 
 /**
- * A literal a test of an input with `ref` may name (item 3): numbers under `integer`, Strings under `string`, `true`
- * and `false` under `boolean`, `null` under every one.
+ * A literal a test of an input with `ref` may name (item 3): numbers under `integer`, `long` and `double`, Strings under
+ * `string`, `true` and `false` under `boolean`, a date without a zone under `date`, `null` under every one. A date with a zone
+ * never meets an input in CIB, whose FEEL compares the two kinds to null (`ValComparator.scala`).
  */
 function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
-  const kindOf = (admitted: TypeRefTag): string | null => {
+  const kindOf = (...admitted: readonly TypeRefTag[]): string | null => {
     switch (ref.tag) {
-      case TypeRefTag.Double:
-      case TypeRefTag.Long:
-      case TypeRefTag.Date:
       case TypeRefTag.Foreign:
         return "decision.typeRef";
       case TypeRefTag.String:
       case TypeRefTag.Integer:
       case TypeRefTag.Boolean:
-        return ref.tag === admitted ? null : "decision.testKind";
+      case TypeRefTag.Double:
+      case TypeRefTag.Long:
+      case TypeRefTag.Date:
+        return admitted.includes(ref.tag) ? null : "decision.testKind";
     }
     return assertNever(ref);
   };
@@ -84,19 +89,23 @@ function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
     case FeelLiteralTag.Null:
       return null;
     case FeelLiteralTag.Number:
-      return kindOf(TypeRefTag.Integer) ?? (portableNumber(literal.coefficient, literal.scale) ? null : "decision.number");
+      return kindOf(TypeRefTag.Integer, TypeRefTag.Long, TypeRefTag.Double) ??
+        (portableNumber(literal.coefficient, literal.scale) ? null : "decision.number");
     case FeelLiteralTag.String:
       return kindOf(TypeRefTag.String);
+    case FeelLiteralTag.DateTime:
+      return kindOf(TypeRefTag.Date) ?? (localDateTime(literal.text) === null ? "decision.date" : null);
     case FeelLiteralTag.Bool:
       return kindOf(TypeRefTag.Boolean);
   }
   return assertNever(literal);
 }
 
-/** A number bound, the only one a comparison or an interval has in the grammar; under `integer` only. */
+/** A bound of a comparison or an interval, a number or a date in the grammar, each under its own type only. */
 function bound(ref: TypeRef, literal: FeelLiteral): string | null {
   switch (literal.tag) {
     case FeelLiteralTag.Number:
+    case FeelLiteralTag.DateTime:
       return testLiteral(ref, literal);
     case FeelLiteralTag.Null:
     case FeelLiteralTag.String:
@@ -131,21 +140,23 @@ function inputEntry(ref: TypeRef, entry: InputEntry): string | null {
 }
 
 /**
- * A number output is an `int`, and only under `integer` or `string` (item 3); under `integer` it is not negative, since
- * a negative Integer lies outside the value domain until A3 (CIB-LIM-0140), a forward-compatible restriction.
+ * A number output (item 3): an `int` under `integer` or `string`, a whole number a value may hold under `long`, any in the
+ * portable domain under `double`, none under `date`.
  */
 function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): string | null {
-  if (scale !== 0 || !withinJavaInt(coefficient) || ref === null) return "decision.number";
+  if (ref === null) return "decision.number";
   switch (ref.tag) {
     case TypeRefTag.Integer:
-      return coefficient < 0n ? "decision.negativeInteger" : null;
     case TypeRefTag.String:
-      return null;
+      return scale === 0 && withinJavaInt(coefficient) ? null : "decision.number";
+    case TypeRefTag.Long:
+      return scale === 0 && portableInteger(coefficient) ? null : "decision.number";
+    case TypeRefTag.Double:
+      return portableNumber(coefficient, scale) ? null : "decision.number";
     case TypeRefTag.Boolean:
       return "decision.number";
-    case TypeRefTag.Double:
-    case TypeRefTag.Long:
     case TypeRefTag.Date:
+      return "decision.date";
     case TypeRefTag.Foreign:
       return "decision.typeRef";
   }
@@ -153,8 +164,8 @@ function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): 
 }
 
 /**
- * An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds an
- * untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3).
+ * An output entry is a non-blank literal; a number only under a number type or `string`, since CIB holds an untyped number
+ * as a `Long` or `Double` and `boolean` refuses every number (item 3).
  */
 function outputEntry(bounds: Bounds, ref: TypeRef | null, entry: OutputEntry): string | null {
   switch (entry.tag) {
@@ -168,36 +179,59 @@ function outputEntry(bounds: Bounds, ref: TypeRef | null, entry: OutputEntry): s
   return assertNever(entry);
 }
 
+/**
+ * A date output names its zone, as a literal due date does (CIB-LIM-0092), so that it is the same instant on every server;
+ * only a `date` column gives a Date, and nothing but one and `null` fits it.
+ */
+function dateOutput(ref: TypeRef | null, text: string): string | null {
+  return ref?.tag === TypeRefTag.Date && zonedDateTime(text) !== null ? null : "decision.date";
+}
+
 function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral): string | null {
   switch (literal.tag) {
     case FeelLiteralTag.Number:
       return numberOutput(ref, literal.coefficient, literal.scale);
     case FeelLiteralTag.String:
       return textOutput(bounds, ref, literal.value);
-    case FeelLiteralTag.Null:
+    case FeelLiteralTag.DateTime:
+      return dateOutput(ref, literal.text);
     case FeelLiteralTag.Bool:
+      return ref?.tag === TypeRefTag.Date ? "decision.date" : null;
+    case FeelLiteralTag.Null:
       return null;
   }
   return assertNever(literal);
 }
 
 /**
- * A literal whose written value its text decides lies in the value domain (CIB-LIM-0140): a String written as text is at
- * most `textBytes` long, and a text `integer` converts is not negative.
+ * A literal written as text is at most `textBytes` long, so the written String lies in the value domain (CIB-LIM-0140); one
+ * read as a number names a number a value may hold, and as a Double has at most `decimalBound` digits (CIB-LIM-0209). Java
+ * reads Unicode digits under `integer` and `long` and folds letters beyond ASCII under `boolean`, which the kernel does not
+ * decide, so such a text is refused. So is every text under `date`, whose zone CIB does not read
+ * (`DateDataTypeTransformer.java`). Any other text the type does not read fails when its rule matches, as in CIB.
  */
 function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string | null {
   if (ref === null) return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
   switch (ref.tag) {
     case TypeRefTag.String:
       return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
-    case TypeRefTag.Integer: {
-      const parsed = parseJavaInt(text);
-      return parsed !== null && parsed < 0n ? "decision.negativeInteger" : null;
-    }
+    case TypeRefTag.Integer:
+      return isAscii(text) ? null : "decision.number";
     case TypeRefTag.Boolean:
-    case TypeRefTag.Double:
-    case TypeRefTag.Long:
+      return isAscii(text) ? null : "decision.outputText";
+    case TypeRefTag.Long: {
+      if (!isAscii(text)) return "decision.number";
+      const parsed = parseJavaLong(text);
+      return parsed === null || portableInteger(parsed) ? null : "decision.number";
+    }
+    case TypeRefTag.Double: {
+      const numeral = doubleNumeral(text);
+      if (numeral === null) return null;
+      if (digitCount(numeral) > decimalBound) return "decision.textTooLong";
+      return keptDouble(nearestDouble(numeral)) === null ? "decision.number" : null;
+    }
     case TypeRefTag.Date:
+      return "decision.date";
     case TypeRefTag.Foreign:
       return null;
   }
@@ -215,12 +249,12 @@ function input(entry: DecisionInput): string | null {
 }
 
 /**
- * Two or more outputs each need a unique name (`DefaultDmnTransform.java:300-315`); the kernel names every entry, so a
- * single output needs one too (item 3).
+ * Two or more outputs each need a unique name (`DefaultDmnTransform.java:300-315`); a single one may have none, and the
+ * task that maps it says whether that will do (`resultKeys`).
  */
 function declaredOutputs(declared: readonly DecisionOutput[]): string | null {
   const names = declared.flatMap((output) => (output.name === null ? [] : [output.name]));
-  if (names.length !== declared.length || new Set(names).size !== names.length) return "decision.outputName";
+  if (declared.length > 1 && (names.length !== declared.length || new Set(names).size !== names.length)) return "decision.outputName";
   return firstOf(declared, (output) => (output.typeRef === null ? null : typeRef(output.typeRef)));
 }
 
@@ -268,7 +302,12 @@ function decision(bounds: Bounds, entry: Decision): string | null {
   return assertNever(entry.logic);
 }
 
-function resource(bounds: Bounds, entry: DecisionResource): string | null {
+/**
+ * Lean's `resource`. A resource's tenant is refused as a process definition's is (`definitionBinding`): the population
+ * has one tenant, and a Business Rule Task selects within its caller's (`CallerRef`, CIB-LIM-0033, R-N2).
+ */
+export function resource(bounds: Bounds, entry: DecisionResource): string | null {
+  if (entry.tenant !== null) return "process.definition.binding";
   if (entry.namespace !== dmn13) return "decision.namespace";
   if (entry.expressionLanguage !== null && entry.expressionLanguage !== feel13) return "decision.expressionLanguage";
   return firstOf(entry.decisions, (each) => decision(bounds, each));
@@ -281,13 +320,46 @@ export function resources(program: Program): string | null {
 }
 
 /**
+ * `singleResult` and `resultList` give maps from the outputs' names, and CIB gives a nameless output the key `null`
+ * (`DmnDecisionRuleResultImpl.getEntryMap`), which no Map value has. Without a result variable CIB applies no mapper
+ * (`DecisionEvaluationUtil.java:84-87`).
+ */
+function resultKeys(work: RuleWork, entry: Decision): string | null {
+  return makesMaps(work.resultMapping) && hasNamelessOutput(entry.logic) && work.resultVariable !== null ? "work.rule.outputName" : null;
+}
+
+function makesMaps(mapping: DecisionResultMapping): boolean {
+  switch (mapping) {
+    case DecisionResultMapping.SingleResult:
+    case DecisionResultMapping.ResultList:
+      return true;
+    case DecisionResultMapping.SingleEntry:
+    case DecisionResultMapping.CollectEntries:
+      return false;
+  }
+  return assertNever(mapping);
+}
+
+function hasNamelessOutput(logic: DecisionLogic): boolean {
+  switch (logic.tag) {
+    case DecisionLogicTag.Table:
+      return logic.value.outputs.length === 1 && logic.value.outputs.some((output) => output.name === null);
+    case DecisionLogicTag.LiteralExpression:
+    case DecisionLogicTag.Foreign:
+      return false;
+  }
+  return assertNever(logic);
+}
+
+/**
  * Item 1: a profile that selects decision tables (CIB-EXT-0032), since BPMN 2.0.2 §10.3.3 leaves a Business Rule Task's
  * rule engine open; inputs and outputs only as `camunda:inputOutput` parameters, since CIB runs no Data Association
  * on a decision task and the decision semantics give a DataOutput no source; a literal `decisionRef` the program
- * carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
- * `decisionResult` local (`DecisionEvaluationUtil.java:79-87`).
+ * carries, the binding latest or deployment, which both mean the one decision of that key deployed with the process
+ * (CIB-LIM-0015), no tenant, and a result variable CIB does not write onto the task's transient `decisionResult` local
+ * (`DecisionEvaluationUtil.java:79-87`).
  */
-export function task(program: Program, work: RuleWork, envelope: Envelope): string | null {
+export function task(program: Program, header: Header, work: RuleWork, envelope: Envelope): string | null {
   if (program.options.businessRuleTask === BusinessRuleTask.Refused) return "work.rule";
   if ([...envelope.inputs, ...envelope.outputs].some((mapping) => mapping.dialect === MappingDialect.DataAssociation)) {
     return "work.rule.dataAssociation";
@@ -295,11 +367,13 @@ export function task(program: Program, work: RuleWork, envelope: Envelope): stri
   switch (work.decision.tag) {
     case ValueSourceTag.Expression:
       return "work.rule.decisionExpression";
-    case ValueSourceTag.Literal:
-      return binding(work) ?? (work.tenant !== null ? "work.rule.tenant"
-        : work.resultVariable === "decisionResult" ? "work.rule.resultVariable"
-        : programDecision(program, work.decision.value) === null ? "work.rule.decisionMissing"
-        : null);
+    case ValueSourceTag.Literal: {
+      const refused = binding(work) ?? (work.tenant !== null ? "work.rule.tenant"
+        : work.resultVariable === "decisionResult" ? "work.rule.resultVariable" : null);
+      if (refused !== null) return refused;
+      const selected = programDecisionFor(program, programCaller(program, header), work);
+      return selected === null ? "work.rule.decisionMissing" : resultKeys(work, selected);
+    }
   }
   return assertNever(work.decision);
 }
@@ -307,8 +381,8 @@ export function task(program: Program, work: RuleWork, envelope: Envelope): stri
 function binding(work: RuleWork): string | null {
   switch (work.binding.tag) {
     case CallBindingTag.Latest:
-      return null;
     case CallBindingTag.Deployment:
+      return null;
     case CallBindingTag.Version:
     case CallBindingTag.VersionTag:
       return "work.rule.binding";

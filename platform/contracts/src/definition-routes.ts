@@ -26,12 +26,28 @@ export function definitionVersionPresentationPath(
   return `${definitionVersionPath(processId, version)}/presentation`;
 }
 
-/** Public command endpoint that starts one exact definition version. */
+/** Public endpoint returning what the engine accepted of one exact version and does not execute. */
+export function definitionNoticesPath(processId: string, version: number): string {
+  return `${definitionVersionPath(processId, version)}/notices`;
+}
+
+/**
+ * Public endpoint of one start of one exact definition version, under the identity `startId` that its caller chose. It must
+ * be unique among all starts that the engine's population ever got for this process and version number, and not only among
+ * those in the platform's database, also after data was lost or restored. `.` and `..` name no start, since a URL drops them.
+ */
 export function definitionVersionStartPath(
   processId: string,
   version: number,
+  startId: string,
 ): string {
-  return `${definitionVersionPath(processId, version)}/start`;
+  if (startId.length === 0) {
+    throw new TypeError("startId must not be empty");
+  }
+  if (!startId.isWellFormed()) {
+    throw new TypeError("startId must contain well-formed Unicode");
+  }
+  return `${definitionVersionPath(processId, version)}/starts/${encodeURIComponent(startId)}`;
 }
 
 function definitionProcessPath(processId: string): string {
@@ -44,7 +60,7 @@ function definitionProcessPath(processId: string): string {
   return `${definitionsBasePath}/${encodeURIComponent(processId)}`;
 }
 
-function definitionVersionPath(processId: string, version: number): string {
+export function definitionVersionPath(processId: string, version: number): string {
   if (!Number.isSafeInteger(version) || version <= 0) {
     throw new RangeError("version must be a positive safe integer");
   }

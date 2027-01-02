@@ -16,13 +16,22 @@ namespace Kernel.Host
 
 /-- What a program needs from its host. `maxConcurrentWaits` is `none` when the shape bounds nothing, which is every
 program that can hold a wait: tokens can multiply through implicit splits and loops, and no finer bound is selected.
-Every declared subscription counts as one that can, a Signal or Conditional one included, which no flag names. -/
+Every declared subscription counts as one that can, a Signal or Conditional one included, which no flag names.
+`requests` is whether a step can ask the host something it answers inside the transaction (`HostRequest`), so a host
+without a request loop refuses the program: every execution listener asks, whatever implements it
+(`Feature.Listeners.runAt`). A script expression is the other asker; admission refuses it at every site, and the change
+that admits one sets this flag for it. `timers` is whether the host may have to wake an instance at a time: for a Timer,
+for the job of an asynchronous continuation, which it fires when due, and for a failed effect's next run, which a retry
+cycle moves to a later time. A User Task's timeout listener and a Signal thrown with `camunda:async` would open such
+waits too; admission refuses both (`work.user.timeoutListener`, `throw.signal.asynchronous`), and the change that admits
+one sets this flag for it. -/
 structure Requirements where
   timers : Bool
   messages : Bool
   effects : Bool
   userTasks : Bool
   calls : Bool
+  requests : Bool
   maxConcurrentWaits : Option Nat
 
 /-- Every subscription a program declares, with the element that declares it: catch Events, boundaries, starts and
@@ -43,17 +52,100 @@ def activityWork (program : Program) : List Work :=
 def throws (program : Program) : List Throw :=
   program.elements.filterMap fun element => element.event?.bind (·.2.throw?)
 
+/-- Every Message a program waits for: its subscriptions' and its Receive Tasks'. -/
+def awaitedMessages (program : Program) : List MessageTrigger :=
+  (subscriptions program).filterMap (·.2.trigger.message?) ++
+    (activityWork program).filterMap fun work => work.receive?.map (·.message)
+
+/-- Every Signal a program's subscriptions wait for and its Signal throws send. -/
+def namedSignals (program : Program) : List SignalTrigger :=
+  (subscriptions program).filterMap (fun entry => (triggerView entry.2.trigger).signal) ++
+    (throws program).filterMap fun thrown => (throwView thrown).signal
+
+/-- The Message, Interface, Operation and Signal identifiers the program's subscriptions and Signal throws reference, with
+repeats: what a host publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A
+Message throw's references reach no runtime output, so they are not listed. A pure query: the host applies its own
+bound. -/
+def publishedReferences (program : Program) : List String :=
+  ((awaitedMessages program).flatMap (fun message => [message.messageRef, message.interfaceRef, message.operationRef]) ++
+    (namedSignals program).map (fun signal => signal.signalRef.map (·.localName))).filterMap id
+
+/-- What a host publishes of a Signal beside its identifier, which `publishedNameCharacters` bounds: under
+`SignalNames.identifier` its reference's namespace, part of the qualified address; under `addresses` its literal name, the
+address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is bounded where it is
+evaluated. -/
+def publishedSignalName? (options : ProfileOptions) (signal : SignalTrigger) : Option String :=
+  match options.signalNames with
+  | .identifier => signal.signalRef.bind (·.«namespace»)
+  | .addresses => signal.name.bind ValueSource.literal?
+
+/-- The literal Message names, and what the profile publishes of each Signal beside its identifier
+(`publishedSignalName?`), of the program's subscriptions and Signal throws, with repeats; the host bounds each by
+`nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name reaches no runtime
+output, so it is not listed. -/
+def publishedNames (program : Program) : List String :=
+  (awaitedMessages program).filterMap (fun message => message.name.bind ValueSource.literal?) ++
+    (namedSignals program).filterMap (publishedSignalName? program.options)
+
+/-- Whether the program declares an execution listener anywhere: on its root or a called process, an element, a boundary
+Event or a Sequence Flow. -/
+def declaresListeners (program : Program) : Bool :=
+  !program.listeners.isEmpty || program.processes.any (!·.listeners.isEmpty) || program.flows.any (!·.listeners.isEmpty) ||
+    program.elements.any fun element => !element.executionListeners.isEmpty ||
+      ((element.envelope?.map (·.boundaries)).getD []).any (!·.envelope.listeners.isEmpty)
+
+/-- The jobs of asynchronous continuations `element` stands itself, its boundaries' apart, as the state names them
+(`JobDefinitionRef`): its `asyncBefore` job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages
+them (`Program.stagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
+job. The one list of these positions, which the job definitions and the host's requirements read. Beside each stands
+whether a job can open there, as the run decides it: an arrival's only where a flow arrives (`Step.arrive`), a leave's only
+where the leave asks the mark (`Element.asksAsyncAfter`), so neither of a compensation handler's own marks (CIB-LIM-0042),
+whose definitions are published all the same; every other position's always. -/
+def continuationJobs (program : Program) (element : Element) : List (JobDefinitionRef × Bool) :=
+  let job (kind : JobDefinitionKind) (inner : Bool := false) : JobDefinitionRef := { element := element.header.id, kind, inner }
+  (if element.jobBefore then [(job .asyncBefore, !element.incoming.isEmpty)] else []) ++
+    (if element.jobAfter then [(job .asyncAfter, element.asksAsyncAfter)] else []) ++
+    (if program.stagesInstances element.header.id then [(job .asyncBefore true, true)] else []) ++
+    (if program.startStands element.header.id then [(job .asyncBefore, true)] else []) ++
+    -- A Compensation Event Sub-Process's `asyncBefore` job (R-07, `Element.standsHandler`).
+    (if element.standsHandler || element.standsParent then [(job .asyncBefore, true)] else []) ++
+    (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [(job .asyncAfter true, true)] else [])
+
+/-- Whether an asynchronous continuation of `element` or of one of its boundaries can stand as a job. -/
+def standsJob (program : Program) (element : Element) : Bool :=
+  (continuationJobs program element).any (·.2) ||
+    ((element.envelope?.map (·.boundaries)).getD []).any (·.envelope.asyncAfter)
+
+/-- Whether a retry cycle may move the next run of an effect that `element` opens to a later time, as `Hooks.retryCycleOf`
+reads the cycle: a looping Activity's effects are its instances', whose marks and cycle are the loop's, any other
+Activity's its own, each under an asynchronous mark only, and a bound Message throw's under none; an absent or empty text
+reads the profile's `defaultRetryCycle`, which delays nothing when it is absent or empty too. Admission lets no other text
+through that states no cycle (`Admission.Subscriptions.retryCycleAdmitted`). Only a profile that keeps a failed effect as an
+incident runs one again. -/
+def delaysRetry (program : Program) (element : Element) : Bool :=
+  let cycled (texts : List ValueSource) : Bool :=
+    !(texts.head?.all (·.literal? == some "")) || program.options.defaultRetryCycle.any (!·.isEmpty)
+  program.options.technicalFailure == .incident &&
+    ((element.effectHost && element.envelope?.any fun envelope =>
+        match envelope.multiInstance with
+        | some loop => (loop.asyncBefore || loop.asyncAfter) && cycled loop.retryCycles
+        | none => (envelope.asyncBefore || envelope.asyncAfter) && cycled envelope.retryCycles) ||
+      element.event?.any fun (_, payload) => (payload.throw?.bind (·.effect?)).isSome && cycled payload.envelope.retryCycles)
+
 def hostRequirements (program : Program) : Requirements :=
   let triggers := (subscriptions program).map (·.2.trigger)
   let work := activityWork program
-  let timers := triggers.any (·.timer?.isSome)
+  let timers := triggers.any (·.timer?.isSome) || program.elements.any fun element =>
+    standsJob program element || delaysRetry program element
   let messages := triggers.any (·.message?.isSome) || work.any (·.receive?.isSome)
   -- A bound Message throw opens an effect item as a Service Task does (`Feature.Propagation.throwMessage`).
   let effects := work.any (·.isService) || (throws program).any (·.effect?.isSome)
   let userTasks := work.any (·.isUser)
   let calls := work.any (·.call?.isSome)
-  let waits := !triggers.isEmpty || messages || effects || userTasks || calls
-  { timers, messages, effects, userTasks, calls, maxConcurrentWaits := if waits then none else some 0 }
+  -- A Script's evaluation is an effect wait too, which the host serves itself (`Element.effectHost`).
+  let waits := !triggers.isEmpty || timers || messages || effects || userTasks || calls || program.elements.any (·.effectHost)
+  { timers, messages, effects, userTasks, calls, requests := declaresListeners program
+    maxConcurrentWaits := if waits then none else some 0 }
 
 /-- A start the host can offer, by how it fires: a Message start on its channel with its literal Message name, a Signal
 or a Conditional start, a Timer start with its resolved schedule (`Kernel.Timer.resolve`), or a none start, which sets
@@ -85,26 +177,43 @@ structure Capabilities where
   jobDefinitions : List JobDefinitionKey
   relations : List String
 
-/-- The job definitions of the root process, in document order and per element its `asyncBefore` job, its `asyncAfter`
-job, then each Timer it declares, a boundary's under the boundary: every position where the kernel stands a job
-(`Element.jobBefore`, `Element.jobAfter`) and every Timer, whose due time is its job's. Which positions stand jobs is
+/-- The job definitions of the root process as the state names them (`JobDefinitionRef`), in document order and per
+element its `asyncBefore` job, its `asyncAfter`
+job, then its instances' `asyncBefore` job where it stages them (`Program.stagesInstances`) and their `asyncAfter` job
+(R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
+a boundary's continuation before its definition (`BpmnParse.java:3281`): every position where the kernel stands a job
+(`Element.jobBefore`, `Element.jobAfter`, a start Event's, the root's, a Sub-Process's or an Event Sub-Process's
+(`Program.startStands`), as CIB declares a job for every activity's mark and deploys a definition per declaration
+(`BpmnParse.java:953`, `:1942-1947`, `BpmnDeployer.java:174-178`), a boundary's `asyncAfter`, R-36) and every Timer,
+whose due time is its job's.
+Whether a consumer compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is
 the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
-its own deployed definition. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds
-its start (`ScopeKind.eventSubProcess`). -/
-def jobDefinitions (program : Program) : List JobDefinitionKey :=
+its own deployed definition. An Event Sub-Process's Timer start is published once, under its start Event, which CIB's
+job definition names (`BpmnParse.java:3483`, `JobDefinitionEntity.java:75`); the copy of its subscription the Event
+Sub-Process holds (`ScopeKind.eventSubProcess`) names no job definition of its own. -/
+def jobDefinitionRefs (program : Program) : List JobDefinitionRef :=
   (program.elements.filter fun element => (program.processOf element.header).isNone).flatMap fun element =>
-    let job (id : ElementId) (kind : JobDefinitionKind) (subject : JobSubject := .element) : JobDefinitionKey :=
-      { element := (program.publicId id).value, subject, kind }
+    let job (id : ElementId) (kind : JobDefinitionKind) : JobDefinitionRef := { element := id, kind, inner := false }
     let timed (subscription : Subscription) : Bool := subscription.trigger.timer?.isSome
-    let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
-      (element.scope?.bind fun (_, scope) => scope.kind.start?).toList
-    -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-    let before := if element.bodyStanding then JobSubject.multiInstanceBody else .element
-    (if element.jobBefore then [job element.header.id .asyncBefore before] else []) ++
-      (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
+    let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList
+    (continuationJobs program element).map (·.1) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
-      (((element.envelope?.map (·.boundaries)).getD []).filter (timed ·.subscription) |>.map fun boundary =>
-        job boundary.id .timer)
+      (((element.envelope?.map (·.boundaries)).getD []).flatMap fun boundary =>
+        (if boundary.envelope.asyncAfter then [job boundary.id .asyncAfter] else []) ++
+          if timed boundary.subscription then [job boundary.id .timer] else [])
+
+/-- The published key of the job definition `definition` names (R-31): its element's public identifier, and as subject
+the element, for an instance definition or a plain element, or a looping element's Multi-Instance body, CIB's
+`<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), whose marks the body stands (`Element.bodyStanding`). The one
+derivation of a key, which publication reads and by which a host names the definition a suspension addresses. -/
+def jobDefinitionKey (program : Program) (definition : JobDefinitionRef) : JobDefinitionKey :=
+  { element := (program.publicId definition.element).value, kind := definition.kind
+    subject := if !definition.inner && (program.element? definition.element).any (·.bodyStanding) then .multiInstanceBody
+      else .element }
+
+/-- The job definitions of the root process as their keys (`jobDefinitionRefs`, `jobDefinitionKey`). -/
+def jobDefinitions (program : Program) : List JobDefinitionKey :=
+  (jobDefinitionRefs program).map (jobDefinitionKey program)
 
 /-- `catches` grouped by channel, each channel once, in the order of its first catch. -/
 def byChannel (catches : List (MessageChannel × CorrelatedCatch)) : List CorrelatedChannel :=
@@ -192,15 +301,55 @@ The one decision of every filter of the published journal. -/
 def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
   program.publishesOccurrences key.element && key.role.published
 
+/-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
+deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in
+`packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the element's identifier carries past its authored
+one is dropped. Flows of two copies cannot collide: admission refuses a repeated flow identifier anywhere in the
+program (`il.reference`, `Admission.Flow.references`), so only their published, authored identifiers coincide, as their
+elements' do. -/
+def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowId :=
+  match program.element? element with
+  | none => flow
+  | some found =>
+    let id := found.header.id.value.toList
+    let source := found.header.origin.sourceId.toList
+    let suffix := id.drop source.length
+    let chars := flow.value.toList
+    if source.isPrefixOf id && !suffix.isEmpty && suffix.isSuffixOf chars then
+      ⟨String.ofList (chars.take (chars.length - suffix.length))⟩
+    else flow
+
+/-- What caused a transition of `element`, with the flow a token arrived on as its author wrote it (`publicFlow`): that flow
+ends at `element`. -/
+def publicCause (program : Program) (element : Option ElementId) : Cause → Cause
+  | .arrive flow => .arrive ((element.map fun target => publicFlow program target flow).getD flow)
+  | .input tag => .input tag
+  | .signal name => .signal name
+  | .idle scope => .idle scope
+
+/-- `transition` as a host publishes it: without its variable writes, its opened items and its decisions, which
+`publishedWrites`, `publishedOpened` and `publishedDecisions` give apart. -/
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
+    cause := publicCause program transition.element transition.cause
     element := transition.element.map program.publicId
     started := transition.started.map fun fact =>
       { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
     activated := (transition.activated.filter (publicFact program)).map (publicKey program)
-    instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
+    instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) }
+    writes := []
+    dropped := transition.dropped.map (·.map (publicKey program))
+    opened := []
+    decisions := [] }
+
+/-- The variable writes of the last input in run order, by public element identifiers. Apart from `View`, since a host
+reads a view after every input and publishes no write yet: five values at the value bound written in one input, or a
+start at its own bound, would outgrow the publication batch's 64 KiB (`packages/temporal-host/src/capacity.ts`), so
+publishing them needs paging or stored values (R-33 in the conformance risk register). -/
+def publishedWrites (program : Program) (state : State) : List WriteFact :=
+  (state.journal.flatMap (·.writes)).map (·.map (publicKey program) id id)
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
   { failure with
@@ -221,38 +370,62 @@ def currentInputs (state : State) (item : OpenItem) (view : WaitView) : WaitView
 def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
   state.slots.instances.map fun _ data => data.definition
 
-/-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
-deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in
-`packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the element's identifier carries past its authored
-one is dropped. Flows of two copies cannot collide: admission refuses a repeated flow identifier anywhere in the
-program (`il.reference`, `Admission.Flow.references`), so only their published, authored identifiers coincide, as their
-elements' do. -/
-def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowId :=
-  match program.element? element with
-  | none => flow
-  | some found =>
-    let id := found.header.id.value.toList
-    let source := found.header.origin.sourceId.toList
-    let suffix := id.drop source.length
-    let chars := flow.value.toList
-    if source.isPrefixOf id && !suffix.isEmpty && suffix.isSuffixOf chars then
-      ⟨String.ofList (chars.take (chars.length - suffix.length))⟩
-    else flow
-
 /-- A job wait's view with its phase's flow as its author wrote it (`publicFlow`), as `publicRef` publishes its element. -/
 def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
-  { view with job := view.job.map fun job => { job with phase :=
-      match job.phase with
-      | .before incoming => .before (publicFlow program element incoming)
-      | .after flow => .after (publicFlow program element flow) } }
+  { view with job := view.job.map fun job => { job with phase := job.phase.mapFlows (publicFlow program element) } }
+
+/-- The published identity of the open item `item`. -/
+def waitRef (program : Program) (state : State) (item : OpenItem) : OccurrenceRef :=
+  publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
+                      activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+                      role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
+
+/-- The item the Data Output `output` of `element` is copied to when one Data Association alone copies it; `none` where
+none does or several do, since no one value is then the output's. An admitted association with one source copies it
+unchanged: a transformation is refused (`mapping.expression`) and an assignment is no part of the IL. -/
+def outputItem? (program : Program) (element : ElementId) (output : String) : Option String :=
+  let outputs := (((program.element? element).bind (·.envelope?)).map (·.outputs)).getD []
+  match outputs.filter (·.sources.contains output) with
+  | [association] => some association.target
+  | _ => none
+
+/-- The variable or item that completing the open User Task `element` with `name` replaces, `none` where that is no
+single one. -/
+def replacedBy? (program : Program) (element : ElementId) (name : String) : Option String :=
+  match program.options.submission with
+  | .installsVariables => some name
+  | .outputSet => outputItem? program element name
+
+/-- What the open User Task `task` shows under each of `names` that has a value, in the order of `names`: what a
+completion submitting that name replaces (`Work.completeUserTask`). Under CIB-EXT-0005 that is the variable nearest to
+the task (`State.visible` from its own scope occurrence); under BPMN's OutputSet the item the Data Output of the name is
+copied to (`outputItem?`), whose binding `State.visible` shows from the occurrence of its declaring Scope alone, where
+the write lands too. `none` where no such task is open. -/
+def taskValues (program : Program) (state : State) (task : OccurrenceRef) (names : List String) :
+    Option (List (String × Value)) :=
+  ((itemList state.openItems).find? fun item =>
+      item.kind.view.userTask.isSome && waitRef program state item == task).map fun item =>
+    let seen := state.visible program (state.ownScope item.id.occurrence item.scope)
+    names.filterMap fun name =>
+      (replacedBy? program item.element name).bind fun held => (seen.find? (·.1 == held)).map fun binding => (name, binding.2)
 
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
-  { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
-                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
-                              role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
+  { id := waitRef program state item
     definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := publicJob program item.element (currentInputs state item item.kind.view) }
+
+/-- The open items the last input added, in run order, each with its occurrence and its view as it opened, the ones it
+also closed and a job's anchor included, whose role publication otherwise leaves out (`publicFact`). Apart from `View` as
+`publishedWrites`, and for its reason: each would add its wait's detail, inputs included, to the publication batch. -/
+def publishedOpened (program : Program) (state : State) : List (OccurrenceKey × WaitView) :=
+  (state.journal.flatMap (·.opened)).map fun fact =>
+    (publicKey program fact.occurrence, publicJob program fact.occurrence.element fact.kind.view)
+
+/-- The decisions the last input evaluated, in run order, by public element identifiers. Apart from `View` as
+`publishedWrites`, and for its reason: each would add its inputs and outputs to the publication batch. -/
+def publishedDecisions (program : Program) (state : State) : List DecisionFact :=
+  (state.journal.flatMap (·.decisions)).map (·.map (publicKey program))
 
 /-- The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition
 acting on an element that publishes no occurrences once nothing is left in it. -/

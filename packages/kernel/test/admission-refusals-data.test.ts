@@ -4,7 +4,7 @@
  * literal, variable or foreign condition on a gateway candidate is refused.
  */
 import {
-  activity, append, boundary, callWork, catchEvent, choice, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
+  activity, append, boundary, callWork, catchEvent, choice, computed, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
   itemRef, juel, literalValue, bool, loop, mapping, message, structuredMapping, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
   variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
@@ -21,6 +21,18 @@ const a = { identifier: { name: "a" } };
 const one = { integer: { digits: "1" } };
 /** `${a + 1}`, admitted at Core. */
 const admittedJuel = juel(a, one, { binary: { payload: { op: "add", left: 0, right: 1 } } });
+/** The table of `1 + 1 + …`, `levels` levels deep on its left side alone. */
+const sumOf = (levels: number): Json[] => [one, ...Array.from({ length: levels - 1 }, (_, at) =>
+  [one, { binary: { payload: { op: "add", left: 2 * at, right: 2 * at + 1 } } }]).flat()];
+/** The table of `a.concat(a.concat(…))`, `levels` levels deep on its last side alone. */
+const concatOf = (levels: number): Json[] => [...Array.from({ length: levels }, () => a), ...Array.from({ length: levels - 1 }, (_, at) =>
+  ({ call: { payload: { receiver: levels - 2 - at, target: "concat", args: [levels - 1 + at] } } }))];
+/** A composite text of `parts` parts: one node more than it has parts, two levels deep. */
+const partsOf = (parts: number): Json[] => [...Array.from({ length: parts }, () => ({ text: { value: "a" } })),
+  { composite: { parts: Array.from({ length: parts }, (_, at) => at) } }];
+/** `1`, then `levels` sums of the node before with itself: `levels + 1` nodes, which an evaluation visits `2^(levels + 1) - 1` times. */
+const doublingsOf = (levels: number): Json[] => [one, ...Array.from({ length: levels }, (_, at) =>
+  ({ binary: { payload: { op: "add", left: at, right: at } } }))];
 const informal = { unread: { form: { informal: { body: "the order is approved" } } } };
 const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
 const unsourced = { unread: { form: "unsourced" } };
@@ -28,6 +40,10 @@ const unsourced = { unread: { form: "unsourced" } };
 const inlineScript = { script: { format: "javascript", source: { inline: { text: "a > 1" } } } };
 const resourceScript = { script: { format: "javascript", source: { resource: { name: "approved.js" } } } };
 const juelInput = (...nodes: Json[]) => underJuel(userTaskMapping(juel(...nodes)));
+const dueIn = (...nodes: Json[]) => underJuel(task(activity("T", userWork({ dueDate: computed(juel(...nodes)) }))));
+/** `dateTime().plusDays(days).toDate()`. */
+const daysFromNow = (days: Json): Json[] => [{ function: { payload: { qualifier: null, name: "dateTime", args: [] } } }, days,
+  { call: { payload: { receiver: 0, target: "plusDays", args: [1] } } }, { call: { payload: { receiver: 2, target: "toDate", args: [] } } }];
 /** The same construct where the profile builds structured parameters (CIB-EXT-0063). */
 const built = (mutate: (program: Json) => Json) => (program: Json): Json => withOptions(mutate(program), { structuredParameters: "built" });
 
@@ -44,7 +60,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
     ...withFlows(append(called, authored(start(id("QS")), "QS"), authored(activity(id("QT"), "manual", { boundaries: [late] }), "QT"),
       authored(end(id("QE")), "QE")), flow(id("q1"), id("QS"), id("QT")), flow(id("q2"), id("QT"), id("QE")),
     flow(id("q3"), id("QB"), id("QE"))),
-    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 
@@ -55,7 +71,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
 const copying = (copies: Json, deploymentErrors: string) => (program: Json): Json => {
   const called = task(activity("T", callWork({ calledElement: text("Q"), ...copies })))(withOptions(program, { deploymentErrors }));
   return { ...withFlows(append(called, start("QS"), end("QE")), flow("q1", "QS", "QE")),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
 };
 
 /** `T` becomes a Sub-Process declaring `items`, with the envelope `env`, whose instance runs `TS → inner → TE`. */
@@ -93,8 +109,8 @@ const inputScope = (inputs: Json[]) => (program: Json): Json =>
     start("TS", null, [], "T"), activity("W", userWork(), {}, "T"), end("TE", "none", "T")), flow("t1", "TS", "W"), flow("t2", "W", "TE"));
 const reviewWith = (env: Json): Json => activity("W", userWork(), env, "T");
 const review = reviewWith({});
-const collection = (name: string): Json =>
-  ({ multiInstance: loop({ count: { collection: { items: variable(name) } }, outputDataItem: null }) });
+const collection = (name: string, loopDataInputRef: string | null): Json =>
+  ({ multiInstance: loop({ count: { collection: { items: variable(name) } }, loopDataInputRef, outputDataItem: null }) });
 
 /** The root process declares `declarations` (`Program.declarations`). */
 const declares = (...declarations: Json[]) => (program: Json): Json => ({ ...program, declarations });
@@ -137,10 +153,11 @@ export const rows: readonly Row[] = [
     control: declaring(["P"], review, { inputs: [association("x", "P", "ioParameter")] }),
   },
   {
+    // `camunda:collection` names a variable, not the item: the control keeps the name and changes the dialect.
     code: "data.itemInaccessible",
-    description: "a Multi-Instance Sub-Process's collection naming its own Data Object",
-    mutate: declaring(["P"], review, collection("P")),
-    control: declaring(["P"], review, collection("Q")),
+    description: "a Multi-Instance Sub-Process's loopDataInputRef naming its own Data Object",
+    mutate: declaring(["P"], review, collection("P", "P")),
+    control: declaring(["P"], review, collection("P", null)),
   },
   {
     code: "data.scopedItem",
@@ -173,10 +190,16 @@ export const rows: readonly Row[] = [
     control: underJuel(userTaskMapping(admittedJuel)),
   },
   {
-    code: "value.double",
-    description: "a literal Double inside a List",
-    mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
-    control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "decimal", coefficient: "1", scale: 0 }] })),
+    code: "value.date",
+    description: "a literal Date inside a List",
+    mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "date", epochMs: "0" }] })),
+    control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
+  },
+  {
+    code: "value.opaque",
+    description: "a literal opaque value inside a Map",
+    mutate: userTaskMapping(literalValue({ kind: "map", value: [{ name: "f", value: { kind: "opaque", type: "file", digest: "d", size: 1 } }] })),
+    control: userTaskMapping(literalValue({ kind: "map", value: [{ name: "f", value: { kind: "string", value: "d" } }] })),
   },
   {
     code: "value.date",
@@ -186,21 +209,90 @@ export const rows: readonly Row[] = [
   },
   {
     code: "expression.juel.floatLiteral",
-    description: "a floating literal",
-    mutate: juelInput({ float: { lexeme: "1.5" } }),
-    control: juelInput(one),
+    description: "a floating literal of more than 4,096 digits",
+    mutate: juelInput({ float: { lexeme: `1.${"0".repeat(4096)}` } }),
+    control: juelInput({ float: { lexeme: `1.${"0".repeat(4095)}` } }),
   },
   {
-    code: "expression.juel.division",
-    description: "a division",
-    mutate: juelInput(a, one, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
-    control: juelInput(a, one, { binary: { payload: { op: "mod", left: 0, right: 1 } } }),
+    code: "expression.juel.malformed",
+    description: "a floating lexeme Java does not read",
+    mutate: juelInput({ float: { lexeme: "1.5x" } }),
+    control: juelInput(a, { float: { lexeme: "1.5" } }, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
+  },
+  {
+    code: "expression.juel.depth",
+    description: "a sum nested one level deeper than an expression may be",
+    mutate: juelInput(...sumOf(201)),
+    control: juelInput(...sumOf(200)),
+  },
+  {
+    code: "expression.juel.depth",
+    description: "a call whose arguments nest one level deeper than an expression may be",
+    mutate: juelInput(...concatOf(201)),
+    control: juelInput(...concatOf(200)),
+  },
+  {
+    // Deeper than the evaluator's own stack holds, and as deep in a condition as in a mapping.
+    code: "expression.juel.depth",
+    description: "a condition of 5,000 levels",
+    mutate: underJuel(gatewayWith(juel(...sumOf(5000)))),
+    control: underJuel(gatewayWith(juel(...sumOf(200)))),
+  },
+  {
+    code: "expression.juel.visits",
+    description: "a composite of 1,000 parts, one node more than an evaluation may visit",
+    mutate: juelInput(...partsOf(1000)),
+    control: juelInput(...partsOf(999)),
+  },
+  {
+    // A shared child counts each time it is visited: nine doublings of one node are 1,023 visits by 10 nodes.
+    code: "expression.juel.visits",
+    description: "a sum that doubles itself nine times",
+    mutate: juelInput(...doublingsOf(9)),
+    control: juelInput(...doublingsOf(8)),
+  },
+  {
+    // 2^200 visits: the count stops at the limit and is no work of its own.
+    code: "expression.juel.visits",
+    description: "a condition that doubles itself as deep as an expression may nest",
+    mutate: underJuel(gatewayWith(juel(...doublingsOf(199)))),
+    control: underJuel(gatewayWith(juel(...doublingsOf(8)))),
+  },
+  {
+    // The depth decides before the visits do.
+    code: "expression.juel.depth",
+    description: "a sum that doubles itself one level deeper than an expression may nest",
+    mutate: juelInput(...doublingsOf(200)),
+  },
+  {
+    // The first refused node decides before the depth does.
+    code: "expression.juel.function",
+    description: "a function call above a sum too deep",
+    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "currentUser", args: [] } } }),
   },
   {
     code: "expression.juel.function",
     description: "a function call",
-    mutate: juelInput({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
+    mutate: juelInput({ function: { payload: { qualifier: null, name: "currentUser", args: [] } } }),
     control: juelInput(a),
+  },
+  {
+    code: "expression.juel.dateTime",
+    description: "a due date from dateTime() without toDate()",
+    mutate: dueIn({ function: { payload: { qualifier: null, name: "dateTime", args: [] } } }),
+    control: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
+  },
+  {
+    code: "expression.juel.dateCount",
+    description: "a due date a text of days from now",
+    mutate: dueIn(...daysFromNow({ stringLiteral: { value: "1" } })),
+    control: dueIn(...daysFromNow(one)),
+  },
+  {
+    code: "expression.juel.dateUse",
+    description: "a due date that joins now() to a text",
+    mutate: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }, { text: { value: "at " } }, { composite: { parts: [1, 0] } }),
+    control: dueIn({ function: { payload: { qualifier: null, name: "now", args: [] } } }),
   },
   {
     code: "expression.juel.method",

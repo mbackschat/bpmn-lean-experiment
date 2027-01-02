@@ -69,9 +69,22 @@ export async function verifyIncidentTerminalEvidence(
     await withDeadline(replayHistory(history, replayId), replayDeadlineMs, `${replayId} history replay`);
   }
   return {
-    retry: evidenceFor(retryHistory, "completed", retryIncidents),
-    cancellation: evidenceFor(cancellationHistory, "cancelled", cancellationIncidents),
+    retry: evidenceFor(retryHistory, "completed", retryIncidents, 2),
+    cancellation: evidenceFor(cancellationHistory, "cancelled", cancellationIncidents, 1),
   };
+}
+
+/** When each Event of the latest Run was written and its type, and nothing that it holds, for whoever reads a red run. */
+export async function eventTimes(client: TemporalClient, workflowId: string): Promise<readonly string[]> {
+  const { events } = await withDeadline(client.workflow.getHandle(workflowId).fetchHistory(), operationDeadlineMs, "the history of an instance");
+  return (events ?? []).map(eventLine);
+}
+
+function eventLine(event: HistoryEntry): string {
+  const { seconds, nanos } = event.eventTime ?? {};
+  const time = seconds == null ? "no time" : new Date(seconds.toNumber() * 1_000 + Math.floor((nanos ?? 0) / 1_000_000)).toISOString();
+  const held = Object.entries(event).find(([name, value]) => name.endsWith("EventAttributes") && value != null);
+  return `${time} ${held === undefined ? "unknown" : held[0].replace("EventAttributes", "")}`;
 }
 
 /** The incident waits the final canonical state observation still holds. */
@@ -88,9 +101,10 @@ function evidenceFor(
   history: TemporalHistory,
   status: "completed" | "cancelled",
   incidents: number,
+  operatorActions: number,
 ): ProcessEvidence {
-  assert.deepEqual(acceptedUpdateNames(history), ["settle", "command"]);
-  assert.deepEqual(updateOutcomes(history), ["committed"]);
+  assert.deepEqual(acceptedUpdateNames(history), ["settle", ...Array<string>(operatorActions).fill("command")]);
+  assert.deepEqual(updateOutcomes(history), Array<string>(operatorActions).fill("committed"));
   return {
     status,
     activityCompletions: historyEvents(history, "activityTaskCompletedEventAttributes").length,

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   SqliteExecutionPublicationRepository,
@@ -10,6 +10,7 @@ import {
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 
+import { inLocalMode } from "../../../../scripts/backup-guide-commands.ts";
 import {
   registerExecutionPublicationRepositoryContract,
 } from "./support/execution-publication-repository-contract.ts";
@@ -47,24 +48,10 @@ registerIncidentActionRepositoryContract(
     return {
       processes,
       incidents,
-      damageReservedAudit: async (actionId, damage) => {
+      ask: async (statement) => {
         const database = new DatabaseSync(store.databaseFile);
         try {
-          switch (damage) {
-            case "missing":
-              database.prepare(`
-                DELETE FROM incident_action_audit_outbox
-                WHERE action_id = ? AND action_outcome = 'reserved'
-              `).run(actionId);
-              return;
-            case "corrupt":
-              database.prepare(`
-                UPDATE incident_action_audit_outbox
-                SET event_json = ' ' || event_json
-                WHERE action_id = ? AND action_outcome = 'reserved'
-              `).run(actionId);
-              return;
-          }
+          return database.prepare(inLocalMode(statement)).all().map((row) => ({ ...row }));
         } finally {
           database.close();
         }

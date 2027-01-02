@@ -1,17 +1,20 @@
 import {
   ExecutionPublicationUnavailableMessage,
+  InstanceDeletedError,
   PublicApiErrorCode,
+  deletedInstanceWords,
   matchExecutionPublicationExportPath,
   matchExecutionPublicationPath,
   projectionFreshnessResponseHeaders,
   reportInternalFailure,
   requireExecutionPublicationRequestBodyLength,
   serializeExecutionPublicationExport,
+  LocalExecutionHistoryTooLongMessage,
+  localExecutionRevisionLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationRouteRequest,
-  ExecutionPublicationExport,
-  ExecutionPublicationPage,
+  PublicExecutionPublicationPage,
   InternalFailureReporter,
   ProjectionRead,
   PublicApiErrorCatalogCode,
@@ -28,6 +31,9 @@ import type {
   OperationsAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
+import { ExecutionPublicationCursorError } from "./execution-publication-contracts.js";
+import { openExecutionExport } from "./execution-publication-export-stream.js";
+import type { ExecutionExportHead, ExecutionExportPortionRead } from "./execution-publication-export-stream.js";
 import type { ExecutionPublicationRepository } from "./execution-publication-contracts.js";
 import {
   ExecutionPublicationReconciliationKind,
@@ -51,7 +57,7 @@ type ExecutionPublicationHttpRoutesCommonOptions = Readonly<{
 type ExecutionPublicationHttpRoutesOptions = ExecutionPublicationHttpRoutesCommonOptions & (
   | Readonly<{
       reconciliation: Pick<ExecutionPublicationReconciliationService, "reconcile">;
-      publications: Pick<ExecutionPublicationRepository, "page" | "export">;
+      publications: Pick<ExecutionPublicationRepository, "page" | "export" | "headRevision">;
       projectedReads?: never;
     }>
   | Readonly<{
@@ -59,10 +65,14 @@ type ExecutionPublicationHttpRoutesOptions = ExecutionPublicationHttpRoutesCommo
         page(
           processInstanceId: string,
           request: Readonly<{ afterRevision: number; limit?: number }>,
-        ): Promise<PostgresqlProjectionRead<ExecutionPublicationPage>>;
+        ): Promise<PostgresqlProjectionRead<PublicExecutionPublicationPage>>;
         export(
           processInstanceId: string,
-        ): Promise<PostgresqlProjectionRead<ExecutionPublicationExport>>;
+        ): Promise<PostgresqlProjectionRead<ExecutionExportHead>>;
+        exportPortion(
+          envelope: ExecutionExportHead["envelope"],
+          fromRevision: number,
+        ): Promise<ExecutionExportPortionRead>;
       }>;
       reconciliation?: never;
       publications?: never;
@@ -127,7 +137,7 @@ export class ExecutionPublicationHttpRoutes {
         : route.processInstanceId;
       if (this.options.projectedReads !== undefined) {
         return route.kind === RouteKind.Page
-          ? projectedPageResponse(await this.options.projectedReads.page(
+          ? projectedPageResponse(this.#reported(request, await this.options.projectedReads.page(
               processInstanceId,
               {
                 afterRevision: route.request.afterRevision,
@@ -135,19 +145,21 @@ export class ExecutionPublicationHttpRoutes {
                   ? {}
                   : { limit: route.request.limit }),
               },
-            ))
-          : projectedExportResponse(
-              processInstanceId,
-              await this.options.projectedReads.export(processInstanceId),
-            );
+            )))
+          : await this.#projectedExport(request, this.options.projectedReads, processInstanceId);
       }
       const publications = this.options.publications;
       if (publications === undefined) throw new TypeError("local publications are missing");
-      const reconciled = await this.options.reconciliation.reconcile(processInstanceId);
+      // Asked before the reading, which reads all that is stored, and again after it, which may have read on.
+      const isTooLong = async () => await publications.headRevision(processInstanceId) > localExecutionRevisionLimit;
+      if (await isTooLong()) return publicationUnavailable(LocalExecutionHistoryTooLongMessage);
+      const reconciled = this.#reported(request, await this.options.reconciliation.reconcile(processInstanceId));
+      if (await isTooLong()) return publicationUnavailable(LocalExecutionHistoryTooLongMessage);
       switch (reconciled.kind) {
         case ExecutionPublicationReconciliationKind.NotFound:
           return notFound();
         case ExecutionPublicationReconciliationKind.Unavailable:
+        case ExecutionPublicationReconciliationKind.EndedOutside:
         case ExecutionPublicationReconciliationKind.Gap:
           return publicationUnavailable();
         case ExecutionPublicationReconciliationKind.Available:
@@ -156,24 +168,55 @@ export class ExecutionPublicationHttpRoutes {
             : await this.#export(publications, route.processInstanceId);
       }
     } catch (error: unknown) {
-      return error instanceof RangeError && route.kind === RouteKind.Page
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("This Process instance", error));
+      return error instanceof ExecutionPublicationCursorError
         ? invalidRequest()
         : this.#internalFailure(request, error);
     }
   }
 
+  /** A failure after the answer has begun is the server's to report, with the path that names the instance. */
+  async #projectedExport(
+    request: Request,
+    reads: NonNullable<ExecutionPublicationHttpRoutesOptions["projectedReads"]>,
+    processInstanceId: string,
+  ): Promise<Response> {
+    const head = this.#reported(request, await reads.export(processInstanceId));
+    if (head.kind === PostgresqlProjectionReadKind.NotFound) return notFound();
+    if (head.kind === PostgresqlProjectionReadKind.Unavailable) return publicationUnavailable(head.why);
+    const { envelope } = head.read.value;
+    const opened = this.#reported(request, await openExecutionExport(
+      head.read.value, async (fromRevision) => await reads.exportPortion(envelope, fromRevision), request.signal));
+    if (opened.kind !== PostgresqlProjectionReadKind.Available) return publicationUnavailable(opened.why);
+    const response = new Response(opened.body, {
+      status: 200,
+      headers: exportHeaders(processInstanceId, opened.byteLength),
+    });
+    addFreshness(response, head.read);
+    return response;
+  }
+
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #reported<Read extends Readonly<{ kind: unknown; cause?: unknown }>>(request: Request, read: Read): Read {
+    if (read.cause !== undefined) this.#report(request, read.cause);
+    return read;
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "ExecutionPublicationHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 
   async #page(
-    publications: Pick<ExecutionPublicationRepository, "page" | "export">,
+    publications: Pick<ExecutionPublicationRepository, "page">,
     request: ExecutionPublicationRouteRequest,
   ): Promise<Response> {
     const page = await publications.page(request.processInstanceId, {
@@ -184,7 +227,7 @@ export class ExecutionPublicationHttpRoutes {
   }
 
   async #export(
-    publications: Pick<ExecutionPublicationRepository, "page" | "export">,
+    publications: Pick<ExecutionPublicationRepository, "export">,
     processInstanceId: string,
   ): Promise<Response> {
     const publication = await publications.export(processInstanceId);
@@ -193,19 +236,20 @@ export class ExecutionPublicationHttpRoutes {
       definition: publication.definition,
       processInstanceId: publication.processInstanceId,
     });
-    return new Response(bytes, {
-      status: 200,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "content-disposition":
-          `attachment; filename="${executionExportFilename(processInstanceId)}"`,
-      },
-    });
+    return new Response(bytes, { status: 200, headers: exportHeaders(processInstanceId, bytes.byteLength) });
   }
 }
 
+function exportHeaders(processInstanceId: string, byteLength: number): Record<string, string> {
+  return {
+    "content-length": String(byteLength),
+    "content-type": "application/json; charset=utf-8",
+    "content-disposition": `attachment; filename="${executionExportFilename(processInstanceId)}"`,
+  };
+}
+
 function projectedPageResponse(
-  result: PostgresqlProjectionRead<ExecutionPublicationPage>,
+  result: PostgresqlProjectionRead<PublicExecutionPublicationPage>,
 ): Response {
   switch (result.kind) {
     case PostgresqlProjectionReadKind.Available:
@@ -213,47 +257,12 @@ function projectedPageResponse(
     case PostgresqlProjectionReadKind.NotFound:
       return notFound();
     case PostgresqlProjectionReadKind.Unavailable:
-      return publicationUnavailable();
+      return publicationUnavailable(result.why);
   }
 }
 
-function projectedExportResponse(
-  processInstanceId: string,
-  result: PostgresqlProjectionRead<ExecutionPublicationExport>,
-): Response {
-  switch (result.kind) {
-    case PostgresqlProjectionReadKind.Available:
-      return exportResponse(processInstanceId, result.read);
-    case PostgresqlProjectionReadKind.NotFound:
-      return notFound();
-    case PostgresqlProjectionReadKind.Unavailable:
-      return publicationUnavailable();
-  }
-}
-
-function projectionJsonResponse(read: ProjectionRead<ExecutionPublicationPage>): Response {
+function projectionJsonResponse(read: ProjectionRead<PublicExecutionPublicationPage>): Response {
   const response = jsonResponse(200, read.value);
-  addFreshness(response, read);
-  return response;
-}
-
-function exportResponse(
-  processInstanceId: string,
-  read: ProjectionRead<ExecutionPublicationExport>,
-): Response {
-  const publication = read.value;
-  const bytes = serializeExecutionPublicationExport(publication, {
-    definition: publication.definition,
-    processInstanceId: publication.processInstanceId,
-  });
-  const response = new Response(bytes, {
-    status: 200,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "content-disposition":
-        `attachment; filename="${executionExportFilename(processInstanceId)}"`,
-    },
-  });
   addFreshness(response, read);
   return response;
 }
@@ -340,11 +349,11 @@ function notFound(): Response {
   );
 }
 
-function publicationUnavailable(): Response {
+function publicationUnavailable(why: string = ExecutionPublicationUnavailableMessage): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.ExecutionPublicationUnavailable,
-    ExecutionPublicationUnavailableMessage,
+    why,
   );
 }
 

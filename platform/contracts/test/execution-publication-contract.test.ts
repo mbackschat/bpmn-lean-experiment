@@ -7,9 +7,11 @@ import {
   decodeExecutionPublicationPage,
   decodeExecutionPublicationRequest,
   decodeExecutionPublicationResult,
+  decodePublicExecutionPublicationPage,
   ExecutionInputKind,
   ExecutionPublicationResultKind,
   ExecutionRoleKind,
+  ProcessStopReason,
 } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -91,8 +93,80 @@ test("decodes one exact page and every closed result arm", () => {
     kind: ExecutionPublicationResultKind.Available,
     page,
   }, context), { kind: "available", page });
-  for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"] as const) {
+  for (const kind of ["notFound", "unavailable", "integrityFailure"] as const) {
     assert.deepEqual(decodeExecutionPublicationResult({ kind }, context), { kind });
+  }
+});
+
+test("a gap says after which revision the history is retained again, and whether it was gone early", () => {
+  const gap = { kind: "gap", retainedAfterRevision: 4, early: true };
+  assert.deepEqual(decodeExecutionPublicationResult(gap, context), gap);
+  for (const refused of [{ kind: "gap" }, { ...gap, early: undefined }, { ...gap, retainedAfterRevision: context.afterRevision }, { ...gap, headRevision: 9 }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
+test("a page of the platform always names what is missing between its batches, if only nothing, and one of the engine never does", () => {
+  const decodePublic = (page: unknown) => decodePublicExecutionPublicationPage(page, context);
+  const whole = { ...executionPublicationPage(), gaps: [] };
+  assert.deepEqual(decodePublic(whole), whole);
+  assert.throws(() => decodePublic(executionPublicationPage()), /public fields/u);
+  assert.throws(() => decodePage(whole), /public fields/u);
+  const { batches: [first], ...page } = executionPublicationPage();
+  const gap = { afterRevision: 3, throughRevision: 4, noticedAtEpochMs: 1_000, early: true } as const;
+  const across = { ...page, batches: [first!, completeBatch], gaps: [gap], pageThroughRevision: 7, headRevision: 9, current: null };
+  assert.deepEqual(decodePublic(across), across);
+  const only = { ...page, batches: [], gaps: [{ ...gap, afterRevision: 0, throughRevision: 3 }] };
+  assert.deepEqual(decodePublic(only), only, "the gap may reach to the head");
+  assert.throws(() => decodeExecutionPublicationResult({ kind: "available", page: across }, context), /public fields/u);
+  for (const gaps of [undefined, [], [{ ...gap, afterRevision: 2 }], [{ ...gap, throughRevision: 3 }], [gap, gap], [{ ...gap, early: false }], [{ ...gap, runId: "1" }]]) {
+    assert.throws(() => decodePublic({ ...across, gaps }), TypeError, JSON.stringify(gaps));
+  }
+  const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...rest } = only;
+  const exported = { ...rest, format: "bpmn-lean.execution-publication" };
+  assert.deepEqual(decodeExecutionPublicationExport(exported, publicationIdentity), exported);
+  const { gaps: _gaps, ...undeclared } = exported;
+  assert.throws(() => decodeExecutionPublicationExport(undeclared, publicationIdentity), TypeError);
+});
+
+test("the platform alone tells that an instance was released, and only of one that ran when it was last read", () => {
+  const page = executionPublicationPage();
+  const current = (state: object, more: object = { released: true }) => ({ ...page, gaps: [], current: { ...page.current!, state: { ...page.current!.state, ...state }, ...more } });
+  const running = current({ status: "running" });
+  assert.deepEqual(decodePublicExecutionPublicationPage(running, context), running);
+  const { gaps: _gaps, ...ofTheEngine } = running;
+  assert.throws(() => decodePage(ofTheEngine), /public fields/u);
+  for (const wrong of [current({ status: "completed" }), current({ status: "running" }, { released: true, stopped: "stoppedByEngine" }), current({ status: "running" }, { released: false })]) {
+    assert.throws(() => decodePublicExecutionPublicationPage(wrong, context), TypeError);
+  }
+});
+
+test("an instance that the engine stopped may tell why, and no other one", () => {
+  const page = pageWithState(runningState);
+  const stopped = (over: object) => ({ ...page, gaps: [], current: { ...page.current, ...over } });
+  for (const reason of Object.values(ProcessStopReason)) {
+    const page = stopped({ stopped: "stoppedByEngine", stopReason: reason });
+    assert.deepEqual(decodePublicExecutionPublicationPage(page, context), page);
+  }
+  for (const wrong of [{ stopReason: "earlierEntry" }, { stopped: "stoppedUnknown", stopReason: "earlierEntry" }, { stopped: "stoppedByEngine", stopReason: "somethingElse" },
+    { stopped: "stoppedByEngine", stopReason: null }]) {
+    assert.throws(() => decodePublicExecutionPublicationPage(stopped(wrong), context), TypeError);
+  }
+});
+
+test("only an unavailable result tells that the instance ended outside the engine, and no other reason", () => {
+  const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+  assert.deepEqual(decodeExecutionPublicationResult(ended, context), ended);
+  for (const refused of [{ ...ended, kind: "notFound" }, { ...ended, stopped: "stoppedUnknown" }, { ...ended, stopped: undefined }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
+test("only an unavailable result tells that the engine pauses before it reads the history again", () => {
+  const paused = { kind: "unavailable", paused: true };
+  assert.deepEqual(decodeExecutionPublicationResult(paused, context), paused);
+  for (const refused of [{ ...paused, kind: "gap" }, { ...paused, paused: false }, { ...paused, stopped: "endedOutsideEngine" }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
   }
 });
 
@@ -324,15 +398,26 @@ test("carries the current state only on the page that reaches the head, and may 
   rejectPage(withoutCurrent, /public fields/u);
 });
 
+test("names why an instance stopped only beside a running state", () => {
+  const page = { ...executionPublicationPage(), current: { revision: 3, state: runningState } };
+  const stopped = { ...page, current: { ...page.current, stopped: "endedOutsideEngine" } };
+  assert.deepEqual(decodePage(stopped), stopped);
+  for (const current of [
+    { ...stopped.current, stopped: "somebodyDidIt" },
+    { ...stopped.current, stopped: undefined },
+    { ...stopped.current, state: { ...runningState, status: "completed", openWaits: [] } },
+  ]) rejectPage({ ...page, current }, /stopped is no reason of a running state/u);
+});
+
 test("keeps the current state exact: kind, instance, status and the failure only when failed", () => {
-  for (const status of ["running", "completed", "cancelled"]) {
+  for (const status of ["running", "completed", "cancelled", "terminated"]) {
     const page = pageWithState({ ...runningState, status });
     assert.deepEqual(decodePage(page), page);
   }
   const failed = pageWithState({ ...completedState, status: "failed", failure: instanceFailure });
   assert.deepEqual(decodePage(failed), failed);
 
-  for (const status of ["running", "completed", "cancelled"]) {
+  for (const status of ["running", "completed", "cancelled", "terminated"]) {
     rejectPage(pageWithState({ ...completedState, status, failure: instanceFailure }), /public fields/u);
   }
   rejectPage(pageWithState({ ...completedState, status: "failed", failure: "failed" }), /must be an object/u);
@@ -367,21 +452,23 @@ test("keeps the current state exact: kind, instance, status and the failure only
   rejectPage(pageWithState(null), /must be an object/u);
 });
 
-test("keeps a Multi-Instance body's occurrence apart from its first instance's by the published role", () => {
+test("keeps an occurrence apart from its element's own by the published role", () => {
   const instance = instanceFailure.occurrence;
-  const body = { ...instance, role: "multiInstanceBody" };
-  const failed = pageWithState({
-    ...completedState, status: "failed", failure: { ...instanceFailure, related: [{ name: "handler", occurrence: body }] },
-  });
-  const decoded = decodePage(failed);
-  assert.deepEqual(decoded, failed);
-  const related = (decoded as unknown as { current: { state: { failure: { occurrence: unknown; related: { occurrence: unknown }[] } } } })
-    .current.state.failure;
-  assert.notDeepEqual(related.related[0]?.occurrence, related.occurrence);
-  for (const role of ["element", "job", 1, null]) {
+  // A Multi-Instance body, a job and an Error exit's compensation-run trigger each count on a counter of their own.
+  for (const role of ["multiInstanceBody", "job", "errorExit"]) {
+    const failed = pageWithState({
+      ...completedState, status: "failed", failure: { ...instanceFailure, related: [{ name: "handler", occurrence: { ...instance, role } }] },
+    });
+    const decoded = decodePage(failed);
+    assert.deepEqual(decoded, failed);
+    const related = (decoded as unknown as { current: { state: { failure: { occurrence: unknown; related: { occurrence: unknown }[] } } } })
+      .current.state.failure;
+    assert.notDeepEqual(related.related[0]?.occurrence, related.occurrence);
+  }
+  for (const role of ["element", "loop", 1, null]) {
     rejectPage(pageWithState({
       ...completedState, status: "failed", failure: { ...instanceFailure, related: [{ name: "handler", occurrence: { ...instance, role } }] },
-    }), /role must be multiInstanceBody/u);
+    }), /role must be one of \["multiInstanceBody","job","errorExit"\]/u);
   }
 });
 
@@ -437,9 +524,11 @@ test("refuses malformed variables, scopes and open waits", () => {
   const rejectedWaits: Array<[unknown, RegExp]> = [
     [{ ...wait, id: { ...wait.id, activation: 0 } }, /positive safe integer/u],
     [{ ...wait, id: { ...wait.id, elementId: "" } }, /must not be empty/u],
-    [{ ...wait, id: { ...wait.id, role: "element" } }, /role must be multiInstanceBody/u],
+    [{ ...wait, id: { ...wait.id, role: "element" } }, /role must be one of \["multiInstanceBody","job","errorExit"\]/u],
     [{ ...wait, id: wait.id.elementId }, /must be an object/u],
     [{ ...wait, definition: "Called" }, /must be an object/u],
+    [{ ...wait, definition: { version: 3 } }, /missing required field key/u],
+    [{ ...wait, definition: { key: "" } }, /key must not be empty/u],
     [{ ...wait, input: "" }, /must not be empty/u],
     [{ ...wait, input: 7 }, /must be a string/u],
     [{ ...wait, detail: {} }, /missing required field kind/u],
@@ -492,13 +581,13 @@ test("decodes a revision-zero export with the page rules and a required head", (
 
   const complete = completedExecutionPublicationPage();
   const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...body } = complete;
-  const full = { format: "bpmn-lean.execution-publication", ...body };
+  const full = { format: "bpmn-lean.execution-publication", ...body, gaps: [] };
   assert.deepEqual(decodeExecutionPublicationExport(full, publicationIdentity), full);
 
   const rejected: Array<[unknown, RegExp]> = [
     [{ ...publication, format: "bpmn-lean.execution-publication.v1" }, /unknown format/u],
     [{ ...publication, format: "bpmn-lean.operator-audit.v1" }, /unknown format/u],
-    [{ ...publication, batches: [] }, /batches must be nonempty/u],
+    [{ ...publication, batches: [] }, /contradicts its range/u],
     [{ ...publication, batches: [{ ...startBatch, fromRevision: 1 }] }, /not contiguous/u],
     [{ ...publication, headRevision: 4 }, /do not reach pageThroughRevision/u],
     [{ ...publication, headRevision: 2 }, /do not reach pageThroughRevision/u],
@@ -526,7 +615,7 @@ test("exports the whole history without the page's batch limit", () => {
   const long = manyBatchPage(101);
   const { requestedAfterRevision: _requested, pageThroughRevision: _through, ...body } = long;
   const state = { ...completedState, status: "running" };
-  const full = { format: "bpmn-lean.execution-publication", ...body, current: { revision: 101, state } };
+  const full = { format: "bpmn-lean.execution-publication", ...body, gaps: [], current: { revision: 101, state } };
   assert.deepEqual(decodeExecutionPublicationExport(full, publicationIdentity), full);
 });
 

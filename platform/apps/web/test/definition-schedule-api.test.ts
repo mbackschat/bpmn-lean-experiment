@@ -289,6 +289,18 @@ test("uses exact list, get, and cancellation routes and statuses", async () => {
   ]);
 });
 
+test("a cancellation also tells that nobody knows the outcome any more, and no other status", async () => {
+  const unknown = { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown } as const;
+  assert.deepEqual(
+    await createClient(async () => jsonResponse(200, unknown)).cancel(definition, scheduled.scheduleId),
+    unknown,
+  );
+  await assert.rejects(
+    createClient(async () => jsonResponse(200, scheduled)).cancel(definition, scheduled.scheduleId),
+    DefinitionProtocolError,
+  );
+});
+
 test("accepts only documented success statuses and reuses public API failures", async () => {
   const unexpected = createClient(async () => jsonResponse(202, scheduled));
   await assert.rejects(

@@ -3,6 +3,7 @@ module
 public import Kernel.Step.Jobs
 public import Kernel.Laws.State.Crossing
 import all Kernel.Step.Jobs
+import Kernel.Laws.State
 
 /-! # Laws of the step function: job failures
 
@@ -19,6 +20,15 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
 
+/-- No rejection and no invariant failure has an element (`Step.locate`). -/
+@[simp] theorem locate_rejected (element : Option ElementId) (code : String) (stale : Bool) :
+    locate element (.rejected code stale) = .rejected code stale := by cases element <;> simp [locate, failsJob?]
+@[simp] theorem locate_invariant (element : Option ElementId) (code : String) :
+    locate element (.semanticFailure .invariant code) = .semanticFailure .invariant code := by
+  cases element <;> simp [locate, failsJob?]
+@[simp] theorem locate_unsupported (element : Option ElementId) (code : String) :
+    locate element (.unsupported code) = .unsupported code := by cases element <;> simp [locate, failsJob?]
+
 /-- A committed outcome passes a transaction boundary unchanged. -/
 theorem deferred_pass {program : Program} {state after : State} : deferred program state (.ok after) = .ok after := by
   simp [deferred]
@@ -32,12 +42,12 @@ theorem deferred_ok {program : Program} {state after : State} {outcome : Outcome
 /-- A rejection passes a transaction boundary unchanged. -/
 theorem deferred_rejected {program : Program} {state : State} {code : String} :
     deferred program state (.error (.rejected code)) = .error (.rejected code) := by
-  simp [deferred]
+  simp [deferred, jobFailure?, failsJob?]
 
 /-- An invariant failure passes a transaction boundary unchanged, crossed or not: never CIB-EXT-0027's limitation (#148). -/
 theorem deferred_invariant {program : Program} {state : State} {code : String} :
     deferred program state (.error (.semanticFailure .invariant code)) = .error (.semanticFailure .invariant code) := by
-  simp [deferred]
+  simp [deferred, jobFailure?, failsJob?]
 
 /-- In a program with no mark no job stands for, every outcome passes a transaction boundary unchanged: under
 `orderInvariant` that is every admitted program (`Laws.AdmissionRegistry.unmarked_of_admit`), so whether an input's
@@ -52,7 +62,13 @@ theorem deferred_unmarked {program : Program} (unmarked : Laws.State.Unmarked pr
 theorem effectContinuation_ok {ctx : Ctx} {data : EffectInput} {run : EffectInput → Outcome} {after : State}
     (ran : effectContinuation ctx data run = .ok after) : ∃ reported, run reported = .ok after := by
   unfold effectContinuation at ran
-  split at ran <;> first | exact ⟨_, ran⟩ | exact ⟨data, ran⟩
+  split at ran
+  · split at ran
+    · split at ran
+      · exact ⟨_, ran⟩
+      · cases ran
+    · cases ran
+  · exact ⟨data, by simp_all⟩
 
 /-! ## Rejections
 
@@ -65,35 +81,45 @@ theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : Effe
   obtain ⟨code, same⟩ := rejected data rfl
   refine ⟨code, ?_⟩
   unfold effectContinuation
-  split <;> simp_all
+  rw [same]
+  simp [jobFailure?, failsJob?]
 
 /-- A committed job firing committed its run's outcome or its failure (`Step.jobRun`). -/
-theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome} {after : State}
-    (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ fail () = .ok after := by
+theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : Option ElementId → String → Outcome} {after : State}
+    (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ ∃ element code, fail element code = .ok after := by
   unfold jobRun at ran
-  split at ran <;> simp_all
+  split at ran
+  · split at ran
+    · exact .inr ⟨_, _, ran⟩
+    · exact .inl ran
+  all_goals exact .inl ran
 
-theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome}
+theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : Option ElementId → String → Outcome}
     (rejected : ∃ code, outcome = .error (.rejected code)) : ∃ code, jobRun failure outcome fail = .error (.rejected code) := by
   obtain ⟨code, same⟩ := rejected
-  exact ⟨code, by subst same; cases failure <;> rfl⟩
+  exact ⟨code, by subst same; cases failure <;> simp [jobRun, jobFailure?, failsJob?]⟩
 
 /-- A committed job failure set the retries of the open job or Timer item the firing addresses (`Hooks.setJobRetries`). -/
-theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {state after : State}
-    (ran : jobFailure hooks ctx data state = .ok after) :
-    ∃ item retries dueMs, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
+theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {element : Option ElementId} {code : String}
+    {state after : State}
+    (ran : jobFailure hooks ctx data element code state = .ok after) :
+    ∃ item retries failed, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
       ∃ timer, itemDetail? ctx state data.occurrence (·.timer) = some (item, timer)) ∧
-      hooks.setJobRetries ctx item retries dueMs state = .ok after := by
+      hooks.setJobRetries ctx item retries failed state = .ok after := by
   unfold jobFailure at ran
   split at ran
-  · dsimp only at ran
+  · simp only [bind, Except.bind] at ran
     split at ran
     · cases ran
-    · exact ⟨_, _, _, .inl ⟨_, ‹_›⟩, ran⟩
-  · dsimp only at ran
+    · split at ran
+      · cases ran
+      · exact ⟨_, _, _, .inl ⟨_, ‹_›⟩, ran⟩
+  · simp only [bind, Except.bind] at ran
     split at ran
     · cases ran
-    · exact ⟨_, _, _, .inr ⟨_, ‹_›⟩, ran⟩
+    · split at ran
+      · cases ran
+      · exact ⟨_, _, _, .inr ⟨_, ‹_›⟩, ran⟩
   · simp at ran
 
 end Kernel.Laws.Step

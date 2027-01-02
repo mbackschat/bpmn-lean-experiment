@@ -1,9 +1,8 @@
 /**
  * Under `SubmissionRule.installsVariables` and `UndeclaredWrite.atInstanceRoot` (CIB-EXT-0005) a Multi-Instance User
- * Task instance's submission is set through the instance's task execution, as for any task: CIB reads no `outputDataItem` (CIB-LIM-0001, `BpmnParse.java:1841-1873`), so `TaskService.complete` sets the submitted
- * name where `AbstractVariableScope#setVariable` finds it, here the root. The kernel still fills the instance's slot from
- * it (BPMN 2.0.2 §13.3.7). The oracle is the instance root's variables after the first completion, which the retained
- * `multi-instance-completion-failures/user-*-final` CIB results show.
+ * Task instance's submission is set through the instance's task execution, as for any task: CIB reads no `outputDataItem` (CIB-LIM-0001, `BpmnParse.java:1797-1890`), so `TaskService.complete` sets the submitted
+ * name where `AbstractVariableScope#setVariable` finds it, here the root. The oracle is the instance root's variables
+ * after the first completion, which the retained `multi-instance-completion-failures/user-*-final` CIB results show.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,24 +18,24 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 function program(submission: string, mode: string): Json {
   return {
     ...slice,
-    options: { ...(slice["options"] as Json), submission, undeclaredWrite: "atInstanceRoot", evaluator: "juel", multiInstanceBinding: "loopReferences",
+    options: { ...(slice["options"] as Json), submission, multiInstanceOutputs: submission === "installsVariables" ? "none" : "aggregates", undeclaredWrite: "atInstanceRoot", evaluator: "juel", multiInstanceBinding: "loopReferences",
       multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { activity: { header: header("T", "userTask"), payload: {
         work: { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-          dueDate: null, followUpDate: null, priority: null, description: null } } },
+          dueDate: null, followUpDate: null, priority: null, description: null, taskListeners: [], properties: [] } } },
         envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
           completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: "DataOutput_Result",
           outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
           loopDataInputRef: "items", inputDataItemName: "item", associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
-        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null } } } } },
+        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [] } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     ],
-    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
+    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true, listeners: [] }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true, listeners: [] }],
   };
 }
 

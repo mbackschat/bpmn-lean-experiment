@@ -30,6 +30,22 @@ test("an object that merely looks like the marker is refused on decode", () => {
   assert.throws(() => codec.fromWire({ $bigint: 7 }), TypeError);
 });
 
+test("a stored Double no value may hold is refused at any depth, and every other one is restored", () => {
+  const stored = (bits: unknown): never => ({ held: [["", [["x", { tag: "map", entries: [["k", { tag: "list", items: [{ tag: "double", bits }] }]] }]]]] }) as never;
+  const marked = (bits: string): unknown => ({ $bigint: bits });
+  for (const bits of ["0", "1", "9223372036854775809", "9218868437227405312", "18442240474082181120", "9221120237041090560"]) {
+    assert.deepEqual(codec.fromWire(stored(marked(bits))), stored(BigInt(bits)), bits);
+  }
+  for (const bits of ["9223372036854775808", "9221120237041090561", "9218868437227405313", "18446744073709551615", "18446744073709551616", "-1"]) {
+    assert.throws(() => codec.fromWire(stored(marked(bits))), /state-decode-value/u, bits);
+  }
+  for (const bits of [0, "0", null]) assert.throws(() => codec.fromWire(stored(bits)), /state-decode-value/u, String(bits));
+});
+
+test("a null of type Double, which has no bits, is restored", () => {
+  assert.deepEqual(codec.fromWire({ tag: "null", type: { tag: "double" } }), { tag: "null", type: { tag: "double" } });
+});
+
 const longText = "interned-text";
 
 test("a String of 8 code units occurring twice is interned, one of 7 or one occurring once is written in place", () => {

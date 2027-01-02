@@ -82,11 +82,16 @@
 
 .error,
 .noLongerCurrent,
+.note,
 .success,
 .warning {
   margin: 0;
   border-radius: var(--ui-radius-control);
   padding: var(--ui-space-3) var(--ui-space-4);
+}
+
+.note {
+  background: var(--ui-color-inset);
 }
 
 .error {

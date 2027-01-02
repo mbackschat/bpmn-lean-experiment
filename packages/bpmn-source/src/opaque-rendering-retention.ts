@@ -75,12 +75,37 @@ export function isSourceOffsetInsideBpmnUserTaskRendering(
   return stack.some(({ insideRendering }) => insideRendering);
 }
 
-function skipMarkup(xml: string, start: number, close: string): number {
+export function skipMarkup(xml: string, start: number, close: string): number {
   const end = xml.indexOf(close, start);
   return end < 0 ? xml.length : end + close.length;
 }
 
-function findTagEnd(xml: string, start: number): number | undefined {
+/**
+ * Where each tag of `xml` begins and ends, outside its comments, CDATA sections and processing instructions. The text need
+ * not be well-formed: a tag that never closes is the last one, with `null` for its end, so that no part of the text is read
+ * twice and the caller knows that the rest was not read.
+ */
+export function* tagsOf(xml: string): Generator<Readonly<{ start: number; end: number | null }>> {
+  let start = xml.indexOf("<");
+  while (start >= 0) {
+    let next: number;
+    if (xml.startsWith("<!--", start)) next = skipMarkup(xml, start, "-->");
+    else if (xml.startsWith("<![CDATA[", start)) next = skipMarkup(xml, start, "]]>");
+    else if (xml.startsWith("<?", start)) next = skipMarkup(xml, start, "?>");
+    else {
+      const end = findTagEnd(xml, start + 1);
+      if (end === undefined) {
+        yield { start, end: null };
+        return;
+      }
+      yield { start, end };
+      next = end + 1;
+    }
+    start = xml.indexOf("<", next);
+  }
+}
+
+export function findTagEnd(xml: string, start: number): number | undefined {
   let quote: "\"" | "'" | null = null;
   for (let cursor = start; cursor < xml.length; cursor += 1) {
     const character = xml[cursor];

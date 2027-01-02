@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_SequentialConditionItemWithoutDefault"
+  targetNamespace="urn:bpmn-lean:scenarios:activity-local-scope">
+  <bpmn:process id="Process_Review" isExecutable="true">
+    <bpmn:startEvent id="Start_Review" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true" camunda:collection="items" camunda:elementVariable="item" />
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Review" sourceRef="Start_Review" targetRef="Review" />
+    <bpmn:userTask id="Accept" name="Accept" />
+    <bpmn:userTask id="Reject" name="Reject" />
+    <bpmn:endEvent id="End_Accepted" />
+    <bpmn:endEvent id="End_Rejected" />
+    <bpmn:sequenceFlow id="Flow_Accept" sourceRef="Review" targetRef="Accept">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${item == 'second'}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Reject" sourceRef="Review" targetRef="Reject">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${item != 'second'}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Accepted" sourceRef="Accept" targetRef="End_Accepted" />
+    <bpmn:sequenceFlow id="Flow_Rejected" sourceRef="Reject" targetRef="End_Rejected" />
+  </bpmn:process>
+</bpmn:definitions>

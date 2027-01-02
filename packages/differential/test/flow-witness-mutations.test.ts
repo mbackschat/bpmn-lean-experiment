@@ -17,111 +17,25 @@
  * kernel unit tests' shape of an in-closure identity to one captured from the kernel mid-closure.
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { test } from "node:test";
 
+// guard-exception(16): harness: the seeded hook and state mutants test that the retained witnesses notice them; the
+// registered hooks' runs are corpus scenarios the behavior oracle pairs.
 import {
-  ComparisonKind,
-  DifferentialTarget,
-  compareTargetResults,
-  foldSynchronousEffects,
-} from "@bpmn-lean/differential";
-import {
-  FailureTag, recorded, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
-  itemList, orderedEntries, parkedList, programElement, step, stimulusFromJson,
+  LeaveTag, elementActivity, hooks, leaveFlows, occurrenceList,
+  itemList, orderedEntries, parkedList, programElement, step,
 } from "@bpmn-lean/kernel";
-import type { Failure, Program, State } from "@bpmn-lean/kernel";
+import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import { inClosureLeaks, issueKeyText, issuerLeadText, sampleFreshIssue, sampleUnitKey } from "../../kernel/test/in-closure-shape.ts";
-import { projectRoot } from "./pipeline-target-support.ts";
-import { readSourceFor } from "./scenario-discovery.ts";
-import type { CanonicalResult, ScenarioDocument } from "./scenario-discovery.ts";
-
-type Hooks = typeof hooks;
-type Json = Record<string, any>;
-
-type Witness = Readonly<{
-  label: string;
-  program: Program;
-  stimuli: ReadonlyArray<readonly [string, unknown]>;
-  evidence: CanonicalResult;
-  synchronousAfter: ReadonlySet<string>;
-  effectInputs: ReadonlySet<string>;
-}>;
-
-async function witness(directory: string, name: string): Promise<Witness> {
-  const base = path.join("scenarios/open-rows", directory, name);
-  const scenario = JSON.parse(await readFile(path.join(projectRoot, `${base}.scenario.json`), "utf8")) as ScenarioDocument;
-  const stimuli = scenario.stimuli as ReadonlyArray<Json>;
-  const evidence = JSON.parse(await readFile(path.join(projectRoot, `${base}.cibseven-evidence.json`), "utf8")) as Json;
-  const read = await readSourceFor(`${base}.scenario.json`, scenario.bpmn, scenario.profile);
-  assert.equal(read.kind, "read", JSON.stringify(read));
-  const decoded = decodeProgram((read as Extract<typeof read, { kind: "read" }>).program);
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  return {
-    label: `${directory}/${name}`,
-    program: decoded.value,
-    stimuli: stimuli.map((stimulus) => {
-      const parsed = stimulusFromJson(stimulus);
-      assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
-      return parsed.value;
-    }),
-    evidence: evidence["result"] as CanonicalResult,
-    synchronousAfter: new Set(((evidence["producerObservations"]?.["mappingExecutions"] ?? []) as Json[])
-      .map((run) => run["afterCommandId"] as string)),
-    effectInputs: new Set(stimuli.filter((stimulus) => stimulus["kind"] === "effectResult")
-      .map((stimulus) => stimulus["commandId"] as string)),
-  };
-}
-
-/** The canonical result of `run.ts`'s scenario runner under `mutant`. */
-function run(subject: Witness, mutant: Hooks): CanonicalResult {
-  const trace: Json[] = [{ kind: "deployment", outcome: "committed" }];
-  let state: State | null = null;
-  let shown: Json[] = [];
-  let outcome = "committed";
-  for (const [index, [commandId, input]] of subject.stimuli.entries()) {
-    const stepped = step(mutant, subject.program, state, input as Parameters<typeof step>[3]);
-    let failure: Failure;
-    if (stepped.ok) {
-      // As the runner does, a committed state whose observation fails fails its input.
-      const observed = observationJson(subject.program, stepped.value);
-      if (observed.ok) {
-        state = stepped.value;
-        shown = [observed.value as Json];
-        trace.push({ kind: "command", commandId, outcome: "committed" }, ...shown);
-        continue;
-      }
-      failure = observed.failure;
-    } else failure = stepped.failure;
-    const record = recorded(failure);
-    if (!record.ok) throw new Error(record.error);
-    trace.push({ kind: "command", commandId, outcome: failureName(record.value), code: failureCode(record.value) }, ...shown);
-    if (record.value.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
-      outcome = failureName(record.value);
-      break;
-    }
-  }
-  return JSON.parse(JSON.stringify({ outcome: { kind: "semantic", outcome }, trace })) as CanonicalResult;
-}
-
-function agrees(subject: Witness, mutant: Hooks): boolean {
-  const folded = foldSynchronousEffects(run(subject, mutant), subject.evidence, {
-    synchronousAfter: subject.synchronousAfter,
-    effectInputs: subject.effectInputs,
-  });
-  return compareTargetResults(
-    { target: DifferentialTarget.RetainedCibEvidence, result: subject.evidence },
-    [{ target: DifferentialTarget.KernelTs, result: folded }],
-  ).kind === ComparisonKind.Agreement;
-}
+import { agrees, witness } from "./witness-mutation-support.ts";
+import type { Hooks, Json, Witness } from "./witness-mutation-support.ts";
 
 /** The registered kernel agrees with every witness, and `mutant` disagrees with at least one. */
 async function noticed(witnesses: ReadonlyArray<readonly [string, string]>, mutant: Hooks): Promise<void> {
   const subjects = await Promise.all(witnesses.map(([directory, name]) => witness(directory, name)));
-  assert.deepEqual(subjects.filter((subject) => !agrees(subject, hooks)).map((subject) => subject.label), []);
-  assert.ok(subjects.some((subject) => !agrees(subject, mutant)), "no witness notices the mutant");
+  assert.deepEqual(subjects.filter((subject) => !agrees(subject, {})).map((subject) => subject.label), []);
+  assert.ok(subjects.some((subject) => !agrees(subject, { hooks: mutant })), "no witness notices the mutant");
 }
 
 const isActivity = (program: Program, id: string): boolean => {
@@ -228,6 +142,10 @@ test("PC-CF-04: an Inclusive join that fires while a selected branch can still r
   ], joinOnArrival);
 });
 
+/** An entry that ends its occurrence's begin with the state `outcome` gives, as a held entry does: no behaviour runs. */
+const absorbed = (outcome: Outcome): ReturnType<Hooks["enterActivity"]> =>
+  outcome.ok ? { ok: true, value: [outcome.value, null] } : outcome;
+
 const merges = [["activity-split-merge", "review-split-both-flows"], ["activity-split-merge", "embedded-split-both-flows"]] as const;
 
 test("PC-CF-07: an Activity whose second arrival joins the first is noticed", async () => {
@@ -236,13 +154,13 @@ test("PC-CF-07: an Activity whose second arrival joins the first is noticed", as
   const waiting = new Set<string>();
   const accidentalJoin: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) => {
+    enterActivity: (ctx, header, payload, occurrence, state) => {
       const key = `${occurrence.scope}:${header.id}`;
       if (payload.envelope.incoming.length < 2 || waiting.delete(key)) {
-        return hooks.arriveActivity(ctx, header, payload, occurrence, state);
+        return hooks.enterActivity(ctx, header, payload, occurrence, state);
       }
       waiting.add(key);
-      return hooks.outflow(ctx, occurrence, leaveFlows([]), state);
+      return absorbed(hooks.outflow(ctx, occurrence, leaveFlows([]), state));
     },
   };
   await noticed(merges, accidentalJoin);
@@ -251,10 +169,10 @@ test("PC-CF-07: an Activity whose second arrival joins the first is noticed", as
 test("PC-CF-07: an Activity that absorbs an arrival while it is already open is noticed", async () => {
   const deduplicated: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) =>
+    enterActivity: (ctx, header, payload, occurrence, state) =>
       itemList(state.openItems).some((item) => item.element === header.id && item.scope === occurrence.scope)
-        ? hooks.outflow(ctx, occurrence, leaveFlows([]), state)
-        : hooks.arriveActivity(ctx, header, payload, occurrence, state),
+        ? absorbed(hooks.outflow(ctx, occurrence, leaveFlows([]), state))
+        : hooks.enterActivity(ctx, header, payload, occurrence, state),
   };
   await noticed(merges, deduplicated);
 });
@@ -330,9 +248,9 @@ test("an in-closure identity captured mid-closure from the kernel is what the un
   const captured: Json[] = [];
   const capture: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) => {
+    enterActivity: (ctx, header, payload, occurrence, state) => {
       captured.push({ id: occurrence.id, activation: occurrence.activation, position: occurrence.position, unit: state.issuing?.unit ?? null });
-      return hooks.arriveActivity(ctx, header, payload, occurrence, state);
+      return hooks.enterActivity(ctx, header, payload, occurrence, state);
     },
   };
   const [first] = subject.stimuli;

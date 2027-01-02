@@ -19,6 +19,8 @@ import {
   WorkPostgresqlRecoveryFamily,
 } from "@bpmn-lean/platform-work";
 
+import { emptyWork } from "../support/stored-open-tasks.ts";
+
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
 if (baseUrl === undefined) {
@@ -56,26 +58,8 @@ if (baseUrl === undefined) {
     await runtime.close();
   });
 
-  test("discovers bounded nonclosed Work projection candidates in exact byte order", async () => {
-    await resetDatabase(runtime);
-    await insertProcess(runtime, "é😀\u0000z", "active");
-    await insertProcess(runtime, "a\u0000z", "indeterminate");
-    await insertProcess(runtime, "a", "active");
-    await insertProcess(runtime, "closed", "closed");
-
-    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 2, 5_000)),
-      ["a\u0000z", "é😀\u0000z"],
-    );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000)),
-      ["a", "a\u0000z", "é😀\u0000z"],
-    );
-  });
-
   test("leases one fixed Work-audit stream key instead of individual ordinals", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await insertAudit(runtime, 1, "event-1", "action-1");
     await insertAudit(runtime, 2, "event-2", "action-2");
 
@@ -96,6 +80,55 @@ if (baseUrl === undefined) {
       await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkAudit, 1),
       [],
     );
+  });
+
+  test("offers the open completions whose own submission nobody waits for any more", async () => {
+    await runtime.query({ text: emptyWork });
+    const old = 3_600;
+    await insertCompletion(runtime, "a-lost", { state: "indeterminate", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "b-taken-over", { state: "submitting", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "c-on-its-way", { state: "submitting", startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "d-interrupted\u0000", { state: "submitting", startedSecondsAgo: old });
+    await insertCompletion(runtime, "e-reserved-now", { state: "reserved", startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "f-reserved", { state: "reserved", startedSecondsAgo: old });
+    await insertCompletion(runtime, "g-given-back", { state: "reserved", startedSecondsAgo: old, holder: null });
+    await insertCompletion(runtime, "h-another-user", { state: "reserved", startedSecondsAgo: old, holder: "other" });
+    await insertCompletion(runtime, "i-claimed-again", { state: "reserved", startedSecondsAgo: old, holderGeneration: 3 });
+    await insertCompletion(runtime, "j-committed", { state: "committed", marked: true, startedSecondsAgo: old });
+    await insertCompletion(runtime, "k-rejected", { state: "rejected", marked: true, startedSecondsAgo: old });
+
+    const open = ["a-lost", "d-interrupted\u0000", "f-reserved"];
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    const pages = [];
+    for (let round = 0; round < 2; round += 1) {
+      pages.push(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 2)));
+    }
+    // The second page goes on after the first and fills up from the beginning, in key order.
+    assert.deepEqual(pages, [["a-lost", "d-interrupted\u0000"], ["a-lost", "f-reserved"]]);
+    assert.deepEqual(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10)), open);
+  });
+
+  test("a completion without an answer is offered again once its pause is over, but not while its person sends it again and not after its claim passed on", async () => {
+    await runtime.query({ text: emptyWork });
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+    await insertCompletion(runtime, "a-sent-again", { state: "submitting", marked: true, startedSecondsAgo: 50 });
+    await insertCompletion(runtime, "b-left", { state: "submitting", marked: true, startedSecondsAgo: 61 });
+    await insertCompletion(runtime, "c-lost", { state: "indeterminate", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "d-passed-on", { state: "reserved", startedSecondsAgo: 61, holder: "other" });
+    await insertCompletion(runtime, "e-settled", { state: "committed", marked: true, startedSecondsAgo: 61 });
+    await insertCompletion(runtime, "f-paused", { state: "indeterminate", marked: true, startedSecondsAgo: 61 });
+    await insertCompletion(runtime, "g-untried", { state: "indeterminate", marked: true, startedSecondsAgo: 61 });
+    for (const [actionId, seconds] of [["a-sent-again", -9], ["b-left", -8], ["c-lost", -7], ["d-passed-on", -6], ["e-settled", -5], ["f-paused", 60]] as const) {
+      await runtime.query({
+        text: `INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          VALUES ($1, $2, 'ready', clock_timestamp() + make_interval(secs => $3), 1)`,
+        values: [WorkPostgresqlRecoveryFamily.WorkCompletion, Buffer.from(actionId, "utf8"), seconds],
+      });
+    }
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    assert.deepEqual(textKeys(await source.listUnansweredCompletions(300_000)), ["b-left", "c-lost"]);
+    assert.deepEqual(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10)), ["g-untried"]);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
   });
 
   test("rejects unsafe bounds and unknown families before issuing SQL", async () => {
@@ -123,98 +156,10 @@ if (baseUrl === undefined) {
       source.listCandidateKeys("future-family" as WorkPostgresqlRecoveryFamily, 1),
       /unknown Work PostgreSQL recovery family/u,
     );
-    await assert.rejects(
-      source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1),
-      /maximum age is required/u,
-    );
     assert.equal(queryCount, 0);
     await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkAudit, 1);
     assert.equal(queryCount, 1);
   });
-}
-
-async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
-  await runtime.query({
-    text: `
-      TRUNCATE
-        bpmn_platform.work_snapshot_control,
-        bpmn_platform.work_snapshot_tasks,
-        bpmn_platform.work_snapshot_generation_items,
-        bpmn_platform.work_audit_outbox,
-        bpmn_platform.work_completions,
-        bpmn_platform.work_actions,
-        bpmn_platform.work_claims,
-        bpmn_platform.work_processes,
-        bpmn_platform.work_snapshot_generations
-    `,
-  });
-  await runtime.query({
-    text: `
-      UPDATE bpmn_platform.work_audit_source_head
-      SET head = 0 WHERE singleton = true
-    `,
-  });
-  await runtime.query({
-    text: `
-      INSERT INTO bpmn_platform.work_snapshot_control (
-        singleton, population_head, next_generation,
-        building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL)
-    `,
-  });
-}
-
-async function insertProcess(
-  runtime: PostgresqlRuntime,
-  processInstanceId: string,
-  observation: "active" | "closed" | "indeterminate",
-): Promise<void> {
-  await runtime.transaction(async (session) => {
-    const allocation = await session.query({
-      text: `
-        UPDATE bpmn_platform.work_snapshot_control
-        SET population_head = population_head + 1
-        WHERE singleton = true
-        RETURNING population_head
-      `,
-    });
-    await session.query({
-      text: `
-        INSERT INTO bpmn_platform.work_processes (
-          process_instance_id, public_instance_json, work_locator,
-          observation, population_ordinal
-        ) VALUES ($1, $2, $3, $4, $5)
-      `,
-      values: [
-        Buffer.from(processInstanceId, "utf8"),
-        JSON.stringify(processIdentity(processInstanceId)),
-        Buffer.from(`locator-${processInstanceId}`, "utf8"),
-        observation,
-        allocation.rows[0]?.population_head,
-      ],
-    });
-  });
-}
-
-function processIdentity(processInstanceId: string) {
-  return {
-    processInstanceId,
-    definition: {
-      processId: "Process",
-      version: 1,
-      source: {
-        kind: "bpmnSource",
-        id: "source.bpmn",
-        sha256: "a".repeat(64),
-        byteLength: 1,
-        declaredEncoding: null,
-        decodedAs: "UTF-8",
-      },
-      semanticProfile: "profile",
-      startCapabilities: { messageStarts: [], timerStarts: [] },
-      sourceOverlay: null,
-    },
-  };
 }
 
 async function insertAudit(
@@ -230,6 +175,40 @@ async function insertAudit(
       ) VALUES ($1, $2, $3, 'claimed', '{}', false)
     `,
     values: [ordinal, Buffer.from(eventId, "utf8"), Buffer.from(actionId, "utf8")],
+  });
+}
+
+/** One action of its own task, whose claim `actor` holds at the action's generation unless told otherwise. */
+async function insertCompletion(
+  runtime: PostgresqlRuntime,
+  actionId: string,
+  { state, marked = false, startedSecondsAgo, holder = "actor", holderGeneration = 1 }: Readonly<{
+    state: "reserved" | "submitting" | "committed" | "rejected" | "indeterminate";
+    marked?: boolean;
+    startedSecondsAgo: number;
+    holder?: string | null;
+    holderGeneration?: number;
+  }>,
+): Promise<void> {
+  const key = Buffer.from(actionId, "utf8");
+  const [hosting, instance, element] = ["host", `task-${actionId}`, "Review"].map((value) => Buffer.from(value, "utf8"));
+  await runtime.query({
+    text: `
+      INSERT INTO bpmn_platform.work_claims (
+        hosting_process_instance_id, task_process_instance_id, element_id,
+        activation, claim_generation, actor_id
+      ) VALUES ($1, $2, $3, 1, $4, $5)
+    `,
+    values: [hosting, instance, element, holderGeneration, holder === null ? null : Buffer.from(holder, "utf8")],
+  });
+  await runtime.query({
+    text: `
+      INSERT INTO bpmn_platform.work_completions (
+        action_id, actor_id, hosting_process_instance_id, task_process_instance_id,
+        element_id, activation, claim_generation, binding_json, state, result_json, submission_started_at
+      ) VALUES ($1, $2, $3, $4, $5, 1, 1, '{}', $6, $7, clock_timestamp() - make_interval(secs => $8))
+    `,
+    values: [key, Buffer.from("actor", "utf8"), hosting, instance, element, state, marked ? "{}" : null, startedSecondsAgo],
   });
 }
 

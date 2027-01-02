@@ -106,7 +106,7 @@ const throwing = admitted({ ...append(replace(base(), "T", activity("T", userWor
         signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false,
       } } } } },
       placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [],
-      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } },
+      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] },
     },
   },
 }), flows: [flow("f0", "S", "Th"), flow("f1", "Th", "T"), flow("f2", "T", "E")] });
@@ -184,8 +184,8 @@ test("a Conditional start input with a value outside the domain is rejected whol
   const condition = { kind: "condition" };
   const flagged = startingOn({ condition: { payload: { condition: juel({ identifier: { name: "expedite" } }), variableName: null, variableEvents: [] } } },
     conditional);
-  assert.deepEqual(rejected(run(flagged, null, startWith(condition, [{ name: "expedite", value: integer(-1) }]))), outside);
-  const unread = [{ name: "amount", value: integer(10) }, { name: "note", value: integer(-1) }];
+  assert.deepEqual(rejected(run(flagged, null, startWith(condition, [{ name: "expedite", value: { kind: "decimal", coefficient: "10", scale: 1 } }]))), outside);
+  const unread = [{ name: "amount", value: integer(10) }, { name: "note", value: { kind: "decimal", coefficient: "10", scale: 1 } }];
   assert.deepEqual(rejected(run(startingOn(largeOrder(), conditional), null, startWith(condition, unread))), outside);
 });
 

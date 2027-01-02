@@ -32,6 +32,7 @@ export function incidentAuditPath(request: IncidentAuditRequest = {}): string {
   path = appendOptionalNumber(path, "incidentActivation", decoded.incidentActivation);
   path = appendOptionalNumber(path, "incidentGeneration", decoded.incidentGeneration);
   path = appendOptionalString(path, "actionKind", decoded.actionKind);
+  path = appendOptionalString(path, "order", decoded.order);
   path = appendOptionalString(path, "cursor", decoded.cursor);
   return appendOptionalNumber(path, "limit", decoded.limit);
 }
@@ -54,6 +55,7 @@ export function matchIncidentAuditPath(
       case "hostingProcessInstanceId":
       case "incidentProcessInstanceId":
       case "incidentElementId":
+      case "order":
         candidate[key] = value;
         break;
       case "incidentActivation":

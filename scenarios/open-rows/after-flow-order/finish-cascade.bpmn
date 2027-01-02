@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_FinishCascade" targetNamespace="urn:bpmn-lean:scenarios:after-flow-order:FinishCascade">
+  <process id="Process_FinishCascade" name="A Sub-Process with asyncAfter and two outgoing flows, completed when the finish job of its inner Task, which has asyncAfter and no outgoing flow, runs" isExecutable="true">
+    <startEvent id="Started" />
+    <subProcess id="Split" name="Split" camunda:asyncAfter="true">
+      <startEvent id="InnerStarted" />
+      <task id="Inner" name="Inner" camunda:asyncAfter="true" />
+      <sequenceFlow id="Flow_InnerStarted" sourceRef="InnerStarted" targetRef="Inner" />
+    </subProcess>
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="TaskA" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="TaskB" />
+  </process>
+</definitions>

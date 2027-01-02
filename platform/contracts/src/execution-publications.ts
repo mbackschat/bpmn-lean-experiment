@@ -36,7 +36,7 @@ export type ExecutionPublicationDecodeContext = DeepReadonly<
   PublicationIdentity & ExecutionPublicationRequest
 >;
 
-/** The kernel input a committed batch began with (`Kernel.Run.causeJson`). */
+/** The kernel input that the first batch of a committed input begins with (`Kernel.Run.causeJson`). */
 export const ExecutionInputKind = {
   Start: "start",
   Command: "command",
@@ -74,7 +74,10 @@ export type CommittedTransitionRecord = DeepReadonly<{
   sourceType: string | null;
 }>;
 
-/** The micro-steps of one committed input, numbered as consecutive revisions. */
+/**
+ * Micro-steps of one committed input, numbered as consecutive revisions. A long input has several batches, one after another
+ * with the same `commandId`; the first of them begins with the role `input`, and a page may end between two.
+ */
 export type CommittedTransitionBatch = DeepReadonly<{
   commandId: string;
   fromRevision: number;
@@ -87,19 +90,27 @@ export const ProcessStatus = {
   Completed: "completed",
   Cancelled: "cancelled",
   Failed: "failed",
+  Terminated: "terminated",
 } as const;
 
 export type ProcessStatus = typeof ProcessStatus[keyof typeof ProcessStatus];
 
 /**
- * An engine-published occurrence identity (`scenario.schema.json#/$defs/occurrenceId`): `role` is present only for a
- * Multi-Instance body, which shares element and activation with its first instance, so the two stay apart.
+ * The roles an engine-published occurrence identity names besides the element's own, which is spelled by absence: the
+ * `role` enum of `scenario.schema.json#/$defs/publishedOccurrenceId`, which scripts/occurrence-role-schema.test.ts holds
+ * this list to. A Multi-Instance body shares element and activation with its first instance, and a job and an Error
+ * exit count on counters of their own.
  */
+export const stateOccurrenceRoles = ["multiInstanceBody", "job", "errorExit"] as const;
+
+export type StateOccurrenceRole = typeof stateOccurrenceRoles[number];
+
+/** An engine-published occurrence identity (`scenario.schema.json#/$defs/publishedOccurrenceId`). */
 export type StateOccurrenceId = DeepReadonly<{
   processInstanceId: string;
   elementId: string;
   activation: number;
-  role?: "multiInstanceBody";
+  role?: StateOccurrenceRole;
 }>;
 
 /*
@@ -120,7 +131,8 @@ export type StateVariableBinding = Readonly<{
  */
 export type StateOpenWait = Readonly<{
   id: StateOccurrenceId;
-  definition: PublicJsonObject | null;
+  /** The process of a called instance (`canonical-result.schema.json#/$defs/definitionRef`), `null` in the instance itself. */
+  definition: ({ key: string } & PublicJsonObject) | null;
   input: string | null;
   detail: { kind: string } & PublicJsonObject;
 }>;
@@ -159,18 +171,78 @@ export type ExecutionState = Readonly<{
   failure?: StateInstanceFailure;
 }>;
 
+/**
+ * Why an instance whose last state is still `running` goes on no more: the engine stopped it; its execution was ended
+ * outside the engine, which need be nobody's act, since the engine's host may do it itself; or nothing tells why.
+ */
+export const ProcessStop = {
+  StoppedByEngine: "stoppedByEngine",
+  EndedOutsideEngine: "endedOutsideEngine",
+  StoppedUnknown: "stoppedUnknown",
+} as const;
+
+export type ProcessStop = typeof ProcessStop[keyof typeof ProcessStop];
+
+/** Why the engine stopped an instance: it did not take note of what the instance waits for, so no Message or Signal could reach it. */
+export const ProcessStopReason = {
+  /** As many instances as the engine takes were waiting for a Message or a Signal already. */
+  WaitingInstancesFull: "waitingInstancesFull",
+  /** The waiting instances waited at as many points as the engine takes, each instance's own counted: two that wait for one Signal are two. */
+  WaitedAddressesFull: "waitedAddressesFull",
+  /** The part of the engine's record that this instance belongs to was full, although the whole was not. */
+  RecordPartFull: "recordPartFull",
+  /** An earlier instance of the same identity ended outside the engine and left an entry that is taken for a later one. */
+  EarlierEntry: "earlierEntry",
+  /** Its identity is longer than the engine takes note of. */
+  IdentityTooLong: "identityTooLong",
+} as const;
+
+export type ProcessStopReason = typeof ProcessStopReason[keyof typeof ProcessStopReason];
+
+/**
+ * `stopped` is present exactly when the instance stopped without a BPMN end; `state` is then its last one. `stopReason` may be
+ * there where the engine stopped it: a reason this release does not know is left out.
+ */
 export type CurrentCommittedExecution = Readonly<{
   revision: number;
   state: ExecutionState;
+  stopped?: ProcessStop;
+  stopReason?: ProcessStopReason;
 }>;
 
-/** `current` is present exactly on the page that reaches the head, as the state committed there. */
+/**
+ * The steps after `afterRevision` and through `throughRevision`, which the platform had not read when it could still reach
+ * them. `early` is set where they were gone although the time for which the engine keeps them had not passed, or was not known.
+ */
+export type ExecutionHistoryGap = Readonly<{
+  afterRevision: number;
+  throughRevision: number;
+  noticedAtEpochMs: number;
+  early?: true;
+}>;
+
+/**
+ * The state as the platform answers it. `released` is set where an operator released the instance, because the engine did not know
+ * it: `state` is then only the last one that was read, and nobody knows how the instance went on.
+ */
+export type PublicCommittedExecution = CurrentCommittedExecution & Readonly<{ released?: true }>;
+
+/**
+ * A page as the engine answers it: `batches` follow on one another without a break, and `current` is present exactly on the
+ * page that reaches the head, as the state committed there.
+ */
 export type ExecutionPublicationPage = PublicationIdentity & Readonly<{
   requestedAfterRevision: number;
   pageThroughRevision: number;
   headRevision: number;
   batches: readonly CommittedTransitionBatch[];
   current: CurrentCommittedExecution | null;
+}>;
+
+/** A page as the platform answers it: `batches` and `gaps`, which is always there, follow on one another without a break. */
+export type PublicExecutionPublicationPage = Omit<ExecutionPublicationPage, "current"> & Readonly<{
+  gaps: readonly ExecutionHistoryGap[];
+  current: PublicCommittedExecution | null;
 }>;
 
 export const ExecutionPublicationResultKind = {
@@ -182,19 +254,25 @@ export const ExecutionPublicationResultKind = {
 } as const;
 
 /**
- * `notFound`: the engine holds no committed start for the instance; `gap`: the engine no longer retains the requested
- * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected.
+ * `notFound`: the engine does not know the instance; `gap`: the engine no longer reaches the requested
+ * revisions, but those after `retainedAfterRevision` (`early` as in `ExecutionHistoryGap`); `integrityFailure`: the
+ * instance's chain runs another definition or instance than expected; `unavailable` with `stopped`: the instance was ended
+ * outside the engine and can be read no more, so what is retained of it is all there is, unless a later reading succeeds;
+ * with `paused`: the engine could not read an earlier part of the history back and tries again only after a minute or more,
+ * or the instance has not committed a step yet.
  */
 export type ExecutionPublicationResult =
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Available; page: ExecutionPublicationPage }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.NotFound }>
-  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable }>
-  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Gap }>
+  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine; paused?: true }>
+  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Gap; retainedAfterRevision: number; early: boolean }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.IntegrityFailure }>;
 
 export type ExecutionPublicationExport = PublicationIdentity & Readonly<{
   format: typeof executionPublicationExportFormat;
   headRevision: number;
-  batches: readonly [CommittedTransitionBatch, ...CommittedTransitionBatch[]];
-  current: CurrentCommittedExecution;
+  /** Empty only where a gap reaches to the head. */
+  batches: readonly CommittedTransitionBatch[];
+  gaps: readonly ExecutionHistoryGap[];
+  current: PublicCommittedExecution;
 }>;

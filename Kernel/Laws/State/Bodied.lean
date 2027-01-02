@@ -35,7 +35,7 @@ theorem runsBodied_unkeyed {s : State} (bodied : RunsBodied s) {occurrence : Occ
   cases found : s.slots.multiInstanceMap[occurrence.id]? with
   | none => rfl
   | some record =>
-    have member : record.toRun occurrence.id ∈ s.slots.multiInstances := by
+    have member : record.asRun occurrence.id ∈ s.slots.multiInstances := by
       rw [multiInstances_eq, mem_multiInstanceList]
       simpa only [run_occurrence, record_run] using found
     have body := bodied _ member occurrence present (by rw [run_occurrence])

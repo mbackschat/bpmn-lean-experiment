@@ -1,0 +1,73 @@
+{
+  "kind": "scenario",
+  "id": "event-subprocess-before-jobs-interrupting-message",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "event-subprocess-before-jobs-interrupting-message",
+    "relativePath": "scenarios/open-rows/event-subprocess-before-jobs/interrupting-message.bpmn",
+    "sha256": "8ce90302e87d68fdd0330e10ae7dd4e6afef4b292523d4e4c75ff075f8c86f73",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Start_Amended",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Amended",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_OrderAmended"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-Amend-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Amend",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Revise",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Revise",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCreateConcurrentExecution.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  id="Definitions_GatewayMessagePayload"
+  targetNamespace="urn:bpmn-lean:scenarios:activity-local-scope">
+  <bpmn:message id="Message_Answer" name="answer" />
+  <bpmn:message id="Message_Withdrawal" name="withdrawal" />
+  <bpmn:process id="Process_Inquiry" isExecutable="true">
+    <bpmn:startEvent id="Start_Inquiry" />
+    <bpmn:eventBasedGateway id="Gateway_Reply" name="Await reply" />
+    <bpmn:intermediateCatchEvent id="Catch_Answer" name="Answer received">
+      <bpmn:messageEventDefinition id="MessageEventDefinition_Answer" messageRef="Message_Answer" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="Catch_Withdrawal" name="Withdrawal received">
+      <bpmn:messageEventDefinition id="MessageEventDefinition_Withdrawal" messageRef="Message_Withdrawal" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Review_Answer" name="Review the answer" />
+    <bpmn:userTask id="Note_Withdrawal" name="Note the withdrawal" />
+    <bpmn:endEvent id="End_Answer" />
+    <bpmn:endEvent id="End_Withdrawal" />
+    <bpmn:sequenceFlow id="Flow_Inquiry" sourceRef="Start_Inquiry" targetRef="Gateway_Reply" />
+    <bpmn:sequenceFlow id="Flow_Answer" sourceRef="Gateway_Reply" targetRef="Catch_Answer" />
+    <bpmn:sequenceFlow id="Flow_Withdrawal" sourceRef="Gateway_Reply" targetRef="Catch_Withdrawal" />
+    <bpmn:sequenceFlow id="Flow_Review" sourceRef="Catch_Answer" targetRef="Review_Answer" />
+    <bpmn:sequenceFlow id="Flow_Note" sourceRef="Catch_Withdrawal" targetRef="Note_Withdrawal" />
+    <bpmn:sequenceFlow id="Flow_Reviewed" sourceRef="Review_Answer" targetRef="End_Answer" />
+    <bpmn:sequenceFlow id="Flow_Noted" sourceRef="Note_Withdrawal" targetRef="End_Withdrawal" />
+  </bpmn:process>
+</bpmn:definitions>

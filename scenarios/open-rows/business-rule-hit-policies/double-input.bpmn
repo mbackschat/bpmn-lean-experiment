@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleInput" targetNamespace="urn:bpmn-lean:business-rule-double-input-process">
+  <process id="Process_DoubleInput" name="Grade a score a division computed" isExecutable="true">
+    <startEvent id="ScoreReceived" name="Score received" />
+    <businessRuleTask id="Grade" name="Grade the computed score" camunda:decisionRef="gradeUnique"
+                      camunda:mapDecisionResult="singleEntry" camunda:resultVariable="grade">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="score">${6 / 2}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </businessRuleTask>
+    <userTask id="Inspect" name="Inspect result" />
+    <endEvent id="ScoreClosed" name="Score closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="ScoreReceived" targetRef="Grade" />
+    <sequenceFlow id="Flow_Graded" sourceRef="Grade" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="ScoreClosed" />
+  </process>
+</definitions>

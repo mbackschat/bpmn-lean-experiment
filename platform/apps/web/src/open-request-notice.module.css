@@ -1,0 +1,19 @@
+.notice {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+  border-radius: var(--ui-radius-control);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-color-warning-surface);
+  color: var(--ui-color-warning);
+}
+
+.notice > div {
+  display: grid;
+  justify-items: start;
+  gap: var(--ui-space-2);
+}
+
+.notice p {
+  margin: 0;
+}

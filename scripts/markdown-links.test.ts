@@ -177,6 +177,17 @@ test("keeps project-authored local Markdown links resolvable", async () => {
   ];
   const missing: string[] = [];
   const absentReferences: string[] = [];
+  // A document is the target of many fragment links, so its anchors are read and scanned once per run.
+  const anchorSets = new Map<string, ReadonlySet<string>>();
+  const anchorsOf = async (resolved: string): Promise<ReadonlySet<string>> => {
+    const known = anchorSets.get(resolved);
+    if (known !== undefined) {
+      return known;
+    }
+    const anchors = markdownAnchors(await readFile(resolved, "utf8"));
+    anchorSets.set(resolved, anchors);
+    return anchors;
+  };
 
   for (const relativeDocumentPath of files) {
     const documentPath = path.join(projectRoot, relativeDocumentPath);
@@ -203,9 +214,7 @@ test("keeps project-authored local Markdown links resolvable", async () => {
         linkScope(resolved) === LinkScope.Repository &&
         path.extname(resolved).toLocaleLowerCase("en-US") === ".md"
       ) {
-        const targetMarkdown =
-          resolved === documentPath ? markdown : await readFile(resolved, "utf8");
-        if (!markdownAnchors(targetMarkdown).has(target.fragment)) {
+        if (!(await anchorsOf(resolved)).has(target.fragment)) {
           missing.push(
             `${relativeDocumentPath} -> ${target.relativePath}#${target.fragment}`,
           );
@@ -250,7 +259,8 @@ test("link resolution separates repository links from reference checkouts", () =
 });
 
 test("keeps maintained documentation indexed and role-named", async () => {
-  const documentationFiles = await markdownFiles("docs");
+  // The decision records have names and an index of their own (`decision-records.test.ts`).
+  const documentationFiles = (await markdownFiles("docs")).filter((relativePath) => !/^docs\/adr\/\d/u.test(relativePath));
   const registryPath = path.join(projectRoot, "docs/README.md");
   const registry = await readFile(registryPath, "utf8");
   const indexedFiles = new Set(

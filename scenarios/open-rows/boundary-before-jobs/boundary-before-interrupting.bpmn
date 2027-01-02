@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_BoundaryBeforeInterrupting" targetNamespace="urn:bpmn-lean:scenarios:boundary-before-jobs:BoundaryBeforeInterrupting">
+  <message id="Message_Abort" name="abort" />
+  <process id="Process_BoundaryBeforeInterrupting" name="An interrupting Message boundary with asyncBefore and asyncAfter" isExecutable="true">
+    <startEvent id="Started" />
+    <userTask id="Host" name="Host" />
+    <boundaryEvent id="Abort" attachedToRef="Host" camunda:asyncBefore="true" camunda:asyncAfter="true">
+      <messageEventDefinition id="Abort_Med" messageRef="Message_Abort" />
+    </boundaryEvent>
+    <userTask id="Branch" name="Branch" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Host" />
+    <sequenceFlow id="F2" sourceRef="Host" targetRef="Done" />
+    <sequenceFlow id="F3" sourceRef="Abort" targetRef="Branch" />
+  </process>
+</definitions>

@@ -1,0 +1,43 @@
+{
+  "kind": "scenario",
+  "id": "decision-files-time-to-live-lowercase",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "decision-files-bonus-process",
+    "relativePath": "scenarios/open-rows/decision-files/bonus.bpmn",
+    "sha256": "0000e04100c4e1b98b01ce79dc9df27580e492e1d9a88f998394757e5026aa00",
+    "sourceOverlay": null,
+    "decisions": [
+      {
+        "relativePath": "scenarios/open-rows/decision-files/time-to-live-lowercase.dmn",
+        "sha256": "be27fde15e70a2c0752800c625a8e0d372264593e7ec397cda9be7e9c2cb30c2"
+      }
+    ]
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Customer_1",
+      "variables": [
+        {
+          "name": "customerClass",
+          "value": {
+            "kind": "string",
+            "value": "gold"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/dmn/transformer/DecisionDefinitionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/HistoryTimeToLiveParser.java"
+    ]
+  }
+}

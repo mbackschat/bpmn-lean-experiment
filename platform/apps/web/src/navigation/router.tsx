@@ -1,9 +1,10 @@
-import { createHashHistory, createRootRouteWithContext, createRoute, createRouter, redirect } from "@tanstack/react-router";
+import { createRootRouteWithContext, createRoute, createRouter, redirect } from "@tanstack/react-router";
 import type { RouterHistory } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { App } from "../app.tsx";
-import { validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./route-search.ts";
+import { createAddressHistory } from "./address-history.ts";
+import { parseAddressSearch, stringifyAddressSearch, validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./route-search.ts";
 
 export type AppContext = Readonly<{ origin: string; productVersion: string; queryClient: QueryClient }>;
 
@@ -30,11 +31,13 @@ function RoutedApp() {
   return <App origin={context.origin} productVersion={context.productVersion} />;
 }
 
-export function createAppRouter(context: AppContext, history: RouterHistory = createHashHistory()) {
+export function createAppRouter(context: AppContext, history: RouterHistory = createAddressHistory()) {
   return createRouter({
     routeTree: rootRoute.addChildren([indexRoute, workRoute, definitionsRoute, operationsRoute, aboutRoute]),
     context,
     history,
+    parseSearch: parseAddressSearch,
+    stringifySearch: stringifyAddressSearch,
     defaultPreload: false,
     defaultNotFoundComponent: () => <p role="alert">This page is unavailable. Choose a workspace from the navigation.</p>,
   });

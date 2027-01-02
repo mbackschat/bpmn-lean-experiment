@@ -3,8 +3,8 @@
  * Ready transition (BPMN 2.0.2 §13.3.2, Fig. 13.2); while its InputSet is unavailable it stays Ready (§10.4.2), so the
  * micro-step that holds it names it in its transition's `ready` list, written only through `hold`, and no transition
  * without a hold carries the field. A Ready occurrence leaves Ready at its release (`held-release.test.ts`) or by removal,
- * published `cancelled`. The cases cover the `hold` callers `Work.arriveActivity` (User Tasks, a compensation handler)
- * and `MultiInstance.arriveMultiInstance` (the body). Each host view runs through lean-paired.ts, so Lean answers it too.
+ * published `cancelled`. The cases cover the `hold` callers `Work.enterActivity` (User Tasks, a compensation handler)
+ * and `MultiInstance.enterBody` (the body). Each host view runs through lean-paired.ts, so Lean answers it too.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

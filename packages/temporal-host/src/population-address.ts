@@ -9,9 +9,10 @@
 import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json.js";
+import { inputIdPrefix } from "./input-ledger.js";
 import type { ChainRegistration, EmitReference, PopulationCommandRequest } from "./population-contract.js";
 import type { AddressKey, KeyedLookup, KeyedRegistration, RegistryLookup, WaitAddress } from "./population-registry.js";
-import type { JsonValue } from "./port.js";
+import type { JsonValue, Route } from "./port.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -41,6 +42,37 @@ export function timerFiringWorkflowId(population: string, deploymentId: number, 
   return `bpmn-timer-firing-sha256:${sha256(canonicalJson(["timerStartFiring", population, deploymentId, startEvent, dueMs]))}`;
 }
 
+/** The Workflow ID of the driver of a deployment's Timer start (`timer-driving.ts`): one Timer start has one driver. */
+export function timerDriverWorkflowId(population: string, deploymentId: number, startEvent: string): string {
+  return `bpmn-timer-driver-sha256:${sha256(canonicalJson(["timerDriver", population, deploymentId, startEvent]))}`;
+}
+
+/**
+ * The Update ID of a caller's input to an instance, `stimulus` sent by `route`: the digest of its content, its command
+ * identifier included. A sender that uses it says that equal content is one input, however often it is sent, and gets the
+ * first answer again (`input-ledger.ts`); an input meant to happen twice needs a command identifier of its own. The release
+ * of a held step, which is no input, is named the same way.
+ */
+export function inputUpdateId(route: `${Route}` | "releaseHold", stimulus: JsonValue): string {
+  return `${inputIdPrefix}${sha256(canonicalJson([route, stimulus]))}`;
+}
+
+/**
+ * The Workflow ID of the record of the command `commandId` of `population` (`population-record.ts`): the identifier alone
+ * names it, so every content sent under it finds the one record.
+ */
+export function commandRecordWorkflowId(population: string, commandId: string): string {
+  return `bpmn-command-sha256:${sha256(canonicalJson(["populationCommand", population, commandId]))}`;
+}
+
+/**
+ * The Workflow ID of the record that the Signals the chain `workflowId` committed at `revision` are settled. The chain's
+ * first Run tells one life of an instance identity from the next, whose revisions start anew.
+ */
+export function settledRecordWorkflowId(workflowId: string, firstRunId: string, revision: number): string {
+  return `bpmn-settled-sha256:${sha256(canonicalJson(["settledHandOff", workflowId, firstRunId, revision]))}`;
+}
+
 /** The digest of a population command's content, which a repeat must equal (population contract §7). */
 export function populationCommandDigest(kind: string, command: JsonValue): string {
   return sha256(canonicalJson([kind, command]));
@@ -63,12 +95,18 @@ export function deliveryUpdateId(deliveryId: string): string {
 }
 
 /**
+ * The Update ID of a population start, the same at every attempt: a Run holds one instance and so one start's answer, which a
+ * repeat is given again, and whoever reads a closed chain finds it by this name (`closed-chain.ts`).
+ */
+export const startUpdateId = "population-start";
+
+/**
  * An emit offer's Update ID. Temporal answers a repeated Update ID with its first result within a Run, so an offer made
  * after Run `handedBack` handed the emit back carries that Run in its ID: were that Run still continuing as new, it would
  * otherwise answer its own stale deferral instead of rejecting the offer to the next Run.
  */
 export function emitUpdateId(reference: EmitReference, handedBack: string | null): string {
-  return `emit:${sha256(canonicalJson([reference.workflowId, reference.commandId, handedBack]))}`;
+  return `emit:${sha256(canonicalJson([reference.workflowId, reference.revision, handedBack]))}`;
 }
 
 /**
@@ -80,6 +118,11 @@ export function emitUpdateId(reference: EmitReference, handedBack: string | null
  */
 export function registrationUpdateId(registration: KeyedRegistration): string {
   return `register:${sha256(canonicalJson([registration.workflowId, registration.revision, registration.addresses]))}`;
+}
+
+/** The Update ID under which a chain asks for the verdict on the registration `id` it handed over. */
+export function verdictUpdateId(id: string): string {
+  return `verdict:${id}`;
 }
 
 /**
@@ -122,14 +165,6 @@ export function keyedLookup(lookup: RegistryLookup): KeyedLookup {
       return { kind: "message", name: lookup.name === null ? null : partKey(lookup.name),
         channel: lookup.channel === null ? null : partKey(lookup.channel), deployments: lookup.deployments };
   }
-}
-
-/**
- * The registry shard a chain's registration lives in, spread by the digest of its Workflow ID, so no address gathers its
- * chains in one shard (HD2).
- */
-export function registryShardOf(key: string, shards: number): number {
-  return Number.parseInt(sha256(canonicalJson(["registryShard", key])).slice(0, 8), 16) % shards;
 }
 
 export function keyShardWorkflowId(population: string, shard: number): string {

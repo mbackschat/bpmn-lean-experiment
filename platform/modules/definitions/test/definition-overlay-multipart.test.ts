@@ -5,17 +5,18 @@ import { DefinitionHttpRoutes, DefinitionDeploymentService, DefinitionStartServi
 import type { DefinitionCompilationRequest } from "@bpmn-lean/platform-engine-gateway";
 import { registeringEngine } from "./support/engine-registration.ts";
 import { recordingInternalFailures, unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
+import { noCalls } from "./support/no-calls.ts";
 
 const endpoint = "http://test/api/v1/definitions?sourceId=source&semanticProfile=profile";
 const source = new TextEncoder().encode("<bpmn/>");
 const overlay = new TextEncoder().encode("{}");
 const refuseServiceEntry = async (): Promise<never> => { assert.fail("transport refusal must precede service entry"); };
-const repository = { allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
+const repository = { ...noCalls, storedNumbers: refuseServiceEntry, allocateAt: refuseServiceEntry, allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, decisionFiles: async () => [], historyDays: refuseServiceEntry, engineRegistration: refuseServiceEntry, decisionsElsewhere: async () => [], listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
 const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
-const publication = new ConfirmedProcessInstancePublicationService({ repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
+const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);
-const start = new DefinitionStartService({ prepareDefinitionVersion: refuseServiceEntry, startPreparedDefinitionVersion: refuseServiceEntry, startDefinitionVersion: refuseServiceEntry, describeDefinitionVersionStart: refuseServiceEntry }, artifacts, repository, () => { assert.fail("transport refusal must precede identity allocation"); }, publication);
-const routes = new DefinitionHttpRoutes(deployment, start, { maxSourceBytes: 64, reportInternalFailure: unexpectedInternalFailure });
+const start = new DefinitionStartService({ prepareDefinitionVersion: refuseServiceEntry, readyDefinitionVersionStart: refuseServiceEntry, startDefinitionVersion: refuseServiceEntry, describeDefinitionVersionStart: refuseServiceEntry }, artifacts, repository, () => { assert.fail("transport refusal must precede identity allocation"); }, publication);
+const routes = new DefinitionHttpRoutes(deployment, start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 64, reportInternalFailure: unexpectedInternalFailure });
 
 function form(): FormData {
   const result = new FormData();
@@ -46,6 +47,9 @@ for (const [name, mutate, status] of [
   ["empty ID file", (body: FormData) => body.set("sourceOverlayId", new Blob([], { type: "text/plain" }), "id"), 400],
   ["ID file exceeds its byte bound before decoding", (body: FormData) => body.set("sourceOverlayId", new Blob([new Uint8Array(1025).fill(0xff)], { type: "text/plain" }), "id"), 413],
   ["ID file exceeds its code point bound", (body: FormData) => body.set("sourceOverlayId", new Blob(["a".repeat(257)], { type: "text/plain" }), "id"), 400],
+  ["unknown timer state", (body: FormData) => body.set("timerStart", "paused"), 400],
+  ["timer state as a file", (body: FormData) => body.set("timerStart", new Blob(["held"]), "held"), 400],
+  ["duplicate timer state", (body: FormData) => { body.append("timerStart", "held"); body.append("timerStart", "held"); }, 400],
   ["unknown part", (body: FormData) => body.set("other", "smuggled"), 400],
   ["duplicate BPMN", (body: FormData) => body.append("bpmn", new Blob([source], { type: "application/xml" }), "duplicate"), 400],
   ["duplicate overlay", (body: FormData) => body.append("sourceOverlay", new Blob([overlay], { type: "application/json" }), "duplicate"), 400],
@@ -82,7 +86,7 @@ for (const query of ["&unknown=value", "&sourceId=duplicate"]) {
 test("multipart counts actual received envelope bytes despite a smaller Content-Length", async () => {
   const body = new Request(endpoint, { method: "POST", body: form() });
   const envelope = new Uint8Array(await body.arrayBuffer());
-  const expanded = new Uint8Array(64 + 81920 + 1); expanded.set(envelope);
+  const expanded = new Uint8Array(64 + 98304 + 1); expanded.set(envelope);
   const request = new Request(endpoint, { method: "POST", headers: { "content-type": body.headers.get("content-type") ?? "", "content-length": "1" }, body: expanded });
   assert.equal((await routes.handle(request))?.status, 413);
 });
@@ -134,7 +138,7 @@ for (const id of ["\uFFFD", "selected-🚀", "\uFEFFliteral", "é\u0000", "scala
       throw new Error("compiler witness stops before storage");
     } }, artifacts, repository);
     const recorded = recordingInternalFailures();
-    const captureRoutes = new DefinitionHttpRoutes(capture, start, { maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
+    const captureRoutes = new DefinitionHttpRoutes(capture, start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
     const bytes = Uint8Array.from([0xff, 0xfe, 0, 60, 0, 62]);
     const response = await captureRoutes.handle(await literalIdRequest(new TextEncoder().encode(id), bytes));
     assert.equal(response?.status, 500);
@@ -156,7 +160,7 @@ for (const filename of ["identity-does-not-come-from-filename.txt", ""]) {
       throw new Error("compiler witness stops before storage");
     } }, artifacts, repository);
     const recorded = recordingInternalFailures();
-    const captureRoutes = new DefinitionHttpRoutes(capture, start, { maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
+    const captureRoutes = new DefinitionHttpRoutes(capture, start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
     const body = form();
     body.set("sourceOverlay", new Blob([sourceOverlay.bytes], { type: "application/json" }), "overlay.json");
     body.set("sourceOverlaySha256", sourceOverlay.sha256);

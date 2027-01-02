@@ -100,6 +100,45 @@ test("Process metrics uses one exact snapshot for badges and its complete table 
   await page.screenshot({ path: test.info().outputPath("operations-process-metrics.png") });
 });
 
+test("Process metrics marks its step numbers as incomplete when a stopped instance adds none @responsive", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page, { withoutSteps: true });
+  await openMetrics(page);
+  const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
+  await expect(detail.getByText("Ended outside the engine: 1", { exact: true })).toBeVisible();
+  await expect(detail.getByRole("status").getByText(/^Every number below is incomplete: it leaves out 1 stopped Process instance,/u)).toBeVisible();
+  await expect(detail.getByRole("table", { name: "Process metric values" })).toHaveAccessibleDescription(/^Every number below is incomplete/u);
+  await assertNoOverflow(page.locator("html"), "document");
+  await versionPicker(page).selectOption("7");
+  await expect(page.getByText("7 Process instances", { exact: true })).toBeVisible();
+  await expect(page.getByText(/incomplete/u)).toHaveCount(0);
+});
+
+test("Process metrics keeps its numbers while instances are not counted yet, and says how many @responsive", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page, { withoutSteps: true, notYetCounted: true });
+  await openMetrics(page);
+  const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
+  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 Process instances, whose steps the platform cannot count at the moment. The last usually passes by itself while the engine answers. If one of those stays left out, the Incidents page or the platform's log names it.";
+  await expect(detail.getByRole("status").getByText(notice, { exact: true })).toBeVisible();
+  const table = detail.getByRole("table", { name: "Process metric values" });
+  await expect(table).toHaveAccessibleDescription(notice);
+  await expect(table.getByRole("row")).toHaveCount(7);
+  await assertNoOverflow(page.locator("html"), "document");
+});
+
+test("Process metrics keeps its numbers while one instance is old, says how old that one is, and nothing once it was read again @responsive", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page, { oldOnce: true });
+  await openMetrics(page);
+  const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
+  const old = detail.locator('[data-ui="old-part"]');
+  await expect(old).toContainText(/1 of 3 open Process instances counts here as it was read last, as of .*, 6 minutes ago\./u);
+  await expect(old.getByRole("status")).toHaveCount(0);
+  await expect(detail.getByRole("table", { name: "Process metric values" }).getByRole("row")).toHaveCount(7);
+  await assertNoOverflow(page.locator("html"), "document");
+  await old.getByRole("button", { name: "Read again" }).click();
+  await expect(old).toHaveCount(0);
+  await expect(detail.getByRole("heading", { name: "Process metrics" })).toBeFocused();
+});
+
 for (const failure of [
   FlowNodeMetricsFixtureFailure.NotFound,
   FlowNodeMetricsFixtureFailure.Unavailable,
@@ -113,6 +152,7 @@ for (const failure of [
     const alert = page.getByRole("alert");
     await expect(alert).toHaveText("Process metrics are unavailable.");
     await expect(alert).toBeFocused();
+    await expect(page.getByText("The exact definition was not found.", { exact: true })).toHaveCount(failure === FlowNodeMetricsFixtureFailure.NotFound ? 1 : 0);
     await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
     await expect(page.locator(".bpmn-platform-metric-badge")).toHaveCount(0);
   });
@@ -131,6 +171,21 @@ test("Process metrics Retry is keyboard reachable and loads only the retried exa
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Process metrics" })).toBeFocused();
   await expect(page.getByText("7 Process instances", { exact: true })).toBeVisible();
+});
+
+test("Process metrics stay on a return at which nothing can be read, and another version shows none of them", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page);
+  await openMetrics(page);
+  await page.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
+  await page.route("**/api/v1/definitions/**/flow-node-metrics", (route) => route.abort());
+  await page.getByRole("tab", { name: "Process metrics", exact: true }).click();
+  await expect(page.locator('[data-ui="not-read-again"]')).toContainText("This set of metrics could not be read again since", { timeout: 15_000 });
+  await expect(page.getByText("8 Process instances", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await versionPicker(page).selectOption("7");
+  await expect(page.getByRole("alert")).toHaveText("Process metrics are unavailable.");
+  await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
 });
 
 test("Process metrics discards delayed old-version and abandoned-tab responses", async ({ page }) => {

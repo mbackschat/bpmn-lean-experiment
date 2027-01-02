@@ -1,0 +1,204 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "call-binding-versions-callee-wait-in-another-deployment",
+    "sha256": "510430337321e616d031e3d4065c9adf1e06b59b336d663ff0f736f64d90ac60"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "callee",
+        "versions": [
+          {
+            "key": "Process_Fulfilment",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 2,
+        "definitionRef": "caller",
+        "versions": [
+          {
+            "key": "Process_PlaceOrder",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s03-by-the-callers-key",
+        "ordinal": 1,
+        "at": 40,
+        "outcome": "rolledBack",
+        "resolution": {
+          "kind": "noMatch"
+        }
+      },
+      {
+        "commandId": "s04-by-the-callers-instance",
+        "ordinal": 2,
+        "at": 50,
+        "outcome": "rolledBack",
+        "resolution": {
+          "kind": "noMatch"
+        }
+      },
+      {
+        "commandId": "s05-by-the-callers-variable",
+        "ordinal": 3,
+        "at": 60,
+        "outcome": "rolledBack",
+        "resolution": {
+          "kind": "noMatch"
+        }
+      },
+      {
+        "commandId": "s06-by-the-called-instance",
+        "ordinal": 4,
+        "at": 70,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "call:7:Order_1:6:Fulfil:1",
+            "elementId": "AwaitPayment",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s07-by-the-called-key",
+        "ordinal": 5,
+        "at": 80,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "call:7:Order_2:6:Fulfil:1",
+            "elementId": "AwaitPayment",
+            "activation": 1
+          }
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 80,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "call:7:Order_1:6:Fulfil:1",
+              "elementId": "PackGoods",
+              "activation": 1
+            },
+            "definition": {
+              "key": "Process_Fulfilment",
+              "version": 1,
+              "versionTag": null,
+              "deployment": 1,
+              "tenant": null,
+              "sourceSha256": null
+            },
+            "detail": {
+              "kind": "userTask",
+              "name": "Pack the goods",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_2",
+        "status": "running",
+        "logicalTimeMs": 80,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "B-8"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "call:7:Order_2:6:Fulfil:1",
+              "elementId": "PackGoods",
+              "activation": 1
+            },
+            "definition": {
+              "key": "Process_Fulfilment",
+              "version": 1,
+              "versionTag": null,
+              "deployment": 1,
+              "tenant": null,
+              "sourceSha256": null
+            },
+            "detail": {
+              "kind": "userTask",
+              "name": "Pack the goods",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

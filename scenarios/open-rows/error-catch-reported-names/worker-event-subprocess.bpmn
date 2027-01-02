@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_WorkerEventSubprocess"
+  targetNamespace="urn:bpmn-lean:scenarios:error-catch-reported-names:worker-event-subprocess">
+  <bpmn:error id="Error_ChargeFailed" name="Charge failed" errorCode="CHARGE_FAILED" />
+  <bpmn:process id="Process_WorkerEventSubprocess" name="A worker's BPMN Error caught by an Event Sub-Process" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:subProcess id="SubProcess_Order" name="Process the order">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="failCode">inner</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="StartEvent_Order" />
+      <bpmn:serviceTask
+        id="ServiceTask_Charge"
+        name="Charge the order"
+        camunda:type="external"
+        camunda:topic="charge">
+        <bpmn:extensionElements>
+          <camunda:inputOutput>
+            <camunda:outputParameter name="taskSawCode">${failCode}</camunda:outputParameter>
+            <camunda:outputParameter name="taskSawMessage">${failMessage}</camunda:outputParameter>
+          </camunda:inputOutput>
+        </bpmn:extensionElements>
+      </bpmn:serviceTask>
+      <bpmn:endEvent id="EndEvent_Charged" />
+      <bpmn:sequenceFlow id="Flow_Order_Charge" sourceRef="StartEvent_Order" targetRef="ServiceTask_Charge" />
+      <bpmn:sequenceFlow id="Flow_Charge_Charged" sourceRef="ServiceTask_Charge" targetRef="EndEvent_Charged" />
+      <bpmn:subProcess id="Handler_ChargeFailed" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_ChargeFailed" isInterrupting="true">
+          <bpmn:errorEventDefinition
+            id="ErrorEventDefinition_ChargeFailed"
+            errorRef="Error_ChargeFailed"
+            camunda:errorCodeVariable="failCode"
+            camunda:errorMessageVariable="failMessage" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_Recover" name="Recover the order">
+          <bpmn:extensionElements>
+            <camunda:inputOutput>
+              <camunda:inputParameter name="handlerSawCode">${failCode}</camunda:inputParameter>
+              <camunda:inputParameter name="handlerSawMessage">${failMessage}</camunda:inputParameter>
+            </camunda:inputOutput>
+          </bpmn:extensionElements>
+        </bpmn:userTask>
+        <bpmn:endEvent id="EndEvent_Recovered" />
+        <bpmn:sequenceFlow id="Flow_ChargeFailed_Recover" sourceRef="StartEvent_ChargeFailed" targetRef="UserTask_Recover" />
+        <bpmn:sequenceFlow id="Flow_Recover_Recovered" sourceRef="UserTask_Recover" targetRef="EndEvent_Recovered" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Order" sourceRef="StartEvent_Ordered" targetRef="SubProcess_Order" />
+    <bpmn:sequenceFlow id="Flow_Order_Done" sourceRef="SubProcess_Order" targetRef="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

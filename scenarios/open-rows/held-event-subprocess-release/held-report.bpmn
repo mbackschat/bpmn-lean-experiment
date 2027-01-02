@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  id="Definitions_HeldReport"
+  targetNamespace="urn:bpmn-lean:scenarios:held-event-subprocess-release:held-report">
+  <bpmn:itemDefinition id="ItemDefinition_String" itemKind="Information" structureRef="xsd:string" isCollection="false" />
+  <bpmn:message id="Message_Report" name="report" itemRef="ItemDefinition_String" />
+  <bpmn:process id="Process_HeldReport" isExecutable="true">
+    <bpmn:property id="Property_Context" itemSubjectRef="ItemDefinition_String" />
+    <bpmn:startEvent id="Start">
+      <bpmn:outgoing>Flow_Start_Fork</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:parallelGateway id="Fork">
+      <bpmn:incoming>Flow_Start_Fork</bpmn:incoming>
+      <bpmn:outgoing>Flow_Fork_Region</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Fork_Prepare</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:sequenceFlow id="Flow_Fork_Region" sourceRef="Fork" targetRef="Region" />
+    <bpmn:subProcess id="Region" name="Handle the case">
+      <bpmn:incoming>Flow_Fork_Region</bpmn:incoming>
+      <bpmn:outgoing>Flow_Region_Handled</bpmn:outgoing>
+      <bpmn:startEvent id="RegionStart">
+        <bpmn:outgoing>Flow_RegionStart_Work</bpmn:outgoing>
+      </bpmn:startEvent>
+      <bpmn:sequenceFlow id="Flow_RegionStart_Work" sourceRef="RegionStart" targetRef="Work" />
+      <bpmn:userTask id="Work" name="Work the case">
+        <bpmn:incoming>Flow_RegionStart_Work</bpmn:incoming>
+        <bpmn:outgoing>Flow_Work_RegionEnd</bpmn:outgoing>
+      </bpmn:userTask>
+      <bpmn:sequenceFlow id="Flow_Work_RegionEnd" sourceRef="Work" targetRef="RegionEnd" />
+      <bpmn:endEvent id="RegionEnd">
+        <bpmn:incoming>Flow_Work_RegionEnd</bpmn:incoming>
+      </bpmn:endEvent>
+      <bpmn:subProcess id="Report" name="File the report" triggeredByEvent="true">
+        <bpmn:ioSpecification id="IoSpecification_Report">
+          <bpmn:dataInput id="DataInput_ReportContext" name="Report context" itemSubjectRef="ItemDefinition_String" />
+          <bpmn:inputSet id="InputSet_Report">
+            <bpmn:dataInputRefs>DataInput_ReportContext</bpmn:dataInputRefs>
+          </bpmn:inputSet>
+          <bpmn:outputSet id="OutputSet_Report" />
+        </bpmn:ioSpecification>
+        <bpmn:dataInputAssociation id="DataInputAssociation_ReportContext">
+          <bpmn:sourceRef>Property_Context</bpmn:sourceRef>
+          <bpmn:targetRef>DataInput_ReportContext</bpmn:targetRef>
+        </bpmn:dataInputAssociation>
+        <bpmn:startEvent id="ReportStart" isInterrupting="false">
+          <bpmn:outgoing>Flow_ReportStart_ReportTask</bpmn:outgoing>
+          <bpmn:dataOutput id="DataOutput_Report" name="Report" itemSubjectRef="ItemDefinition_String" />
+          <bpmn:dataOutputAssociation id="DataOutputAssociation_Report">
+            <bpmn:sourceRef>DataOutput_Report</bpmn:sourceRef>
+            <bpmn:targetRef>Property_Context</bpmn:targetRef>
+          </bpmn:dataOutputAssociation>
+          <bpmn:outputSet id="OutputSet_ReportStart">
+            <bpmn:dataOutputRefs>DataOutput_Report</bpmn:dataOutputRefs>
+          </bpmn:outputSet>
+          <bpmn:messageEventDefinition id="ReportStart_Message" messageRef="Message_Report" />
+        </bpmn:startEvent>
+        <bpmn:sequenceFlow id="Flow_ReportStart_ReportTask" sourceRef="ReportStart" targetRef="ReportTask" />
+        <bpmn:userTask id="ReportTask" name="File the report in context">
+          <bpmn:incoming>Flow_ReportStart_ReportTask</bpmn:incoming>
+          <bpmn:outgoing>Flow_ReportTask_ReportEnd</bpmn:outgoing>
+        </bpmn:userTask>
+        <bpmn:sequenceFlow id="Flow_ReportTask_ReportEnd" sourceRef="ReportTask" targetRef="ReportEnd" />
+        <bpmn:endEvent id="ReportEnd">
+          <bpmn:incoming>Flow_ReportTask_ReportEnd</bpmn:incoming>
+        </bpmn:endEvent>
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Region_Handled" sourceRef="Region" targetRef="Handled" />
+    <bpmn:endEvent id="Handled">
+      <bpmn:incoming>Flow_Region_Handled</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Fork_Prepare" sourceRef="Fork" targetRef="Prepare" />
+    <bpmn:userTask id="Prepare" name="Prepare the context">
+      <bpmn:incoming>Flow_Fork_Prepare</bpmn:incoming>
+      <bpmn:outgoing>Flow_Prepare_Prepared</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpecification_Prepare">
+        <bpmn:dataOutput id="DataOutput_Context" name="Context" itemSubjectRef="ItemDefinition_String" />
+        <bpmn:inputSet id="InputSet_Prepare" />
+        <bpmn:outputSet id="OutputSet_Prepare">
+          <bpmn:dataOutputRefs>DataOutput_Context</bpmn:dataOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Context">
+        <bpmn:sourceRef>DataOutput_Context</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Context</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Prepare_Prepared" sourceRef="Prepare" targetRef="Prepared" />
+    <bpmn:endEvent id="Prepared">
+      <bpmn:incoming>Flow_Prepare_Prepared</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+</bpmn:definitions>

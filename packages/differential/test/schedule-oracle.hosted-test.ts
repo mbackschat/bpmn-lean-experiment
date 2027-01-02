@@ -1,68 +1,53 @@
 /**
- * The schedule oracle's hosted job (`test:schedule-oracle:hosted`): generated shapes from rotating seeds for a bounded
- * wall time, and every admitted `orderInvariant` scenario of the corpus under every order of its own stimuli. The gate
- * (`schedule-oracle-gate.ts`) fails an admitted model whose orders differ in data or in the journal multiset; a refused
- * model no order races in is reported unless an allowlist entry names its class. `SCHEDULE_ORACLE_SECONDS` bounds the
- * generated part (default 1,200) and `SCHEDULE_ORACLE_SEED` fixes its first seed, which otherwise rotates with the hosted
- * run (`GITHUB_RUN_ID`) or the clock; the seed is reported first, so a failure replays.
+ * The schedule oracle's hosted job (`test:schedule-oracle:hosted`): the families of generated shapes (`schedule-oracle-families.ts`)
+ * for a bounded wall time, and every admitted `orderInvariant` scenario of the corpus under every order of its own stimuli. The gate
+ * (`schedule-oracle-gate.ts`) fails an admitted model whose orders differ in data or in the journal multiset, and any whose own order
+ * commits what no explored order does or a state of which breaks the rule the check's excuses rest on (`schedule-oracle-places.ts`); a refused model no order races in is reported unless an allowlist entry names its class. The
+ * hunt ends with one line per family that says what it covered, then what its runs reached and what a bound cut off
+ * (`reachLines`). Green says that no disallowed divergence was observed among the compared admitted cases, no more: the refused models that race,
+ * a difference in list order alone ([#216]) and every order a bound left out are told beside it, not judged by it. `SCHEDULE_ORACLE_SECONDS` bounds the generated part (default 1,200)
+ * and `SCHEDULE_ORACLE_SEED` fixes the seed every family starts from, which otherwise rotates with the hosted run (`GITHUB_RUN_ID`)
+ * or the clock; it is reported first, and a failure names the family and the seed that replays it.
+ *
+ * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit } from "@bpmn-lean/kernel";
+import { admit } from "@bpmn-lean/kernel/admission";
 import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 
 import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
-import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
-import { checkModel, everyOrder, programOf, RaceTier, type Bounds, type Stimulus } from "./schedule-oracle.ts";
-import { shapes } from "./schedule-oracle-shapes.ts";
+import { coverageOf, emptyFamilies, families, hunt, reachLines } from "./schedule-oracle-families.ts";
+import { everyOrder, programOf, RaceTier, type Stimulus } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
 const wire = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Json;
 
 const seconds = Number(process.env.SCHEDULE_ORACLE_SECONDS ?? 1200);
 const firstSeed = Number(process.env.SCHEDULE_ORACLE_SEED ?? process.env.GITHUB_RUN_ID ?? Math.floor(Date.now() / 1000)) % 0x7fffffff;
-const generatedBounds: Bounds = { depth: 2, cap: 720, total: 20_000 };
-/** Shapes drawn per seed before the next seed. */
-const perSeed = 100;
-/** Orders per corpus scenario; the corpus's largest needed 1,440 (2026-12-09). */
+/** Orders of one input of a corpus scenario, from every result of the inputs before it. */
 const corpusCap = 5040;
 
-test("schedule oracle (hosted): generated shapes from rotating seeds hold no admitted race", (t) => {
+test("schedule oracle (hosted): no disallowed divergence observed among the compared admitted shapes of rotating seeds", (t) => {
   t.diagnostic(`first seed ${String(firstSeed)}, ${String(seconds)} s`);
-  const deadline = performance.now() + seconds * 1000;
-  const tally = new Map<string, number>();
-  const failures: string[] = [];
-  let seed = firstSeed;
-  let checked = 0;
-  while (performance.now() < deadline) {
-    for (const shape of shapes(seed, perSeed)) {
-      if (performance.now() >= deadline) break;
-      const admission = admissionOf(programOf(shape.json));
-      const { code } = admission;
-      if (code !== null && !checkedCodes.includes(code)) continue;
-      // The deadline stops a shape mid-enumeration, so the hunt overruns its budget by at most one order's run.
-      const verdict = checkModel(shape.json, { ...generatedBounds, deadline });
-      const { action, allowlisted } = classify(shape.json, admission, verdict);
-      checked += 1;
-      if (verdict.truncated && performance.now() >= deadline) t.diagnostic(`deadline, seed ${String(seed)}: stopped ${shape.tag} mid-enumeration`);
-      const key = action === Action.Allowlisted ? `${action}: ${allowlisted.join(", ")}` : action;
-      tally.set(key, (tally.get(key) ?? 0) + 1);
-      if (action === Action.Fail) failures.push(`seed ${String(seed)}: ${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
-      if (action === Action.Report) t.diagnostic(`report, seed ${String(seed)}: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
-      if (action === Action.ListOrder) t.diagnostic(`list order only (#216), seed ${String(seed)}: ${shape.tag} on ${verdict.racing ?? ""}`);
-    }
-    seed = (seed + 1) % 0x7fffffff;
+  const ran = hunt(families, firstSeed, performance.now() + seconds * 1000);
+  for (const note of ran.notes) t.diagnostic(note);
+  for (const [name, covered] of ran.covered) {
+    t.diagnostic(coverageOf(name, covered));
+    for (const line of reachLines(name, covered)) t.diagnostic(line);
+    for (const [action, count] of [...covered.actions].sort()) t.diagnostic(`${String(count).padStart(7)}  ${name}, ${action}`);
   }
-  t.diagnostic(`last seed ${String(seed)}, ${String(checked)} shapes checked`);
-  for (const [key, count] of [...tally].sort()) t.diagnostic(`${String(count).padStart(5)}  ${key}`);
-  assert.ok(checked > 0, "no generated shape reached the oracle");
-  assert.deepEqual(failures, []);
+  // A slow family may miss either by the luck of its seeds, so only the fast lane, whose seeds are fixed, fails on it.
+  t.diagnostic(`families without an admitted model that has a choice of orders, or without a refused one: ${emptyFamilies(ran).join(", ") || "none"}`);
+  assert.ok([...ran.covered.values()].some(({ admitted }) => admitted > 0), "no admitted model reached the oracle");
+  assert.deepEqual(ran.failures, []);
 });
 
 test("schedule oracle (hosted): every admitted orderInvariant scenario commits alike under every order of its stimuli", async (t) => {
   const races: string[] = [];
+  const misplaced: string[] = [];
   let swept = 0;
   let truncated = 0;
   let orders = 0;
@@ -80,9 +65,11 @@ test("schedule oracle (hosted): every admitted orderInvariant scenario commits a
     orders += verdict.orders;
     if (verdict.truncated) truncated += 1;
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races.push(`${scenario.relativePath}: ${verdict.tier} race`);
+    if (verdict.misplaced !== null) misplaced.push(`${scenario.relativePath}: ${verdict.misplaced}`);
     if (verdict.tier === RaceTier.ListOrder) t.diagnostic(`list order only (#216): ${scenario.relativePath}`);
   }
   t.diagnostic(`${String(swept)} scenarios, ${String(orders)} orders, ${String(truncated)} truncated at ${String(corpusCap)}`);
   assert.ok(swept > 0, "discovery found no admitted orderInvariant scenario");
   assert.deepEqual(races, []);
+  assert.deepEqual(misplaced, []);
 });

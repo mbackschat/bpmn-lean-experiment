@@ -5,7 +5,7 @@
  * unchanged (`value-outside-domain`), never truncated or partly written. The bounds are project policy, not CIB limits
  * (the portable-values contract's "Finite limits"): at most four container levels counting the root container, 32
  * members per container, 256 value nodes and 16,384 canonical JSON bytes per root value, Strings and Map keys of at most
- * 1,024 UTF-8 bytes, Integers in `0..2^53-1` and canonical Decimals; each is accepted at its limit and refused one over
+ * 1,024 UTF-8 bytes, Integers in `-(2^53-1)..2^53-1` and canonical Decimals; each is accepted at its limit and refused one over
  * it. Map keys in strictly increasing order are the wire's: the codecs refuse any other order as `codec.bindingOrder`
  * (#152, `codec-refusals.test.ts`), so no input reaches the kernel's domain check with one. The legacy `stringList` is admitted only as a whole variable value.
  *
@@ -107,9 +107,8 @@ test("a Start value is accepted at each structural bound and rejected one over i
 
 test("a Start value outside a scalar domain is rejected at any depth", () => {
   for (const [name, accepted, rejected] of [
-    ["String bytes", str("é".repeat(512)), str(`${"é".repeat(512)}x`)],
+    ["String bytes", str("é".repeat(4096)), str(`${"é".repeat(4096)}x`)],
     ["Map key bytes", map(["k".repeat(1024), int(1)]), map(["k".repeat(1025), int(1)])],
-    ["Integer range", int(9007199254740991), int(-1)],
     ["Decimal trailing zero", decimal("125", 1), decimal("1250", 2)],
     ["Decimal zero scale", decimal("0", 0), decimal("0", 1)],
     ["Decimal scale", decimal("1", 6), decimal("1", 7)],
@@ -120,13 +119,48 @@ test("a Start value outside a scalar domain is rejected at any depth", () => {
   }
 });
 
-test("a Start value carrying a Double or a Date is rejected at any depth until A3 admits them", () => {
-  // 1.0 as IEEE 754 binary64 bits, and the Unix epoch.
-  for (const value of [{ kind: "double", bits: "4607182418800017408" }, { kind: "date", epochMs: "0" }]) {
-    assert.deepEqual(run(userTask(), startWith(value)), outside);
-    assert.deepEqual(run(userTask(), startWith(list(value))), outside);
+test("an Integer is in the domain from −(2^53 − 1) to 2^53 − 1 at any depth, in each class's Java range, and no wire reads one beyond", () => {
+  const classed = (value: number, carrier: string): Json => ({ kind: "integer", value, carrier });
+  for (const accepted of [
+    int(-1), int(-9007199254740991), int(9007199254740991), classed(-9007199254740991, "long"), classed(-2147483648, "integer"),
+    classed(-32768, "short"),
+  ]) {
+    assert.ok(committed(run(userTask(), startWith(accepted))), JSON.stringify(accepted));
+    assert.ok(committed(run(userTask(), startWith(list(accepted)))), JSON.stringify(accepted));
   }
-  assert.ok(committed(run(userTask(), startWith(list(decimal("1", 0))))), "the control value is accepted");
+  for (const refused of [int(-9007199254740992), classed(-2147483649, "integer"), classed(-32769, "short")]) {
+    assert.ok(!stimulusFromJson({ commandId: "c", ...startWith(refused) }).ok, JSON.stringify(refused));
+  }
+});
+
+test("a completion, a variable update, an effect result and a Message Start's payload each write a negative Integer as they carry it", () => {
+  const written = (outcome: Outcome, name: string): unknown =>
+    outcome.ok ? new Map(new Map(variablesOf(outcome.value.variables)).get(rootScope)).get(name) : outcome;
+  const minusThree = { tag: "int", value: -3 };
+  assert.deepEqual(written(run(userTask(), startWith(int(1)), completeWith(["v", int(-3)])), "v"), minusThree);
+  const setVariables = { kind: "command", occurrence: at, action: { kind: "setVariables", values: [{ name: "v", value: int(-3) }] } };
+  assert.deepEqual(written(run(userTask(), startWith(int(1)), setVariables), "v"), minusThree);
+  const result = { kind: "effectResult", occurrence: at, outcome: { kind: "success", outputs: [{ name: "r", value: int(-3) }] } };
+  assert.deepEqual(written(run(serviceTask(), startWith(int(1)), result), "result"), minusThree);
+  const messageStart = wired({ ...replace(base(), "S", start("S", message(), [mapping("received", variable("payload"))])), variables: ["received"] });
+  const startCarrying = { kind: "start", instanceId: "I", variables: [], trigger: { kind: "message", channel: { kind: "unspecifiedMessage" }, payload: int(-3) } };
+  assert.deepEqual(written(run(messageStart, startCarrying), "received"), minusThree);
+});
+
+test("a negative Integer takes its minus sign's byte in the canonical size", () => {
+  assert.ok(committed(run(userTask(), startWith(withIntegerAndBytes(int(-1), 16384)))));
+  assert.deepEqual(run(userTask(), startWith(withIntegerAndBytes(int(-1), 16385))), outside);
+});
+
+test("a Start value carries a Double of every kind at any depth, an infinity and a NaN included", () => {
+  // 0.0, 1.0, the least subnormal, −Infinity and Java's canonical NaN as IEEE 754 binary64 bits.
+  for (const bits of ["0", "4607182418800017408", "1", "18442240474082181120", "9221120237041090560"]) {
+    const value = { kind: "double", bits };
+    assert.ok(committed(run(userTask(), startWith(value))), bits);
+    assert.ok(committed(run(userTask(), startWith(list(value)))), bits);
+    assert.ok(committed(run(userTask(), startWith(withIntegerAndBytes(value, 16384)))), `${bits} at the byte bound`);
+    assert.deepEqual(run(userTask(), startWith(withIntegerAndBytes(value, 16385))), outside, `${bits} over the byte bound`);
+  }
 });
 
 test("an Integer keeps the Java class its input names, and one that names none is of unknown class", () => {

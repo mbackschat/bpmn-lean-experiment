@@ -1,24 +1,17 @@
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import {
-  DefinitionCorrelatedMessageResolutionKind,
-  DefinitionCorrelatedMessageSemanticOutcomeKind,
-} from "@bpmn-lean/platform-contracts";
+import { isSameCorrelatedMessageAddress } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageCapabilities,
-  DefinitionCorrelatedMessageResolution,
   PublicCorrelatedMessageCapability,
 } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCorrelatedMessageCapabilityStatus,
   DefinitionCorrelatedMessagePublicationStatus,
-  DefinitionCorrelatedMessageResolutionKind as GatewayResolutionKind,
-  DefinitionCorrelatedMessageSemanticOutcomeKind as GatewayOutcomeKind,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionCorrelatedMessageCapability,
   DefinitionCorrelatedMessageDescribeRequest,
-  DefinitionCorrelatedMessageResolution as GatewayResolution,
 } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
@@ -40,11 +33,7 @@ import type {
 import { cloneDefinitionMetadata } from "./definition-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
-type LoadedDefinition = Readonly<{
-  definition: DefinitionMetadata;
-  bytes: Uint8Array;
-  sourceOverlay: RetainedDefinitionArtifacts["sourceOverlay"];
-}>;
+type LoadedDefinition = RetainedDefinitionArtifacts & Readonly<{ definition: DefinitionMetadata }>;
 
 /** Reconstructs and publishes definition-scoped Message correlation without a target index. */
 export class DefinitionCorrelatedMessageService
@@ -77,16 +66,14 @@ export class DefinitionCorrelatedMessageService
       return { status: DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound };
     }
     const messages = await this.#describeMessages(loaded);
-    const matches = messages.filter(
-      ({ catchEventId }) => catchEventId === snapshot.catchEventId,
-    );
+    const matches = messages.filter((message) => isSameCorrelatedMessageAddress(message, snapshot));
     if (matches.length === 0) {
       return { status: DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound };
     }
     const selected = matches[0];
     if (matches.length !== 1 || selected === undefined) {
       throw new DefinitionCorrelatedMessageIntegrityError(
-        "reconstructed definition repeated one correlated Message Catch Event identity",
+        "reconstructed definition repeated one correlated Message channel and key",
       );
     }
     const result = await this.#dependencies.host.publish({
@@ -97,6 +84,7 @@ export class DefinitionCorrelatedMessageService
     });
     switch (result.status) {
       case DefinitionCorrelatedMessagePublicationStatus.Resolved:
+      case DefinitionCorrelatedMessagePublicationStatus.Unknown:
         if (result.resolution.commandId !== snapshot.commandId) {
           throw new DefinitionCorrelatedMessageIntegrityError(
             "engine resolution changed the correlated Message command identity",
@@ -107,8 +95,9 @@ export class DefinitionCorrelatedMessageService
           publication: {
             definition: toPublicDefinition(loaded.definition),
             correlatedMessage: cloneCapability(selected),
-            resolution: projectResolution(result.resolution),
+            resolution: result.resolution,
           },
+          ...("cause" in result ? { cause: result.cause } : {}),
         };
       case DefinitionCorrelatedMessagePublicationStatus.IdentityConflict:
         return { status: DefinitionCorrelatedMessagePublishStatus.IdentityConflict };
@@ -138,11 +127,11 @@ export class DefinitionCorrelatedMessageService
       );
     }
     try {
-      const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
+      const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.repository, definition);
       return { definition, ...retained };
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-      throw new DefinitionCorrelatedMessageIntegrityError(error.message);
+      throw new DefinitionCorrelatedMessageIntegrityError(error.evidence, { cause: error });
     }
   }
 
@@ -169,6 +158,7 @@ function hostDescribeRequest(
   return {
     bytes: Uint8Array.from(loaded.bytes),
     sourceOverlay: loaded.sourceOverlay,
+    resources: loaded.resources,
     definition: {
       processId: loaded.definition.processId,
       version: loaded.definition.version,
@@ -187,8 +177,9 @@ function hostDescribeRequest(
 function cloneCapability(
   capability: DefinitionCorrelatedMessageCapability,
 ): PublicCorrelatedMessageCapability {
+  const [first, ...rest] = capability.catches;
   return {
-    catchEventId: capability.catchEventId,
+    catches: [first, ...rest],
     channel: { ...capability.channel },
     correlationKeyId: capability.correlationKeyId,
   };
@@ -206,7 +197,7 @@ function snapshotCommand(
   command: DefinitionCorrelatedMessagePublishCommand,
 ): DefinitionCorrelatedMessagePublishCommand {
   const definition = snapshotReference(command.definition);
-  requireNonempty(command.catchEventId, "catchEventId");
+  requireNonempty(command.correlationKeyId, "correlationKeyId");
   requireNonempty(command.commandId, "commandId");
   if (command.payload.kind !== "string") {
     throw new TypeError("payload.kind must be string");
@@ -214,69 +205,11 @@ function snapshotCommand(
   requireNonempty(command.payload.value, "payload.value");
   return {
     definition,
-    catchEventId: command.catchEventId,
     commandId: command.commandId,
+    channel: { ...command.channel },
+    correlationKeyId: command.correlationKeyId,
     payload: { kind: command.payload.kind, value: command.payload.value },
   };
-}
-
-function projectResolution(
-  resolution: GatewayResolution,
-): DefinitionCorrelatedMessageResolution {
-  switch (resolution.kind) {
-    case GatewayResolutionKind.Semantic:
-      return {
-        kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
-        commandId: resolution.commandId,
-        ingressOrdinal: resolution.ingressOrdinal,
-        outcome: projectSemanticOutcome(resolution.outcome),
-      };
-    case GatewayResolutionKind.Capacity:
-      return {
-        kind: DefinitionCorrelatedMessageResolutionKind.Capacity,
-        commandId: resolution.commandId,
-        ingressOrdinal: null,
-        failure: { ...resolution.failure },
-      };
-    case GatewayResolutionKind.InfrastructureIndeterminate:
-      return resolution.target === null
-        ? {
-            kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-            commandId: resolution.commandId,
-            ingressOrdinal: resolution.ingressOrdinal,
-            phase: resolution.phase,
-            target: null,
-            failure: { ...resolution.failure },
-          }
-        : {
-            kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-            commandId: resolution.commandId,
-            ingressOrdinal: resolution.ingressOrdinal,
-            phase: "targetDelivery",
-            target: { processInstanceId: resolution.target.processInstanceId },
-            failure: { kind: "targetInconsistent" },
-          };
-    default:
-      return assertNever(resolution);
-  }
-}
-
-function projectSemanticOutcome(
-  outcome: Extract<GatewayResolution, { kind: "semantic" }>["outcome"],
-): Extract<DefinitionCorrelatedMessageResolution, { kind: "semantic" }>["outcome"] {
-  switch (outcome.kind) {
-    case GatewayOutcomeKind.Committed:
-      return {
-        kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed,
-        target: { processInstanceId: outcome.target.processInstanceId },
-      };
-    case GatewayOutcomeKind.RejectedNoMatch:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch };
-    case GatewayOutcomeKind.RejectedAmbiguous:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous };
-    default:
-      return assertNever(outcome);
-  }
 }
 
 function requireNonempty(value: string, label: string): void {

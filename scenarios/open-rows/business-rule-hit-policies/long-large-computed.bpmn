@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_LongLargeComputed" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:long-large-computed">
+  <process id="Process_LongLargeComputed" name="Decide over a computed Long beyond 2^53" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the values in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="amount">${9007199254740993}</camunda:inputParameter>
+          <camunda:inputParameter name="tests">unset</camunda:inputParameter>
+          <camunda:inputParameter name="output">unset</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Test" sourceRef="StartEvent_Hold" targetRef="Rule_Test" />
+      <businessRuleTask id="Rule_Test" name="Collect the tests the amount meets" camunda:decisionRef="longTests"
+                        camunda:mapDecisionResult="collectEntries" camunda:resultVariable="tests" />
+      <sequenceFlow id="Flow_Test_Output" sourceRef="Rule_Test" targetRef="Rule_Output" />
+      <businessRuleTask id="Rule_Output" name="Look up the output of the region" camunda:decisionRef="longOutputs"
+                        camunda:mapDecisionResult="singleEntry" camunda:resultVariable="output" />
+      <sequenceFlow id="Flow_Output_Inspect" sourceRef="Rule_Output" targetRef="UserTask_Inspect" />
+      <userTask id="UserTask_Inspect" name="Inspect results">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="neighbour">${tests.contains('neighbour')}</camunda:inputParameter>
+            <camunda:inputParameter name="exact">${tests.contains('exact')}</camunda:inputParameter>
+            <camunda:inputParameter name="greatest">${tests.contains('greatest')}</camunda:inputParameter>
+            <camunda:inputParameter name="none">${tests.contains('none')}</camunda:inputParameter>
+            <camunda:inputParameter name="outputText">output=${output}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Inspect_Held" sourceRef="UserTask_Inspect" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

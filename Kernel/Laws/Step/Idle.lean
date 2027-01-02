@@ -43,17 +43,18 @@ theorem mem_foldl_insertPlace : ∀ (places : List IdlePlace) (set : TreeMap Idl
       · exact .inl (.inl Std.ReflCmp.compare_self)
       · exact .inr later
 
-/-- The idle scope occurrences other than the root of `state`, by their places under `schedule` and `log`, are in
-`places`. -/
+/-- The idle scope occurrences of `state` other than the root and the frames, by their places under `schedule` and `log`,
+are in `places`. -/
 @[expose] def IdleCovered (schedule : BranchSchedule) (log : RunLog) (state : State) (places : TreeMap IdlePlace Unit idleOrder) :
     Prop :=
-  ∀ entry ∈ state.scopes, entry.id ≠ State.root → state.idle entry.id = true → idlePlace schedule log entry ∈ places
+  ∀ entry ∈ state.scopes, entry.frame = false → entry.id ≠ State.root → state.idle entry.id = true →
+    idlePlace schedule log entry ∈ places
 
 /-- `IdleCovered` reads of the state only the scope occurrences and the busy index. -/
 theorem IdleCovered.of_same {schedule : BranchSchedule} {log : RunLog} {s t : State} {places : TreeMap IdlePlace Unit idleOrder}
     (covered : IdleCovered schedule log s places) (scopes : t.scopeMap = s.scopeMap) (count : t.busyCount = s.busyCount) :
-    IdleCovered schedule log t places := fun entry member root idle =>
-  covered entry (by simpa only [State.scopes, scopes] using member) root (by rwa [Laws.State.idle_congr count] at idle)
+    IdleCovered schedule log t places := fun entry member framed root idle =>
+  covered entry (by simpa only [State.scopes, scopes] using member) framed root (by rwa [Laws.State.idle_congr count] at idle)
 
 /-- The scope occurrence an index place names, when it is one `state` holds idle at that place. -/
 private theorem placed_entry {schedule : BranchSchedule} {log : RunLog} {state : State} (keyed : ScopesKeyed state.scopeMap)
@@ -62,11 +63,12 @@ private theorem placed_entry {schedule : BranchSchedule} {log : RunLog} {state :
   (mem_scopeList_keyed keyed).mp member
 
 /-- What `IdleRanked.seek` reads: the idle scope occurrence other than the root, at its place, whose place is least
-among those `accept` takes, or none when `accept` takes none; and an index that still covers every one. -/
+among those `accept` takes, or none when `accept` takes none, for a reader that takes no frame (`frames`); and an index
+that still covers every one that is no frame. -/
 theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (accept : ScopeOccurrence → Bool)
-    (keyed : ScopesKeyed state.scopeMap) :
+    (keyed : ScopesKeyed state.scopeMap) (frames : ∀ entry, entry.frame = true → accept entry = false) :
     ∀ (fuel : Nat) (places : TreeMap IdlePlace Unit idleOrder) (skipped : List IdlePlace), places.size ≤ fuel →
-      (∀ entry ∈ state.scopes, entry.id ≠ State.root → state.idle entry.id = true →
+      (∀ entry ∈ state.scopes, entry.frame = false → entry.id ≠ State.root → state.idle entry.id = true →
         idlePlace schedule log entry ∈ places ∨ idlePlace schedule log entry ∈ skipped ∧ accept entry = false) →
       (∀ entry, (IdleRanked.seek schedule log state accept fuel places skipped).1 = some entry →
         entry ∈ state.scopes ∧ entry.id ≠ State.root ∧ state.idle entry.id = true ∧ accept entry = true ∧
@@ -75,20 +77,27 @@ theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (ac
       ((IdleRanked.seek schedule log state accept fuel places skipped).1 = none →
         ∀ other ∈ state.scopes, other.id ≠ State.root → state.idle other.id = true → accept other = false) ∧
       IdleCovered schedule log state (IdleRanked.seek schedule log state accept fuel places skipped).2 := by
+  have unframed : ∀ {entry}, accept entry = true → entry.frame = false := fun {entry} accepted => by
+    cases framed : entry.frame with
+    | false => rfl
+    | true => rw [frames entry framed] at accepted; cases accepted
   have restore : ∀ (places : TreeMap IdlePlace Unit idleOrder) (skipped : List IdlePlace),
-      (∀ entry ∈ state.scopes, entry.id ≠ State.root → state.idle entry.id = true →
+      (∀ entry ∈ state.scopes, entry.frame = false → entry.id ≠ State.root → state.idle entry.id = true →
         idlePlace schedule log entry ∈ places ∨ idlePlace schedule log entry ∈ skipped ∧ accept entry = false) →
       IdleCovered schedule log state (skipped.foldl (fun places place => places.insert place ()) places) :=
-    fun places skipped covered entry member root idle => (mem_foldl_insertPlace _ _ _).mpr
-      ((covered entry member root idle).imp_right (·.1))
+    fun places skipped covered entry member framed root idle => (mem_foldl_insertPlace _ _ _).mpr
+      ((covered entry member framed root idle).imp_right (·.1))
   have emptied : ∀ (places : TreeMap IdlePlace Unit idleOrder) (skipped : List IdlePlace), places = ∅ →
-      (∀ entry ∈ state.scopes, entry.id ≠ State.root → state.idle entry.id = true →
+      (∀ entry ∈ state.scopes, entry.frame = false → entry.id ≠ State.root → state.idle entry.id = true →
         idlePlace schedule log entry ∈ places ∨ idlePlace schedule log entry ∈ skipped ∧ accept entry = false) →
       ∀ other ∈ state.scopes, other.id ≠ State.root → state.idle other.id = true → accept other = false :=
     fun places skipped empty covered other member root idle => by
-      rcases covered other member root idle with inside | ⟨_, refused⟩
-      · rw [empty] at inside; simp at inside
-      · exact refused
+      cases framed : other.frame with
+      | true => exact frames other framed
+      | false =>
+        rcases covered other member framed root idle with inside | ⟨_, refused⟩
+        · rw [empty] at inside; simp at inside
+        · exact refused
   intro fuel
   induction fuel with
   | zero =>
@@ -132,7 +141,7 @@ theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (ac
             refine ⟨fun found' same => ?_, fun none => (by simp at none), restore places skipped covered⟩
             obtain rfl := Option.some.inj same
             refine ⟨entryMember, root, idle, accepted, fun other inside root' idle' accepted' => ?_⟩
-            rcases covered other inside root' idle' with present | ⟨_, refused⟩
+            rcases covered other inside (unframed accepted') root' idle' with present | ⟨_, refused⟩
             · have := least _ present
               rw [placeEq] at this
               intro gt
@@ -140,8 +149,8 @@ theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (ac
               cases this
             · rw [accepted'] at refused; cases refused
           · next refused =>
-            refine ih (places.erase place) (place :: skipped) fewer fun other inside root' idle' => ?_
-            rcases covered other inside root' idle' with present | ⟨later, refused'⟩
+            refine ih (places.erase place) (place :: skipped) fewer fun other inside framed root' idle' => ?_
+            rcases covered other inside framed root' idle' with present | ⟨later, refused'⟩
             · by_cases same : idlePlace schedule log other = place
               · have entryEq : other = entry := by
                   have := (valid other inside root' idle' same).1
@@ -152,8 +161,8 @@ theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (ac
               · exact .inl (away other same present)
             · exact .inr ⟨List.mem_cons_of_mem _ later, refused'⟩
         · next invalid =>
-          refine ih (places.erase place) skipped fewer fun other inside root' idle' => ?_
-          rcases covered other inside root' idle' with present | refusedLater
+          refine ih (places.erase place) skipped fewer fun other inside framed root' idle' => ?_
+          rcases covered other inside framed root' idle' with present | refusedLater
           · by_cases same : idlePlace schedule log other = place
             · obtain ⟨at_, holds⟩ := valid other inside root' idle' same
               rw [found] at at_
@@ -162,8 +171,8 @@ theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (ac
             · exact .inl (away other same present)
           · exact .inr refusedLater
       · next gone =>
-        refine ih (places.erase place) skipped fewer fun other inside root' idle' => ?_
-        rcases covered other inside root' idle' with present | refusedLater
+        refine ih (places.erase place) skipped fewer fun other inside framed root' idle' => ?_
+        rcases covered other inside framed root' idle' with present | refusedLater
         · by_cases same : idlePlace schedule log other = place
           · have := (valid other inside root' idle' same).1
             rw [gone] at this
@@ -174,6 +183,7 @@ theorem seek_spec (schedule : BranchSchedule) (log : RunLog) (state : State) (ac
 /-- `IdleRanked.pick` from an index that covers the idle scope occurrences: `seek_spec` from no skipped place. -/
 theorem pick_spec {schedule : BranchSchedule} {idle : IdleRanked} {log : RunLog} {state : State}
     {accept : ScopeOccurrence → Bool} (keyed : ScopesKeyed state.scopeMap)
+    (frames : ∀ entry, entry.frame = true → accept entry = false)
     (covered : IdleCovered schedule log state idle.places) :
     (∀ entry, (idle.pick schedule log state accept).1 = some entry →
         entry ∈ state.scopes ∧ entry.id ≠ State.root ∧ state.idle entry.id = true ∧ accept entry = true ∧
@@ -182,8 +192,8 @@ theorem pick_spec {schedule : BranchSchedule} {idle : IdleRanked} {log : RunLog}
       ((idle.pick schedule log state accept).1 = none →
         ∀ other ∈ state.scopes, other.id ≠ State.root → state.idle other.id = true → accept other = false) ∧
       IdleCovered schedule log state (idle.pick schedule log state accept).2.places :=
-  seek_spec schedule log state accept keyed _ idle.places [] (Nat.le_refl _)
-    fun entry member root idle => .inl (covered entry member root idle)
+  seek_spec schedule log state accept keyed frames _ idle.places [] (Nat.le_refl _)
+    fun entry member framed root idle => .inl (covered entry member framed root idle)
 
 /-- The place order agrees with `Ctx.positionLe` under the closure's order of units (`issuerOrder`) for scope
 occurrences whose fresh positions' units the log recorded, its positions breaking ties by key: under
@@ -285,12 +295,12 @@ theorem idleIndexed_spec {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state :
       IdleCovered ctx.program.options.branchSchedule log state (idleIndexed ctx log idle state).2.places := by
   rw [idleIndexed_eq, idleScope?_eq]
   obtain ⟨some_, none_, kept⟩ := pick_spec (accept := fun entry =>
-    !activityLocal ctx state entry) keyed covered
+    !entry.frame) keyed (by simp) covered
   refine ⟨?_, kept⟩
   have candidate : ∀ entry, entry ∈ state.scopes.filter (fun scope => scope.id != State.root && state.idle scope.id &&
-      !activityLocal ctx state scope) ↔
+      !scope.frame) ↔
         entry ∈ state.scopes ∧ entry.id ≠ State.root ∧ state.idle entry.id = true ∧
-          (!activityLocal ctx state entry) = true := fun entry => by
+          (!entry.frame) = true := fun entry => by
     simp only [List.mem_filter, Bool.and_eq_true, bne_iff_ne, ne_eq]
     constructor
     · rintro ⟨member, ⟨root, idle⟩, local_⟩
@@ -298,11 +308,11 @@ theorem idleIndexed_spec {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state :
     · rintro ⟨member, root, idle, local_⟩
       exact ⟨member, ⟨root, idle⟩, local_⟩
   generalize chosen : state.scopes.filter (fun scope => scope.id != State.root && state.idle scope.id &&
-    !activityLocal ctx state scope) = C at candidate
+    !scope.frame) = C at candidate
   have orderedC : C.Pairwise fun a b => compare a.id b.id = .lt :=
     chosen ▸ (scopes_ordered keyed).sublist List.filter_sublist
   cases found : (idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry).1 with
+      !entry.frame).1 with
   | none =>
     have refused := none_ found
     have empty : C = [] := List.eq_nil_iff_forall_not_mem.mpr fun entry member => by
@@ -373,14 +383,14 @@ theorem idleIndexed_isSome {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state
       IdleCovered ctx.program.options.branchSchedule log state (idleIndexed ctx log idle state).2.places := by
   rw [idleIndexed_eq, idleScope?_eq, leastPosition_eq]
   obtain ⟨some_, none_, kept⟩ := pick_spec (accept := fun entry =>
-    !activityLocal ctx state entry) keyed covered
+    !entry.frame) keyed (by simp) covered
   refine ⟨?_, kept⟩
   cases found : (idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry).1 with
+      !entry.frame).1 with
   | none =>
     have refused := none_ found
     have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope) = [] :=
+        !scope.frame) = [] :=
       List.filter_eq_nil_iff.mpr fun entry member held => by
         simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at held
         obtain ⟨⟨root, idle⟩, local_⟩ := held
@@ -392,12 +402,12 @@ theorem idleIndexed_isSome {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state
   | some e =>
     obtain ⟨member, root, idleE, ⟨held, -⟩⟩ := some_ e found
     have inside : e ∈ state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope := by
+        !scope.frame := by
       simp [member, root, idleE, held]
     have nonempty := (List.mergeSort_perm _ (fun a b : ScopeOccurrence => ctx.positionLe a.position b.position)).mem_iff.mpr
       inside
     cases sorted : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope).mergeSort
+        !scope.frame).mergeSort
         (fun a b => ctx.positionLe a.position b.position) with
     | nil => rw [sorted] at nonempty; cases nonempty
     | cons => rfl
@@ -465,8 +475,8 @@ theorem mem_idleReportedScopes {reports : IdleReports} {unit : UnitKey} {x : Sco
 /-- The index a closure starts from covers its state when the state reports every idle scope occurrence. -/
 theorem seeded_covers (schedule : BranchSchedule) (log : RunLog) (state : State) (keyed : ScopesKeyed state.scopeMap)
     (tracked : IdleTracked state) : IdleCovered schedule log state (IdleRanked.seeded schedule log state).places := by
-  intro entry member root idle
-  obtain ⟨_, reported⟩ := tracked entry member root idle
+  intro entry member framed root idle
+  obtain ⟨_, reported⟩ := tracked entry member framed root idle
   exact (foldl_addPlace _ ∅).2 entry (mem_idleReportedScopes reported) ((mem_scopeList_keyed keyed).mp member) root idle
 
 /-- A place keeps its rank once the log records a unit other than its fresh position's, which the log recorded. -/

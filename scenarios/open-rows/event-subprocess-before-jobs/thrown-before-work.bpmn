@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ThrownBeforeWork"
+  targetNamespace="urn:bpmn-lean:scenarios:event-subprocess-before-jobs:thrown-before-work">
+  <bpmn:signal id="Signal_OrderAmended" name="order-amended" />
+  <bpmn:process id="Process_ThrownBeforeWork" name="An order amended before it ships" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:intermediateThrowEvent id="Throw_Amended">
+      <bpmn:signalEventDefinition id="SignalDefinition_Throw_Amended" signalRef="Signal_OrderAmended" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="Ship" name="Ship the order" />
+    <bpmn:endEvent id="End_Shipped" />
+    <bpmn:sequenceFlow id="Flow_Received_Register" sourceRef="Start_Received" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Amended" sourceRef="Register" targetRef="Throw_Amended" />
+    <bpmn:sequenceFlow id="Flow_Amended_Ship" sourceRef="Throw_Amended" targetRef="Ship" />
+    <bpmn:sequenceFlow id="Flow_Ship_Shipped" sourceRef="Ship" targetRef="End_Shipped" />
+    <bpmn:subProcess id="Amend" name="Amend the order" triggeredByEvent="true" camunda:asyncBefore="true">
+      <bpmn:startEvent id="Start_Amended" isInterrupting="true">
+        <bpmn:signalEventDefinition id="SignalDefinition_Start_Amended" signalRef="Signal_OrderAmended" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Revise" name="Revise the order" />
+      <bpmn:endEvent id="End_Revised" />
+      <bpmn:sequenceFlow id="Flow_Amended_Revise" sourceRef="Start_Amended" targetRef="Revise" />
+      <bpmn:sequenceFlow id="Flow_Revise_Revised" sourceRef="Revise" targetRef="End_Revised" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

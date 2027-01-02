@@ -74,11 +74,13 @@ function timerRefusal(code: TimerCode): string {
  */
 export interface Reading {
   readonly juel: (nodes: readonly JuelNode[]) => string | null;
+  /** The same table at a Timer's value, which may be a Date (`Site.dates` of `admission/data.ts`). */
+  readonly dates: (nodes: readonly JuelNode[]) => string | null;
   readonly name: (name: string) => string | null;
 }
 
 /** The reading of a site that reads no expression, Lean's `{}`, for a trigger admission only compares. */
-export const unread: Reading = { juel: () => null, name: () => null };
+export const unread: Reading = { juel: () => null, dates: () => null, name: () => null };
 
 /**
  * An Events-level expression under `Evaluator.Juel`: a JUEL table or a plain variable read; any other form, and every
@@ -186,7 +188,7 @@ export function timer(admitMalformed: boolean, rootStart: boolean, trigger: Time
 
 /**
  * A Timer at a subscription site: a value given by an expression is read at the Events level and classified when it is
- * armed (PC-TIMER-03); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's.
+ * armed (PC-TIMER-03), a Date among them (`Reading.dates`); a literal is classified now (`timer`). A root start's expression is PC-TIMER-04's.
  */
 export function timerAt(options: ProfileOptions, reading: Reading, rootStart: boolean, trigger: TimerTrigger): string | null {
   const schedule = trigger.schedule;
@@ -194,7 +196,7 @@ export function timerAt(options: ProfileOptions, reading: Reading, rootStart: bo
   const admitMalformed = options.malformedTimer === MalformedTimer.RollsBackArming;
   switch (schedule.value.tag) {
     case ValueSourceTag.Expression:
-      return rootStart ? timer(admitMalformed, rootStart, trigger) : eventsExpression(options, reading, code, schedule.value.body);
+      return rootStart ? timer(admitMalformed, rootStart, trigger) : eventsExpression(options, { ...reading, juel: reading.dates }, code, schedule.value.body);
     case ValueSourceTag.Literal:
       return timer(admitMalformed, rootStart, trigger);
   }
@@ -238,24 +240,6 @@ export function message(options: ProfileOptions, reading: Reading, rootStart: bo
  * Events level (CIB-EXT-0041), except at a root start, which CIB resolves at deployment against an empty scope
  * (`EventSubscriptionDeclaration.java:137-142`).
  */
-/**
- * Lean's `publishedSignalNames`: what a host publishes of a Signal beside its identifier, which `publishedNameCharacters`
- * bounds: under `SignalNames.Identifier` its reference's namespace, part of the qualified address; under `Addresses` its
- * literal name, the address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is
- * bounded where it is evaluated.
- */
-export function publishedSignalNames(options: ProfileOptions, signalRef: QName | null, name: ValueSource | null): readonly string[] {
-  switch (options.signalNames) {
-    case SignalNames.Identifier:
-      return signalRef?.namespace == null ? [] : [signalRef.namespace];
-    case SignalNames.Addresses: {
-      const text = name === null ? null : valueSourceLiteral(name);
-      return text === null ? [] : [text];
-    }
-  }
-  return assertNever(options.signalNames);
-}
-
 export function signalAddress(
   options: ProfileOptions, reading: Reading, rootStart: boolean, signalRef: QName | null, name: ValueSource | null,
 ): string | null {
@@ -615,6 +599,16 @@ function boundary(options: ProfileOptions, reading: Reading, host: Host, seen: D
       return unlisted({ absent: "boundary.withoutDefinition", terminate: "boundary.terminate", link: "boundary.link" }, trigger.form);
   }
   return assertNever(trigger);
+}
+
+/**
+ * A Message boundary of `list` whose mapped payload output writes a name its host maps an input to (`locals`): CIB sets
+ * the payload on the host's execution (`EventHandlerImpl.java:56-58`), where the name is that input-mapped local, while
+ * the kernel writes it outward from the boundary's scope occurrence (CIB-LIM-0192); `feature/subscriptions/delivery.ts#hostLocalFree`
+ * refuses the delivered variables admission cannot see.
+ */
+export function payloadHostLocal(locals: readonly string[], list: readonly Boundary[]): string | null {
+  return list.some((attached) => attached.subscription.outputs.some((output) => locals.includes(output.target))) ? "boundary.payloadHostLocal" : null;
 }
 
 /**

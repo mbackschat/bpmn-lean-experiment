@@ -17,7 +17,7 @@ import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf
 import type { State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, callWork, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow,
+  activity, append, base, boundary, callWork, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, externalWork, flow,
   gateway, literalValue, loop, mapping, scope, serviceWork, start, task, userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -30,13 +30,14 @@ const throwing = (id: string): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent: null },
     payload: { role: { throw: { record: { escalation: { payload: { code: "X" } } } } }, placement: "intermediate", incoming: [],
-      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
+      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } },
   },
 });
 
-function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "rootEventSubProcess" = "callBoundary"): Json {
-  const boundaries = catcher === "callBoundary" ? [boundary("B", escalationTrigger({ code: "X" }))] : [];
-  const callerTask = task(activity("T", callWork({ outputs }), { boundaries }))(base());
+function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "rootEventSubProcess" = "callBoundary",
+  inputs: Json[] = [], trigger: Json = escalationTrigger({ code: "X" })): Json {
+  const boundaries = catcher === "callBoundary" ? [boundary("B", trigger)] : [];
+  const callerTask = task(activity("T", callWork({ outputs }), { boundaries, inputs }))(base());
   const caller = catcher === "callBoundary" ? append(callerTask, activity("W", userWork())) : callerTask;
   const handler = catcher === "rootEventSubProcess"
     ? [scope("CH", eventSubProcess(escalationTrigger({ code: "X" }), true)), start("CHS", escalationTrigger({ code: "X" }), [], "CH"),
@@ -49,9 +50,9 @@ function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "root
     ? [flow("cf1", "CS", "CG"), flow("cf2", "CG", "CX"), flow("cf3", "CG", "CW"), flow("cf4", "CX", "CE"), flow("cf5", "CW", "CE2")]
     : [flow("cf1", "CS", "CX"), flow("cf2", "CX", "CE")];
   const caught = catcher === "callBoundary" ? [flow("fb", "B", "W"), flow("fw", "W", "E")] : [flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE")];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
     ...caught, ...flows);
-  return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally" } : cib);
+  return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" } : cib);
 }
 
 function started(json: Json) {
@@ -64,6 +65,23 @@ function started(json: Json) {
 
 /** The variables of the caller's root, where the Call's outputs land. */
 const callerVariables = (state: State) => variablesOf(state.variables).filter(([scope]) => scope === rootScope).flatMap(([, entries]) => entries);
+
+// CIB passes the outputs and sets the catch variables on the Call's execution (`OutputVariablesPropagator.java:42`,
+// `BpmnExceptionHandler.java:146-149`), so a name the Call's own frame holds takes them there and ends with the Call;
+// admission refuses the Call's input parameter (`activity.inputMappings`), so the kernel is driven past it.
+const held = (name: string) => [mapping(name, literalValue({ kind: "string", value: "before" }))];
+
+test("a raise caught at the Call's boundary passes an output its frame holds into the frame, which ends with the Call", () => {
+  const outcome = started(calling(slot, false, "callBoundary", held("slot")));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), []);
+});
+
+test("the Call's interrupting boundary writes a catch variable its frame holds into the frame, which ends with the Call", () => {
+  const outcome = started(calling([], false, "callBoundary", held("code"), escalationTrigger({ code: "X", codeVariable: "code" })));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), []);
+});
 
 // Retained CIB answer `call-raised-outputs/error-caught-at-busy-root`: the caller holds no variable after the catch.
 test("a throw that is no scope, caught by the busy called root's own Event Sub-Process, passes nothing", () => {
@@ -79,19 +97,19 @@ test("the same throw caught at an idle called root's own Event Sub-Process passe
 });
 
 /**
- * The called process forks into the User Task `CW` and the Service Task `CT`, whose IL facts are `env`; `CT` fails with
+ * The called process forks into the User Task `CW` and the Service Task `CT`, whose IL facts are `env` and `work`; `CT` fails with
  * `PART_FAILED`, which the root's interrupting Error Event Sub-Process `CH` catches. `T` maps `slot` out.
  */
-function failingAtBusyRoot(env: Json, extra: Json[] = []): Json {
+function failingAtBusyRoot(env: Json, extra: Json[] = [], work: Json = serviceWork()): Json {
   const caller = task(activity("T", callWork({ outputs: slot })))(base());
-  const called = append(caller, start("CS"), gateway("CG", "parallel"), activity("CT", serviceWork(), env), activity("CW", userWork()),
+  const called = append(caller, start("CS"), gateway("CG", "parallel"), activity("CT", work, env), activity("CW", userWork()),
     end("CE"), end("CE2"), scope("CH", eventSubProcess(errorTrigger({ code: "PART_FAILED" }), true)),
     start("CHS", errorTrigger({ code: "PART_FAILED" }), [], "CH"), activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"), ...extra);
   const children = ["CS", "CG", "CT", "CW", "CE", "CE2", "CH", ...extra.map((element) => ((Object.values(element)[0] as Json).header as Json).id as string)];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
     flow("cf1", "CS", "CG"), flow("cf2", "CG", "CT"), flow("cf3", "CG", "CW"), flow("cf4", "CT", "CE"), flow("cf5", "CW", "CE2"), flow("ch1", "CHS", "CHU"),
     flow("ch2", "CHU", "CHE"));
-  return withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", errorPathOutputs: "mapped" });
+  return withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", errorPathOutputs: "mapped" });
 }
 
 function failCT(json: Json) {
@@ -135,6 +153,11 @@ test("a raising Multi-Instance Service Task at a busy called root passes the Cal
   assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({ multiInstance: one }))), [["slot", { tag: "string", value: "x" }]]);
 });
 
+// CIB parses an external task as a scope for its work alone (`BpmnParse.java:2556`).
+test("a raising external Service Task without parameters or boundaries passes the Call's outputs at a busy called root", () => {
+  assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({}, [], externalWork()))), [["slot", { tag: "string", value: "x" }]]);
+});
+
 test("a raising Service Task without parameters or boundaries passes nothing at a busy called root", () => {
   assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({}))), []);
 });
@@ -147,10 +170,10 @@ test("an arrival parked at a called root's join makes the root busy, and a throw
     scope("CH", eventSubProcess(escalationTrigger({ code: "X" }), true)), start("CHS", escalationTrigger({ code: "X" }), [], "CH"),
     activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"));
   const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"),
-    children: ["CS", "CG", "CJ", "CX", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+    children: ["CS", "CG", "CJ", "CX", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
   flow("cf1", "CS", "CG"), flow("cf2", "CG", "CJ"), flow("cf3", "CG", "CX"), flow("cf4", "CX", "CJ"), flow("cf5", "CJ", "CE"),
   flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE"));
-  const outcome = started(withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally" }));
+  const outcome = started(withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(callerVariables(outcome.value), []);
 });
@@ -194,7 +217,7 @@ test("a Call boundary's catch variables are written in the caller, not in the ca
     boundaries: [boundary("B", errorTrigger({ code: "FAIL", codeVariable: "code", messageVariable: "message" }))],
   }))(base()), activity("W", userWork()));
   const called = append(caller, start("CS"), end("CE", { error: { payload: { code: "FAIL", message: { literal: { value: "boom" } } } } }));
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
     flow("fb", "B", "W"), flow("fw", "W", "E"), flow("cf1", "CS", "CE"));
   const outcome = started(withOptions(program, { errorCatchVariables: "eventScope", undeclaredWrite: "atInstanceRoot" }));
   assert.ok(outcome.ok, JSON.stringify(outcome));

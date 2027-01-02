@@ -79,6 +79,8 @@ The [Service Task incident and retry scenario](service-task-incident/README.md) 
 
 The [Service Task incident root cancellation scenario](service-task-incident-cancellation/README.md) reuses that source with one committed string Process variable, a literal-generation report, and the exact incident-gated root cancellation command.
 
+The [instance cancellation schedules](instance-cancellation/README.md) cancel an instance that has no failed step, the root or a called one, with open output mappings, an open Transaction, a compensation under way, due jobs or a Signal already thrown.
+
 The [Message Start Event scenario](message-start-event/README.md) uses an exact operation-addressed `triggerMessageStart` stimulus to create one semantic Process instance, then completes the resulting User Task. It remains answer-free and has no CIB Message Start lane.
 
 The [Timer Start Event scenario](timer-start-event/README.md) uses one exact resolved `triggerTimerStart` occurrence to create a semantic Process instance from a top-level `PT1S` Timer Start Event, then completes the resulting User Task. It remains answer-free, carries no due time or schedule policy, and has no CIB Timer Start lane.

@@ -28,12 +28,12 @@ test("Operator history preserves two source-local arrays and downloads retained 
   await expect(history.getByText("Action history", { exact: true })).toBeVisible();
   await expect(history).toContainText("Who performed which actions, and their recorded outcomes.");
   await expect(history.getByRole("heading", { name: "Work actions (2)" })).toBeVisible();
-  await expect(history.getByRole("heading", { name: "Incident actions (2)" })).toBeVisible();
+  await expect(history.getByRole("heading", { name: "Operator actions (2)" })).toBeVisible();
   await expect(history).toContainText(`Captured head ${operatorAuditLabels.workHeadEventId}`);
   await expect(history).toContainText(`Captured head ${operatorAuditLabels.incidentHeadEventId}`);
 
   const work = history.getByRole("table", { name: "Work actions" });
-  const incidents = history.getByRole("table", { name: "Incident actions" });
+  const incidents = history.getByRole("table", { name: "Operator actions" });
   await expect(work.getByRole("row")).toHaveCount(3);
   await expect(incidents.getByRole("row")).toHaveCount(3);
   expect(await eventIds(work)).toEqual(operatorAuditLabels.workEventIds);
@@ -63,6 +63,42 @@ test("Operator history preserves two source-local arrays and downloads retained 
   })).toEqual([]);
 });
 
+test("the Operator history is read anew when the reader returns from another tab of Operations", async ({ page }) => {
+  await openProcessDetail(page);
+  await selectOperatorHistoryWithKeyboard(page);
+  const history = page.locator('[data-ui="operator-history"]');
+  await expect(history.getByRole("heading", { name: "Operator actions (2)" })).toBeVisible();
+  let readings = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/operator-audit/export")) readings += 1; });
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await expect(history).toBeHidden();
+  expect(readings).toBe(0);
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(history.getByRole("heading", { name: "Operator actions (2)" })).toBeVisible();
+  await expect.poll(() => readings).toBe(1);
+});
+
+test("the Operator history stays on a return at which it cannot be read, and says since when", async ({ page }) => {
+  await openProcessDetail(page);
+  await selectOperatorHistoryWithKeyboard(page);
+  const history = page.locator('[data-ui="operator-history"]');
+  const actions = history.getByRole("heading", { name: "Operator actions (2)" });
+  await expect(actions).toBeVisible();
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await expect(history).toBeHidden();
+  await page.route("**/operator-audit/export", (route) => route.abort());
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(history.locator('[data-ui="not-read-again"]')).toContainText("The operator history could not be read again since", { timeout: 15_000 });
+  await expect(actions).toBeVisible();
+  await expect(history.getByRole("button", { name: "Download operator audit", exact: true })).toBeVisible();
+  await expect(history.getByRole("alert")).toHaveCount(0);
+  await page.unroute("**/operator-audit/export");
+  await expect(history.locator('[data-ui="not-read-again"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(actions).toBeVisible();
+});
+
 test("execution unavailability leaves the independently usable operator audit", async ({ page }) => {
   await openProcessDetail(page, {
     execution: OperatorAuditExecutionState.Unavailable,
@@ -77,7 +113,7 @@ test("execution unavailability leaves the independently usable operator audit", 
   await expect(tabs.getByRole("tab")).toHaveCount(1);
   await expect(tabs.getByRole("tab", { name: "Operator history" })).toHaveAttribute("aria-selected", "true");
   await expect(detail.getByRole("table", { name: "Work actions" })).toBeVisible();
-  await expect(detail.getByRole("table", { name: "Incident actions" })).toBeVisible();
+  await expect(detail.getByRole("table", { name: "Operator actions" })).toBeVisible();
   await expect(detail.getByRole("button", { name: "Download operator audit" })).toBeVisible();
 });
 
@@ -96,6 +132,18 @@ test("operator-audit unavailability leaves execution usable and focuses its own 
   );
   await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Download operator audit" })).toHaveCount(0);
+});
+
+test("a damaged operator audit shows its gaps in their places and downloads under a name that says so @responsive", async ({ page }) => {
+  await openProcessDetail(page, { audit: OperatorAuditFixtureState.Damaged });
+  await selectOperatorHistoryWithKeyboard(page);
+  const history = page.locator('[data-ui="operator-history"]');
+  await expect(history).toContainText("This history is incomplete: 2 entries are missing.");
+  await expect(history.getByRole("table", { name: "Work actions" }).getByRole("row").nth(2)).toContainText("2 entries are missing here.");
+  expect(await horizontalOverflowFindings(history)).toEqual([]);
+  const downloadPromise = page.waitForEvent("download");
+  await history.getByRole("button", { name: "Download incomplete operator audit" }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe(operatorAuditLabels.incompleteFilename);
 });
 
 for (const privateHostField of operatorAuditPrivateHostFields) {
@@ -125,10 +173,10 @@ test("empty source streams remain independently disclosed", async ({ page }) => 
   const history = page.locator('[data-ui="operator-history"]');
 
   await expect(history.getByRole("heading", { name: "Work actions (0)" })).toBeVisible();
-  await expect(history.getByRole("heading", { name: "Incident actions (0)" })).toBeVisible();
+  await expect(history.getByRole("heading", { name: "Operator actions (0)" })).toBeVisible();
   await expect(history.getByText("Captured head: empty", { exact: true })).toHaveCount(2);
   await expect(history.getByText("No Work actions were captured through this empty head.", { exact: true })).toBeVisible();
-  await expect(history.getByText("No incident actions were captured through this empty head.", { exact: true })).toBeVisible();
+  await expect(history.getByText("No operator actions were captured through this empty head.", { exact: true })).toBeVisible();
   await expect(history.getByRole("table")).toHaveCount(0);
   await expect(history.getByRole("button", { name: "Download operator audit" })).toBeVisible();
 });

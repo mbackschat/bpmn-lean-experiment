@@ -1,14 +1,17 @@
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import {
   decodeDeployedDefinitionVersion,
   decodePublicTimerStartCapability,
+  sameMessageStart,
 } from "./deployed-definition-decoder.js";
 import {
   readOwn,
   requireExactKeys,
+  requireListKeys,
   requireNonemptyString,
   requireObject,
-  requireString,
 } from "./decoder-primitives.js";
+import { decodeRefusalReason } from "./engine-refusals.js";
 import { DefinitionScheduleStatus } from "./definition-schedules.js";
 import type {
   DefinitionSchedule,
@@ -20,10 +23,8 @@ import type {
 } from "./definition-schedules.js";
 import type { DeployedDefinitionVersion, PublicTimerStartCapability } from "./definitions.js";
 import { PublicApiErrorCode } from "./definitions.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
-
-const canonicalUtc =
-  /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$/u;
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** Decodes the one-field immutable schedule request. */
 export function decodePutDefinitionScheduleRequest(
@@ -32,25 +33,6 @@ export function decodePutDefinitionScheduleRequest(
   requireObject(value, "schedule request");
   requireExactKeys(value, "schedule request", ["dueAt"]);
   return { dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), "dueAt") };
-}
-
-/** Requires the exact `Date.prototype.toISOString` millisecond rendering of a real UTC instant. */
-export function decodeCanonicalUtcInstant(
-  value: unknown,
-  label: string,
-): string {
-  const instant = requireString(value, label);
-  if (!canonicalUtc.test(instant)) {
-    throw new TypeError(`${label} must be a canonical UTC instant`);
-  }
-  const milliseconds = Date.parse(instant);
-  if (
-    !Number.isFinite(milliseconds) ||
-    new Date(milliseconds).toISOString() !== instant
-  ) {
-    throw new TypeError(`${label} must be a canonical UTC instant`);
-  }
-  return instant;
 }
 
 /** Decodes one closed schedule item and validates its repeated exact identities. */
@@ -64,7 +46,9 @@ export function decodeDefinitionSchedule(
     "definition",
     "dueAt",
     "instance",
+    ...(status === DefinitionScheduleStatus.IdTaken || status === DefinitionScheduleStatus.Unserved || status === DefinitionScheduleStatus.Unconfirmed ? ["cancelling"] : []),
     ...(status === DefinitionScheduleStatus.Refused ? ["refusal"] : []),
+    ...(status === DefinitionScheduleStatus.Refused && Object.hasOwn(value, "refusalReason") ? ["refusalReason"] : []),
     "scheduleId",
     "status",
     "timerStart",
@@ -81,14 +65,23 @@ export function decodeDefinitionSchedule(
         status,
         instance,
         refusal: requireNonemptyString(readOwn(value, "refusal"), `${label}.refusal`),
+        ...decodeRefusalReason(value, label),
       };
     case DefinitionScheduleStatus.Scheduled:
     case DefinitionScheduleStatus.Missed:
     case DefinitionScheduleStatus.Cancelled:
+    case DefinitionScheduleStatus.OutcomeUnknown:
       if (instance !== null) {
         throw new TypeError(`${status} schedule.instance must be null`);
       }
       return { ...base, status, instance };
+    case DefinitionScheduleStatus.IdTaken:
+    case DefinitionScheduleStatus.Unserved:
+    case DefinitionScheduleStatus.Unconfirmed:
+      if (instance !== null) {
+        throw new TypeError(`${status} schedule.instance must be null`);
+      }
+      return { ...base, status, instance, cancelling: requireBoolean(readOwn(value, "cancelling"), `${label}.cancelling`) };
     case DefinitionScheduleStatus.Started: {
       if (instance === null) {
         throw new TypeError(
@@ -113,7 +106,7 @@ export function decodeDefinitionScheduleListResponse(
   value: unknown,
 ): DefinitionScheduleListResponse {
   requireObject(value, "definition schedule list");
-  requireExactKeys(value, "definition schedule list", ["definition", "schedules"]);
+  const unnamed = requireListKeys(value, "definition schedule list", ["definition", "schedules"]);
   const definition = decodeDeployedDefinitionVersion(
     readOwn(value, "definition"),
     "definition",
@@ -129,7 +122,7 @@ export function decodeDefinitionScheduleListResponse(
     }
     return decoded;
   });
-  return { definition, schedules };
+  return { definition, schedules, ...unnamed };
 }
 
 /** Decodes the closed occurrence list of one exact deployed definition's Timer start, in strictly ascending due order. */
@@ -234,13 +227,7 @@ function definitionsEqual(
       right.startCapabilities.messageStarts.length &&
     left.startCapabilities.messageStarts.every((capability, index) => {
       const other = right.startCapabilities.messageStarts[index];
-      return other !== undefined &&
-        capability.startEventId === other.startEventId &&
-        capability.channel.kind === other.channel.kind &&
-        capability.channel.interfaceId === other.channel.interfaceId &&
-        capability.channel.interfaceOperationId ===
-          other.channel.interfaceOperationId &&
-        capability.channel.messageId === other.channel.messageId;
+      return other !== undefined && sameMessageStart(capability, other);
     }) &&
     left.startCapabilities.timerStarts.length ===
       right.startCapabilities.timerStarts.length &&

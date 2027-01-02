@@ -99,7 +99,7 @@ export function DataTable<Row extends RowData>({
                   </td>
                 ))}
                 {rowDetails === undefined ? null : <td data-label={rowDetails.title}>
-                  <Button variant={ButtonVariant.Secondary} aria-expanded={isExpanded}
+                  <Button everyPress variant={ButtonVariant.Secondary} aria-expanded={isExpanded}
                     {...(isExpanded ? { "aria-controls": detailsId } : {})}
                     onPress={() => setExpanded((current) => {
                       const next = new Set(current);

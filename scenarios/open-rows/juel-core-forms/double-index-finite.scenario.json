@@ -1,0 +1,53 @@
+{
+  "kind": "scenario",
+  "id": "juel-core-forms-double-index-finite",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "juel-core-forms-double-index-finite",
+    "relativePath": "scenarios/open-rows/juel-core-forms/double-index-finite.bpmn",
+    "sha256": "97a7dcf8d52fb29597892434e9fc51bfd5ed0cc037746f184c40240fb3f8f3c3",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "words",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "string",
+                "value": "a"
+              },
+              {
+                "kind": "string",
+                "value": "b"
+              },
+              {
+                "kind": "string",
+                "value": "c"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 §13.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/AstProperty.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/JuelExpressionManager.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/InputParameter.java"
+    ]
+  }
+}

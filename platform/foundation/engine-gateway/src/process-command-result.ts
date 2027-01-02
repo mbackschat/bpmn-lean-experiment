@@ -6,8 +6,10 @@ export type ProcessCommandOutcome = "committed" | "rolledBack" | "rejected" | "s
 
 /**
  * The kernel's verdict with its refusal code; the instance having ended before the command arrived, with its final
- * status (`null` when the ended instance's state could not be read); or the address holding no instance the host can
- * describe (`processUnknown`), which proves neither that the command committed nor that the instance ended.
+ * status (`null` when the ended instance's state could not be read); the address holding no instance the host can
+ * describe (`processUnknown`), which proves neither that the command committed nor that the instance ended; or the
+ * instance having no room for this submission of the command at that moment (`notTaken`), or none before a service that it
+ * waits for answers (`waitsForService`).
  */
 export type ProcessCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: ProcessCommandOutcome; code: string | null }>
@@ -16,13 +18,18 @@ export type ProcessCommandResult =
       commandId: string;
       receipt: Readonly<{ processInstanceId: string; status: string | null }>;
     }>
-  | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>;
+  | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
+  | Readonly<{ kind: "notTaken"; commandId: string; code: string; waitsForService?: true }>;
 
 const outcomes: ReadonlySet<string> = new Set<ProcessCommandOutcome>(
   ["committed", "rolledBack", "rejected", "semanticFailure", "unsupported"]);
 
 export function processCommandResult(result: EngineCommandResult): ProcessCommandResult {
-  if (result.kind === "processClosed" || result.kind === "processUnknown") return result;
-  if (!outcomes.has(result.outcome)) throw new TypeError(`unknown command outcome ${result.outcome}`);
-  return { ...result, outcome: result.outcome as ProcessCommandOutcome };
+  if (result.kind !== "semantic") return result;
+  return { ...result, outcome: commandOutcome(result.outcome) };
+}
+
+export function commandOutcome(outcome: string): ProcessCommandOutcome {
+  if (!outcomes.has(outcome)) throw new TypeError(`unknown command outcome ${outcome}`);
+  return outcome as ProcessCommandOutcome;
 }

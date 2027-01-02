@@ -106,6 +106,18 @@ test("strict JSON rejects duplicate structured field keys before request decodin
   assert.throws(() => decodeWorkCompletionRequest(parseStrictJson(bytes)), SyntaxError);
 });
 
+test("a completion request carries the versions of at most every field a form can have", () => {
+  const request = {
+    schemaVersion: "bpmn-lean-structured-work-completion/v1", taskId: { processInstanceId: "expense-1", elementId: "ReviewExpense", activation: 1 },
+    expectedClaimGeneration: 1, resolutionActionId: "approve", fields: {},
+  };
+  const versions = (count: number) => Array<string>(count).fill("RBNvo1WzZ4oRRq0W9-hkng");
+  for (const accepted of [request, { ...request, shownVersions: versions(32) }]) assert.deepEqual(decodeWorkCompletionRequest(accepted), accepted);
+  for (const shownVersions of [versions(33), ["another"], null]) {
+    assert.throws(() => decodeWorkCompletionRequest({ ...request, shownVersions }), TypeError);
+  }
+});
+
 test("structured request decoding preserves __proto__ as an inert own field", () => {
   const bytes = new TextEncoder().encode(
     `{"schemaVersion":"bpmn-lean-structured-work-completion/v1","taskId":{"processInstanceId":"expense-1","elementId":"ReviewExpense","activation":1},"expectedClaimGeneration":1,"resolutionActionId":"approve","fields":{"__proto__":"declared value"}}`,
@@ -127,11 +139,22 @@ test("decodes detached integer and string-list values with generic wire bounds",
     kind: "integer",
     value: 0,
   });
+  assert.deepEqual(decodePublicFormValue({ kind: "integer", value: -Number.MAX_SAFE_INTEGER }), {
+    kind: "integer",
+    value: -Number.MAX_SAFE_INTEGER,
+  });
+  assert.throws(() => decodePublicFormValue({ kind: "integer", value: -Number.MAX_SAFE_INTEGER - 1 }), /safe integer/u);
   assert.throws(() => decodePublicFormValue({ kind: "integer", value: -0 }), /negative zero/u);
   assert.throws(
     () => decodePublicFormValue({ kind: "stringList", value: Array(33).fill("x") }),
     /at most 32/u,
   );
+  assert.throws(() => decodePublicFormValue({ kind: "stringList", value: ["ä".repeat(4_097)] }), /at most 8192/u);
+  assert.throws(
+    () => decodePublicFormValue({ kind: "stringList", value: Array(2).fill("x".repeat(8_192)) }),
+    /16384 canonical bytes/u,
+  );
+  assert.throws(() => decodePublicFormValue({ kind: "unsupported", value: "125" }), /exactly/u);
 });
 
 test("decodes exact source-bound structured detail and refuses identity drift", () => {
@@ -151,9 +174,15 @@ test("decodes exact source-bound structured detail and refuses identity drift", 
         currentValue: { kind: "stringList", value: ["high", "low"] },
         compatibility: "compatible",
       }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   } as const;
   assert.deepEqual(decodePublicTaskDetail(detail), detail);
+  const { metadata: _, ...withoutGroup } = workTask.task;
+  const ofNoGroup = { ...detail, workTask: { ...workTask, task: withoutGroup } };
+  assert.deepEqual(decodePublicTaskDetail(ofNoGroup), ofNoGroup, "a form in the catalog needs no group");
+  const twoForms = { ...detail, workTask: { ...workTask, task: { ...withoutGroup, metadata: { form: { fields: [{ key: "approved", type: "boolean" }] } } } } };
+  assert.throws(() => decodePublicTaskDetail(twoForms), /a form of its own/u);
   assert.throws(() => decodePublicTaskDetail({
     ...detail,
     form: {
@@ -161,6 +190,54 @@ test("decodes exact source-bound structured detail and refuses identity drift", 
       catalogIdentity: { ...detail.form.catalogIdentity, sourceSha256: "b".repeat(64) },
     },
   }), /exact catalog binding/u);
+});
+
+test("a called task's form is bound to the file that the engine names with the task, by its checksum", () => {
+  const calledProcess = { processId: "Check", version: 3, sourceSha256: "c".repeat(64) };
+  const called = { ...workTask, task: { ...workTask.task, id: { ...workTask.task.id, processInstanceId: "called-1" }, calledProcess } };
+  const detail = {
+    workTask: called,
+    form: {
+      schemaVersion: "bpmn-lean-structured-task-form/v1", catalogIdentity: { processId: "Check", version: 2, sourceSha256: "c".repeat(64), semanticProfile: "other" }, taskDefinition,
+      fields: [{ key: "riskFlags", currentValue: { kind: "absent" }, compatibility: "compatible" }], valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
+    },
+  };
+  assert.deepEqual(decodePublicTaskDetail(detail), detail);
+  const ofTheCaller = { processId: definition.processId, version: definition.version, sourceSha256: definition.source.sha256, semanticProfile: definition.semanticProfile };
+  assert.throws(() => decodePublicTaskDetail({ ...detail, form: { ...detail.form, catalogIdentity: ofTheCaller } }), /exact catalog binding/u);
+  assert.throws(() => decodePublicTaskDetail({ ...detail, workTask: { ...called, task: { ...called.task, calledProcess: { ...calledProcess, deployment: 7 } } } }), /exactly/u);
+  const unknown = { workTask: called, form: null, emptyCompletion: { kind: "calledVersionUnknown" } };
+  assert.deepEqual(decodePublicTaskDetail(unknown), unknown);
+});
+
+test("an Integer outside its field's range is of the field's type, and only another type is incompatible", () => {
+  const amount = {
+    key: "amount", label: "Amount", helpText: null, defaultValue: null, visibleForActions: "all", requiredForActions: [],
+    kind: "integer", minimum: 0, maximum: 100,
+  } as const;
+  const detail = (currentValue: object, compatibility: string) => ({
+    workTask,
+    form: {
+      schemaVersion: "bpmn-lean-structured-task-form/v1",
+      catalogIdentity: {
+        processId: definition.processId, version: definition.version, sourceSha256: definition.source.sha256,
+        semanticProfile: definition.semanticProfile,
+      },
+      taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields: [amount] } },
+      fields: [{ key: "amount", currentValue, compatibility }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
+    },
+  });
+  for (const value of [-3, 101]) {
+    const outside = detail({ kind: "integer", value }, "compatible");
+    assert.deepEqual(decodePublicTaskDetail(outside), outside);
+    assert.throws(() => decodePublicTaskDetail(detail({ kind: "integer", value }, "incompatible")));
+  }
+  for (const other of [{ kind: "string", value: "-3" }, { kind: "unsupported" }]) {
+    const incompatible = detail(other, "incompatible");
+    assert.deepEqual(decodePublicTaskDetail(incompatible), incompatible);
+    assert.throws(() => decodePublicTaskDetail(detail(other, "compatible")), /compatibility/u);
+  }
 });
 
 test("decodes only the issue-first form validation error envelope", () => {
@@ -184,7 +261,12 @@ test("decodes only the issue-first form validation error envelope", () => {
   assert.throws(() => decodeWorkApiErrorResponse({
     error: {
       ...response.error,
-      issues: [{ code: "computedPatchTooLarge", target: { kind: "field", key: "secret" } }],
+      issues: [{ code: "computedPatchTooLarge", target: { kind: "field", key: "secret" }, excessCharacters: 1 }],
     },
   }), /does not match its issue code/u);
+  const tooLarge = { code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 12 };
+  const withIssue = (issue: unknown) => ({ error: { ...response.error, issues: [issue] } });
+  assert.deepEqual(decodeWorkApiErrorResponse(withIssue(tooLarge)), withIssue(tooLarge));
+  for (const issue of [{ code: tooLarge.code, target: tooLarge.target }, { ...tooLarge, excessCharacters: 0 }, { ...tooLarge, excessCharacters: "12" },
+    { ...response.error.issues[0], excessCharacters: 12 }]) assert.throws(() => decodeWorkApiErrorResponse(withIssue(issue)), /excessCharacters|exactly its public fields/u);
 });

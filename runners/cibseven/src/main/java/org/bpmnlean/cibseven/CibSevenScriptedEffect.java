@@ -47,6 +47,8 @@ final class CibSevenScriptedEffect {
   static final String SOURCE_PROTOCOL = "urn:bpmn-lean:effect:probe-v1";
   static final String EFFECT_PROTOCOL = "urn:bpmn-lean:effect-protocol:activity-v1";
   static final String EFFECT_OPERATION = "urn:bpmn-lean:effect-operation:probe-v1";
+  /** The protocol the kernel reader gives an external task, whose operation is its topic (CIB-EXT-0061). */
+  static final String EXTERNAL_TASK_PROTOCOL = "urn:bpmn-lean:effect-protocol:camunda-external-task-v1";
 
   /**
    * The engine's bean map, which {@link #bind} refills for each scenario. CIB keeps the configured map by reference
@@ -57,6 +59,8 @@ final class CibSevenScriptedEffect {
   private List<EffectResult> pending = new ArrayList<>();
   private final List<String> consumed = new ArrayList<>();
   private final List<MappingExecutionSnapshot> mappings = new ArrayList<>();
+  private final List<ArmedRead> armedReads = new ArrayList<>();
+  private ReadNames readNames;
   private EffectOutcome armed;
   private String armedElement;
   private String currentCommandId;
@@ -84,6 +88,7 @@ final class CibSevenScriptedEffect {
     pending = new ArrayList<>(results);
     consumed.clear();
     mappings.clear();
+    armedReads.clear();
     armed = null;
     currentCommandId = null;
     invocations = 0;
@@ -132,6 +137,25 @@ final class CibSevenScriptedEffect {
     return List.copyOf(mappings);
   }
 
+  /** The names an armed call reads for {@link #armedReads()}: an input parameter and a variable of the process. */
+  record ReadNames(String mapped, String direct) {}
+
+  /** What one armed call read under the current command, before its outcome was applied. */
+  record ArmedRead(String commandId, Object mapped, Object direct) {}
+
+  /**
+   * Records the reads of every later armed call. A test asks for it; without it a call reads nothing, so no retained
+   * answer can depend on it. The reads stay out of {@link #mappingExecutions()}, whose entries the differential counts.
+   */
+  void recordArmedReads(ReadNames names) {
+    readNames = Objects.requireNonNull(names, "names");
+  }
+
+  /** The current scenario's recorded reads in call order, a failed call's too, which CIB's rollback does not reach. */
+  List<ArmedRead> armedReads() {
+    return List.copyOf(armedReads);
+  }
+
   int invocations() {
     return invocations;
   }
@@ -149,6 +173,13 @@ final class CibSevenScriptedEffect {
     if (armed != null && execution.getCurrentActivityId().equals(armedElement)) {
       invocations += 1;
       mutations = 1;
+      if (readNames != null) {
+        armedReads.add(
+            new ArmedRead(
+                Objects.requireNonNull(currentCommandId, "currentCommandId"),
+                execution.getVariableLocal(readNames.mapped()),
+                execution.getVariable(readNames.direct())));
+      }
       apply(armed, execution);
       disarm();
       return;

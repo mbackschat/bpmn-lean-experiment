@@ -38,18 +38,44 @@ def JuelMethod.admits (method : JuelMethod) (count : Nat) : Bool :=
   | .substring => count == 1 || count == 2
   | .replace => count == 2
 
-/-- A method call's target: a listed method, or another name, which admission refuses (`expression.juel.method`). -/
+/-- The methods of the Joda `DateTime` that `dateTime()` answers, each a Java method name: the steps, whose one argument
+counts them, and `toDate`, which ends the chain in the Java `Date` a task or a Timer takes. -/
+inductive JuelDateMethod where
+  | plusYears | plusMonths | plusWeeks | plusDays | plusHours | plusMinutes | plusSeconds | plusMillis
+  | minusYears | minusMonths | minusWeeks | minusDays | minusHours | minusMinutes | minusSeconds | minusMillis
+  | toDate
+  deriving DecidableEq, Repr
+
+/-- The arguments a method of the chain takes; any other count is an unlisted call. -/
+def JuelDateMethod.arguments (method : JuelDateMethod) : Nat := if method == .toDate then 0 else 1
+
+/-- A method call's target: a listed method, one of a `dateTime()` chain, or another name, which admission refuses
+(`expression.juel.method`). -/
 inductive JuelCall where
   | listed (method : JuelMethod)
+  | date (method : JuelDateMethod)
   | other (name : String)
   deriving Repr
 
-/-- A function call `qualifier:name(args)`, which the Core level refuses whole. -/
+/-- A function call `qualifier:name(args)`, which the Core level refuses whole and a date's site only where it is no
+`clock?`. -/
 structure JuelFunctionNode where
   qualifier : Option String
   name : String
   args : List Nat
   deriving Repr
+
+/-- The two functions that read the engine's clock (`DateTimeFunctions.java:27-37`): `now()` is a Java `Date`,
+`dateTime()` a Joda `DateTime`, which no variable, task or Timer takes before `toDate()`. -/
+inductive JuelClock where
+  | now | dateTime
+  deriving DecidableEq, Repr
+
+def JuelFunctionNode.clock? (call : JuelFunctionNode) : Option JuelClock :=
+  if call.qualifier.isSome || !call.args.isEmpty then none
+  else if call.name == "now" then some .now
+  else if call.name == "dateTime" then some .dateTime
+  else none
 
 /-- A method call on `receiver` by a written name. -/
 structure JuelCallNode where

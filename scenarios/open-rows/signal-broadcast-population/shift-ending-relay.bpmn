@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             id="Definitions_ShiftEndingRelay" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:shift-ending-relay">
+  <signal id="Signal_ShiftEnding" name="shift-ending" />
+  <signal id="Signal_ShiftClosed" name="shift-closed" />
+  <process id="Process_ShiftEndingRelay" name="Close the shift once it is ending" isExecutable="true">
+    <startEvent id="StartWatch" name="Watch opened" />
+    <intermediateCatchEvent id="CatchShiftEnding" name="Shift ending">
+      <signalEventDefinition id="CatchShiftEnding_Signal" signalRef="Signal_ShiftEnding" />
+    </intermediateCatchEvent>
+    <endEvent id="ShiftClosedSent" name="Shift closed">
+      <signalEventDefinition id="ShiftClosedSent_Signal" signalRef="Signal_ShiftClosed" />
+    </endEvent>
+    <sequenceFlow id="Flow_Watching" sourceRef="StartWatch" targetRef="CatchShiftEnding" />
+    <sequenceFlow id="Flow_Ending" sourceRef="CatchShiftEnding" targetRef="ShiftClosedSent" />
+  </process>
+</definitions>

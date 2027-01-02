@@ -28,10 +28,6 @@ structure IdlePlace where
   number : Nat
   scope : ScopeOccurrenceId
 
-private instance breadthTrans : Std.TransCmp UnitKey.breadth.val := by
-  rw [UnitKey.breadth.property]
-  exact inferInstanceAs <| Std.TransCmp (compareLex _ _)
-
 /-- The order of places. -/
 def idleOrder : IdlePlace → IdlePlace → Ordering :=
   compareLex (compareOn (·.rank)) (compareLex (compareOn (·.tag))

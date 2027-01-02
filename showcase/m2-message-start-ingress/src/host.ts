@@ -52,6 +52,7 @@ async function runShowcaseHost(): Promise<void> {
       ...configured,
       dataDirectory,
       temporalAddress: environment.address,
+      temporalTls: null,
       temporalNamespace: environmentNamespace(environment),
     });
     const origin = await withDeadline(

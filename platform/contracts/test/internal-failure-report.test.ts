@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { reportInternalFailure } from "@bpmn-lean/platform-contracts";
+import { RequestBrokenOffError, reportInternalFailure } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 
 test("reports the route, method, pathname and the caught value itself, once", () => {
@@ -36,4 +36,28 @@ test("never carries the query string or fragment, which may hold business data",
   assert.equal(reports[0]!.path, "/api/v1/example");
   assert.equal(reports[0]!.error, "not an error");
   assert.doesNotMatch(JSON.stringify(reports[0]), /alice|secret|frag/u);
+});
+
+test("a read that was given up because nobody waits for its answer is no failure, and one that failed while its client left is one", () => {
+  const reports: InternalFailureReport[] = [];
+  const client = new AbortController();
+  const request = new Request("http://platform.test/api/v1/example", { signal: client.signal });
+  const report = (error: unknown) => { reportInternalFailure((each) => reports.push(each), "ExampleHttpRoutes", request, error); };
+  const failed = new Error("store unavailable");
+  report(failed);
+  client.abort();
+  report(new Error("the read was given up", { cause: request.signal.reason }));
+  report(failed);
+  assert.deepEqual(reports.map(({ error }) => error), [failed, failed]);
+});
+
+test("a change that broke off within its body is no failure, and a chain of causes that leads back to itself is one", () => {
+  const reports: InternalFailureReport[] = [];
+  const request = new Request("http://platform.test/api/v1/example", { method: "POST" });
+  const circular = new Error("store unavailable");
+  circular.cause = new Error("the connection was lost", { cause: circular });
+  for (const error of [new RequestBrokenOffError(), new Error("no body", { cause: new RequestBrokenOffError() }), circular]) {
+    reportInternalFailure((each) => reports.push(each), "ExampleHttpRoutes", request, error);
+  }
+  assert.deepEqual(reports.map(({ error }) => error), [circular]);
 });

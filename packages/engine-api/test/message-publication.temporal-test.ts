@@ -13,7 +13,7 @@ import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionStartStatus,
   EngineMessagePublicationMode,
-  EngineMessagePublicationStatus,
+  EnginePopulationCommandStatus,
   EngineOpenWorkStatus,
   EnginePopulationResolutionKind,
   EnginePopulationResultStatus,
@@ -32,8 +32,9 @@ import {
   type EngineProfile,
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
+import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
+import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { cibProfile, deployed, limits, scenarioBytes, sha256 } from "./support.ts";
 
@@ -57,7 +58,6 @@ let environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let runtime: EngineHostRuntime;
-let idle: EngineHostRuntime;
 let profile: EngineProfile;
 
 before(async () => {
@@ -69,21 +69,20 @@ before(async () => {
     connection: environment.nativeConnection,
     taskQueue,
     scriptTimeoutMs: 1_000,
-    effects: async () => ({ kind: EffectResultKind.Success, outputs: [] }),
+    effects: [],
   });
   running = worker.run();
   const options = {
-    address: environment.address, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
-    served: servesEverything, effectStartToCloseMs: 10_000,
+    address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
+    served: servesEverything, reportFailure: () => undefined,
   };
+  await setUpEnginePopulation(environment.client, taskQueue);
   runtime = createEngineHostRuntime({ ...options, taskQueue });
-  idle = createEngineHostRuntime({ ...options, taskQueue: `${taskQueue}-idle` });
   profile = await cibProfile();
 });
 
 after(async () => {
   await runtime.close();
-  await idle.close();
   worker.shutdown();
   await running;
   await environment.teardown();
@@ -134,14 +133,14 @@ const publication = (overrides: Partial<EngineMessagePublicationRequest>): Engin
 /** The publication's settled result, which must also be what its command identifier reads back. */
 async function published(request: EngineMessagePublicationRequest) {
   const answer = await publishEngineMessage(request);
-  if (answer.status !== EngineMessagePublicationStatus.Resolved) throw new Error(`publication ${answer.status}`);
+  if (answer.status !== EnginePopulationCommandStatus.Resolved) throw new Error(`publication ${answer.status}`);
   assert.deepEqual(await observeEnginePopulationResult({ host: runtime.host, commandId: request.commandId }),
     { status: EnginePopulationResultStatus.Settled, result: answer.result });
   return answer.result.resolution;
 }
 
 test("hosted Message publication by name with criteria, variables and payload, its start fallback and its result", async () => {
-  assert.deepEqual(await observeEnginePopulationResult({ host: idle.host, commandId: "never" }),
+  assert.deepEqual(await observeEnginePopulationResult({ host: runtime.host, commandId: "never" }),
     { status: EnginePopulationResultStatus.Unknown });
   await deploy(orders);
   await deploy(intake);
@@ -164,6 +163,7 @@ test("hosted Message publication by name with criteria, variables and payload, i
   assert.equal(entry?.kind, "started");
   if (entry?.kind !== "started") return;
   assert.equal(entry.startEventId, "StartConfirmation");
+  await assert.doesNotReject(variablesOf(intake, entry.processInstanceId), "an instance the population started publishes its execution");
   const work = await observeOpenWork({ host: runtime.host, locator: entry.locator, hostingProcessInstanceId: entry.processInstanceId });
   assert.deepEqual(work.status === EngineOpenWorkStatus.Open && work.openUserTasks.map((task) => task.id.elementId),
     ["RecordConfirmation"]);

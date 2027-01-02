@@ -6,21 +6,22 @@
  * API only reads them, and every request recompiles the stored bytes and checks the selected Timer start first.
  */
 import { decodeProgram, deploymentSummary, timerInstanceId, timerOccurrences } from "@bpmn-lean/kernel";
-import type { DeploymentAnswer } from "@bpmn-lean/temporal-host/host";
 
 import {
   requireWireString,
   sameJson,
   snapshotOverlay,
   snapshotProfile,
+  snapshotResources,
   type EngineFailure,
   type EngineLimits,
   type EngineProfile,
+  type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "./common.js";
 import type { EngineStartCapability, EngineTimerSchedule } from "./definition-capabilities.js";
-import { atVersion, compileProgram, engineHostRefusal, type CompiledDefinition } from "./definition.js";
-import { engineDefinitionNotDeployedCode, engineDeployment } from "./definition-deployment.js";
+import { atVersion, engineHostRefusal, type CompiledDefinition } from "./definition.js";
+import { compileStoredProgram, registeredDeployment, runnableProgram, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
 
 /** An instant no occurrence of the selected Timer start is due at (the kernel's `timerStart` refusal). */
@@ -32,11 +33,19 @@ export enum EngineDefinitionScheduleIntegrityCode {
   CompilationRejected = "definitionCompilationRejected",
   IdentityDrift = "definitionIdentityDrift",
   CapabilityDrift = "definitionStartCapabilityDrift",
+  /** A reservation's instance identity is not the one its registration gives the start event and due instant. */
+  OccurrenceDrift = "timerOccurrenceDrift",
   ScheduleDrift = "temporalScheduleDrift",
+  /** Another installation in the same Namespace holds the Schedule ID, which names no installation. */
+  ScheduleIdTaken = "temporalScheduleIdTaken",
   InvalidSchedulePhase = "temporalSchedulePhaseInvalid",
   ScheduleMissing = "temporalScheduleMissing",
-  /** A started action's firing Workflow is not retained, or closed without the population's answer. */
+  /** A started action's firing Workflow is not retained. */
   FiringUnanswered = "timerFiringUnanswered",
+  /** A started action's firing Workflow closed without the population's answer. */
+  FiringFailed = "timerFiringFailed",
+  /** The Schedule is too young to tell whether an earlier one of its identifier fired, and no started instance is retained. */
+  FiringUnwitnessed = "timerFiringUnwitnessed",
   /** The population answered the firing with a resolution no `timerStart` produces. */
   FiringAnswerInvalid = "timerFiringAnswerInvalid",
 }
@@ -48,6 +57,8 @@ export type EngineTimerStartDefinitionRequest = Readonly<{
   host: EngineHost;
   bytes: Uint8Array;
   sourceOverlay?: EngineSourceOverlaySelection | null;
+  /** The DMN files the version was deployed with. */
+  resources?: readonly EngineResourceSelection[];
   sourceId: string;
   expectedSha256: string;
   expectedByteLength: number;
@@ -88,7 +99,7 @@ export type EngineTimerStartOccurrencesResult =
 export type PreparedTimerStart = Readonly<{
   compiled: CompiledDefinition;
   population: string;
-  deployment: Extract<DeploymentAnswer, { readonly deploymentId: number }>;
+  deployment: EngineRegisteredDeployment;
   startEventId: string;
   /** The occurrences due at or after `fromMs`, at most `limit` of them. */
   occurrences: (fromMs: number, limit: number) => readonly EngineTimerStartOccurrence[];
@@ -107,6 +118,7 @@ export async function listEngineTimerStartOccurrences(
   if (!Number.isSafeInteger(request.limit) || request.limit <= 0 || request.limit > engineTimerOccurrenceListLimit) {
     throw new RangeError(`limit must be an integer from 1 to ${String(engineTimerOccurrenceListLimit)}`);
   }
+  const { fromEpochMs, limit } = request;
   const prepared = await prepareTimerStart(request);
   if ("refusal" in prepared) {
     return {
@@ -116,7 +128,7 @@ export async function listEngineTimerStartOccurrences(
       failure: prepared.failure,
     };
   }
-  return { status: EngineTimerStartOccurrencesStatus.Listed, occurrences: prepared.occurrences(request.fromEpochMs, request.limit) };
+  return { status: EngineTimerStartOccurrencesStatus.Listed, occurrences: prepared.occurrences(fromEpochMs, limit) };
 }
 
 /** The occurrence due at `dueAtEpochMs`, or `timer-occurrence-unknown` when none is. */
@@ -130,23 +142,29 @@ export function occurrenceAt(prepared: PreparedTimerStart, dueAtEpochMs: number)
 
 /**
  * Recompiles the stored version and checks its identity and its selected Timer start, then reads the deployment its
- * registration answered: an unregistered version is `definition-not-deployed`.
+ * registration answered: an unregistered version is `definition-not-deployed`, and one whose registered program is
+ * another than the compiled one is `host.deployment.programChanged`.
  */
-export async function prepareTimerStart(request: EngineTimerStartDefinitionRequest): Promise<PreparedTimerStart | TimerStartRefusal> {
+export async function prepareTimerStart(request: EngineTimerStartDefinitionRequest):
+  Promise<PreparedTimerStart | TimerStartRefusal> {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
   const sourceId = requireWireString(request.sourceId, "sourceId");
   const expectedSha256 = requireWireString(request.expectedSha256, "expectedSha256");
   const profile = snapshotProfile(request.profile);
   const expectedProcessId = requireWireString(request.expectedProcessId, "expectedProcessId");
   const timerStart = structuredClone(request.timerStart);
-  const read = await compileProgram({
+  const expectedStarts = structuredClone(request.expectedStarts);
+  const { host, version, expectedByteLength } = request;
+  const read = await compileStoredProgram({
+    host,
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
-    limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
+    resources: snapshotResources(request.resources),
+    limits: { maxBytes: request.limits.maxBytes },
   });
   if (!("program" in read)) return integrityFailure(EngineDefinitionScheduleIntegrityCode.CompilationRejected, read.diagnostics[0].evidence);
-  const compiled = atVersion(read, request.version);
+  const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;
-  if (source.id !== sourceId || source.sha256 !== expectedSha256 || source.byteLength !== request.expectedByteLength ||
+  if (source.id !== sourceId || source.sha256 !== expectedSha256 || source.byteLength !== expectedByteLength ||
       definition.ref.definitionKey !== expectedProcessId || definition.profile !== profile.id) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.IdentityDrift,
       "Compiled source and definition identity did not match the stored definition version.");
@@ -154,20 +172,20 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const starts = compiled.compilation.capabilities.starts;
   const selected = starts.filter((start) =>
     start.startEventId === timerStart.startEventId && start.schedule !== null && sameJson(start.schedule, timerStart.schedule));
-  if (!sameJson(starts, request.expectedStarts) || selected.length !== 1) {
+  if (!sameJson(starts, expectedStarts) || selected.length !== 1) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.CapabilityDrift,
       "The compiled Timer start did not match the stored definition version.");
   }
-  const refusal = engineHostRefusal(compiled.compilation.hostRequirements, request.host.served);
+  const runnable = await runnableProgram(host, compiled);
+  if ("code" in runnable) return rejected(runnable);
+  const refusal = engineHostRefusal(runnable.requirements, host.served);
   if (refusal !== null) {
     return rejected({ code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` });
   }
-  const deployment = await engineDeployment(request.host, definition);
-  if (deployment === null) {
-    return rejected({ code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." });
-  }
-  const program = decodeProgram(compiled.program);
-  if (!program.ok) throw new TypeError(`a compiled program decodes: ${program.refusal}`);
+  const deployment = await registeredDeployment(host, compiled);
+  if ("code" in deployment) return rejected(deployment);
+  const program = decodeProgram(runnable.program);
+  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
   // The summary the population keeps of the registered deployment, whose deploy time is the occurrences' origin.
   const summary = {
     ...deploymentSummary({ ...program.value, identity: { ...program.value.identity, deployment: deployment.deploymentId } }),
@@ -177,7 +195,7 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const startEventId = timerStart.startEventId;
   return {
     compiled,
-    population: request.host.population.population,
+    population: host.population.population,
     deployment,
     startEventId,
     occurrences: (fromMs, limit) => (timerOccurrences(summary, startEventId, fromMs, limit) ?? []).map((dueAtEpochMs) =>

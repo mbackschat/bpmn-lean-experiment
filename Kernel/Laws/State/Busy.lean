@@ -129,8 +129,17 @@ theorem occurrence_busy_def (occurrence : Occurrence) :
     occurrence.busy = if occurrence.begun then [occurrence.scope] else [] := by
   unfold Occurrence.busy; rfl
 
+theorem openItem_positionElement_def (item : OpenItem) :
+    item.positionElement = (item.attachedTo.map (·.element)).getD item.element := by
+  unfold OpenItem.positionElement; rfl
+
+theorem openItem_reachKey_def (item : OpenItem) : item.reachKey = match item.committedFlow with
+    | some flow => .flow flow
+    | none => .element item.positionElement := by
+  unfold OpenItem.reachKey; rfl
+
 theorem openItem_elementReach_def (item : OpenItem) :
-    item.elementReach = if item.passive then [] else [(item.scope, .element item.element)] := by
+    item.elementReach = if item.passive then [] else [(item.scope, item.reachKey)] := by
   unfold OpenItem.elementReach; rfl
 
 theorem scopeOccurrence_elementReach_def (scope : ScopeOccurrence) : scope.elementReach = match scope.parent, scope.element with

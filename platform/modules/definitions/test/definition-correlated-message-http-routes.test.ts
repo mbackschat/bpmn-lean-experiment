@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CorrelatedMessageApiErrorCodes,
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
+  singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -17,6 +20,7 @@ import {
   DefinitionCorrelatedMessageIntegrityError,
   DefinitionCorrelatedMessagePublishStatus,
   DefinitionCorrelatedMessageUnavailableError,
+  unansweredCorrelatedMessage,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionCorrelatedMessagePublishCommand,
@@ -27,6 +31,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const definition = {
   processId: "Correlated/Settlement",
@@ -44,7 +49,7 @@ const definition = {
   sourceOverlay: null,
 } as const;
 const correlatedMessage = {
-  catchEventId: "Catch/Settlement",
+  catches: [{ elementId: "Catch/Settlement" }],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",
@@ -70,10 +75,12 @@ const publication = {
   },
 } as const satisfies DefinitionCorrelatedMessagePublication;
 const putBody = {
+  channel: correlatedMessage.channel,
+  correlationKeyId: correlatedMessage.correlationKeyId,
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies PutDefinitionCorrelatedMessagePublicationRequest;
 
-test("returns exact capabilities and every resolved publication as 200", async () => {
+test("returns exact capabilities as 200 and an undelivered publication as 409 with its body", async () => {
   const fixture = createFixture();
 
   const capabilitiesResponse = await fixture.routes.handle(
@@ -83,7 +90,7 @@ test("returns exact capabilities and every resolved publication as 200", async (
 
   assert.equal(capabilitiesResponse?.status, 200);
   assert.deepEqual(await responseJson(capabilitiesResponse), capabilities);
-  assert.equal(publicationResponse?.status, 200);
+  assert.equal(publicationResponse?.status, 409);
   assert.deepEqual(await responseJson(publicationResponse), publication);
   assert.deepEqual(fixture.describes, [{
     processId: definition.processId,
@@ -94,10 +101,60 @@ test("returns exact capabilities and every resolved publication as 200", async (
       processId: definition.processId,
       version: definition.version,
     },
-    catchEventId: correlatedMessage.catchEventId,
     commandId: publication.resolution.commandId,
-    payload: putBody.payload,
+    ...putBody,
   }]);
+});
+
+test("a publication whose outcome nobody knows is answered as that, and its cause goes to the log", async () => {
+  const cause = new Error("private Temporal detail");
+  const uncertain = { ...publication, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: "command/42" } };
+  const recorded = recordingInternalFailures();
+  const response = await createFixture({
+    publishResult: { status: DefinitionCorrelatedMessagePublishStatus.Resolved, publication: uncertain, cause }, reportInternalFailure: recorded.reporter,
+  }).routes.handle(validPutRequest());
+  assert.deepEqual([response?.status, response?.headers.get("retry-after")], [503, "5"]);
+  assert.deepEqual(await responseJson(response), uncertain);
+  assert.deepEqual(recorded.reports.map(({ error }) => String(error)), [String(cause)]);
+});
+
+test("a delivered Message is answered 200, and one the engine does not accept 503 without a pause", async () => {
+  const resolved = async (resolution: DefinitionCorrelatedMessagePublication["resolution"]) => {
+    const response = await createFixture({ publishResult: { status: DefinitionCorrelatedMessagePublishStatus.Resolved, publication: { ...publication, resolution } } })
+      .routes.handle(validPutRequest());
+    return [response?.status, response?.headers.get("retry-after"), (await responseJson(response) as { resolution: unknown }).resolution];
+  };
+  const { Semantic, NotAccepted } = DefinitionCorrelatedMessageResolutionKind;
+  const delivered = { kind: Semantic, commandId: "command/42", ingressOrdinal: 1, outcome: { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target: { processInstanceId: "I" } } } as const;
+  const notAccepted = { kind: NotAccepted, commandId: "command/42", code: "code" } as const;
+  assert.deepEqual(await resolved(delivered), [200, null, delivered]);
+  assert.deepEqual(await resolved(notAccepted), [503, null, notAccepted]);
+});
+
+test("a publication that got no answer in time is told as open and says that a repeat is safe, which no other request is", async () => {
+  const response = unansweredCorrelatedMessage(validPutRequest());
+  assert.deepEqual([response?.status, response?.headers.get("retry-after")], [503, "5"]);
+  assert.deepEqual(await responseJson(response), { error: { code: "engineUnanswered",
+    message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice." } });
+  for (const other of [new Request(collectionUrl()), new Request(publicationUrl()), new Request("http://platform.test/api/v1/definitions/P/versions/1/starts/s", { method: "PUT" }),
+    new Request("http://platform.test/api/v1/definitions/%E0%A4%A/versions/1/correlated-messages/publications/c", { method: "PUT" })]) {
+    assert.equal(unansweredCorrelatedMessage(other), null);
+  }
+});
+
+test("only a member of the operations group sends a Message to a waiting instance, and everybody signed in reads which ones a version waits for", async () => {
+  let isOperator = false;
+  const { routes, publishes } = createFixture({ operator: () => isOperator ? { actorId: "olga" } : null });
+  const send = async (body: string) => (await routes.handle(new Request(publicationUrl(), { method: "PUT", headers: { "content-type": "application/json" }, body })))!;
+  for (const body of ["{}", "not JSON"]) {
+    const refused = await send(body);
+    assert.equal(refused.status, 403);
+    assert.deepEqual(await refused.json(), { error: { code: "forbidden", message: "Only members of the operations group can send a Message to a waiting instance. This request sent nothing." } });
+  }
+  assert.equal((await routes.handle(new Request(collectionUrl())))!.status, 200);
+  isOperator = true;
+  assert.equal((await send("{}")).status, 400);
+  assert.deepEqual(publishes, []);
 });
 
 test("rejects target smuggling and malformed bodies before service entry", async () => {
@@ -105,7 +162,7 @@ test("rejects target smuggling and malformed bodies before service entry", async
     putRequest("{"),
     putRequest("{}"),
     putRequest(JSON.stringify({ ...putBody, processInstanceId: "caller-target" })),
-    putRequest(JSON.stringify({ payload: { ...putBody.payload, value: "" } })),
+    putRequest(JSON.stringify({ ...putBody, payload: { ...putBody.payload, value: "" } })),
     putRequest(
       '{"payload":{"kind":"string","value":"one","\\u0076alue":"two"}}',
     ),
@@ -125,11 +182,11 @@ test("rejects target smuggling and malformed bodies before service entry", async
   }
 });
 
-test("enforces the 4096-byte request ceiling before service entry", async () => {
+test("enforces the request ceiling of a single text before service entry", async () => {
   const fixture = createFixture();
   const response = await fixture.routes.handle(new Request(publicationUrl(), {
     method: "PUT",
-    headers: { "content-type": "application/json", "content-length": "4097" },
+    headers: { "content-type": "application/json", "content-length": String(singleTextBodyByteLimit + 1) },
     body: "{}",
   }));
 
@@ -284,12 +341,13 @@ type FixtureOptions = Readonly<{
   describeError?: unknown;
   publishResult?: DefinitionCorrelatedMessagePublishResult;
   publishError?: unknown;
+  operator?: () => Readonly<{ actorId: string }> | null;
 }>;
 
 function createFixture(options: FixtureOptions = {}) {
   const describes: DefinitionReference[] = [];
   const publishes: DefinitionCorrelatedMessagePublishCommand[] = [];
-  const routes = new DefinitionCorrelatedMessageHttpRoutes({
+  const routes = withTakenErrors(new DefinitionCorrelatedMessageHttpRoutes({
     describe: async (reference) => {
       describes.push(structuredClone(reference));
       if (options.describeError !== undefined) throw options.describeError;
@@ -305,7 +363,7 @@ function createFixture(options: FixtureOptions = {}) {
         publication,
       });
     },
-  }, options.reportInternalFailure ?? unexpectedInternalFailure);
+  }, options.reportInternalFailure ?? unexpectedInternalFailure, options.operator ?? (() => ({ actorId: "olga" }))), () => (body) => decodePublicApiErrorResponse(body, CorrelatedMessageApiErrorCodes));
   return { routes, describes, publishes };
 }
 
@@ -314,7 +372,7 @@ function collectionUrl(): string {
 }
 
 function publicationUrl(): string {
-  return `${collectionUrl()}/Catch%2FSettlement/publications/command%2F42`;
+  return `${collectionUrl()}/publications/command%2F42`;
 }
 
 function validPutRequest(): Request {
@@ -338,3 +396,15 @@ async function responseCode(response: Response | null): Promise<string> {
   const value = await responseJson(response) as { error: { code: string } };
   return value.error.code;
 }
+
+test("a correlated Message is taken under a commandId of 1,024 bytes, and refused under a longer one with a sentence before service entry", async () => {
+  const under = (commandId: string) => putRequest(JSON.stringify(putBody), `${collectionUrl()}/publications/${commandId}`);
+  const longest = "c".repeat(1_024);
+  const fixture = createFixture();
+  assert.deepEqual(await responseJson(await fixture.routes.handle(under(longest))), publication);
+  const refused = await fixture.routes.handle(under(`${longest}c`));
+  assert.equal(refused?.status, 400);
+  assert.deepEqual(await responseJson(refused), { error: { code: PublicApiErrorCode.InvalidRequest,
+    message: "The commandId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
+  assert.equal(fixture.publishes.length, 1);
+});

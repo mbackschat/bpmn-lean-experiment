@@ -5,6 +5,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { WorkApiClient } from "./work-tasks-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ActionHistoryStream, incidentHistoryRow, taskHistoryRow } from "./action-history-stream.tsx";
+import { mappedHistory } from "./history-rows.ts";
 import styles from "./action-history.module.css";
 
 type Props = Readonly<{
@@ -22,18 +23,18 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
   const instance = search.auditInstance ?? "";
   const filterKey = JSON.stringify([type, instance]);
   const readWork = useCallback(async (cursor?: string) => {
-    const page = await workApi.readAudit({ limit: 25,
+    const page = await workApi.readAudit({ order: "newestFirst", limit: 25,
       ...(instance === "" ? {} : { hostingProcessInstanceId: instance }),
       ...(cursor === undefined ? {} : { cursor }),
     });
-    return { ...page, events: page.events.map(taskHistoryRow) };
+    return { ...page, ...mappedHistory(page, taskHistoryRow) };
   }, [workApi, instance]);
   const readIncidents = useCallback(async (cursor?: string) => {
-    const page = await incidentApi.readAudit({ limit: 25,
+    const page = await incidentApi.readAudit({ order: "newestFirst", limit: 25,
       ...(instance === "" ? {} : { hostingProcessInstanceId: instance }),
       ...(cursor === undefined ? {} : { cursor }),
     });
-    return { ...page, events: page.events.map(incidentHistoryRow) };
+    return { ...page, ...mappedHistory(page, incidentHistoryRow) };
   }, [incidentApi, instance]);
 
   function apply(event: FormEvent<HTMLFormElement>) {
@@ -55,21 +56,21 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
     <div className={styles.heading}>
       <div><h2 id="action-history-heading">Action history</h2>
         <p>Who performed which actions, and their recorded outcomes.</p>
-        <p>Review your task claims, releases and completions, alongside incident actions available to you.</p>
+        <p>Review your task claims, releases and completions, alongside operator actions available to you.</p>
       </div>
-      <Button variant={ButtonVariant.Secondary} onPress={() => setRevision((value) => value + 1)}>Refresh history</Button>
+      <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setRevision((value) => value + 1)}>Refresh history</Button>
     </div>
-    <form key={filterKey} className={styles.filters} onSubmit={apply}>
+    <form key={filterKey} data-only-shows className={styles.filters} onSubmit={apply}>
       <div className={styles.field}><label htmlFor={typeId}>Activity type</label><select id={typeId} name="type" defaultValue={type}>
-        <option value="all">All activity</option><option value="tasks">Task actions</option><option value="incidents">Incident actions</option>
+        <option value="all">All activity</option><option value="tasks">Task actions</option><option value="incidents">Operator actions</option>
       </select></div>
       <label>Process instance ID<input name="instance" defaultValue={instance} maxLength={4096} placeholder="All process instances" /></label>
-      <Button type="submit">Apply filters</Button>
+      <Button everyPress type="submit">Apply filters</Button>
     </form>
-    <p>Each list follows its own recording order. The two lists do not form a single timeline.</p>
+    <p>Each list begins with what was recorded last. Refresh history shows what was recorded since. The two lists do not form a single timeline.</p>
     <div key={`${filterKey}:${revision}`} className={styles.collections}>
-      {type === "incidents" ? null : <ActionHistoryStream kind="task" read={readWork} />}
-      {type === "tasks" ? null : <ActionHistoryStream kind="incident" read={readIncidents} />}
+      {type === "incidents" ? null : <ActionHistoryStream kind="task" isFiltered={instance === ""} read={readWork} />}
+      {type === "tasks" ? null : <ActionHistoryStream kind="incident" isFiltered={false} read={readIncidents} />}
     </div>
   </section>;
 }

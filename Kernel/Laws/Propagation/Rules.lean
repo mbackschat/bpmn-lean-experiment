@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.Laws.State.Frames
+public import Kernel.Laws.State.Triggers
 public import Kernel.Laws.IL.Types
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Hooks
@@ -92,7 +92,7 @@ def InterruptingCatch (interrupting : Bool) (inside : ScopeOccurrenceId → Prop
     (flows : List FlowId) (before after : State) : Prop :=
   interrupting = true →
     (∀ scope ∈ after.scopes, ¬ inside scope.id) ∧
-    (∃ kept, Laws.State.allQueuedTokens after = kept ++ flows.map (Token.flow · parent) ∧
+    (∃ kept source, Laws.State.allQueuedTokens after = kept ++ flows.map (Token.flow · parent source) ∧
       ∀ token ∈ kept, token ∈ Laws.State.allQueuedTokens before ∧ ¬ inside token.busyScope) ∧
     ∀ counter ∈ before.counts, ∃ later ∈ after.counts, later.processInstance = counter.processInstance ∧
       later.element = counter.element ∧ later.role = counter.role ∧ counter.count ≤ later.count
@@ -136,7 +136,7 @@ def HostSettled (origin : Origin) (state : State) : Prop :=
 /-- The thrower a raise from an Event names has begun, if it stands (`Laws.State.Raisable`). -/
 def Thrown (program : Program) (origin : Origin) (state : State) : Prop :=
   ((program.element? origin.element).bind (·.event?)).isSome = true → ∀ occurrence ∈ state.occurrences,
-    occurrence.id = origin.thrower → occurrence.begun = true
+    origin.thrower = some occurrence.id → occurrence.begun = true
 
 theorem HostSettled.steady {origin : Origin} {before after : State} (settled : HostSettled origin before)
     (steady : Steady before after) : HostSettled origin after := fun host named =>
@@ -152,14 +152,20 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (∀ selected, leave = .flows selected → selected = []) →
     inv (state.signal (.complete occurrence.id leave writes rule))
+  /-- The leave of a raising Activity, the raise's settled host (`Feature.Propagation.raisedLeave`). -/
+  hostLeave : ∀ state host, inv state → Laws.State.Settled state host →
+    inv (state.signal (.complete host .raised (.values []) .outward))
   /-- A raise from a begun occurrence that stands, at its element, scope occurrence and activation, which a begin from a
   state that kept `inv` began. -/
   raise : ∀ state raised occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     RaisesFrom inv occurrence state → inv (state.signal (.raise raised
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := occurrence.id }))
-  /-- An item's firing. -/
-  fire : ∀ state item fired, inv state → inv (state.signal (.fire item fired))
+        thrower := some occurrence.id }))
+  /-- An open Signal receiver's firing (`Feature.Propagation.ownReceivers`) by a throw's broadcast, scheduled for a throw
+  with `camunda:async` (`Feature.Propagation.thrownFiring`), the one firing this field queues (hub class H4). -/
+  fire : ∀ state (item : OpenItem) address reach variables, inv state → item ∈ itemList state.openItems →
+    item.kind.view.signal.isSome = true →
+    inv (state.signal (.fire item.id (.signal { trigger := .signal address reach, variables })))
   /-- A Signal throw's broadcast intent. -/
   batchIntents : ∀ state batchIntents, inv state → inv { state with batchIntents }
   /-- The compensation a begun occurrence's throw queues, which completes it once it ends by no named flow; the
@@ -169,38 +175,46 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     trigger = { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
                 activation := occurrence.activation, role := .element } →
     inv (state.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
+  /-- An Error exit (R-22, `State.failExit`): a left level's compensation queued, at a level a standing occurrence owns
+  (`State.exitOwner?`), toward the decided catch. -/
+  failScope : ∀ le state level owner code message decided, inv state → state.exitOwner? level = some owner →
+    decided.scope ∈ Laws.State.scopeIds state → inv (state.failExit le level owner code message decided)
   /-- A Terminate End's clearing of its scope occurrence, keeping its own begun occurrence. -/
   terminate : ∀ le state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     inv (state.clearInside le occurrence.scope [occurrence.id]) ∧
       occurrence ∈ (state.clearInside le occurrence.scope [occurrence.id]).occurrences
-  /-- An item for a begun occurrence of an element the program declares no start Event, numbered under its element's
-  counter. -/
-  openItem : ∀ state kind occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    (program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
-    inv (state.openItem kind occurrence)
+  /-- A Message throw's effect item for a begun occurrence of an element the program declares no start Event, numbered
+  under its element's counter: quantified over the effect's payload, the one kind Propagation opens
+  (`Feature.Propagation.throwMessage`), so a fact indexed by any other kind holds of it by its kind alone. -/
+  openEffect : ∀ state (detail : EffectDetail) occurrence, inv state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
+    ((program.element? occurrence.element).bind (·.event?)).isSome = true → inv (state.openItem (.effect detail) occurrence)
   /-- A queued signal keeps the occurrences. -/
   signalOccurrences : ∀ (state : State) signal, (state.signal signal).occurrences = state.occurrences
+  /-- A queued signal keeps the open items. -/
+  signalItems : ∀ (state : State) signal, (state.signal signal).openItems = state.openItems
   /-- A queued signal keeps the scope occurrences and the instance entries. -/
   signalFrame : ∀ (state : State) signal, (state.signal signal).scopes = state.scopes ∧
     (state.signal signal).slots.instances = state.slots.instances
   /-- A caught Event Sub-Process's begin, naming no reservation, in a scope occurrence that stands and declares it. -/
-  begin : ∀ state element scope, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope }))
+  begin : ∀ state element scope handled offers, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope, handled, offers }))
   /-- The held entries inside a scope occurrence an interrupting catch has decided to remove, withdrawn at once. -/
   withdrawHeld : ∀ state scope, inv state → inv (state.withdrawHeld scope)
+  /-- The micro-step's unoffered writes an interrupting catcher carries to its begin, marked offered. -/
+  carry : ∀ state carried, inv state → inv (state.carryUnoffered carried).1
   /-- An interrupting boundary's cancellation of its host. -/
   cancel : ∀ state id, inv state → inv (state.signal (.cancel id))
   /-- A caught boundary's fresh occurrence, anchored where it occurs, leaving by flows it lists. -/
-  occur : ∀ state element scope leave writes rule, inv state → Laws.IL.BoundaryOf program element →
+  occur : ∀ state element scope leave writes rule offers, inv state → Laws.IL.BoundaryOf program element →
     Laws.Flow.OccurAnchored inv program state element scope leave →
-    inv (state.signal (.occur element scope leave writes rule))
+    inv (state.signal (.occur element scope leave writes rule offers))
   /-- An interrupted Scope's output mappings. -/
-  write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule))
-  /-- An Error that reached a compensation handler's context. -/
-  failCompensation : ∀ state handler code message origin, inv state →
-    inv (state.signal (.compensationFailed handler code message origin))
-  /-- An uncaught Error's failed instance end. -/
-  fail : ∀ state failure, inv state → inv (state.signal (.endInstance .failed (some failure)))
+  write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer))
+  /-- An instance end, with a failure exactly when the instance fails: an Error no catcher takes, at its instance's root or
+  at a compensation handler's context, or a Terminate End at the root. -/
+  endInstance : ∀ state status failure, inv state → (failure.isSome = true ↔ status = .failed) →
+    inv (state.signal (.endInstance status failure))
   /-- A rolled-back Transaction's disarmed boundaries, keeping the scope occurrences. -/
   disarm : ∀ state host, inv state → inv (state.disarm host) ∧ (state.disarm host).scopes = state.scopes
   /-- A caught Cancel's rollback: the scope occurrence, which stands, cleared, then its compensation queued, which takes
@@ -214,15 +228,24 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     (∀ selected, flows = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program element flow) →
     inv ((state.clearInside le scope).signal (.compensate scope none trigger leave (some (.occur element parent flows))))
 
-/-- Firing each of a Signal throw's receivers keeps `inv` and the occurrences. -/
-theorem fireAll_keeps {inv : State → Prop} (ops : PropagationOps program inv) (fired : State → OpenItem → Fired) :
+/-- Firing each of a Signal throw's receivers, open Signal items, by its broadcast keeps `inv` and the occurrences. -/
+theorem fireAll_keeps {inv : State → Prop} (ops : PropagationOps program inv) (address : SignalAddress)
+    (reach : SignalReach) (variables : List (String × Value)) :
     ∀ (receivers : List OpenItem) (state : State), inv state →
-      inv (receivers.foldl (fun state item => state.signal (.fire item.id (fired state item))) state) ∧
-      (receivers.foldl (fun state item => state.signal (.fire item.id (fired state item))) state).occurrences =
+      (∀ item ∈ receivers, item ∈ itemList state.openItems ∧ item.kind.view.signal.isSome = true) →
+      inv (receivers.foldl (fun state item =>
+        state.signal (.fire item.id (.signal { trigger := .signal address reach, variables }))) state) ∧
+      (receivers.foldl (fun state item =>
+        state.signal (.fire item.id (.signal { trigger := .signal address reach, variables }))) state).occurrences =
         state.occurrences
-  | [], _, holds => ⟨holds, rfl⟩
-  | item :: rest, state, holds => by
-    obtain ⟨kept, same⟩ := fireAll_keeps ops fired rest _ (ops.fire state item.id (fired state item) holds)
+  | [], _, holds, _ => ⟨holds, rfl⟩
+  | item :: rest, state, holds, receiving => by
+    have ⟨member, signalled⟩ := receiving item List.mem_cons_self
+    obtain ⟨kept, same⟩ := fireAll_keeps ops address reach variables rest _
+      (ops.fire state item address reach variables holds member signalled)
+      fun other inside => by
+        rw [ops.signalItems]
+        exact receiving other (List.mem_cons_of_mem _ inside)
     exact ⟨kept, same.trans (ops.signalOccurrences _ _)⟩
 /-! ## The vocabulary of a Cancel and of a compensation handler's failure
 
@@ -270,7 +293,7 @@ def CancelTaken (ctx : Ctx) (origin : Origin) (passed after : State) : Prop :=
     ∃ rolledBack terminating, (∃ entry ∈ passed.scopes, entry.id = rolledBack) ∧
       (terminating = passed ∨ ∃ activity, occurrence.occurrence = some activity ∧ terminating = passed.disarm activity) ∧
       after = (terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none
-        { processInstanceId := passed.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
+        { processInstanceId := passed.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := origin.role }
         occurrence.occurrence (some (.occur boundary.id parent (.flows boundary.outgoing))))
 
 /-- `after` holds `before`'s queued signals followed only by signals `allowed` admits. -/
@@ -307,18 +330,55 @@ structure QuietSteps (quiet : Signal → Prop) : Prop where
   complete : ∀ occurrence leave writes rule, quiet (.complete occurrence leave writes rule)
   begin : ∀ request, quiet (.begin request)
   cancel : ∀ occurrence, quiet (.cancel occurrence)
-  occur : ∀ element scope leave writes rule, quiet (.occur element scope leave writes rule)
-  write : ∀ scope writes rule, quiet (.write scope writes rule)
-  fail : ∀ failure, quiet (.endInstance .failed (some failure))
+  occur : ∀ element scope leave writes rule offers, quiet (.occur element scope leave writes rule offers)
+  write : ∀ scope writes writer, quiet (.write scope writes writer)
+  fail : ∀ code message occurrence, quiet (.endInstance .failed (some { code, message, occurrence }))
   compensate : ∀ scope activity trigger leave resume, quiet (.compensate scope activity trigger leave resume)
+
+/-- An interrupting catcher's carry (`State.carryUnoffered`) marks only the draft, so a search step keeps it steady. -/
+theorem carryUnoffered_steady (state : State) (carried : List WriteEvent) :
+    Laws.State.Steady state (state.carryUnoffered carried).1 := by
+  rw [Laws.State.carryUnoffered_eq]
+  exact ⟨rfl, rfl, .refl _, rfl, fun _ => id, Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id,
+    ⟨[], by rw [List.append_nil]; rfl, by simp only [List.not_mem_nil, false_implies, implies_true]⟩, .refl _⟩
+
+theorem carryUnoffered_allSignals (state : State) (carried : List WriteEvent) :
+    Laws.State.allSignals (state.carryUnoffered carried).1 = Laws.State.allSignals state := by
+  rw [Laws.State.carryUnoffered_eq]; rfl
+
+/-- An Event Sub-Process's catch queues nothing by its carry, which it makes only if it interrupts. -/
+theorem carriedIf_allSignals (interrupting : Bool) (offers : List WriteEvent) (state : State) :
+    Laws.State.allSignals (if interrupting then state.carryUnoffered offers else (state, offers)).1 =
+      Laws.State.allSignals state := by
+  cases interrupting
+  · rfl
+  · exact carryUnoffered_allSignals state offers
+
+/-- An interrupting catch's carry keeps `inv`, is steady and keeps the instances. -/
+theorem carryUnoffered_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv)
+    (offers : List WriteEvent) {state : State} (holds : inv state) :
+    inv (state.carryUnoffered offers).1 ∧ Laws.State.Steady state (state.carryUnoffered offers).1 ∧
+      (state.carryUnoffered offers).1.slots.instances = state.slots.instances :=
+  ⟨ops.carry _ _ holds, carryUnoffered_steady _ _, by rw [Laws.State.carryUnoffered_eq]⟩
+
+/-- An Event Sub-Process's catch keeps `inv` and is steady by its carry, which it makes only if it interrupts. -/
+theorem carriedIf_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv) (interrupting : Bool)
+    (offers : List WriteEvent) {state : State} (holds : inv state) :
+    inv (if interrupting then state.carryUnoffered offers else (state, offers)).1 ∧
+      Laws.State.Steady state (if interrupting then state.carryUnoffered offers else (state, offers)).1 ∧
+      (if interrupting then state.carryUnoffered offers else (state, offers)).1.slots.instances = state.slots.instances := by
+  cases interrupting
+  · exact ⟨holds, .refl _, rfl⟩
+  · exact carryUnoffered_keeps ops offers holds
 
 /-- A caught boundary, anchored where it occurs and listing its outgoing flows, fires: it cancels its host if it
 interrupts one, and a fresh occurrence occurs. -/
 theorem boundaryFire_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv) (boundary : Boundary)
-    (host : Option OccurrenceId) (scope : ScopeOccurrenceId) (writes : List (String × Value)) {state : State} (holds : inv state)
+    (host : Option OccurrenceId) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (offers : List WriteEvent)
+    {state : State} (holds : inv state)
     (bounded : Laws.IL.BoundaryOf program boundary.id) (anchored : Laws.Flow.Anchored inv program state boundary.id scope)
     (listed : ∀ flow ∈ boundary.outgoing, Laws.Flow.Lists program boundary.id flow) :
-    inv (boundary.fire host none scope writes state) ∧ (boundary.fire host none scope writes state).occurrences =
+    inv (boundary.fire host none scope writes offers state) ∧ (boundary.fire host none scope writes offers state).occurrences =
       state.occurrences := by
   rw [Laws.Hooks.fire_eq]
   have interrupted : inv (if boundary.interrupting then host.elim state (state.signal <| .cancel ·) else state) ∧
@@ -334,7 +394,7 @@ theorem boundaryFire_keeps {program : Program} {inv : State → Prop} (ops : Pro
           (fun _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).1] at inside)
           (fun _ _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).2] at inside)⟩
     · exact ⟨holds, rfl, anchored⟩
-  exact ⟨ops.occur _ _ _ _ _ _ interrupted.1 bounded
+  exact ⟨ops.occur _ _ _ _ _ _ _ interrupted.1 bounded
       (.inl ⟨interrupted.2.2, fun _ same flow inside => by cases same; exact listed flow inside⟩),
     (ops.signalOccurrences _ _).trans interrupted.2.1⟩
 

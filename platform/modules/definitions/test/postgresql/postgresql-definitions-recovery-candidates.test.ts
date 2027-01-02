@@ -27,6 +27,9 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
+import { readyStart } from "../support/direct-start-host.ts";
+import { judgedIn } from "../support/judged-row.ts";
+import { workflowIdQuery } from "../support/open-start-guide.ts";
 
 test("PostgreSQL recovery candidate discovery has a bounded typed source", async () => {
   const queries: string[] = [];
@@ -160,7 +163,8 @@ if (baseUrl === undefined) {
     );
     assert.deepEqual(
       await decoded(source, DefinitionsRecoveryFamily.MessageStart),
-      [activeMessage.publicationId, unpublishedMessage.publicationId].sort(compareUtf8),
+      [activeMessage.publicationId, unpublishedMessage.publicationId, publishedMessage.publicationId].sort(compareUtf8),
+      "an accepted one stays until recovery has seen its confirmation",
     );
     assert.equal(
       (await source.listCandidateKeys(DefinitionsRecoveryFamily.DirectStart, 1)).length,
@@ -168,25 +172,24 @@ if (baseUrl === undefined) {
     );
 
     await confirmed.compareAndSetState(
-      "direct-A",
-      ConfirmedProcessInstanceState.Reserved,
+      await judgedIn(ConfirmedProcessInstanceState.Reserved, confirmed.get("direct-A")),
       ConfirmedProcessInstanceState.Starting,
     );
     await confirmed.compareAndSetState(
-      "direct-A",
-      ConfirmedProcessInstanceState.Starting,
+      await judgedIn(ConfirmedProcessInstanceState.Starting, confirmed.get("direct-A")),
       ConfirmedProcessInstanceState.Confirmed,
     );
     let staleHostCalls = 0;
     await new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: confirmed,
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
     }).reconcileDirectProcessInstance("direct-A", {
-      start: async () => {
+      ready: readyStart(async () => {
         staleHostCalls += 1;
         return { status: "started" };
-      },
+      }),
       describe: async () => {
         staleHostCalls += 1;
         return { status: "matching" };
@@ -194,6 +197,119 @@ if (baseUrl === undefined) {
     });
     assert.equal(staleHostCalls, 0);
     assert.equal((await runtime.query({ text: "SELECT 1" })).rowCount, 1);
+  });
+
+  test("a page smaller than the pending items reaches each of them in turn", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    for (const id of ["a", "b", "c"]) {
+      await confirmed.reserveDirect(directReservation(id, stored));
+      await schedules.reserve(scheduleRecord(stored, id, `scheduled-${id}`));
+    }
+    const source = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const starts = [];
+    const planned = [];
+    for (let round = 0; round < 3; round += 1) {
+      starts.push(await decoded(source, DefinitionsRecoveryFamily.DirectStart, 2));
+      planned.push((await decoded(source, DefinitionsRecoveryFamily.Schedule, 2)).map((reference) =>
+        typeof reference === "object" && "scheduleId" in reference ? reference.scheduleId : assert.fail("no planned start")));
+    }
+    assert.deepEqual(starts, [["a", "b"], ["a", "c"], ["b", "c"]]);
+    assert.deepEqual(planned, starts);
+  });
+
+  test("leaves a waiting schedule alone until shortly before it is due and a cancelled one until after, but no other open one", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    const reserve = async (scheduleId: string, dueInMs: number, ...states: ReadonlyArray<"creatingHost" | "scheduled">) => {
+      const record = {
+        ...scheduleRecord(stored, scheduleId, `instance-${scheduleId}`),
+        dueAt: new Date(Date.now() + dueInMs).toISOString(),
+      };
+      await schedules.reserve(record);
+      let current: "creating" | "creatingHost" | "scheduled" = "creating";
+      for (const state of states) {
+        await schedules.compareAndSet(await judgedIn(current, schedules.get(record.reference)), { state });
+        current = state;
+      }
+      return record.reference;
+    };
+    const hour = 3_600_000;
+    await reserve("waiting", hour, "creatingHost", "scheduled");
+    const cancel = async (reference: Awaited<ReturnType<typeof reserve>>) => {
+      await schedules.requestCancellation(reference);
+      await schedules.compareAndSet(await judgedIn("cancelling", schedules.get(reference)), { state: "cancelled" });
+      return reference;
+    };
+    await cancel(await reserve("cancelled-before-due", -60_000, "creatingHost", "scheduled"));
+    const open = [
+      await cancel(await reserve("cancelled-long-ago", -hour, "creatingHost", "scheduled")),
+      await reserve("cancelled-while-waiting", hour, "creatingHost", "scheduled"),
+      await reserve("not-yet-created", hour, "creatingHost"),
+      await reserve("overdue", -hour, "creatingHost", "scheduled"),
+      await reserve("reserved", hour),
+      await reserve("soon-due", 5_000, "creatingHost", "scheduled"),
+    ];
+    assert.equal((await schedules.requestCancellation(open[1]!))?.state, "cancelling");
+    assert.deepEqual(
+      await decoded(new PostgresqlDefinitionsRecoveryCandidateSource(runtime), DefinitionsRecoveryFamily.Schedule),
+      open,
+    );
+  });
+
+  test("the query in the server's README tells the state and the Workflow of a start", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const processInstanceId = "0f8c1c52-7a0e-8b1d-9c3e-2f5a6b7c8d9e";
+    const workflowId = `bpmn-process-sha256:${"a".repeat(64)}`;
+    await new PostgresqlConfirmedProcessInstanceRepository(runtime)
+      .reserveDirect({ ...directReservation(processInstanceId, stored), locator: `bpmn-process:${encodeURIComponent(workflowId)}` });
+    const { rows } = await runtime.query({ text: workflowIdQuery(processInstanceId), values: [] });
+    assert.deepEqual(rows.map((row) => ({ ...row })), [{ state: "reserved", workflow_id: workflowId }]);
+  });
+
+  test("the notes of deleted instances keep their starts from being confirmed, listed or taken up again", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const messages = new PostgresqlMessageStartPublicationRepository(runtime);
+    const source = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const planned = scheduleRecord(stored, "schedule-deleted", "planned");
+    await storeStartedSchedule(new PostgresqlDefinitionScheduleRepository(runtime), planned);
+    const published = messageRecord(stored, "message-deleted", "published");
+    await messages.reserve(published);
+    await storeAcceptedMessage(messages, published.publicationId);
+    for (const id of ["planned", "published"]) await confirmed.confirm(confirmedPublication(id, stored), null, { person: "anna" });
+    await confirmed.reserveDirect(directReservation("direct", stored));
+    const note = async (id: string, set: string) =>
+      await runtime.query({ text: `UPDATE bpmn_platform.confirmed_process_instances SET ${set} WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
+    const deletion = { deletedAtEpochMs: Date.UTC(2027, 4, 3), days: 90 };
+    const deleted = `state = 'deleted', operate_pending = false, work_pending = false, deleted_at_epoch_ms = ${String(deletion.deletedAtEpochMs)}, deleted_after_days = 90`;
+    for (const refused of [
+      "state = 'deleted', operate_pending = false, work_pending = false", "deleted_at_epoch_ms = 1, deleted_after_days = 90",
+      "state = 'deleted', deleted_at_epoch_ms = 1, deleted_after_days = 90",
+    ]) await assert.rejects(note("planned", refused), { code: "23514" });
+    await assert.rejects(note("direct", "direct_intent_json = NULL, direct_start_command = NULL"), { code: "23514" });
+    for (const id of ["planned", "published", "direct"]) await note(id, deleted);
+    await note("direct", "direct_intent_json = NULL, direct_start_command = NULL");
+    await note("published", "starter_kind = NULL, started_by = NULL");
+
+    for (const family of [DefinitionsRecoveryFamily.ConfirmedRegistration, DefinitionsRecoveryFamily.DirectStart, DefinitionsRecoveryFamily.Schedule]) {
+      assert.deepEqual(await decoded(source, family), [], family);
+    }
+    const ids = ["planned", "published", "direct", "unknown"];
+    assert.deepEqual(await confirmed.recordedInstances(ids), { recorded: new Set(ids.slice(0, 3)), open: new Set() });
+    assert.deepEqual(await confirmed.startersOf(ids, (error) => { throw error; }), new Map());
+    for (const list of [confirmed.listConfirmed.bind(confirmed), confirmed.listForReconciliation.bind(confirmed)]) assert.deepEqual(await list((error) => { throw error; }), []);
+    for (const id of ids.slice(0, 3)) assert.deepEqual([(await confirmed.get(id))?.state, (await confirmed.get(id))?.deletion], ["deleted", deletion]);
+    const again = async (id: string) => await confirmed.confirm(confirmedPublication(id, stored));
+    for (const id of ids.slice(0, 3)) assert.deepEqual([(await again(id)).inserted, (await again(id)).record.state], [false, "deleted"]);
+    const { rows } = await runtime.query({ text: "SELECT process_instance_id, deleted_at_epoch_ms::text, deleted_after_days FROM bpmn_platform.confirmed_process_instances WHERE state = 'deleted' ORDER BY process_instance_id" });
+    assert.deepEqual(rows.map((row) => [Buffer.from(row.process_instance_id as Uint8Array).toString(), row.deleted_at_epoch_ms, row.deleted_after_days]),
+      ["direct", "planned", "published"].map((id) => [id, String(deletion.deletedAtEpochMs), 90]));
   });
 
   test("discovers a process once while any of its versions has no recorded engine answer", async () => {
@@ -215,11 +331,13 @@ if (baseUrl === undefined) {
 async function decoded(
   source: PostgresqlDefinitionsRecoveryCandidateSource,
   family: typeof DefinitionsRecoveryFamily[keyof typeof DefinitionsRecoveryFamily],
+  limit = 100,
 ) {
-  return (await source.listCandidateKeys(family, 100)).map((key) => {
+  return (await source.listCandidateKeys(family, limit)).map((key) => {
     const candidate = decodeDefinitionsRecoveryCandidateKey(family, key);
     switch (candidate.family) {
       case DefinitionsRecoveryFamily.EngineRegistration:
+      case DefinitionsRecoveryFamily.TimerStart:
         return candidate.processId;
       case DefinitionsRecoveryFamily.ConfirmedRegistration:
       case DefinitionsRecoveryFamily.DirectStart:
@@ -228,6 +346,8 @@ async function decoded(
         return candidate.reference;
       case DefinitionsRecoveryFamily.MessageStart:
         return candidate.publicationId;
+      case DefinitionsRecoveryFamily.HistoryDays:
+        return candidate.reference;
       default:
         return assertNever(candidate);
     }
@@ -265,7 +385,7 @@ async function seedDefinition(
       }],
     },
     sourceOverlay: null,
-  });
+  }, null, []);
 }
 
 function confirmedPublication(processInstanceId: string, definition: DefinitionMetadata) {
@@ -311,21 +431,15 @@ async function storeStartedSchedule(
   record: NewDefinitionScheduleRecord,
 ): Promise<void> {
   await repository.reserve(record);
+  await repository.compareAndSet(await judgedIn("creating", repository.get(record.reference)), { state: "creatingHost" });
   await repository.compareAndSet(
-    record.reference,
-    "creating",
-    { state: "creatingHost" },
+    await judgedIn("creatingHost", repository.get(record.reference)),
+    { state: "started", processLocator: `bpmn-process-work-v1:execution%3A${record.reference.scheduleId}` },
   );
   await repository.compareAndSet(
-    record.reference,
-    "creatingHost",
-    {
-      state: "started",
-      processLocator:
-        `bpmn-process-work-v1:execution%3A${record.reference.scheduleId}`,
-    },
+    await judgedIn("started", repository.get(record.reference)),
+    { state: "started", cleanupComplete: true },
   );
-  await repository.markCleanupComplete(record.reference, "started");
 }
 
 function messageRecord(
@@ -353,13 +467,11 @@ async function storeAcceptedMessage(
   publicationId: string,
 ): Promise<void> {
   await repository.compareAndSet(
-    publicationId,
-    MessageStartPublicationState.Reserved,
+    await judgedIn(MessageStartPublicationState.Reserved, repository.get(publicationId)),
     MessageStartPublicationState.Starting,
   );
   await repository.compareAndSet(
-    publicationId,
-    MessageStartPublicationState.Starting,
+    await judgedIn(MessageStartPublicationState.Starting, repository.get(publicationId)),
     MessageStartPublicationState.Accepted,
   );
 }
@@ -373,6 +485,15 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.confirmed_process_instances,
         bpmn_platform.definition_diagram_presentations,
         bpmn_platform.definition_engine_registrations,
+        bpmn_platform.definition_engine_deployments,
+        bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_history_days,
+        bpmn_platform.definition_reached_processes,
+        bpmn_platform.definition_newest_processes,
+        bpmn_platform.definition_processes,
+        bpmn_platform.definition_timer_start_marks,
+        bpmn_platform.definition_starts_by_hand,
+        bpmn_platform.definition_timer_starts,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
         bpmn_platform.exact_artifacts

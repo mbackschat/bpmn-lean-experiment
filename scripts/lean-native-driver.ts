@@ -6,8 +6,9 @@
  * twelve cases took 15.5 s interpreted and 0.51 s native, with byte-identical output. A driver's executable is the
  * `[[lean_exe]]` whose `root` is the driver module, so `lakefile.toml` stays the one list of drivers.
  *
- * The build never runs inside a test's deadline: {@link prepareNativeLeanDriver} builds once per
- * process under {@link nativeLeanDriverBuildTimeoutMs}, and the caller executes the binary directly.
+ * A test never builds the driver: after a Lean edit its closure is nearly the whole library, a heavy lane nobody asked
+ * for. {@link nativeLeanDriver} checks once per process that the binary is fresh, and the lane or the contributor builds
+ * it first, under {@link nativeLeanDriverBuildTimeoutMs} where a script does.
  * The wrapper's `exe` subcommand stays forbidden, because it re-checks and may re-native-compile the closure on each call
  * (CI run 33748926595 spent its job limit that way).
  */
@@ -26,6 +27,9 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
  * runner (2026-10-22); the kernel's clean executable build is bounded by guard 15's stage budget (`cleanBuildBound`).
  */
 export const nativeLeanDriverBuildTimeoutMs = 600_000;
+
+/** Allowance for Lake's freshness check of one driver, which took 0.4 s fresh and 1.1 s stale (2026-12-24). */
+const nativeLeanDriverCheckTimeoutMs = 60_000;
 
 /** Each declared `[[lean_exe]]` root module mapped to its executable name, in declaration order. */
 export function declaredLeanExecutables(lakefile: string): ReadonlyMap<string, string> {
@@ -56,24 +60,39 @@ export function nativeLeanDriverFor(lakefile: string, sourcePath: string): strin
   return name;
 }
 
-const prepared = new Map<string, Promise<string>>();
+/** What {@link checkedNativeLeanDriver} runs the check with: `runCommand`, or a test's stand-in. */
+type CommandRunner = (...call: Parameters<typeof runCommand>) => ReturnType<typeof runCommand>;
+
+/** Lake's exit code under `--no-build` when a target would have to be built (Lake's `noBuildCode`). */
+const staleTargetExit = /exited with 3\n/u;
 
 /**
- * Builds the driver's executable once per process and resolves to the binary's absolute path.
- *
- * When the Lean-checks stage already built it, as in hosted integration jobs, the build is Lake's
- * up-to-date check.
+ * The absolute path of the driver's binary, after Lake confirms that it is built from this checkout's Lean sources. A
+ * stale or missing binary is an error that names the build command.
  */
-export function prepareNativeLeanDriver(sourcePath: string): Promise<string> {
+export async function checkedNativeLeanDriver(sourcePath: string, run: CommandRunner = runCommand): Promise<string> {
   const name = nativeLeanDriverFor(readFileSync(path.join(projectRoot, "lakefile.toml"), "utf8"), sourcePath);
-  let binary = prepared.get(name);
-  if (binary === undefined) {
-    binary = runCommand("./scripts/lake.sh", ["build", name], {
+  try {
+    await run("./scripts/lake.sh", ["build", "--no-build", name], {
       cwd: projectRoot,
       env: process.env,
-      timeoutMs: nativeLeanDriverBuildTimeoutMs,
-    }).then(() => path.join(projectRoot, ".lake", "build", "bin", name));
-    prepared.set(name, binary);
+      timeoutMs: nativeLeanDriverCheckTimeoutMs,
+    });
+  } catch (error: unknown) {
+    if (!(error instanceof Error) || !staleTargetExit.test(error.message)) throw error;
+    throw new Error(`${name} is not built from this checkout's Lean sources; build it first: ./scripts/lake.sh build ${name}`, { cause: error });
+  }
+  return path.join(projectRoot, ".lake", "build", "bin", name);
+}
+
+const checked = new Map<string, Promise<string>>();
+
+/** {@link checkedNativeLeanDriver}, once per process and driver. */
+export function nativeLeanDriver(sourcePath: string): Promise<string> {
+  let binary = checked.get(sourcePath);
+  if (binary === undefined) {
+    binary = checkedNativeLeanDriver(sourcePath);
+    checked.set(sourcePath, binary);
   }
   return binary;
 }

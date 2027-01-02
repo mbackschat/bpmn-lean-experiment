@@ -7,6 +7,7 @@ import { firstContainmentCardinalityMismatch } from "../singleton-containment-ad
 import { parseStrictJson } from "../source-overlay-json.js";
 import { ReadRefusal, ReadRefusalCode } from "./model.js";
 import type { EffectBinding } from "./model.js";
+import { requireDepth } from "./depth.js";
 import { bindReference, isUnreadNotationReference } from "./references.js";
 import { firstSchemaViolation } from "./schema.js";
 import { droppedLoopWhitespace } from "./multi-instance.js";
@@ -20,12 +21,15 @@ export type KernelSource = Readonly<{
   expectedSha256?: string;
   overlay: Readonly<{ id: string; sha256: string; bytes: Uint8Array }> | null;
   profile: string;
-  limits: Readonly<{ maxBytes: number; parserDeadlineMs: number }>;
+  limits: Readonly<{ maxBytes: number }>;
   /** The DMN resources deployed with the source, which a Business Rule Task's `camunda:decisionRef` names. */
-  decisions?: ReadonlyArray<Readonly<{ bytes: Uint8Array; sha256: string }>>;
+  decisions?: ReadonlyArray<DecisionSource>;
   /** The deployment's other resources by their names in it, which a script names as `deployment://<name>`. */
   resources?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array; sha256: string }>>;
 }>;
+
+/** One DMN resource as a scenario or deployment binds it: its exact bytes, their SHA-256 and the file name a refusal gives. */
+export type DecisionSource = Readonly<{ name: string; bytes: Uint8Array; sha256: string }>;
 
 export type ParsedSource = Readonly<{
   sha256: string;
@@ -79,7 +83,7 @@ function refuseAmbiguousBoolean(xml: string): void {
 }
 
 /**
- * The offset of a parser position: saxen counts lines and columns from zero (`saxen` 11.1.0 `dist/index.js:771`), so
+ * The offset of a parser position: saxen counts lines and columns from zero (`saxen` 11.2.0 `dist/index.js:807`), so
  * reading the line from one would land a line early, where a rendering may still be open.
  */
 function offsetOf(xml: string, line: number, column: number): number | undefined {
@@ -252,12 +256,13 @@ export async function parseKernelSource(source: KernelSource, relations: readonl
   if (encoding !== null && !/^utf-?8$/iu.test(encoding)) refuse(ReadRefusalCode.SourceEncoding, encoding);
   const xml = decodeUtf8(source.bytes);
   if (/<\s*!DOCTYPE\b/iu.test(xml)) refuse(ReadRefusalCode.SourceDoctype, "DOCTYPE present");
+  requireDepth(xml);
   refuseAmbiguousBoolean(xml);
   const overlay = await readOverlay(source);
 
   let imported: Awaited<ReturnType<typeof importBpmnGraph>>;
   try {
-    imported = await importBpmnGraph(xml, source.limits.parserDeadlineMs);
+    imported = await importBpmnGraph(xml);
   } catch (error: unknown) {
     throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, error instanceof Error ? error.message : "bpmn-moddle import failed");
   }

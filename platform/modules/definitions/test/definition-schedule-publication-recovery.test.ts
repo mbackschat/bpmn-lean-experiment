@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleService,
@@ -17,6 +18,7 @@ import type {
   ExactArtifactStore,
   NewDefinitionScheduleRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("restart republishes a stored started Schedule after confirmation persistence failed", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-publication-recovery-"));
@@ -27,27 +29,23 @@ test("restart republishes a stored started Schedule after confirmation persisten
   try {
     await initial.reserve(record);
     await initial.compareAndSet(
-      record.reference,
-      DefinitionScheduleState.Creating,
+      await judgedIn(DefinitionScheduleState.Creating, initial.get(record.reference)),
       { state: DefinitionScheduleState.CreatingHost },
     );
     await initial.compareAndSet(
-      record.reference,
-      DefinitionScheduleState.CreatingHost,
-      {
-        state: DefinitionScheduleState.Started,
-        processLocator: "bpmn-process-work-v1:execution-workflow",
-      },
+      await judgedIn(DefinitionScheduleState.CreatingHost, initial.get(record.reference)),
+      { state: DefinitionScheduleState.Started, processLocator: "bpmn-process-work-v1:execution-workflow" },
     );
-    await initial.markCleanupComplete(
-      record.reference,
-      DefinitionScheduleState.Started,
+    await initial.compareAndSet(
+      await judgedIn(DefinitionScheduleState.Started, initial.get(record.reference)),
+      { state: DefinitionScheduleState.Started, cleanupComplete: true },
     );
     initial.close();
 
     const reopened = new SqliteDefinitionScheduleRepository(databaseFile);
     try {
       const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+        reportFailure: () => undefined,
         repository: new InMemoryConfirmedProcessInstanceRepository(),
         operate: { recordConfirmedProcessInstance: async () => undefined },
         work: {
@@ -57,11 +55,12 @@ test("restart republishes a stored started Schedule after confirmation persisten
         },
       });
       await new DefinitionScheduleService({
-        artifacts: unusedArtifacts(),
+        reportFailure: () => undefined,
+        artifacts: unusedArtifacts(), inPersonsTime: withoutPerson,
         definitions: {
           allocateNext: async () => record.definition,
           listLatest: async () => [record.definition],
-          listVersions: async () => [record.definition],
+          decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [record.definition],
           get: async () => record.definition,
         },
         schedules: reopened,
@@ -74,7 +73,7 @@ test("restart republishes a stored started Schedule after confirmation persisten
         locators: {
           canonicalLocator: () => "unused-canonical",
         },
-      }).reconcileAll();
+      }).reconcileAll({ reportFailure: assert.ifError });
       assert.deepEqual(confirmedPublications, [record.identity.processInstanceId]);
     } finally {
       reopened.close();
@@ -143,6 +142,9 @@ function unusedHost(): DefinitionScheduleHost {
     },
     pause: async () => {
       throw new Error("terminal recovery must not pause");
+    },
+    hold: async () => {
+      throw new Error("terminal recovery must not hold");
     },
     delete: async () => {
       throw new Error("clean terminal recovery must not delete");

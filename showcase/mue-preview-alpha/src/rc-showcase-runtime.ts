@@ -11,7 +11,7 @@ import { createPlatformServer, readPlatformServerConfig } from "@bpmn-lean/platf
 import type { PlatformServerRuntime } from "@bpmn-lean/platform-server";
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import type { JsonValue } from "@bpmn-lean/temporal-host/client";
-import { configuredEffectHandler } from "@bpmn-lean/temporal-host/worker";
+import { configuredEffectHandlers } from "@bpmn-lean/temporal-host/worker";
 
 import { showcaseEngineDeploymentEnvironment } from "../../engine-deployment.ts";
 import { allocatePlaywrightLoopbackPort } from "../../../scripts/playwright-loopback-ports.ts";
@@ -107,7 +107,7 @@ export class RcShowcaseRuntime {
         identity, downloadDirectory: temporalCacheDirectory,
       }), 40_000, "RC showcase Temporal startup");
       this.#worker = await ShowcaseWorker.start(this.#environment, {
-        taskQueue: identity, identity, effects: configuredEffectHandler(mergeRcEffectHandlers(this.#bindings)),
+        taskQueue: identity, identity, effects: configuredEffectHandlers(mergeRcEffectHandlers(this.#bindings)),
       });
       this.#processes = new ProcessClient(this.#environment.client, identity);
       this.#taskQueue = identity;
@@ -116,8 +116,8 @@ export class RcShowcaseRuntime {
         ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
         host: "127.0.0.1", port: this.#port, publicOrigin: origin,
         dataDirectory: join(this.#directory, "data"), webAssetDirectory: join(this.#directory, "web"),
-        maxSourceBytes: 1024 * 1024, parserDeadlineMs: 5_000,
-        temporalAddress: this.#environment.address, temporalNamespace: environmentNamespace(this.#environment),
+        maxSourceBytes: 1024 * 1024,
+        temporalAddress: this.#environment.address, temporalTls: null, temporalNamespace: environmentNamespace(this.#environment),
         temporalTaskQueue: identity,
         temporalConnectTimeoutMs: 5_000,
         fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"],

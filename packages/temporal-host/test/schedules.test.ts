@@ -9,7 +9,7 @@ import type { ExpectedSchedule, StoredSchedule } from "../src/schedules.ts";
 
 const schedules = await import(new URL("../dist/schedules.js", import.meta.url).href) as
   typeof import("../src/schedules.ts");
-const { SchedulePhase, assessSchedule, scheduleActionAtMs, scheduleCatchupWindowMs } = schedules;
+const { ScheduleHold, SchedulePhase, assessSchedule, scheduleActionAtMs, scheduleCatchupWindowMs, scheduleHold } = schedules;
 
 const due = Date.UTC(2026, 10, 9, 12, 0, 0);
 
@@ -39,6 +39,8 @@ const pending: StoredSchedule = {
   nextActionEpochMs: [due],
   recentWorkflowIds: [],
   runningWorkflowIds: [],
+  createdAtEpochMs: due - 2_000,
+  observedAtEpochMs: due - 1_000,
 };
 
 const started: StoredSchedule = {
@@ -73,6 +75,19 @@ test("a Schedule whose one action ran names the one Workflow it started", () => 
   });
 });
 
+test("a Schedule read while its action runs is firing until its start can no longer be under way, and then tells nothing of the date", () => {
+  // Temporal has spent the remaining action and not yet counted it as taken.
+  const takenUp: StoredSchedule = { ...pending, remainingActions: 0, nextActionEpochMs: [], observedAtEpochMs: due + 200 };
+  assert.deepEqual(assessSchedule(takenUp, expected), { phase: SchedulePhase.Firing, paused: false });
+  assert.deepEqual(assessSchedule({ ...takenUp, paused: true }, expected), { phase: SchedulePhase.Firing, paused: true });
+  const last = due + 2 * scheduleCatchupWindowMs;
+  assert.equal(assessSchedule({ ...takenUp, observedAtEpochMs: last }, expected).phase, SchedulePhase.Firing);
+  for (const paused of [false, true]) {
+    assert.equal(assessSchedule({ ...takenUp, paused, observedAtEpochMs: last + 1 }, expected).phase, SchedulePhase.Unrecorded);
+  }
+  assert.equal(assessSchedule({ ...takenUp, actionsSkipped: 1 }, expected).phase, SchedulePhase.InvalidPhase);
+});
+
 test("two different started Workflows are an invalid phase, never a choice", () => {
   const assessment = assessSchedule({ ...started, runningWorkflowIds: ["other"] }, expected);
   assert.equal(assessment.phase, SchedulePhase.InvalidPhase);
@@ -83,10 +98,36 @@ test("an action that missed the catch-up window is missed", () => {
   assert.deepEqual(assessSchedule(missed, expected), { phase: SchedulePhase.Missed, paused: false });
 });
 
+test("an instant the service passed without taking or missing the action has lapsed", () => {
+  const lapsed = { ...pending, nextActionEpochMs: [] };
+  assert.deepEqual(assessSchedule(lapsed, expected), { phase: SchedulePhase.Lapsed, paused: false });
+  assert.deepEqual(assessSchedule({ ...lapsed, paused: true }, expected), { phase: SchedulePhase.Lapsed, paused: true });
+  assert.equal(assessSchedule({ ...lapsed, actionsMissed: 2 }, expected).phase, SchedulePhase.InvalidPhase);
+});
+
+test("a Schedule created once Temporal may have forgotten an earlier one witnesses nothing about it", () => {
+  const forgotten = due + 7 * 24 * 3_600_000;
+  const lapsed = { ...pending, nextActionEpochMs: [], observedAtEpochMs: forgotten + 1_000 };
+  assert.equal(assessSchedule({ ...lapsed, createdAtEpochMs: forgotten - 1 }, expected).phase, SchedulePhase.Lapsed);
+  for (const paused of [false, true]) {
+    assert.deepEqual(assessSchedule({ ...lapsed, paused, createdAtEpochMs: forgotten }, expected), { phase: SchedulePhase.Unwitnessed, paused });
+  }
+});
+
+test("a stopped Schedule holds its identifier until the service passed the instant by its own account", () => {
+  const stopped = { ...pending, paused: true };
+  const released = due + 2 * scheduleCatchupWindowMs + 1;
+  assert.equal(scheduleHold(stopped), ScheduleHold.Unreached);
+  assert.equal(scheduleHold({ ...stopped, nextActionEpochMs: [], observedAtEpochMs: released - 1 }), ScheduleHold.Unreached);
+  assert.equal(scheduleHold({ ...stopped, observedAtEpochMs: released }), ScheduleHold.Unprocessed);
+  assert.equal(scheduleHold({ ...stopped, nextActionEpochMs: [], observedAtEpochMs: released }), ScheduleHold.None);
+  assert.equal(scheduleHold({ ...started, paused: true }), ScheduleHold.None, "paused by its failed firing, not by a cancellation");
+  assert.equal(scheduleHold(pending), ScheduleHold.None);
+});
+
 test("a stored action, occurrence or policy other than expected is drift, whatever the phase", () => {
   for (const drifted of [
     { ...pending, memo: { intent: { sha256: "other" } } },
-    { ...pending, taskQueue: "elsewhere" },
     { ...pending, workflowType: "otherWorkflow" },
     { ...pending, workflowType: "runProcess" },
     { ...pending, startAtEpochMs: due + 1_000 },
@@ -94,5 +135,11 @@ test("a stored action, occurrence or policy other than expected is drift, whatev
     { ...started, workflowId: "process-2" },
   ]) {
     assert.equal(assessSchedule(drifted, expected).phase, SchedulePhase.Drift);
+  }
+});
+
+test("a Schedule on another Task Queue is another installation's, whatever else of it differs", () => {
+  for (const other of [{ ...pending, taskQueue: "elsewhere" }, { ...started, taskQueue: "elsewhere", memo: {}, startAtEpochMs: due + 1_000 }]) {
+    assert.deepEqual(assessSchedule(other, expected), { phase: SchedulePhase.Foreign });
   }
 });

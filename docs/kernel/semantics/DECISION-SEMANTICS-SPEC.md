@@ -51,6 +51,7 @@ The DMN 1.3 reading copy is not yet in the external corpus ([SOURCES](../../SOUR
 | A `typeRef` name is matched ignoring case, and an unknown one converts nothing. A null value is never converted. A conversion failure is a `DmnEngineException`. | `D/type/DefaultDataTypeTransformerRegistry.java:41-61`, `D/type/DmnTypeDefinitionImpl.java:41-58` |
 | `string` is `String.valueOf` and never fails. `boolean` takes a Boolean, or the String `true` or `false` in any case. `integer` takes an integral Number within `int`, or a String through `Integer.parseInt` (an optional sign, Unicode decimal digits, no whitespace), and gives a Java `Integer` whatever the source's class. | `D/type/StringDataTypeTransformer.java`, `D/type/BooleanDataTypeTransformer.java`, `D/type/IntegerDataTypeTransformer.java:32-39,46-60` |
 | A FEEL number evaluates to a Java `Long` when whole and within `long`, otherwise to a `Double` (feel-scala `1.19.3` `JavaValueMapper.unpackVal`, read as bytecode), so an output without a `typeRef`, or with an unknown one, keeps a whole number as a `Long`. | `engine-dmn/feel-scala/src/main/java/org/cibseven/bpm/dmn/feel/impl/scala/ScalaFeelEngine.java:122-135`, `D/type/DefaultTypeDefinition.java:29-31`, `D/type/IdentityDataTypeTransformer.java:31-33` |
+| A Java `Double` enters FEEL as a number, save a NaN or an infinity, which is null. | feel-scala `1.19.3` `DefaultValueMapper.scala:69-70` |
 | COUNT gives an `Integer`. SUM, MIN and MAX give an `Integer` when every value is an `Integer`, SUM wrapping at 32 bits, and otherwise a `Long` or a `Double`. | `D/hitpolicy/CollectCountHitPolicyHandler.java:42`, `D/hitpolicy/AbstractCollectNumberHitPolicyHandler.java:92-118,129-132`, `D/hitpolicy/CollectSumHitPolicyHandler.java:38-44` |
 | DMN 1.1 to 1.5 namespaces are all accepted, and every resource is validated against its XSD at deployment. | `M/java/org/cibseven/bpm/model/dmn/impl/DmnModelConstants.java:22-37`, `M/java/org/cibseven/bpm/model/dmn/impl/DmnParser.java:56` |
 | A failure reaches `executeWithErrorPropagation`. DMN exceptions are `RuntimeException`s rather than `ProcessEngineException`s, and a mapper failure wraps its DMN cause. An Error catcher whose code names that Java class, or a superclass such as `java.lang.RuntimeException`, catches the failure (CIB-EXT-0029). Otherwise the failure fails the reaching command or job. | `E/bpmn/behavior/DmnBusinessRuleTaskActivityBehavior.java:53-68`, `E/bpmn/helper/BpmnExceptionHandler.java:57-63`, `E/bpmn/parser/ErrorEventDefinition.java:75-97` |
@@ -63,9 +64,9 @@ The admitted Business Rule Task has:
 
 - a profile that selects decision tables (`ProfileOptions.businessRuleTask = decisionTable`, CIB-EXT-0032); the standards profile refuses every decision task (`work.rule`), since BPMN 2.0.2 §10.3.3 names no rule engine;
 - a literal `camunda:decisionRef` naming a decision the program carries;
-- the default (latest) binding and no tenant;
+- the binding `latest`, the default, or `deployment`, which both select the one decision of that key deployed with the process ([CIB-LIM-0015](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0015-a-latest-decision-reference-binds-at-program-assembly)), and no tenant;
 - `camunda:resultVariable` absent, or a name other than `decisionResult`;
-- an absent `mapDecisionResult` (meaning `resultList`) or one of the four mapper names;
+- an absent `mapDecisionResult` (meaning `resultList`) or one of the four mapper names; with a result variable, `singleResult` and `resultList` only over a decision whose outputs have names (`work.rule.outputName`), since CIB gives a nameless output the key `null`, which no Map value has;
 - `ioParameter` input and output mappings (PC-AUTO-08, [below](#mappings-on-a-decision-task)), no Data Association (`work.rule.dataAssociation`), and no Multi-Instance body. CIB's parser reads no Data Association (pinned `BpmnParse.java` has no such parse), and no item here gives a DataOutput a source.
 
 A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate attribute CIB ignores is refused as `reader.unknownExtension`. The legacy `resultVariableName` alias is refused as `reader.unknownExtension`, like every Camunda attribute the reader declares but does not carry.
@@ -81,29 +82,37 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
 
 - The decision's logic is one decision table, with no information requirements.
 - The hit policy is UNIQUE (also when absent), FIRST, ANY, RULE ORDER, or COLLECT without an aggregator.
-- Each input expression is a bare name. Each input has a `typeRef` of exactly `string`, `integer` or `boolean` (lower case).
-- Each output has a name, unique within the table, and a `typeRef` that is absent or one of those three.
+- Each input expression is a bare name. Each input has a `typeRef` of exactly `string`, `integer`, `long`, `double`, `boolean` or `date` (lower case).
+- Each output has a name, unique within the table, and a `typeRef` that is absent or one of those six.
 - Each input entry follows the grammar below, and each test's kind agrees with its input's `typeRef`:
-  - `integer`: number tests;
+  - `integer`, `long` and `double`: number tests;
   - `string`: string literals;
   - `boolean`: `true` and `false`;
+  - `date`: dates without a zone (item 4);
   - `null` is allowed under every `typeRef`.
-- Each output entry is a non-blank literal:
+- Under `date` an output entry is a date that names its zone (item 4), or `null`. Everything else is refused (`decision.date`), a text too: CIB drops what follows a text's seconds, its zone included. A date without a zone would be another instant on each server, which is why a literal due date without one is refused as well ([CIB-LIM-0092](../../CIB-BPMN-RELATION-REGISTER.md)).
+- Under any other `typeRef`, or none, each output entry is a non-blank literal:
   - a string, `true`, `false` or `null`;
-  - an integer number literal within Java `int`, and only when the output's `typeRef` is `integer` or `string`;
-  - under `integer`, no negative number and no text that converts to one, and under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
+  - a number literal: under `integer` or `string` a whole one within Java `int`; under `long` a whole one within ±(2^53 − 1), the range a value may hold ([CIB-LIM-0014](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0014-the-portable-value-domain-rejects-at-ingress-a-value-cib-stores)); under `double` any in the portable domain (item 4);
+  - a text that reads as a number no value may hold is refused too: under `long` one beyond ±(2^53 − 1), under `double` a negative zero;
+  - a text with a character beyond ASCII is refused under `integer`, `long` and `boolean`, since Java reads Unicode digits there and folds letters such as `ſ`, which the kernel does not decide. Under `double` it names no number in Java either. Any other text its `typeRef` does not read fails when its rule matches, as in CIB;
+  - under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
 
-Untyped inputs, untyped number outputs, decimal outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
+Two or more outputs each need a name of their own. A single output may have none: its value is what `singleEntry` and `collectEntries` give, and without a result variable nothing reads the name (item 1 says which mappings need it).
+
+Untyped inputs, untyped number outputs and blank outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map) have no witness, and refusing them settles mismatched-kind tests statically.
 
 ### 4. FEEL subset (lexical and syntactic)
 
 ```
 entry    := ws* ( "-" | tests | "not" ws* "(" ws* tests ws* ")" )? ws*     -- empty text is "-"
 tests    := test ( ws* "," ws* test )*
-test     := literal | cmp ws* number | interval
+test     := literal | cmp ws* bound | interval
 cmp      := "<=" | ">=" | "<" | ">"
-interval := ( "[" | "(" | "]" ) ws* number ws* ".." ws* number ws* ( "]" | ")" | "[" )
-literal  := number | string | "true" | "false" | "null"
+bound    := number | dateTime
+dateTime := "date and time" ws* "(" ws* string ws* ")"
+interval := ( "[" | "(" | "]" ) ws* bound ws* ".." ws* bound ws* ( "]" | ")" | "[" )
+literal  := number | dateTime | string | "true" | "false" | "null"
 number   := "-"? ( digit+ ( "." digit+ )? | "." digit+ )                 -- digit: ASCII 0-9
 string   := '"' ( any char except '"', '\', CR, LF | '\"' | '\\' )* '"'
 ws       := space | tab | CR | LF
@@ -116,7 +125,10 @@ ws       := space | tab | CR | LF
 
   Such a value is exact both as a Decimal128 and as a binary64, so the witnessed result does not depend on which one `feel-scala` uses.
 - A number compares by value: `5` equals `5.0`. An interval whose low end exceeds its high end matches nothing.
-- `true`, `false`, `null` and `not` are keywords. A bare name, another escape, another whitespace character, `+`, an exponent, a function, a date or a string comparison is `foreign` and is refused.
+- The text of a `dateTime` is `YYYY-MM-DDThh:mm:ss` with a capital `T` and at most three fraction digits, a day the calendar has and a year from 1 to 9999. Any other is refused (`decision.date`), a small `t` or `z` included, which FEEL reads as null.
+  - In a test it names no zone and means UTC ([CIB-CFG-0013](../../CIB-BPMN-RELATION-REGISTER.md#cib-cfg-0013--cibs-timer-calendars-read-the-jvm-default-time-zone)). FEEL reads a Date as a date and time without a zone, in the server's, and compares it with no other kind: a test against a date with `Z` or an offset, a `date("…")` or a text is null, so it never holds for a Date, negated or not. Those are refused.
+  - In an output it names `Z` or an offset of at most 18 hours, Java's bound.
+- `true`, `false`, `null` and `not` are keywords. A bare name, another escape, another whitespace character, `+`, an exponent, any function but `date and time` of one text, `date("…")` included, or a string comparison is `foreign` and is refused.
 - An input expression is a bare name `[A-Za-z_][A-Za-z0-9_]*` that is not a keyword.
 
 ### 5. Evaluation
@@ -130,7 +142,7 @@ Evaluation happens in one step, with no open item:
 5. The hit policy selects the result list:
    - UNIQUE: the one matching rule, or none.
    - FIRST: the first matching rule.
-   - ANY: the first matching rule, when every matching rule's entries are equal by output name, kind and value. A typed equality is used: an Integer equals an Integer of the same value, and two nulls are equal.
+   - ANY: the first matching rule, when every matching rule's entries are equal by output name, kind and value. A typed equality is used: an Integer equals an Integer of the same value, a Double one of the same bits, a Date one of the same millisecond, and two nulls are equal.
    - RULE ORDER and COLLECT: every matching rule, in rule order.
 
 Tests are three-valued (true, false or null), and a rule matches only when every entry is true:
@@ -145,6 +157,8 @@ Tests are three-valued (true, false or null), and a rule matches only when every
 - `not` swaps true and false and keeps null.
 
 So `not("a")` matches a null input, and `not(< 5)` does not. The witnesses fix both before code.
+
+Each evaluation is a journal fact of the transition that begins the task (`Transition.decisions`, CIB's historic decision instance): the converted inputs in clause order and the rules the hit policy selected, each with its converted outputs in clause order. A task with no result variable has one too; an evaluation that fails leaves none, since its input rolls back. The kernel's run output carries the fact and the published host batch does not yet ([R-33](../CONFORMANCE-RISK-REGISTER.md)).
 
 ### 6. Result
 
@@ -165,11 +179,25 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 
 | `typeRef` | Converts | Fails | `unsupported` (dynamic) |
 |---|---|---|---|
-| `integer` | to a Java `Integer`, whatever the source's class: an `int` within Java `int`. A `decimal` whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
+| `integer` | to a Java `Integer`, whatever the source's class: an `int` within Java `int`. A `decimal` or a Double whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range finite number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
+| `long` | to a Java `Long`, whatever the source's class: a whole `int`, `decimal` or Double. A string that is ASCII and matches `[+-]?[0-9]+` within `Long`. | any other string; a boolean; a non-integral number | `decision-conversion-text`: a string with a non-ASCII character. `decision-conversion-range`: a whole number beyond ±(2^53 − 1), which no value holds; a `decimal` with a fraction and more than 15 significant digits, whose fraction CIB looks for through `double`. |
+| `double` | to a Java `Double`: an `int`, a `decimal` or a Double by its nearest `double`. A string `Double.parseDouble` reads: blanks at its ends, a sign, a decimal or hexadecimal number with an exponent and a type suffix, `NaN`, `Infinity`. | any other string; a boolean | `decision-conversion-range`: a string that is a negative zero, which no value holds. `decision-conversion-digits`: a string of more than 4,096 digits, which only raised `Bounds.textBytes` let in (CIB-LIM-0209). |
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
+| `date` | to a Java `Date`: a Date, unchanged. A string `YYYY-MM-DDThh:mm:ss` from 15 October 1582, read in UTC, with a fraction of at most three zeros and a `Z` allowed after it. | a number; a boolean | `decision-conversion-text`: any other string. CIB's `SimpleDateFormat` reads many: it drops an offset and a fraction, turns month 13 into January, and counts earlier days in the Julian calendar. |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
-An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test.
+An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test, and so is a Date under another type than `date` and a finite Double under `string` or `boolean`, for which no answer is retained ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). What CIB does with a Double, by the pinned sources:
+
+- `integer`: a whole value within `int` is that `Integer`; a fraction and a number beyond `int` fail.
+- `string`: never fails. A whole value within `long` is the text of that `Long`, so 3.0 is `3`; any other is `String.valueOf` of the Double.
+- `boolean`: fails.
+- `long`: a whole value within `long` is that `Long`, and so is exactly 2^63, which becomes the greatest `Long`, because the check compares two rounded numbers (`LongDataTypeTransformer.java:55-58`, `long-column-large-double`); any other fails.
+- `double`: the Double itself.
+- `date`: fails, as a Decimal and a Boolean do. This rests on the source (`DateDataTypeTransformer.java`); CIB's retained answer is for an Integer (`date-form-number`).
+- No type: a whole value within `long` is that `Long`, any other stays a Double. The kernel refuses an input without a type (`decision-input-type`).
+- A NaN or an infinity is null under every type. CIB evaluates the input expression first, where feel-scala gives null for it (`DefaultValueMapper.scala:69`), and converts afterwards (`DecisionTableEvaluationHandler.java:125-126`), which leaves a null alone (`DmnTypeDefinitionImpl.java:42`). The kernel does the same. This rests on the source: the answers of `double-column-nan` and `double-column-nan-text` are equal, although the second's NaN arises in the conversion, so they show only that FEEL reads a NaN as null, not at which moment, nor anything of an infinity or another type. The [question for the next CIB run](../../../scenarios/open-rows/business-rule-hit-policies/README.md#question-for-the-next-cib-run) separates the two moments.
+
+A test reads a Double as FEEL does, whose numbers are decimals: by the decimal `Double.toString` writes for it (Scala's `BigDecimal(double)`), so the Double 0.1 equals the test `0.1`, although its exact value lies above it (`double-column-tenth`). A Double that a text spelled `NaN` or `Infinity` stays that Double, but a test reads it as null (`double-column-nan-text`).
 
 ### 8. Failure
 
@@ -213,13 +241,14 @@ Every field outside the subset stays in the shape and is refused, so a later lev
 ```lean
 inductive TypeRef where
   | string | integer | boolean
-  | double                                       -- carried for A3, refused `decision.typeRef`
-  | long | date                                  -- carried for a later level, refused `decision.typeRef`
+  | double | long
+  | date
   | foreign (name : String)                      -- refused `decision.typeRef`, also any other spelling
 inductive Comparison where
   | lt | le | gt | ge
 inductive FeelLiteral where
   | null | bool (value : Bool) | number (coefficient : Int) (scale : Nat) | string (value : String)
+  | dateTime (text : String)                     -- `date and time("…")`, its text as written
 structure Interval where
   low : FeelLiteral
   lowClosed : Bool
@@ -251,7 +280,7 @@ structure DecisionInput where
   expression : InputExpression
   typeRef : Option TypeRef                       -- none refused `decision.inputType`
 structure DecisionOutput where
-  name : Option String                           -- none or duplicate refused `decision.outputName`
+  name : Option String                           -- of several, none or duplicate refused `decision.outputName`
   typeRef : Option TypeRef
 structure DecisionRule where
   id : String
@@ -280,46 +309,61 @@ structure Decision where
   id : String
   logic : DecisionLogic
   requires : List String := []                   -- refused `decision.requirements`
+  version : Option Nat := none                   -- the definition's version for its key; a population's to stamp
+  versionTag : Option String := none             -- `camunda:versionTag`; binds nothing (`work.rule.binding`)
 structure DecisionResource where
   sourceSha256 : String
   namespace : String                             -- other than DMN 1.3 refused `decision.namespace`
   expressionLanguage : Option String := none     -- other than FEEL 1.3 refused `decision.expressionLanguage`
   decisions : List Decision
+  deployment : Option Nat := none                -- the carrying deployment; a population's to stamp
+  tenant : Option String := none                 -- its tenant; refused `process.definition.binding` (CIB-LIM-0033)
+-- A decision's definition identity is its id as the key with these fields (`Program.decisionDefinitions`); a Business
+-- Rule Task selects among them by its binding through the rule a Call's callee is selected by (`CallBinding.selects`,
+-- `Program.decisionFor?`), the bindings latest and deployment admitted (`work.rule.binding`, R-38).
 -- Program gains `decisionResources : List DecisionResource := []`.
 -- RuleWork gains `tenant : Option ValueSource := none` (refused `work.rule.tenant`).
 ```
 
 ## Refusal codes
 
+Admission reports the first refusal of all DMN files together, without a place. The engine API asks the check of one file again about each decision, column and cell alone and reports the refused ones, at most 100, with their file, decision, rule and column; a cell of a refused column is not judged, and a rule with more or fewer entries than columns is reported once with both numbers.
+
 | Code | Refused |
 |---|---|
 | `work.rule` | a decision task under a profile that selects no decision tables (`ProfileOptions.businessRuleTask = refused`) |
 | `work.rule.dataAssociation` | a Data Input or Output Association on a decision task |
 | `work.rule.decisionExpression` | a `decisionRef` given by an expression |
-| `work.rule.binding`, `work.rule.tenant` | a binding other than latest; a tenant |
+| `work.rule.binding`, `work.rule.tenant` | the binding `version` or `versionTag`; a tenant |
 | `work.rule.decisionMissing` | a `decisionRef` that no carried resource declares |
 | `work.rule.resultVariable` | `resultVariable="decisionResult"`, which CIB writes onto the transient task-local |
+| `work.rule.outputName` | a result variable that `singleResult` or `resultList` fills from a decision whose only output has no name |
 | `reader.unknownAttributeValue` (existing) | an unknown `mapDecisionResult`, which is a deployment error in CIB |
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
-| `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression |
+| `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression; a list of allowed values under a profile without decision tables; an element of a foreign namespace other than the diagram |
+| `source.defaultOutputEntry` | a default output, which CIB ignores (CIB-LIM-0216) |
+| `source.duplicateDefinitionsId` | two files with one definitions `id`, each with more than one decision |
+| `deployment.historyTimeToLive` (existing) | a decision's `camunda:historyTimeToLive` that CIB refuses deploying (CIB-LIM-0081); the program holds one fact without an element for all of a deployment's DMN files, and the reader answers beside it with each file, decision and value |
+| `process.definition.binding` | a DMN resource bound to a tenant, which the one-tenant population never stamps; a Business Rule Task selects within its caller's tenant (`CallerRef`, CIB-LIM-0033, R-N2) |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |
-| `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; information requirements |
+| `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; a requirement on another decision |
 | `decision.literalExpression` | a literal-expression decision, carried with its `variable`, language and text until a level admits it |
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
-| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `boolean`; the IL carries `double`, `long` and `date` for a later level |
-| `decision.outputName` | a nameless or duplicate output name |
+| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `long`, `double`, `boolean`, `date` |
+| `decision.outputName` | of two or more outputs, one without a name or two of one name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
-| `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
-| `decision.number` | a number literal outside the portable domain; a decimal output; a number output without a `typeRef`, or under `boolean` |
-| `decision.negativeInteger` | a negative number output, or an output text that converts to a negative number, under `integer`, until A3 admits negative Integers ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)) |
-| `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` (CIB-LIM-0140) |
+| `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef`, a text under `date` included |
+| `decision.number` | a number literal outside the portable domain; a number output beyond what its `typeRef` admits (item 3), without a `typeRef`, or under `boolean`; a text output that reads as a number no value may hold, or that has a character beyond ASCII under `integer` or `long` |
+| `decision.date` | a date the kernel does not read where it stands: one with a zone, or with a text outside item 4, in a test; an output under `date` that is neither a date with its zone nor `null`; a date as an output of any other type |
+| `decision.outputText` | a text output with a character beyond ASCII under `boolean` |
+| `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); one that is a number of more than 4,096 digits under `double` (CIB-LIM-0209) |
 | `decision.blankOutput` | a blank output entry |
-| `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
+| `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities in what the program carries, and a single child of any element that is there twice; definitions, an input, an output or a rule without an `id`, which the XSD allows and CIB refuses |
 | dynamic `decision-failed` | item 8 |
-| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
+| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-digits`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-date`, a date literal admission refuses, met by a program it did not check; `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
 
 `activity.inputMappings`, `activity.outputMappings` and `activity.multiInstanceBody` keep refusing those envelope fields.
 
@@ -329,9 +373,24 @@ The DMN parser is a project-authored moddle package descriptor for the subset's 
 
 - It is passed as an extra package in the `BpmnModdle` constructor's `packages` argument, and a resource is read with `fromXML(xml, "dmn:Definitions")`.
 - This adds no import of `moddle` and no `package.json` change.
-- The descriptor also declares `literalExpression`, a decision's `variable` and `informationRequirement`, so those reach their stable refusal codes.
+- The descriptor also declares `literalExpression`, a decision's `variable` and `informationRequirement`, so those reach their stable refusal codes. An information requirement on input data is no requirement on a decision and is not carried.
 
-Every other DMN element or attribute is a parser warning, and every parser warning blocks admission. CIB also validates against the DMN 1.3 XSD at deployment. Within the declared types, the reader checks the XSD's required attributes and cardinalities for those types, and refuses a violation as `decision.schema`. A failure of a type outside the subset is already a warning.
+A table editor writes more into a file than the table. What has no part in a result is read and not carried:
+
+| In the file | Why it has no part |
+|---|---|
+| `exporter`, `exporterVersion`, attributes in the Modeler's namespace | the tool that wrote the file, and its target |
+| `xsi:schemaLocation` on the definitions | where a validator finds the schema |
+| the diagram (`DMNDI`), attributes and extension elements of the editor's layout (`biodi`) | drawing |
+| names, `label`, `description`, `preferredOrientation`, `outputLabel`, `annotation`, `annotationEntry`, `textAnnotation`, `association` | captions and comments |
+| `inputData`, `knowledgeSource`, `authorityRequirement` | an input of the table names its variable itself; CIB follows a required decision only (`DefaultDmnTransform#getRequiredDmnDecisions`) |
+| `typeRef` on an output entry or on the table | the column's type converts the output |
+
+An empty attribute is read as an absent one, as CIB's DMN model reads it (`DomElementImpl.java:210-227`): a type, an expression language, an output name, a version tag, a time to live or an input variable (`camunda:inputVariable`, which is refused with any other value). The schema comes first, so an empty `id`, `hitPolicy` or `aggregation` is refused as `decision.schema`, and an empty `name` of a decision satisfies it. The text of a cell is no attribute: an empty output cell stays an empty cell.
+
+An extension is known by its namespace, never by its prefix. On a decision `camunda:historyTimeToLive` is checked by the rule of the process attribute ([CIB-LIM-0081](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0081--cib-refuses-deploying-a-process-whose-historytimetolive-its-parse-rejects)) and dropped, and `camunda:versionTag` is carried and binds nothing, since the binding by tag is refused. Lists of allowed values have a meaning in DMN and none in CIB: a profile that selects decision tables skips them with a notice, and refuses a default output ([CIB-LIM-0216](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0216--cib-evaluates-a-decision-table-without-its-lists-of-allowed-values-and-its-default-output)).
+
+Every other DMN element or attribute is a parser warning, and every parser warning blocks admission. CIB also validates against the DMN 1.3 XSD at deployment. In what the program carries, definitions, decisions with their requirements, tables, columns, rules and cells, the reader checks the XSD's required attributes and cardinalities and refuses a violation as `decision.schema`, a missing `id` that CIB needs included. What it skips is not checked, except that a single child may not be there twice: `inputData` without a name or an `association` without ends is admitted, where CIB refuses the file ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)). A failure of a type outside the subset is already a warning. A refusal's evidence names the file, and the decision and the rule where it lies in one; a parser warning names the line.
 
 A scenario binds each DMN resource by its SHA-256 digest beside its BPMN source. That is a `contracts/schemas` change of the scenario document. The CIB runner must deploy every bound resource in the BPMN's deployment.
 
@@ -383,6 +442,26 @@ The `form-*` witnesses on [forms.dmn](../../../scenarios/open-rows/business-rule
 | `form-escaped-quote`, `form-escaped-backslash` | the `\"` and `\\` String escapes |
 | `form-boolean-output-true`, `form-boolean-and-null-output` | `true`, `false` and `null` output literals |
 
+The `long-column-*` and `double-column-*` witnesses show what an input and an output column of type `long` or `double` mean. The kernel refuses the models of the third row and of `long-column-fraction-output` and `double-column-negative-zero-output` (`decision.number`), and `long-column-decimal-near-whole` is `unsupported`:
+
+| Witness | Separates |
+|---|---|
+| `long-column-integer`, `long-column-text`, `long-column-double`, `long-column-decimal` | the inputs that become a `Long`, and the class of the output |
+| `long-column-double-fraction`, `long-column-decimal-near-whole`, `long-column-fraction-output` | a fraction, a fraction that rounding to a Double removes, and an output with one |
+| `long-column-large-text`, `long-column-large-integer`, `long-column-large-double`, `long-column-text-beyond-long` | the numbers beyond 2^53 and the end of `Long` |
+| `double-column-tenth`, `double-column-sum`, `double-column-integer`, `double-column-decimal` | equality of a Double with a number literal |
+| `double-column-spaced-text`, `double-column-exponent-text`, `double-column-nan-text`, `double-column-nan` | the texts `Double.parseDouble` takes, and a NaN |
+| `double-column-negative-zero-output`, `double-column-any-outputs` | the output −0.0, and ANY over equal Doubles |
+
+The `date-*` witnesses show the same for the type `date`. The kernel refuses the models of the last row for a limit with a zone or an output without one, and `date-form-text-offset` is `unsupported`:
+
+| Witness | Separates |
+|---|---|
+| `date-form-instant`, `date-form-null` | every admitted test against a Date with milliseconds and against null |
+| `date-form-text-utc`, `date-form-text-offset`, `date-form-number` | a text with `Z` and one with an offset, which CIB drops, and a number |
+| `date-zoned-outputs` | outputs that name their zone, `null` among them, and ANY over one instant written in two zones |
+| `date-column-date`, `date-column-text`, `date-unmet-tests`, `date-any-equal`, `date-output-forms` | what CIB does with a limit with a zone, `date("…")` and a text, and with outputs without a zone |
+
 Every admitted form appears in at least one witness. A form the plan does not witness is refused by a code above.
 
 CIB evidence needs the runner to deploy each scenario's bound `*.dmn` and to realize a Business Rule Task. No runner dependency is needed, because the DMN engine and `feel-scala` ship with CIB.
@@ -417,7 +496,7 @@ Classification: CIB's per-use binding is the relation. The kernel's assembly bin
 2. **A key missing at assembly.** The kernel refuses the whole model (`work.rule.decisionMissing`), also for runs that never reach the task. CIB deploys it, runs those runs, and rolls back only the command that reaches the missing key. This holds whether the key is deployed later or never.
 3. **A key undeployed or deleted after assembly.** The kernel still evaluates the assembled decision; CIB rolls back the reaching command.
 
-No witness separates the readings. Every retained witness deploys its BPMN and DMN resources together, and a two-version population cannot be admitted, because one program cannot carry two decisions of one key.
+The schedule `table-deployed-again-latest` of [decision-files](../../../scenarios/open-rows/decision-files/README.md) separates the readings: it deploys the key again while an instance waits, then starts an older version and a second process that shares the key. In CIB all three get the new table's answer (Verify run 52355247828), in the kernel the old one's. With the binding `deployment` CIB keeps the old one's too (`table-deployed-again-own-deployment`, the same run).
 
 ### Mappings on a decision task
 

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EspStartEscalationInterrupting"
+  targetNamespace="urn:bpmn-lean:scenarios:start-before-job:esp-start-escalation-interrupting">
+  <bpmn:escalation id="Escalation_Up" name="up" escalationCode="UP" />
+  <bpmn:process id="Process_EspStartEscalationInterrupting" name="Take in an order whose registration escalates" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:subProcess id="Region" name="Register the order">
+      <bpmn:startEvent id="Start_Region" />
+      <bpmn:userTask id="Register" name="Register the order" />
+      <bpmn:endEvent id="End_Escalated">
+        <bpmn:escalationEventDefinition id="EscalationDefinition_Thrown" escalationRef="Escalation_Up" />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_Region_Register" sourceRef="Start_Region" targetRef="Register" />
+      <bpmn:sequenceFlow id="Flow_Register_Escalated" sourceRef="Register" targetRef="End_Escalated" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Received_Region" sourceRef="Start_Received" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Registered" sourceRef="Region" targetRef="End_Registered" />
+    <bpmn:subProcess id="Notice" name="Notice the escalation" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_Noticed" isInterrupting="true" camunda:asyncBefore="true">
+        <bpmn:escalationEventDefinition id="EscalationDefinition_Caught" escalationRef="Escalation_Up" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Look" name="Look into the escalation" />
+      <bpmn:endEvent id="End_Look" />
+      <bpmn:sequenceFlow id="Flow_Start_Noticed_Look" sourceRef="Start_Noticed" targetRef="Look" />
+      <bpmn:sequenceFlow id="Flow_Look_End" sourceRef="Look" targetRef="End_Look" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

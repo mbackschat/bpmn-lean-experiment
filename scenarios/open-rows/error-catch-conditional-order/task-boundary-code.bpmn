@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_task_boundary_code" targetNamespace="urn:bpmn-lean:scenario:error-catch-conditional-order:task-boundary-code">
+  <error id="Err_C" name="C" errorCode="C" />
+  <escalation id="Esc_C" name="C" escalationCode="C" />
+  <process id="Process_task_boundary_code" isExecutable="true">
+    <startEvent id="S" />
+    <serviceTask id="T" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true" />
+    <boundaryEvent id="EB" attachedToRef="T"><errorEventDefinition id="EB_Def" errorRef="Err_C" camunda:errorCodeVariable="tag" /></boundaryEvent>
+    <userTask id="Handle" />
+    <endEvent id="HE" />
+    <sequenceFlow id="h1" sourceRef="EB" targetRef="Handle" />
+    <sequenceFlow id="h2" sourceRef="Handle" targetRef="HE" />
+    <boundaryEvent id="B" attachedToRef="T"><conditionalEventDefinition id="B_Ced" camunda:variableName="tag"><condition xsi:type="tFormalExpression">${tag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="BE" />
+    <sequenceFlow id="b1" sourceRef="B" targetRef="BE" />
+    <endEvent id="E" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="T" />
+    <sequenceFlow id="f2" sourceRef="T" targetRef="E" />
+  </process>
+</definitions>

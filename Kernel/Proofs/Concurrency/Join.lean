@@ -47,7 +47,7 @@ theorem arrival_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.written ctx
     (unbatched : Unbatched s) (clean : s.draft.cancelled = []) (unwritten : s.writes = [])
     (fresh : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) (several : 1 < incoming.length)
     (onTarget : ctx.program.target? flow = some join)
-    (unoffered : s.slots.parkedMap.contains ⟨scope, join, .fresh unit 0⟩ = false) :
+    (unoffered : s.slots.parkedMap.contains ⟨scope, join, .fresh unit 0⟩ = false) (running : s.status = .running) :
     arrival hooks ctx unit join scope flow role sourceType incoming ready flows s =
       .ok (arrived unit join scope flow role sourceType s) := by
   obtain ⟨signals, tokens, intents⟩ := unbatched
@@ -59,7 +59,8 @@ theorem arrival_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.written ctx
   refine microStep_of fresh unseeded ran (absorb_quiet (by simp [begun, park_eq, beginOccurrence_eq, signals]))
     ((conclude_quiet (fun t => by simpa [begun, park_eq, beginOccurrence_eq, unwritten] using quiet t)
       (by simp [begun, park_eq, beginOccurrence_eq, clean])
-      (by simp [begun, park_eq, beginOccurrence_eq, signals]) (by simp [begun, park_eq, beginOccurrence_eq, unwritten])).trans ?_)
+      (by simp [begun, park_eq, beginOccurrence_eq, signals]) (by simp [begun, park_eq, beginOccurrence_eq, unwritten])
+      (by simp [begun, park_eq, beginOccurrence_eq, running])).trans ?_)
   simp [arrived, begun, journalDraft_eq]
 
 theorem arrived_unbatched (unit : UnitKey) (join : ElementId) (scope : ScopeOccurrenceId) (flow : FlowId)
@@ -134,7 +135,7 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
     (unofferedV : s.slots.parkedMap.contains ⟨scope, join, .fresh v 0⟩ = false)
     (freshU : s.occurrenceMap[(⟨scope, join, .fresh u 0⟩ : OccurrenceId)]? = none)
     (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none)
-    (formed : WellFormed ctx.program s) :
+    (formed : WellFormed ctx.program s) (running : s.status = .running) :
     (arrival hooks ctx u join scope a role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx v join scope b role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] })) =
@@ -154,16 +155,18 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
       ⟨scope, join, .fresh u 0⟩ = false := by
     rw [arrived_parked, Std.ExtTreeMap.contains_insert]; simp [unofferedU, Ne.symm keys]
   rw [arrival_ok quiet invariant role sourceType ready flows unbatched cancelled unwritten newU seedU several targetA
-      unofferedU,
+      unofferedU running,
     arrival_ok quiet invariant role sourceType ready flows unbatched cancelled unwritten newV seedV several targetB
-      unofferedV]
+      unofferedV running]
   simp only [Except.bind]
   rw [arrival_ok (s := { arrived u join scope a role sourceType s with reporting := [] }) quiet invariant role sourceType
       ready flows (arrived_unbatched ..) (arrived_cancelled ..) (arrived_writes ..)
-      ((arrived_contains join scope a role sourceType s distinct).trans newV) seedV several targetB parkedV,
+      ((arrived_contains join scope a role sourceType s distinct).trans newV) seedV several targetB parkedV
+      (by simp [arrived, journalDraft_eq, queueBatch_grouped_eq, park_eq, beginOccurrence_eq, running]),
     arrival_ok (s := { arrived v join scope b role sourceType s with reporting := [] }) quiet invariant role sourceType
       ready flows (arrived_unbatched ..) (arrived_cancelled ..) (arrived_writes ..)
-      ((arrived_contains join scope b role sourceType s (Ne.symm distinct)).trans newU) seedU several targetA parkedU]
+      ((arrived_contains join scope b role sourceType s (Ne.symm distinct)).trans newU) seedU several targetA parkedU
+      (by simp [arrived, journalDraft_eq, queueBatch_grouped_eq, park_eq, beginOccurrence_eq, running])]
   simp only [Except.map]
   obtain ⟨signals, tokens, intents⟩ := unbatched
   have apart₁ : compare (⟨scope, join, .fresh u 0⟩ : OccurrenceId) ⟨scope, join, .fresh v 0⟩ ≠ .eq :=
@@ -209,7 +212,7 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
 
 /-- **Both orders fire alike.** After the two arrivals of `join_arrivals_commute`, in either order, the join slot's
 offer reads one state: it picks the same arrival, the firing consumes the same set and continues the same occurrence,
-and the closure's offer (`Step.reoffer?`) runs alike. -/
+and the closure's round (`Step.readyJoins`) holds the same joins. -/
 theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.written ctx [] t = .ok t)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) {u v : UnitKey} (distinct : u ≠ v)
     (seedU : u ≠ .ofRoot .seed) (seedV : v ≠ .ofRoot .seed) {join : ElementId} {scope : ScopeOccurrenceId} {a b : FlowId}
@@ -222,7 +225,7 @@ theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hoo
     (unofferedV : s.slots.parkedMap.contains ⟨scope, join, .fresh v 0⟩ = false)
     (freshU : s.occurrenceMap[(⟨scope, join, .fresh u 0⟩ : OccurrenceId)]? = none)
     (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none)
-    (formed : WellFormed ctx.program s) :
+    (formed : WellFormed ctx.program s) (running : s.status = .running) :
     let ab := (arrival hooks ctx u join scope a role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx v join scope b role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] }))
@@ -232,11 +235,11 @@ theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hoo
     let fires (t : State) := (slotPick ctx t ⟨scope, join⟩).map fun offered =>
       (Feature.Flow.consumed ctx t incoming scope,
         Feature.Flow.continuing ctx offered.occurrence (Feature.Flow.consumed ctx t incoming scope))
-    ab.map fires = ba.map fires ∧ ab.bind (reoffer? hooks ctx) = ba.bind (reoffer? hooks ctx) := by
+    ab.map fires = ba.map fires ∧ ab.bind (readyJoins hooks ctx) = ba.bind (readyJoins hooks ctx) := by
   intro ab ba fires
   have same : ab = ba := join_arrivals_commute quiet invariant distinct seedU seedV apart role sourceType inA inB targetA
-    targetB ready flows unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed
-  exact ⟨congrArg (·.map fires) same, congrArg (·.bind (reoffer? hooks ctx)) same⟩
+    targetB ready flows unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed running
+  exact ⟨congrArg (·.map fires) same, congrArg (·.bind (readyJoins hooks ctx)) same⟩
 
 /-- The content form (T68): the two orders' content projections (`Laws.State.strip`) agree, read off the whole-state
 equation. -/
@@ -252,7 +255,7 @@ theorem join_arrivals_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, 
     (unofferedV : s.slots.parkedMap.contains ⟨scope, join, .fresh v 0⟩ = false)
     (freshU : s.occurrenceMap[(⟨scope, join, .fresh u 0⟩ : OccurrenceId)]? = none)
     (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none)
-    (formed : WellFormed ctx.program s) :
+    (formed : WellFormed ctx.program s) (running : s.status = .running) :
     ((arrival hooks ctx u join scope a role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx v join scope b role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] }))).map strip =
@@ -260,6 +263,6 @@ theorem join_arrivals_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, 
         (arrival hooks ctx u join scope a role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] }))).map strip := by
   rw [join_arrivals_commute quiet invariant distinct seedU seedV apart role sourceType inA inB targetA targetB ready flows
-    unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed]
+    unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed running]
 
 end Kernel.Proofs.Concurrency

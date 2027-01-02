@@ -32,13 +32,14 @@ function availableResult() {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 3, label: "allRetainedEvidence" },
+      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 },
       flowNodes: [{
         elementId: "Task_A",
         frequency: 3,
         running: 1,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 10,
@@ -76,6 +77,13 @@ test("performs one exact bodyless GET and strictly decodes its exact definition"
   const headers = new Headers(capturedInit?.headers);
   assert.equal(headers.get("accept"), "application/json");
   assert.equal(headers.get("content-type"), null);
+});
+
+test("the metrics come with their age where the server tells it", async () => {
+  const headers = { "Bpmn-Projection-Observed-After-Epoch-Ms": "1000", "Bpmn-Projection-Now-Epoch-Ms": "6000", "Bpmn-Projection-Max-Age-Ms": "30000" };
+  const client = new FlowNodeMetricsApiClient("https://platform.example", async () => Response.json(availableResult(), { headers }));
+  const { age, ...result } = await client.get(definition);
+  assert.deepEqual([result, age?.oldestEpochMs, age?.freshForMs], [availableResult(), 1_000, 25_000]);
 });
 
 test("rejects duplicate decoded keys and nested private fields before returning metrics", async () => {

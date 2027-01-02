@@ -1,3 +1,5 @@
+# The Worker must never be older than the server. In an update replace bpmn-worker before platform-api, and platform-api
+# first on the way back to an older release (platform/apps/server/README.md).
 services:
   platform-migrate:
     image: ${BPMN_EVALUATION_PLATFORM_MIGRATE_IMAGE:?published demo bundle is missing the migration image}

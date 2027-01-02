@@ -1,0 +1,80 @@
+{
+  "kind": "scenario",
+  "id": "start-before-job-esp-timer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "start-before-job-esp-timer",
+    "relativePath": "scenarios/open-rows/start-before-job/esp-timer.bpmn",
+    "sha256": "7e14cb8fc05c2a673255204b2ad6065305782ad9e37e60fd6c8de75e90081830",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-fire-Start_Reminded",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Reminded",
+        "activation": 1
+      },
+      "logicalTimeMs": 3600000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-Start_Received-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_Received",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 3600000
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Nudge",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Nudge",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Register",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.2",
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessStart.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerDeclarationImpl.java"
+    ]
+  }
+}

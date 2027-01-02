@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_OwnCompensation" targetNamespace="urn:bpmn-lean:scenarios:compensation-handler-bodies-without-receive:own-compensation">
+  <bpmn:process id="Process_OwnCompensation" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:userTask id="UserTask_Order" name="Order" />
+    <bpmn:boundaryEvent id="Boundary_CompensateOrder" attachedToRef="UserTask_Order">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Order" />
+    </bpmn:boundaryEvent>
+    <bpmn:subProcess id="SubProcess_UndoOrder" name="Undo the order" isForCompensation="true">
+      <bpmn:startEvent id="StartEvent_UndoOrder" />
+      <bpmn:userTask id="UserTask_Claim" name="Claim a refund" />
+      <bpmn:boundaryEvent id="Boundary_CompensateClaim" attachedToRef="UserTask_Claim">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Claim" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="UserTask_UndoClaim" name="Withdraw the claim" isForCompensation="true" />
+      <bpmn:intermediateThrowEvent id="IntermediateThrow_InHandler">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_InHandler" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:endEvent id="EndEvent_UndoOrder" />
+      <bpmn:sequenceFlow id="Flow_StartUndo_Claim" sourceRef="StartEvent_UndoOrder" targetRef="UserTask_Claim" />
+      <bpmn:sequenceFlow id="Flow_Claim_InHandler" sourceRef="UserTask_Claim" targetRef="IntermediateThrow_InHandler" />
+      <bpmn:sequenceFlow id="Flow_InHandler_EndUndo" sourceRef="IntermediateThrow_InHandler" targetRef="EndEvent_UndoOrder" />
+      <bpmn:association id="Association_CompensateClaim" associationDirection="One" sourceRef="Boundary_CompensateClaim" targetRef="UserTask_UndoClaim" />
+    </bpmn:subProcess>
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_All">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_All" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="UserTask_After" name="Continue after compensation" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Order" sourceRef="StartEvent_Start" targetRef="UserTask_Order" />
+    <bpmn:sequenceFlow id="Flow_Order_All" sourceRef="UserTask_Order" targetRef="IntermediateThrow_All" />
+    <bpmn:sequenceFlow id="Flow_All_After" sourceRef="IntermediateThrow_All" targetRef="UserTask_After" />
+    <bpmn:sequenceFlow id="Flow_After_Done" sourceRef="UserTask_After" targetRef="EndEvent_Done" />
+    <bpmn:association id="Association_CompensateOrder" associationDirection="One" sourceRef="Boundary_CompensateOrder" targetRef="SubProcess_UndoOrder" />
+  </bpmn:process>
+</bpmn:definitions>

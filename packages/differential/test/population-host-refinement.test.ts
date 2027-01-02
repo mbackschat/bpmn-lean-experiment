@@ -5,15 +5,21 @@
  * states exactly. Every receiver steps at its command's time, which the kernel runner also uses. The driver may reach as
  * many receivers per command as the kernel's cascade bound, so a cascade stops where the kernel's does; the host's
  * smaller capacity and its code are the driver's own rule, which `temporal-host/test/population.test.ts` holds.
+ *
+ * The chains here are bare kernel states without a mark, so `UnmovedMarks`, the guard that a chain whose mark stands is told as before,
+ * cannot look at them. It covers every single-instance scenario, and chains that the population starts or reaches by a Message or a Signal
+ * (the users of `temporal-host/test/fixtures/both-hosts.ts`). It leaves out what a condition or a Timer Start of the population starts, what
+ * a condition reaches, and the cascades over several instances that the scenarios here have.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): harness: the hosted ingress driver's own kernel binding, the subject compared with the paired
+// `runPopulation` answer.
 import {
   DeploymentOutcomeTag,
   cascadeBound,
   StimulusTag,
-  admit,
   definitionRefFromJson,
   deploy,
   deploymentSourceFromJson,
@@ -24,7 +30,6 @@ import {
   hostViewJson,
   observationJson,
   recorded,
-  runPopulation,
   step,
   stimuliOfPopulation,
   type Deployment,
@@ -32,10 +37,14 @@ import {
   type Program,
   type State,
 } from "@bpmn-lean/kernel";
+// guard-exception(16): harness: the hosted ingress driver's own kernel binding, the subject compared with the paired
+// `runPopulation` answer.
+import { admit } from "@bpmn-lean/kernel/admission";
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 import { Scheduling, canonicalBytes, chainCapacity, type HostView, type JsonValue } from "@bpmn-lean/temporal-host/host";
 import { MemoryPopulation, heldChains, populationPort, type PopulationChain } from "@bpmn-lean/temporal-host/memory-host";
 
+import { runPopulation } from "../../kernel/test/lean-paired.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, type PopulationScenarioDocument } from "./scenario-discovery.ts";
@@ -52,7 +61,7 @@ const commandKinds = new Set(["publish", "broadcast", "evaluateConditions", "tim
  */
 const refinementFrame = {
   population: "refinement",
-  config: { scheduling: Scheduling.External, effectStartToCloseMs: 60_000, historyEventBudget: null },
+  config: { scheduling: Scheduling.External, historyEventBudget: null },
   rolloverEvents: null,
   continuationBytes: Number.POSITIVE_INFINITY,
   historyBytes: Number.POSITIVE_INFINITY,
@@ -85,6 +94,7 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
       : { deploymentId, definitionRef, versions: answer.versions.map(([key, version]) => ({ key, version })), outcome: { kind: "deployed" } });
   };
   let commandIndex = 0;
+  let commits = 0;
   for (const stimulus of stimuli) {
     switch (stimulus.tag) {
       case StimulusTag.Deploy: {
@@ -121,10 +131,11 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
           break;
         }
         chains.set(stimulus.instanceId, { deploymentId: deployment.deploymentId, program: deployment.program, state: stepped.value });
-        population.committed(stimulus.instanceId, deployment.deploymentId, deployment.program, stepped.value, stimulus.commandId);
+        commits += 1;
+        population.committed(stimulus.instanceId, deployment.deploymentId, deployment.program, stepped.value, stimulus.commandId, commits);
         population.run(stepped.value.logicalTimeMs);
         const cascade = population.ingress.ledger.find((entry) =>
-          entry.kind === "emit" && entry.workflowId === stimulus.instanceId && entry.commandId === stimulus.commandId);
+          entry.kind === "emit" && entry.workflowId === stimulus.instanceId && entry.revision === commits);
         if (cascade?.kind === "emit" && Array.isArray(cascade.entries) && cascade.entries.length > 0) {
           inputCascades.push({ commandId: stimulus.commandId, entries: cascade.entries });
         }
@@ -139,9 +150,11 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
         assert.ok("answer" in answered, "the ingress refuses no command in a scenario");
         const answer = answered.answer;
         const { atMs, chain, ...rest } = answer as Json;
-        // A Message delivery names its chain, which holds the target's instance; nothing else names one.
-        const target = (rest["resolution"] as Json)["target"] as Json | undefined;
-        assert.equal(chain !== null, target !== undefined && (rest["resolution"] as Json)["kind"] !== "fanOut");
+        // A Message names the chain it was delivered to, or the one whose unreadable key kept it from all; nothing else names one.
+        const resolution = rest["resolution"] as Json;
+        const delivered = resolution["target"] !== undefined && resolution["kind"] !== "fanOut";
+        const unreadable = typeof resolution["code"] === "string" && resolution["code"].startsWith("correlation-key-");
+        assert.equal(chain !== null, delivered || unreadable, `${String(json["commandId"])}: ${JSON.stringify(resolution).slice(0, 200)}`);
         if (typeof chain === "string") assert.ok(chains.has(chain), `${String(json["commandId"])}: chain ${chain}`);
         results.push({ ...rest, at: atMs } as JsonValue);
         break;

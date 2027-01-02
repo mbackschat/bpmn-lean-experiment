@@ -12,18 +12,20 @@ import type { PopulationChain } from "../src/population-memory.ts";
 import type { JsonValue, Wire } from "../src/port.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const binding = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 const timerLedger = await import(new URL("../dist/population-timers.js", import.meta.url).href) as typeof import("../src/population-timers.ts");
 const { MemoryPopulation, heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const keys = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
-const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+const { canonicalBytes, chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const answer = await import(new URL("../dist/population-answer.js", import.meta.url).href) as typeof import("../src/population-answer.ts");
 const { populationCapacity } = population;
 
-const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+const frame = { population: "P", config: { scheduling: "external", historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as import("../src/population-carry.ts").IngressFrame;
 
 const hourMs = 3_600_000;
@@ -31,7 +33,7 @@ const hourMs = 3_600_000;
 /** The wire form of the program the reader makes of `xml`. */
 async function programWire(xml: string): Promise<string> {
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.stringify(read.program);
@@ -78,17 +80,111 @@ test("an hourly Timer start fired in order keeps one ledger entry, so the contin
   assert.deepEqual(fire(memory, 750, 1_500 * hourMs), { kind: "rejected", code: "timer-start-occurrence-consumed" });
 });
 
-test("a firing that would list a 4,097th ledger entry is refused with the ledger's code, and one that closes the gap is not", async () => {
+// Listed one by one, the occurrences after one skipped date filled the population's whole ledger within its 4,107th
+// firing, 5.7 hours of a cycle of five seconds, and the refusal then met every other process's Timer start.
+test("a start that skipped one date and fired 5,000 later ones holds two ledger entries, and another process's Timer start is taken", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("skipping", "digest", await program(hourlyXml), 0);
+  memory.deploy("other", "digest", await program(hourlyXml.replace('id="Hourly"', 'id="Other"')), 0);
+  let timers = memory.ingress.timers;
+  for (let index = 2; index <= 5_001; index += 1) {
+    timers = timerLedger.consumeTimer(timers, 1, 0, index * hourMs, (afterMs) => (Math.floor((afterMs ?? 0) / hourMs) + 1) * hourMs);
+  }
+  assert.equal(timerLedger.timerLedgerEntries(timers), 2, "the start and the range behind its gap");
+  memory.ingress = { ...memory.ingress, timers };
+  const other = { commandId: "other", deploymentId: 2, startEvent: "EveryHour", dueMs: hourMs };
+  assert.ok(started(resolutionOf(memory.command("other", "timerStart", other, "other", 5_002 * hourMs))), "another process's start");
+  assert.ok(started(fire(memory, 5_002)), "the start's own next date");
+  assert.deepEqual(fire(memory, 2_500, 5_002 * hourMs), { kind: "rejected", code: "timer-start-occurrence-consumed" });
+  assert.ok(started(fire(memory, 1, 5_002 * hourMs)), "the skipped date");
+  assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), 2, "one entry for each of the two starts");
+});
+
+// The queue's room is momentary, so a firing it refused would lose its occurrence for good. The firing's queue entry
+// gives way to the entry its occurrence adds to the ledger, so a full ingress takes it.
+for (const [title, index] of [["its first date", 1], ["a date behind a gap, the most a new start adds", 2]] as const) test(`a Timer start fires ${title}, though the ingress has no byte of room`, async () => {
+  const hourly = await program(hourlyXml);
+  const port = binding.populationPort;
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("d", "digest", hourly, 0);
+  const firing = { commandId: "f", deploymentId: 1, startEvent: "EveryHour", dueMs: index * hourMs };
+  const queued = population.enqueueCommand(frame, memory.ingress, "f", "timerStart", firing, "d".repeat(64), []);
+  assert.ok("state" in queued);
+  let state = queued.state;
+  // A bound the ingress reaches exactly, an override's own digits included.
+  const lowered = { ...frame, continuationBytes: frame.continuationBytes - 1 };
+  const full = { ...lowered, continuationBytes: carry.restingIngressBytes(lowered, state) + carry.answerReserve(frame) };
+  assert.notEqual(carry.admittedAtRest(full, state), null);
+  assert.equal(carry.admittedAtRest({ ...full, continuationBytes: full.continuationBytes - 1 }, state), null);
+  const answers: Record<string, import("../src/population.ts").Answer> = {
+    readDeployment: { kind: "deployment", summary: (memory as unknown as { summaries: ReadonlyMap<number, Wire> }).summaries.get(1)! },
+    readRegistry: { kind: "registry", records: memory.keyShards.map(keys.keyShardRecords).find((held) => held.keys.length > 0)! },
+    start: { kind: "reached", outcome: { kind: "committed", instanceId: "i", intents: [] } },
+    readRecord: { kind: "record", record: null },
+  };
+  const asked: string[] = [];
+  while (state.ledger.length === memory.ingress.ledger.length) {
+    const [next, action] = population.advance(port, full, state, index * hourMs);
+    state = next;
+    const answer = action?.kind === "writeRecord" ? { kind: "recorded", record: action.record } as const : action === null ? undefined : answers[action.kind];
+    if (action === null || answer === undefined) break;
+    asked.push(action.kind);
+    state = population.answer(port, full, state, answer, populationCapacity.receivers);
+  }
+  const settled = state.ledger.at(-1);
+  assert.ok(settled?.kind === "command" && started(settled.answer.resolution as JsonValue), JSON.stringify([asked, settled]));
+  assert.deepEqual(state.timers, [index === 1 ? [1, 0, hourMs, 0, []] : [1, 0, null, 0, [[index * hourMs, index * hourMs]]]]);
+});
+
+/** `count` ledger entries of other deployments' starts, each fired once. */
+const otherStarts = (count: number) => Array.from({ length: count }, (_, index): import("../src/population-timers.ts").TimerWatermark => [index + 2, 0, hourMs, 0, []]);
+
+test("a firing that would add a 4,097th ledger entry is refused with the ledger's code, and one that fills a gap is not", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   memory.deploy("d", "digest", await program(hourlyXml), 0);
-  // Occurrences 3 to 4,096 were consumed while 1 and 2 were not: the start's entry and 4,094 listed occurrences.
-  const above = Array.from({ length: 4_094 }, (_, index) => (index + 3) * hourMs);
-  memory.ingress = { ...memory.ingress, timers: [[1, 0, null, above]] };
-  assert.ok(started(fire(memory, 2, 4_100 * hourMs)), "the 4,096th entry is held");
+  // Occurrences 3 to 4,096 were consumed while 1 and 2 were not: the start's entry and one range behind its gap.
+  memory.ingress = { ...memory.ingress, timers: [[1, 0, null, 0, [[3 * hourMs, 4_096 * hourMs]]], ...otherStarts(4_093)] };
+  const late = 5_000 * hourMs;
+  assert.ok(started(fire(memory, 4_098, late)), "the 4,096th entry is held");
   assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), populationCapacity.timerOccurrences);
-  assert.deepEqual(fire(memory, 4_098, 4_100 * hourMs), { kind: "rejected", code: population.timerLedgerCapacityCode });
-  assert.ok(started(fire(memory, 1, 4_100 * hourMs)), "the first occurrence moves the watermark past every listed one");
-  assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), 1);
+  assert.deepEqual(fire(memory, 4_100, late), { kind: "rejected", code: population.timerLedgerCapacityCode });
+  assert.ok(started(fire(memory, 4_097, late)), "the date between two ranges makes them one");
+  assert.ok(started(fire(memory, 2, late)) && started(fire(memory, 1, late)));
+  assert.deepEqual(memory.ingress.timers.at(-1), [1, 0, 4_098 * hourMs, 0, []]);
+});
+
+// The firings of the dates due while no Worker ran are Workflows of their own and reach the ingress in any order.
+test("sixty overdue dates of one start that arrive out of order all start", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("d", "digest", await program(hourlyXml), 0);
+  // Every date once, since 61 is prime, and neighbours far apart, so that many gaps are open at a time.
+  const order = Array.from({ length: 60 }, (_, index) => ((index + 1) * 37) % 61);
+  assert.equal(new Set(order).size, 60);
+  let gaps = 0;
+  for (const index of order) {
+    assert.ok(started(fire(memory, index, 60 * hourMs)), `date ${String(index)}`);
+    gaps = Math.max(gaps, timerLedger.timerLedgerEntries(memory.ingress.timers) - 1);
+  }
+  assert.ok(gaps > 16, `${String(gaps)} gaps at a time`);
+  assert.deepEqual(memory.ingress.timers, [[1, 0, 60 * hourMs, 0, []]]);
+});
+
+test("a date of a closed gap is refused as closed, never as consumed, and after the kernel's own refusals", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("d", "digest", await program(hourlyXml), 0);
+  const late = 5_000 * hourMs;
+  const closed = { kind: "rejected", code: population.timerOccurrenceClosedCode };
+  // Every second date starts, the first one skipped, so each of them opens a gap.
+  const last = 2 * populationCapacity.timerGapsPerStart;
+  for (let index = 2; index <= last; index += 2) assert.ok(started(fire(memory, index, late)), `date ${String(index)}`);
+  assert.deepEqual(fire(memory, 2, late + 1), { kind: "rejected", code: "timer-start-occurrence-consumed" });
+  assert.ok(started(fire(memory, last + 2, late)));
+  assert.deepEqual(fire(memory, 1, late), closed, "the date the closed gap holds");
+  assert.deepEqual(fire(memory, 2, late + 2), closed, "a date that started, which the ledger no longer tells apart");
+  assert.deepEqual(fire(memory, 4, late + 1), { kind: "rejected", code: "timer-start-occurrence-consumed" });
+  assert.deepEqual(fire(memory, 1.5, late), { kind: "rejected", code: "timer-occurrence-unknown" });
+  assert.deepEqual(fire(memory, 1, 0), { kind: "rejected", code: "timer-not-due" });
+  assert.ok(started(fire(memory, 3, late)), "a date of the oldest open gap");
 });
 
 /** A process a Signal *go* starts and that then waits for the Signal *stop*, so its chain stays registered. */
@@ -105,10 +201,9 @@ const signalStartXml = `<?xml version="1.0" encoding="UTF-8"?>
 
 const identityBound = binding.populationPort.identityBytes;
 
-/** The command ID whose population start names an instance identity of exactly `bytes` UTF-8 bytes. */
+/** The command ID whose population start names an instance identity of exactly `bytes` UTF-8 bytes, at most 255. */
 function commandIdFor(bytes: number): string {
-  let commandId = "";
-  while (Buffer.byteLength(binding.populationPort.startedInstanceId(commandId, 1, "OnGo")) < bytes) commandId += "c";
+  const commandId = "c".repeat(bytes - Buffer.byteLength(binding.populationPort.startedInstanceId("c".repeat(100), 1, "OnGo")) + 100);
   assert.equal(Buffer.byteLength(binding.populationPort.startedInstanceId(commandId, 1, "OnGo")), bytes);
   return commandId;
 }
@@ -122,7 +217,8 @@ function broadcast(memory: ReturnType<typeof hourlyPopulation>, commandId: strin
 // longer, a started one included.
 test("a population start naming an identity past its deployment's bound is recorded failed with the identity code, one at it starts", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
-  const signalled = await program(signalStartXml);
+  const wide = await program(signalStartXml);
+  const signalled = { ...wide, options: { ...wide.options, bounds: { ...wide.options.bounds, instanceIdentityBytes: 200 } } };
   memory.deploy("d", "digest", signalled, 0);
   const bound = identityBound(signalled);
   assert.equal(broadcast(memory, commandIdFor(bound)).entries[0]?.kind, "started");
@@ -142,20 +238,22 @@ test("a chain registering an identity past its deployment's bound is refused wit
   };
   startAs("x".repeat(bound));
   assert.equal(memory.halts.get("x".repeat(bound)), undefined);
-  assert.equal(population.registeredChains(memory.ingress), 1);
+  assert.equal(registrations.registeredChains(memory.ingress), 1);
   startAs("é".repeat(Math.ceil((bound + 1) / 2)));
   assert.equal(memory.halts.get("é".repeat(Math.ceil((bound + 1) / 2))), population.instanceIdentityBoundCode);
-  assert.equal(population.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
+  assert.equal(registrations.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
 });
 
-test("the fan-out's stop reserve is the entry of an identity at the deployments' bound, however short the registered ones", async () => {
+test("the fan-out's stop reserve is the entry of an identity at the deployments' bound and an identifier at a program's, however short the registered ones, beside its lost deployments", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   const signalled = await program(signalStartXml);
   memory.deploy("d", "digest", signalled, 0);
-  const identifiers = binding.populationPort.identifierBytes(signalled);
+  const identifiers = Math.max(binding.populationPort.identifierBytes(signalled), chainCapacity.elementIdentifierBytes + 2);
   // Escaping makes a control character six bytes of canonical JSON: the most UTF-8 bytes of identity can take.
-  const reserve = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
-  assert.equal(answer.stopRoom(binding.populationPort, memory.ingress), reserve);
+  const stop = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
+  // A cascade learns of a lost deployment after any of its entries, so the room for both is kept from its first one on.
+  const lost = canonicalBytes({ lostDeployments: { count: Number.MAX_SAFE_INTEGER, first: Number.MAX_SAFE_INTEGER } }) - canonicalBytes({}) + 1;
+  assert.deepEqual(answer.fanOutBounds(binding.populationPort, memory.ingress), { identityBytes: identityBound(signalled), stopBytes: stop + lost });
 });
 
 /** A process `id` that starts and ends at once. */
@@ -176,8 +274,10 @@ test("the 4,097th deployment of a population is refused with the deployment coun
     assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
   }
   assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
-  assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: population.deploymentCapacityCode });
-  assert.deepEqual(memory.requested("r0"), { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 }, "the first request answers again");
+  assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: registrations.deploymentCapacityCode });
+  assert.deepEqual(memory.requested("r0"), {
+    deploymentRequestId: "r0", digest: "d", answer: { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 },
+  }, "the first request answers again, with the digest it registered");
 });
 
 /**
@@ -209,7 +309,7 @@ test("4,096 deployments of distinct 36- and 255-character keys reach the deploym
     const { memory, keyed } = await distinctKeys(length);
     assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
     assert.deepEqual(memory.deploy("over", "d", keyed(populationCapacity.deployments), populationCapacity.deployments),
-      { refused: population.deploymentCapacityCode });
+      { refused: registrations.deploymentCapacityCode });
     assert.equal(memory.ingress.currentIds.length, populationCapacity.deployments);
     assert.ok(memory.keyShards.every((shard) => shard.bytes <= keys.keyShardCapacity.bytes));
     resting.push(carry.restingIngressBytes(frame, memory.ingress));
@@ -236,12 +336,12 @@ test("a deployment request past an identifier's byte bound is refused with that 
   const named = async (bytes: number) => program(messageStartXml("Orders", twoByte(bytes)));
   const longKey = await keyedPrograms(populationCapacity.processKeyBytes + 1);
   assert.deepEqual(memory.deploy(twoByte(populationCapacity.deploymentRequestIdBytes + 1), "d", plain, 0),
-    { refused: population.deploymentRequestIdBoundCode });
+    { refused: registrations.deploymentRequestIdBoundCode });
   assert.deepEqual(memory.deploy("r", "d".repeat(populationCapacity.deploymentDigestBytes + 1), plain, 0),
-    { refused: population.deploymentDigestBoundCode });
-  assert.deepEqual(memory.deploy("r", "d", longKey(0), 0), { refused: population.processKeyBoundCode });
+    { refused: registrations.deploymentDigestBoundCode });
+  assert.deepEqual(memory.deploy("r", "d", longKey(0), 0), { refused: registrations.processKeyBoundCode });
   assert.deepEqual(memory.deploy("r", "d", await named(populationCapacity.messageStartNameBytes + 1), 0),
-    { refused: population.messageStartNameBoundCode });
+    { refused: registrations.messageStartNameBoundCode });
   assert.equal(memory.ingress.deployments, 0, "no refusal took an ordinal");
   assert.equal(memory.requested("r"), null, "no refusal recorded an answer");
   const atBound = await keyedPrograms(populationCapacity.processKeyBytes);
@@ -272,9 +372,9 @@ test("a deployment of more process keys or root Message starts than its bound is
   const memory = hourlyPopulation(frame.continuationBytes);
   const { deploymentKeys, deploymentMessageStarts } = populationCapacity;
   assert.deepEqual(memory.deploy("r", "d", await program(wideXml(deploymentKeys + 1, 1)("Orders")), 0),
-    { refused: population.deploymentKeysBoundCode });
+    { refused: registrations.deploymentKeysBoundCode });
   assert.deepEqual(memory.deploy("r", "d", await program(wideXml(1, deploymentMessageStarts + 1)("Orders")), 0),
-    { refused: population.deploymentMessageStartsBoundCode });
+    { refused: registrations.deploymentMessageStartsBoundCode });
   assert.equal(memory.ingress.deployments, 0, "no refusal took an ordinal");
   assert.equal(memory.requested("r"), null, "no refusal recorded an answer");
   const answer = memory.deploy("r", "d", await program(wideXml(deploymentKeys, deploymentMessageStarts)("Orders")), 0);
@@ -292,7 +392,7 @@ test("a deployment that would make a Message start name's subscribers pass their
   }
   const deployments = memory.ingress.deployments;
   assert.deepEqual(memory.deploy("over", "d", await program(subscriber("Over")), 0),
-    { refused: population.messageStartSubscribersBoundCode });
+    { refused: registrations.messageStartSubscribersBoundCode });
   assert.equal(memory.ingress.deployments, deployments, "the refusal took no ordinal");
   assert.ok("deploymentId" in memory.deploy("again", "d", await program(subscriber("K0")), 0), "a subscribed key deploys again");
 });
@@ -315,11 +415,11 @@ test("4,096 deployments at every key, name and identifier bound reach the deploy
     const answer = memory.deploy(request(index), digest, widest(index), index);
     assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer).slice(0, 200)}`);
   }
-  assert.deepEqual(memory.deploy(request(-1), digest, widest(-1), 0), { refused: population.deploymentCapacityCode });
+  assert.deepEqual(memory.deploy(request(-1), digest, widest(-1), 0), { refused: registrations.deploymentCapacityCode });
   const fullest = Math.max(...memory.keyShards.map((shard) => shard.bytes));
   assert.ok(fullest <= keys.keyShardCapacity.bytes, `the fullest key shard holds ${String(fullest)} bytes`);
-  const first = memory.requested(request(0));
-  assert.ok(first !== null && "deploymentId" in first && first.deploymentId === 1, "the first request's record answers it again");
+  const first = memory.requested(request(0))?.answer;
+  assert.ok(first !== undefined && "deploymentId" in first && first.deploymentId === 1, "the first request's record answers it again");
 });
 
 /** A process of key `id` an hourly cycle starts at a start event of 255 characters, the longest the witness names. */
@@ -343,38 +443,51 @@ test("4,096 Timer ledger entries of 255-character start identifiers reach the le
     assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
     if (index % 256 === 0) {
       assert.ok(started(fire(answer.deploymentId, hourMs)), `firing ${String(answer.deploymentId)}`);
-      assert.deepEqual(memory.ingress.timers.at(-1), [answer.deploymentId, 0, hourMs, []], "a fired start's entry holds numbers only");
+      assert.deepEqual(memory.ingress.timers.at(-1), [answer.deploymentId, 0, hourMs, 0, []], "a fired start's entry holds numbers only");
     } else {
-      memory.ingress = { ...memory.ingress, timers: [...memory.ingress.timers, [answer.deploymentId, 0, hourMs, []]] };
+      memory.ingress = { ...memory.ingress, timers: [...memory.ingress.timers, [answer.deploymentId, 0, hourMs, 0, []]] };
     }
   }
   assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), populationCapacity.timerOccurrences);
   assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
-  // The third occurrence before the second would list a 4,097th entry.
+  // The third occurrence before the second would add a range, a 4,097th entry.
   assert.deepEqual(fire(1, 3 * hourMs), { kind: "rejected", code: population.timerLedgerCapacityCode });
 });
 
 // What the ingress holds at rest between commands is numbers and counts its capacity rows bound, so no input within the
 // declared bounds fills it: only queued commands and emits, which settle, take the room an admission measures. Each
 // figure is its widest: ordinals, tickets and instants at the largest safe integer, a start's position below 100,000,
-// since a program within the program bound holds fewer start events, and every ledger entry a start of its own.
+// since a program within the program bound holds fewer start events, and the Timer start ledger full of starts alone or of
+// starts with the most gaps, whichever is wider. So an ingress's continuation refusal ends by itself (`passingRefuser`):
+// without a queue it takes the largest command.
 test("the ingress's widest state at rest between commands leaves room for an admission beside the answer reserve", () => {
   const widest = Number.MAX_SAFE_INTEGER;
   const deployments = populationCapacity.deployments;
   const ordinals = Array.from({ length: deployments }, (_, index) => deployments - index);
+  const ledgerOf = (gaps: number) => Array.from({ length: Math.ceil(populationCapacity.timerOccurrences / (1 + gaps)) },
+    (): import("../src/population-timers.ts").TimerWatermark =>
+      [deployments, 99_999, widest, 1, Array.from({ length: gaps }, () => [widest, widest] as const)]);
+  const [widestTimers] = [ledgerOf(0), ledgerOf(populationCapacity.timerGapsPerStart)].sort((left, right) => canonicalBytes(right) - canonicalBytes(left));
   const state = {
     ...population.emptyIngress, ordinal: widest, deployments, refused: ordinals.slice(0, deployments / 2), currentIds: ordinals.slice(deployments / 2),
     readings: binding.populationPort.readingsOf({ counts: [], current: [], readings: ["modeledKey", "apiCriteria"] }),
     identityBytes: widest, identifierBytes: widest, tickets: widest,
-    timers: Array.from({ length: populationCapacity.timerOccurrences }, (): readonly [number, number, number, readonly number[]] =>
-      [deployments, 99_999, widest, []]),
+    timers: widestTimers,
   } as import("../src/population.ts").IngressState<Wire>;
-  const resting = carry.restingIngressBytes(frame, state);
-  const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
-  // The widest state, measured 2026-12-09: 171,927 bytes at rest with 256 registry shards' counts, leaving 90,194 for queued items.
-  assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
-  assert.ok(carry.admittedAtRest(frame, state) !== null);
+  const room = frame.continuationBytes - carry.answerReserve(frame) - carry.restingIngressBytes(frame, state);
+  // The largest command under the longest identifier the default bound admits, which its queue entry repeats beside it.
+  const shell = { kind: "broadcast", commandId: "c".repeat(1_024), variables: "" };
+  const largest = { ...shell, variables: "v".repeat(chainCapacity.stimulusBytes - JSON.stringify(shell).length) };
+  const taken = (margin: number) =>
+    "state" in population.enqueueCommand({ ...frame, continuationBytes: frame.continuationBytes - margin }, state, shell.commandId, "broadcast", largest, "d".repeat(64), []);
+  // Measured 2026-12-31: 68,035 bytes of room, 1,301 more than the largest command's entry.
+  assert.ok(taken(restingMargin), `${String(room)} bytes of room at rest leave the largest command less than ${String(restingMargin)} to spare. Whatever was added to what the ingress ` +
+    "holds back at rest took them: give it a smaller bound, or room from another part of that state (`noticeBytes` in signal-notices.ts, the counts of `registeredAtMost`, the Timer start " +
+    "ledger). Below the entry itself, a full population refuses that command for good; so this margin is lowered only by a decision, never to pass.");
 });
+
+/** What the largest command leaves free in an ingress at its widest, for whatever the state at rest has to hold later. */
+const restingMargin = 1_024;
 
 test("a key shard whose records would pass its room refuses the deployment with its own code before it takes an ordinal", async () => {
   // Every record planted in one shard, as a skewed spread would put them.
