@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-causes-3-${{ github.ref }}
+  group: measure-intake-causes-4-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -86,7 +86,7 @@ jobs:
       - name: the measurement's own rules
         if: ${{ steps.build.outcome == 'success' && matrix.mode == 'first' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 90 49 0 "node --test --test-timeout=30000 packages/temporal-host/test/measure/ingress-try.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
+        run: node .github/trial-part.mjs part "rules" 90 51 0 "node --test --test-timeout=30000 packages/temporal-host/test/measure/ingress-try.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure

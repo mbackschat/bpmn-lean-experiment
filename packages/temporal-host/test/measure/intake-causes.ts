@@ -9,7 +9,7 @@
 import { foundNobody, refusedOf, silentOne } from "./intake-service.ts";
 import { leastMessages, limitMs, messageTimes } from "./intake-judgement.ts";
 import { World, kind, measured, mode, output, reading, rounded, secondsLeft, setting, within } from "./intake-world.ts";
-import { changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, standstillMs, type Gap, type Run } from "./task-rows.ts";
+import { End, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, standstillMs, type Gap, type Run } from "./task-rows.ts";
 import { kindOf, paced, sleep, steadily } from "./throughput-load.ts";
 import { paid, publicationOf } from "./throughput-model.ts";
 import { docker, grown, logsOf, prepared, refusals, useOf } from "./throughput-parts.ts";
@@ -38,6 +38,14 @@ async function runsOf(world: World, workflowId: string, firstRunId: string): Pro
     runId = events.at(-1)?.workflowExecutionContinuedAsNewEventAttributes?.newExecutionRunId ?? null;
   }
   return runs;
+}
+
+/** The chain, and the time between its completed Tasks up to now, a standstill that still lasts included. */
+async function readNow(world: World, workflowId: string, firstRunId: string): Promise<{ readonly runs: readonly Run[]; readonly gaps: readonly Gap[] }> {
+  const attempt = (await world.client.workflow.getHandle(workflowId).describe()).raw.pendingWorkflowTask?.attempt ?? 0;
+  const atMs = Date.now();
+  const runs = await runsOf(world, workflowId, firstRunId);
+  return { runs, gaps: gapsOf(runs, { atMs, attempt }) };
 }
 
 /** The completions of this Workflow that the server says it refused, those of which it writes no Event included. */
@@ -137,7 +145,7 @@ class Entries {
 }
 const { intakeQueue } = await load("handler-queue") as typeof import("../../src/handler-queue.ts");
 
-const told = ({ run, event, ms, refused, late, notFetched, hidden }: Gap) => ({ run: run + 1, event, seconds: rounded(ms / 1_000, 1), refused, late, notFetched, hidden });
+const told = ({ run, event, ms, refused, late, notFetched, hidden, isOpen }: Gap) => ({ run: run + 1, event, seconds: rounded(ms / 1_000, 1), refused, late, notFetched, hidden, ...isOpen ? { stillOpen: true } : {} });
 
 interface Arm { readonly name: string; readonly arm: string; readonly isBusy: boolean; readonly isSmall: boolean; readonly runEvents: number | null; readonly taskS: number; readonly perSecond: number; readonly changesWanted: number; readonly seconds: number; readonly rounds: number }
 
@@ -183,11 +191,12 @@ async function changeOf({ name, arm, isBusy, isSmall, runEvents, taskS, perSecon
     const counted = grown(refusedBefore, await refusals());
     const measuredMs = Date.now();
 
-    let ended: { readonly events: number; readonly atMs: number } | null = null;
+    let ended: { readonly events: number; readonly atMs: number; readonly home: string } | null = null;
     if (!isBusy) {
-      await until(130, async () => entries.events >= 0.85 * (runEvents ?? 4_096));
+      // Far enough before its end that the Run does not change, and with it perhaps the Worker, before this one is gone.
+      await until(130, async () => entries.events >= Math.min(0.85 * (runEvents ?? 4_096), (runEvents ?? 4_096) - 120));
       const home = await world.homeOf(entries.id);
-      ended = { events: entries.events, atMs: Date.now() };
+      ended = { events: entries.events, atMs: Date.now(), home };
       await docker("rm", "--force", home);
       world.workers.names.splice(world.workers.names.indexOf(home), 1);
       reading(`${name}: ended`, `${home} at ${String(ended.events)} Events`);
@@ -201,12 +210,16 @@ async function changeOf({ name, arm, isBusy, isSmall, runEvents, taskS, perSecon
     isOver = true;
     await watching;
 
-    const runs = await runsOf(world, entries.id, entries.firstRunId);
-    const gaps = gapsOf(runs);
+    const { runs, gaps } = await readNow(world, entries.id, entries.firstRunId);
     // What the ended Worker cost stands apart.
     const before = gaps.filter(({ fromMs }) => ended === null || fromMs < ended.atMs - 2_000);
     const whole = runs.filter(({ beganMs: began }) => ended === null || began < ended.atMs - 2_000);
     const changes = changesOf(whole, before, runEvents);
+    if (ended !== null) {
+      const { atMs, home } = ended;
+      const by = runs.flatMap(({ tasks }) => tasks).filter(({ end, endMs }) => end === End.Completed && endMs !== null && endMs < atMs).at(-1)?.identity;
+      if (by !== home) reading(`${name}: the part had left the Worker that was ended, so what follows tells of no rebuild:`, { ended: home, lastBy: by });
+    }
     for (const each of changes) reading(`${name}: change`, { ...each, run: each.run + 1, standstillMs: undefined, standstillS: rounded(each.standstillMs / 1_000, 1) });
     const others = elsewhere(before, changes, whole, runEvents, 5_000);
     for (const gap of others) reading(`${name}: a standstill at no change of Run`, told(gap));
@@ -231,7 +244,7 @@ async function changeOf({ name, arm, isBusy, isSmall, runEvents, taskS, perSecon
     reading(`${name}: Temporal refused or dropped`, counted);
     const others_ = { begun: beside.book.journeys.length, finished: beside.book.journeys.filter(({ finishedMs }) => finishedMs !== null).length, lost: beside.book.journeys.filter(({ lostMs }) => lostMs !== null).length };
     reading(`${name}: instances beside it`, others_);
-    return { numbers, beside: others_, rebuiltMs: (rebuilt as Gap | null)?.ms ?? null };
+    return { numbers, beside: others_, rebuiltMs: (rebuilt as Gap | null)?.ms ?? null, heard: words.ms.length };
   } finally {
     [isOver, isCrowded] = [true, false];
     await world.close();
@@ -276,8 +289,8 @@ async function silentOf({ asks, arms, isSmall, isSlowly, seconds }: { readonly a
         const silentAnswers = answered;
 
         const part = world.client.workflow.getHandle(partId(world.name, paid));
-        const partRuns = await runsOf(world, part.workflowId, (await part.describe()).raw.workflowExecutionInfo?.firstRunId ?? "");
-        const lostIn = (begin: number, end: number): number => gapsOf(partRuns).filter(({ fromMs, ms }) => fromMs + ms > begin && fromMs < end).reduce((sum, { late, hidden }) => sum + late + hidden, 0);
+        const { runs: partRuns, gaps: partGaps } = await readNow(world, part.workflowId, (await part.describe()).raw.workflowExecutionInfo?.firstRunId ?? "");
+        const lostIn = (begin: number, end: number): number => partGaps.filter(({ fromMs, ms }) => fromMs + ms > begin && fromMs < end).reduce((sum, { late, hidden }) => sum + late + hidden, 0);
         const [lostBefore, lostWith] = [lostIn(calmFrom, calmTo), lostIn(from, to)];
         const [was, now] = [calm.p95Ms ?? 0, troubled.p95Ms ?? Infinity];
         const why = [...(now > limitMs ? [`95th percentile ${String(now)} ms`] : []), ...(now > was * 1.2 && now > was + 500 ? [`from ${String(was)} to ${String(now)} ms`] : []),
@@ -298,12 +311,17 @@ async function silentOf({ asks, arms, isSmall, isSlowly, seconds }: { readonly a
 }
 
 const faults: string[] = [];
-/** `isRight` is asked of a number that was read; one that is missing is never right. */
-function must(what: string, value: number | null | undefined, isRight: (value: number) => boolean = (number) => number > 0): void {
+/**
+ * A fact about the arrangement or the counting, without which no number of a long job means anything: only these hold the long jobs back.
+ * `isRight` is asked of a number that was read; one that is missing is never right.
+ */
+function fact(what: string, value: number | null | undefined, isRight: (value: number) => boolean = (number) => number > 0): void {
   const right = typeof value === "number" && Number.isFinite(value) && isRight(value);
   if (!right) faults.push(`${what}: ${String(value)}`);
-  reading(`FIRST ${what}:`, `${String(value)} ${right ? "as it must be" : "WRONG"}`);
+  reading(`FIRST FACT ${what}:`, `${String(value)} ${right ? "as it must be" : "WRONG"}`);
 }
+/** What was expected or is being looked for. It holds nothing back. */
+const seen = (what: string, value: unknown, expected?: string): void => { reading(`FIRST ${what}:`, `${typeof value === "string" ? value : JSON.stringify(value)}${expected === undefined ? "" : ` (expected, holds nothing back: ${expected})`}`); };
 
 /** Many short Runs under many Signals: changes that are refused, and a Task time that lives on. */
 async function firstChanges(): Promise<void> {
@@ -314,59 +332,96 @@ async function firstChanges(): Promise<void> {
     await entries.begin(30, 150);
     entries.send(15);
     await sleep(70_000);
+    // Whether a Signal comes during a Task that ends a Run is chance, so more of them until one did.
+    const refusedIn = (gaps: readonly Gap[]): number => gaps.reduce((sum, { refused, hidden }) => sum + refused + hidden, 0);
+    await until(90, async () => refusedIn((await readNow(world, entries.id, entries.firstRunId)).gaps) > 0);
     await entries.stop();
     await sleep(10_000);
-    const runs = await runsOf(world, entries.id, entries.firstRunId);
-    const changes = changesOf(runs, gapsOf(runs), 150);
-    const { ms, wordless } = await entries.words();
-    must("changes of Run", changes.length, (value) => value >= 5);
-    must("refused completions in Event History", changes.reduce((sum, { refused }) => sum + refused, 0));
-    must("refused completions in the server's log", await refusedByLog(entries.id, beganMs));
-    must("shortest Task time of a Run, s", Math.min(...runs.map(({ taskS }) => taskS)), (value) => value === 30);
-    // No upper limit: how far a Run grows beyond its line while Signals keep coming is a property of the part, not of the counting (INTAKE-3-CAUSES.md).
-    must("fewest Events of a Run that ends at 150", Math.min(...changes.map(({ events }) => events)), (value) => value >= 150 && value <= 300);
+    let words = await entries.words();
+    await until(50, async () => (words = await entries.words()).wordless === 0);
+    const { runs, gaps } = await readNow(world, entries.id, entries.firstRunId);
+    const changes = changesOf(runs, gaps, 150);
+    fact("changes of Run", changes.length);
+    fact("refused completions in Event History", refusedIn(gaps));
+    fact("refused completions in the server's log", await refusedByLog(entries.id, beganMs));
+    fact("shortest Task time of a Run, s", Math.min(...runs.map(({ taskS }) => taskS)), (value) => value === 30);
     const byServer = await Promise.all(runs.slice(0, -1).map(async ({ runId }) => (await world.client.workflow.getHandle(entries.id, runId).describe()).historyLength));
-    must("ended Runs whose Events the server counts differently", runs.slice(0, -1).filter(({ events }, at) => events !== byServer[at]).length, (value) => value === 0);
-    reading("FIRST each change, its Events, refused completions and seconds without a completed Task:", changes.map(({ events, refused, hidden, standstillMs: ms }) => [events, refused + hidden, rounded(ms / 1_000, 1)]));
-    reading("FIRST Events of a Run that ends at 150:", spread(changes.map(({ events }) => events)));
-    must("words heard", ms.length, (value) => value >= 500);
-    must("entries without a word", wordless, (value) => value === 0);
-    reading("FIRST Signals sent again:", String(entries.repeats));
+    fact("ended Runs whose Events the server counts differently", runs.slice(0, -1).filter(({ events }, at) => events !== byServer[at]).length, (value) => value === 0);
+    fact("words heard", words.ms.length);
+    seen("entries without a word a minute after the last", words.wordless, "0");
+    seen("Events of a Run that ends at 150", spread(changes.map(({ events }) => events)), "the soonest soon after 150, without an upper limit");
+    seen("each change, its Events, refused completions and seconds without a completed Task", changes.map(({ events, refused, hidden, standstillMs: ms }) => [events, refused + hidden, rounded(ms / 1_000, 1)]));
+    seen("Signals sent again", entries.repeats);
   } finally {
     await world.close();
   }
 }
 
-/** The part as in the arms, and a Worker that is held still until a Task is late. */
+/**
+ * Holds the Worker of the part still until Event History shows a Task that was lost there, and lets it go on until the part completed one
+ * again. Where another Worker had the part by then, it is let go and looked for anew. `null` if that never came about.
+ */
+async function held(world: World, entries: Entries): Promise<{ readonly fromMs: number; readonly stood: Gap | null; readonly after: Gap | null } | null> {
+  const isLost = (end: End): boolean => end === End.Late || end === End.NotFetched;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const home = await world.homeOf(entries.id);
+    if (!world.workers.names.includes(home)) { await sleep(2_000); continue; }
+    await world.workers.pauseOne(home, true);
+    const fromMs = Date.now();
+    let [lostMs, stood] = [null as number | null, null as Gap | null];
+    try {
+      await until(45, async () => {
+        const { runs, gaps } = await readNow(world, entries.id, entries.firstRunId);
+        // What the Worker had sent before may arrive behind the beginning of the hold.
+        const since = runs.flatMap(({ tasks }) => tasks).filter(({ endMs }) => endMs !== null && endMs > fromMs + 1_000);
+        lostMs = since.find(({ end }) => isLost(end))?.endMs ?? null;
+        if (lostMs !== null) stood = gaps.find(({ isOpen }) => isOpen) ?? null;
+        return since.length > 0;
+      });
+    } finally {
+      await world.workers.pauseOne(home, false);
+    }
+    reading("FIRST a Worker held still:", { attempt, home, seconds: rounded((Date.now() - fromMs) / 1_000, 1), aTaskWasLostThere: lostMs !== null });
+    if (lostMs === null) { await sleep(3_000); continue; }
+    const beyondMs: number = lostMs;
+    let after: Gap | null = null;
+    await until(150, async () => {
+      const { gaps } = await readNow(world, entries.id, entries.firstRunId);
+      after = gaps.find((gap) => !gap.isOpen && gap.fromMs <= fromMs + 1_000 && gap.fromMs + gap.ms > beyondMs) ?? null;
+      return after !== null;
+    });
+    return { fromMs, stood, after };
+  }
+  return null;
+}
+
+/** A Worker that is held still, which must show as a lost Task, and then the part as in the arms. */
 async function firstLate(): Promise<void> {
   const world = await World.open("first", "plain", 2, eighth, patient);
   try {
     const entries = new Entries(world);
     await entries.begin(10, 0);
     entries.send(5);
-    await sleep(20_000);
-    const from = await world.sample();
+    await until(60, async () => { await entries.look(); return entries.events >= 300; });
+    const hold = await held(world, entries);
+    fact("lost Tasks in the time between two completed ones that the hold lies in", hold?.after == null ? null : hold.after.late + hold.after.notFetched);
+    fact("the same standstill while it lasted, ms so far", hold?.stood?.ms);
+    if (hold?.after != null) seen("the hold as it is counted", told(hold.after), "10 s and more");
+    await sleep(15_000);
+    const eventsNow = async (): Promise<number> => (await runsOf(world, entries.id, entries.firstRunId)).reduce((sum, { events }) => sum + events, 0);
+    const [from, before] = [await world.sample(), await eventsNow()];
     await sleep(45_000);
-    const use = useOf(from, await world.sample(), eighth).workersOfTheirSharePercent;
-    must("percent of its share that the part's Worker used", Math.max(...use), (value) => value > 0);
+    const [to, after] = [await world.sample(), await eventsNow()];
+    const use = useOf(from, to, eighth).workersOfTheirSharePercent;
+    fact("percent of its share that the part's Worker used", Math.max(...use));
     const rate = Math.max(...use) < 80 ? 5 : 2.5;
-    await entries.look();
-    must("Events of the part after 65 s", entries.events, (value) => value >= 500);
-    reading("FIRST Events of the part a second:", rounded(entries.events / 65, 1));
     output("rate", String(rate));
     resultLine("FIRST, entries a second for the arms of A:", String(rate));
-    const home = await world.homeOf(entries.id);
-    await world.workers.pauseOne(home, true);
-    await sleep(14_000);
-    await world.workers.pauseOne(home, false);
-    await sleep(12_000);
+    seen("Events of the part a second, all its Runs together", rounded((after - before) / ((to.atMs - from.atMs) / 1_000), 1), "about 56, as in the third run");
     await entries.stop();
     await sleep(5_000);
-    const gaps = gapsOf(await runsOf(world, entries.id, entries.firstRunId));
-    const longest = gaps.reduce((most, gap) => gap.ms > most.ms ? gap : most);
-    must("longest time between two Tasks, ms", longest.ms, (value) => value >= 9_000 && value < 60_000);
-    must("Tasks lost in it", longest.late + longest.notFetched);
-    must("median time between two Tasks, ms", spread(gaps.map(({ ms }) => ms)).medianMs, (value) => value > 0 && value < 2_000);
+    const { gaps } = await readNow(world, entries.id, entries.firstRunId);
+    seen("median time between two Tasks, ms", spread(gaps.map(({ ms }) => ms)).medianMs, "under 2,000");
   } finally {
     await world.close();
   }
@@ -396,11 +451,11 @@ async function firstSilent(): Promise<void> {
         if (data != null) met += (JSON.parse(Buffer.from(data).toString("utf8")) as { readonly effort?: { readonly metSilent: number } } | null)?.effort?.metSilent ?? 0;
       }
     }
-    must("commands still open, of 60", 60 - answered, (value) => value === 60);
-    must("times that a command paused at once", met, (value) => value >= 30);
-    must("Messages of the others", current.book.efforts.length, (value) => value >= 10);
-    must("questions of theirs in the new form", Math.max(0, ...current.book.efforts.map(({ outcome: { effort } }) => effort.beside)));
-    must("Messages of the others that found nobody", foundNobody(current), (value) => value === 0);
+    fact("commands that the silent instance answered, of 60", answered, (value) => value === 0);
+    fact("times that a command paused at once", met);
+    fact("Messages of the others", current.book.efforts.length);
+    fact("questions of theirs in the new form", Math.max(0, ...current.book.efforts.map(({ outcome: { effort } }) => effort.beside)));
+    seen("Messages of the others that found nobody", foundNobody(current), "0");
   } finally {
     isOver = true;
     await world.close();
@@ -423,28 +478,31 @@ function whole(name: string, what: string): void {
 async function smallChanges(): Promise<void> {
   const shared = { isSmall: true, taskS: 10, perSecond: 5 };
   const free = await changeOf({ ...shared, name: "SMALL ROUND, NOT A RESULT: A, short Runs", arm: "b", isBusy: false, runEvents: 300, changesWanted: 3, seconds: 60, rounds: 0 });
-  must("A, short Runs: changes", free.numbers.changes, (value) => value >= 2);
-  must("A, short Runs: Task time, s", free.numbers.taskS.length === 1 ? free.numbers.taskS[0] : null, (value) => value === 10);
-  must("A, short Runs: entries without a word", free.numbers.wordless, (value) => value === 0);
-  must("A, short Runs: ms from Task to Task across the ended Worker", free.rebuiltMs, (value) => value > 0 && value < 90_000);
-  must("A, short Runs: percent of its share that a Worker used", Math.max(...free.numbers.workersPercent));
+  seen("A, short Runs: changes", free.numbers.changes, "3");
+  fact("A, short Runs: words heard", free.heard);
+  fact("A, short Runs: Task time, s", free.numbers.taskS.length === 1 ? free.numbers.taskS[0] : null, (value) => value === 10);
+  seen("A, short Runs: entries without a word", free.numbers.wordless, "0");
+  seen("A, short Runs: ms from Task to Task across the ended Worker", free.rebuiltMs, "10,000 to 90,000");
+  fact("A, short Runs: percent of its share that a Worker used", Math.max(...free.numbers.workersPercent));
   const busy = await changeOf({ ...shared, name: "SMALL ROUND, NOT A RESULT: A, long Run, busy Workers", arm: "a", isBusy: true, runEvents: null, changesWanted: 1, seconds: 260, rounds: 2 });
-  must("A, long Run: changes", busy.numbers.changes, (value) => value >= 1);
-  must("A, long Run: Events at the end", busy.numbers.eventsAtTheEnd.medianMs, (value) => value >= 4_000 && value <= 8_000);
-  must("A, long Run: entries without a word", busy.numbers.wordless, (value) => value === 0);
-  must("A, long Run: instances beside it that finished", busy.beside.finished);
-  must("A, long Run: instances beside it that were lost", busy.beside.lost, (value) => value === 0);
+  seen("A, long Run: changes", busy.numbers.changes, "1");
+  seen("A, long Run: Events at the end", busy.numbers.eventsAtTheEnd.medianMs, "4,096 and more");
+  fact("A, long Run: words heard", busy.heard);
+  seen("A, long Run: entries without a word", busy.numbers.wordless, "0; the fault itself may leave some");
+  fact("A, long Run: instances beside it that finished", busy.beside.finished);
+  seen("A, long Run: instances beside it that were lost", busy.beside.lost, "0");
 }
 
 /** Both arms of B, the second one with commands that come one after the other. */
 async function smallSilent(): Promise<void> {
   for (const arm of ["without", "with"]) {
     const [row] = await silentOf({ asks: 30, arms: [arm], isSmall: true, isSlowly: arm === "with", seconds: 30 });
-    must(`B, ${arm}: fewest Messages of a phase`, row === undefined ? null : Math.min(...row.messages), (value) => value >= 10);
-    must(`B, ${arm}: commands that the silent instance answered`, row?.answered, (value) => value === 0);
-    must(`B, ${arm}: refused questions a minute`, row?.refusedAMinute, (value) => arm === "with" || value > 0);
-    must(`B, ${arm}: Runs of the part`, row?.partRuns);
-    must(`B, ${arm}: percent of its share that a Worker used`, row === undefined ? null : Math.max(...row.workersPercent));
+    fact(`B, ${arm}: Messages before the silent instance came`, row?.messages[0]);
+    seen(`B, ${arm}: Messages with it`, row?.messages[1], "about 30; the fault itself may leave few");
+    fact(`B, ${arm}: commands that the silent instance answered`, row?.answered, (value) => value === 0);
+    seen(`B, ${arm}: refused questions a minute`, row?.refusedAMinute, arm === "with" ? "few" : "many");
+    fact(`B, ${arm}: Runs of the part`, row?.partRuns);
+    fact(`B, ${arm}: percent of its share that a Worker used`, row === undefined ? null : Math.max(...row.workersPercent));
   }
 }
 

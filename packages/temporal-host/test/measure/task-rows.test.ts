@@ -17,12 +17,15 @@ function history(...steps: readonly (readonly [after: number, kind: string, atte
   }) as unknown as Parameters<typeof runOf>[1];
 }
 
+/** The history was read so many seconds after it began, and the server says at which attempt the Task under way is, `0` for none. */
+const readAt = (second: number, attempt = 0) => ({ atMs: (1_000 + second) * 1_000, attempt });
+
 const first = history([0, "begin"], [0, "task"], [0, "start"], [0, "done"], [1, "signal"], [0, "task"], [0, "suggest"], [0, "refused"], [0, "task"], [0, "start"], [10, "late"], [0, "signal"], [0, "task", 4], [20, "start"], [1, "done"], [0, "end"]);
 
 test("a refused change with lost Tasks is read from Event History, those without Events included", () => {
   const runs = [runOf("one", first), runOf("two", history([32, "begin"], [0, "task"], [0, "start"], [1, "done"]))];
   assert.deepEqual([runs[0]!.taskS, runs[0]!.events, runs[0]!.tasks.map(({ end }) => end)], [10, 16, [End.Completed, End.Refused, End.Late, End.Completed]]);
-  const gaps = gapsOf(runs);
+  const gaps = gapsOf(runs, readAt(73));
   assert.deepEqual(gaps.map(({ ms, refused, late, hidden, crosses }) => [ms, refused, late, hidden, crosses]), [[32_000, 1, 1, 2, false], [1_000, 0, 0, 0, true]]);
   const changes = changesOf(runs, gaps, null);
   assert.deepEqual(changes, [{ run: 0, events: 16, standstillMs: 32_000, refused: 1, lost: 1, hidden: 2, inARow: 4 }]);
@@ -31,8 +34,37 @@ test("a refused change with lost Tasks is read from Event History, those without
 
 test("a long time before the end is due, or behind an ended Worker, belongs to no change", () => {
   const runs = [runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [0, "done"], [0, "task"], [10, "away"], [0, "task"], [0, "start"], [6, "done"]))];
-  const gaps = gapsOf(runs);
+  const gaps = gapsOf(runs, readAt(60));
   assert.deepEqual(elsewhere(gaps, changesOf(runs, gaps, 1_000), runs, 1_000, 5_000).map(({ ms, notFetched, late }) => [ms, notFetched, late]), [[16_000, 1, 0]]);
+});
+
+test("a standstill that still lasts as the history is read counts with its time so far and every attempt that came to nothing", () => {
+  const quick = [[0, "begin"], [0, "task"], [0, "start"], [0, "done"], [1, "signal"], [0, "task"], [0, "start"], [0, "done"]] as const;
+  const open = [[1, "signal"], [0, "task"], [0, "start"], [10, "late"]] as const;
+  // The server writes no Event of the attempts behind the first lost one: that the fourth is under way, it tells alone.
+  const gaps = gapsOf([runOf("one", history(...quick, ...open))], readAt(41, 4));
+  assert.deepEqual(gaps.map(({ ms, late, hidden, isOpen }) => [ms, late, hidden, isOpen]), [[1_000, 0, 0, false], [40_000, 1, 2, true]]);
+  assert.deepEqual(gapsOf([runOf("one", history(...quick, [1, "signal"], [0, "task"]))], readAt(30, 1)).at(-1), { run: 0, event: 10, fromMs: 1_001_000, ms: 29_000, crosses: false, refused: 0, late: 0, notFetched: 0, failed: 0, hidden: 0, isOpen: true });
+  assert.equal(gapsOf([runOf("one", history(...quick))], readAt(90)).length, 1, "nothing is due, so nothing stands still");
+  assert.deepEqual(gapsOf([runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [10, "late"]))], readAt(60, 2)).map(({ fromMs, ms, late }) => [fromMs, ms, late]), [[1_000_000, 60_000, 1]], "no Task was ever completed");
+});
+
+test("a change of Run that still stands as the history is read is one of the changes", () => {
+  const due = runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [0, "done"], [1, "signal"], [0, "task"], [0, "suggest"], [0, "refused"], [0, "task"], [0, "start"], [10, "late"]));
+  const gaps = gapsOf([due], readAt(49, 3));
+  const standing = { run: 0, events: 11, standstillMs: 49_000, refused: 1, lost: 1, hidden: 1, inARow: 3 };
+  assert.deepEqual(changesOf([due], gaps, null), [standing]);
+  assert.deepEqual(elsewhere(gaps, [standing], [due], null, 5_000), []);
+  assert.equal(cureWord([...Array.from({ length: 40 }, () => ({ ...standing, events: 1_020, standstillMs: 300, lost: 0, hidden: 0 })), standing], 0).word, "REFUTED");
+  // The next Run is there, and its first Task was never completed.
+  const ended = runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [0, "done"], [0, "signal"]));
+  const next = runOf("two", history([1, "begin"], [0, "task"], [0, "start"], [10, "late"]));
+  const crossing = gapsOf([ended, next], readAt(49, 2));
+  assert.deepEqual(crossing.map(({ run, ms, crosses, late, isOpen }) => [run, ms, crosses, late, isOpen]), [[0, 49_000, true, 1, true]]);
+  assert.deepEqual(changesOf([ended, next], crossing, null).map(({ run, standstillMs: ms, lost }) => [run, ms, lost]), [[0, 49_000, 1]]);
+  // A Task that only happens to be under way is no change that stands.
+  const calm = runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [0, "done"], [1, "signal"], [0, "task"], [0, "suggest"]));
+  assert.deepEqual(changesOf([calm], gapsOf([calm], readAt(3, 1)), null), []);
 });
 
 test("the words follow the limits", () => {

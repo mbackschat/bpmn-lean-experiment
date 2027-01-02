@@ -62,31 +62,53 @@ export interface Gap {
    * (`workflow_task_state_machine.go`, Server 1.31.2): those Events are all there.
    */
   readonly hidden: number;
+  /** That no Task was completed by the time the history was read: `ms` is the time so far. */
+  readonly isOpen: boolean;
 }
 
-export function gapsOf(runs: readonly Run[]): readonly Gap[] {
+/** When the history was read, and the attempt of the Workflow Task that the server has under way or waiting then, `0` without one. */
+export interface Read { readonly atMs: number; readonly attempt: number }
+
+export function gapsOf(runs: readonly Run[], read: Read): readonly Gap[] {
   const gaps: Gap[] = [];
   let from: { readonly run: number; readonly ms: number } | null = null;
   let between: Task[] = [];
+  const count = (end: End): number => between.filter((each) => each.end === end).length;
+  const came = () => ({ refused: count(End.Refused), late: count(End.Late), notFetched: count(End.NotFetched), failed: count(End.Failed) });
   for (const [run, { tasks }] of runs.entries()) {
     for (const task of tasks) {
       if (task.end !== End.Completed || task.endMs === null) { between.push(task); continue; }
-      const count = (end: End): number => between.filter((each) => each.end === end).length;
       if (from !== null) gaps.push({ run: from.run, event: (between[0] ?? task).event, fromMs: from.ms, ms: Math.round(task.endMs - from.ms), crosses: from.run !== run,
-        refused: count(End.Refused), late: count(End.Late), notFetched: count(End.NotFetched), failed: count(End.Failed), hidden: Math.max(0, task.attempt - 2) });
+        ...came(), hidden: Math.max(0, task.attempt - 2), isOpen: false });
       [from, between] = [{ run, ms: task.endMs }, []];
     }
+  }
+  // A Task is due, and none was completed since. Left out, the longest standstill of all would read as none.
+  const [next, last] = [between[0], runs.length - 1];
+  if (next !== undefined) {
+    const { run, ms } = from ?? { run: 0, ms: runs[0]!.beganMs };
+    gaps.push({ run, event: next.event, fromMs: ms, ms: Math.round(read.atMs - ms), crosses: run !== last, ...came(), hidden: Math.max(0, read.attempt - 2), isOpen: true });
   }
   return gaps;
 }
 
+export const standstillMs = 10_000;
+
 /** One change of Run: everything from the Task to which the end of the Run was due up to the first completed Task of the next Run. */
 export interface Change { readonly run: number; readonly events: number; readonly standstillMs: number; readonly refused: number; readonly lost: number; readonly hidden: number; readonly inARow: number }
 
-/** `runEvents` is the number of Events at which the part ends its Run by itself, `null` where it waits for Temporal. */
+const dueOf = ({ tasks }: Run, runEvents: number | null): number | undefined => tasks.find((task) => task.isSuggested || (runEvents !== null && task.event >= runEvents))?.event;
+
+/**
+ * `runEvents` is the number of Events at which the part ends its Run by itself, `null` where it waits for Temporal. The last Run is among
+ * them once its end was due and nothing was completed for `standstillMs` up to the reading.
+ */
 export function changesOf(runs: readonly Run[], gaps: readonly Gap[], runEvents: number | null): readonly Change[] {
-  return runs.slice(0, -1).map(({ tasks, events }, run) => {
-    const due = tasks.find((task) => task.isSuggested || (runEvents !== null && task.event >= runEvents))?.event ?? events;
+  const last = runs.length - 1;
+  const stands = gaps.some(({ run, event, ms, isOpen }) => isOpen && run === last && ms >= standstillMs && event >= (dueOf(runs[last]!, runEvents) ?? Infinity));
+  return (stands ? runs : runs.slice(0, -1)).map((each, run) => {
+    const { events } = each;
+    const due = dueOf(each, runEvents) ?? events;
     const its = gaps.filter((gap) => gap.run === run && (gap.crosses || gap.event >= due));
     const sum = (of: (gap: Gap) => number): number => its.reduce((all, gap) => all + of(gap), 0);
     return { run, events, standstillMs: Math.max(0, ...its.map(({ ms }) => ms)), refused: sum(({ refused }) => refused), lost: sum(({ late }) => late), hidden: sum(({ hidden }) => hidden),
@@ -98,11 +120,11 @@ export function changesOf(runs: readonly Run[], gaps: readonly Gap[], runEvents:
 export const elsewhere = (gaps: readonly Gap[], changes: readonly Change[], runs: readonly Run[], runEvents: number | null, leastMs: number): readonly Gap[] => gaps.filter((gap) => {
   if (gap.ms < leastMs) return false;
   if (gap.crosses) return false;
-  const due = runs[gap.run]?.tasks.find((task) => task.isSuggested || (runEvents !== null && task.event >= runEvents))?.event;
+  const its = runs[gap.run];
+  const due = its === undefined ? undefined : dueOf(its, runEvents);
   return changes[gap.run] === undefined || due === undefined || gap.event < due;
 });
 
-export const standstillMs = 10_000;
 export interface Word { readonly word: string; readonly why: string }
 
 /** The hypothesis on the arm as it was (`INTAKE-3-CAUSES.md`, A). */

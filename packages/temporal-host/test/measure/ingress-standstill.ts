@@ -9,9 +9,9 @@ import { Client, Connection } from "@temporalio/client";
 
 import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId, setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 
-import { End, gapsOf, runOf } from "./task-rows.ts";
+import { End, gapsOf, runOf, type Run } from "./task-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
-import { keyOf, keyedPublicationOf, paid, publicationOf, standing as model, startOf } from "./throughput-model.ts";
+import { keyOf, keyedPublicationOf, paid, standing as model, startOf } from "./throughput-model.ts";
 import { Workers, address, docker, namespace, output, prepared } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -24,8 +24,8 @@ const endMs = Date.now() + Number(process.env["SECONDS_LEFT"] ?? "1200") * 1_000
 const secondsLeft = (): number => Math.round((endMs - Date.now()) / 1_000);
 const isSmall = process.argv[2] === "small";
 const eighth = 0.125;
-const { leastEvents, validEvents, restarts, needsS } = isSmall ? { leastEvents: 300, validEvents: 300, restarts: 1, needsS: 120 } : { leastEvents: 3_400, validEvents: 3_000, restarts: 2, needsS: 330 };
-/** What the small round finds wrong. */
+const { leastEvents, validEvents, restarts, needsS, spare } = isSmall ? { leastEvents: 300, validEvents: 300, restarts: 1, needsS: 120, spare: 40 } : { leastEvents: 3_400, validEvents: 3_000, restarts: 2, needsS: 330, spare: 100 };
+/** The facts about the arrangement that the small round finds wrong; they alone hold the long jobs back. */
 const faults: string[] = [];
 const tell = (word: "READING" | "RESULT", what: string, told: unknown): void => { console.log(`${isSmall ? "READING SMALL ROUND, NOT A RESULT," : word} ${what} ${typeof told === "string" ? told : JSON.stringify(told)}`); };
 const seconds = (ms: number | null): number | null => ms === null ? null : Math.round(ms / 100) / 10;
@@ -58,14 +58,14 @@ async function arm(wantedS: number): Promise<void> {
       if (outcome !== "committed" && !(await processes.hostView(processInstanceWorkflowId(name, id))).startAnswered) throw new Error("the start is not answered yet");
     };
     /** A refusal for the moment is no answer. */
-    const publish = async (command: ReturnType<typeof publicationOf>): Promise<string> => {
+    const publish = async (command: ReturnType<typeof keyedPublicationOf>): Promise<string> => {
       const answer = await population.command("publish", command);
       if (!("resolution" in answer)) throw new Error(`refused: ${JSON.stringify(answer).slice(0, 80)}`);
       return String((answer.resolution as { readonly kind?: string }).kind);
     };
-    /** Sends until there is an answer, as the platform does. */
-    const answered = async (call: () => Promise<unknown>, over: () => boolean): Promise<boolean> => {
-      while (!over()) { try { await call(); return true; } catch { await sleep(500); } }
+    /** Sends until there is an answer, as the platform does, and counts why there was none yet. */
+    const answered = async (call: () => Promise<unknown>, over: () => boolean, failed: (kind: string) => void): Promise<boolean> => {
+      while (!over()) { try { await call(); return true; } catch (error) { failed(kindOf(error)); await sleep(500); } }
       return false;
     };
     const standing = async (): Promise<{ readonly runId: string; readonly events: number }> => { const { runId, historyLength } = await ingress.describe(); return { runId, events: historyLength }; };
@@ -74,6 +74,10 @@ async function arm(wantedS: number): Promise<void> {
       const what = `C, ${String(wantedS)} s for a Task, restart ${String(restart)}`;
       if (secondsLeft() < needsS) { tell("RESULT", `${what}:`, `DID NOT RUN, ${String(secondsLeft())} s were left`); rows.push({ taskS: wantedS, word: "SAYS NOTHING", lost: 0, readyToMessageS: null }); continue; }
       await docker("update", "--cpu-period", "100000", "--cpu-quota", "-1", workers.names[0]!);
+      // Instances that wait, each for one of the Messages below, before the Run is filled: each start adds Events to it.
+      const free: string[] = [];
+      const left = Array.from({ length: spare }, (_, at) => `s${String(restart)}-${String(at)}`);
+      await Promise.all(Array.from({ length: 6 }, async () => { for (let id = left.pop(); id !== undefined; id = left.pop()) { const own = id; await start(own).then(() => { free.push(own); }, () => undefined); } }));
       let [isFull, count] = [false, 0];
       const fillMs = Date.now();
       const kinds = new Map<string, number>();
@@ -81,7 +85,7 @@ async function arm(wantedS: number): Promise<void> {
         while (!isFull) {
           const id = `f${String(restart)}-${String(count += 1)}`;
           await start(id).catch((error: unknown) => { const kind = kindOf(error); kinds.set(kind, (kinds.get(kind) ?? 0) + 1); });
-          for (const command of [keyedPublicationOf(`to-${id}`, paid, keyOf(id)), publicationOf(`none-${id}`, paid, "nobody")]) {
+          for (const command of [keyedPublicationOf(`to-${id}`, paid, keyOf(id)), keyedPublicationOf(`none-${id}`, paid, keyOf("nobody"))]) {
             const kind = `${command.commandId.slice(0, 4)}: ${await publish(command).catch(kindOf)}`;
             kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
           }
@@ -96,23 +100,29 @@ async function arm(wantedS: number): Promise<void> {
       held = await standing();
       tell("READING", `${what}: filled`, { ...held, messages: 2 * count, seconds: seconds(Date.now() - fillMs), outcomes: Object.fromEntries(kinds) });
 
+      const failures = new Map<string, number>();
       let isOver = false;
       const answers: { readonly kind: "message" | "start"; readonly sentMs: number; readonly atMs: number }[] = [];
       const probing = (async () => {
         const open = new Set<Promise<void>>();
         for (let at = 0; !isOver; at += 1) {
           for (const kind of ["message", "start"] as const) {
-            const [id, sentMs] = [`p${String(restart)}-${kind}-${String(at)}`, Date.now()];
-            const done = answered(() => kind === "start" ? start(id) : publish(publicationOf(id, paid, "nobody")), () => isOver).then((isAnswered) => { if (isAnswered) answers.push({ kind, sentMs, atMs: Date.now() }); }).finally(() => { open.delete(done); });
+            const [id, sentMs, target] = [`p${String(restart)}-${kind}-${String(at)}`, Date.now(), kind === "message" ? free.shift() : undefined];
+            if (kind === "message" && target === undefined) continue;
+            const failed = (why: string): void => { failures.set(`${kind}: ${why}`, (failures.get(`${kind}: ${why}`) ?? 0) + 1); };
+            const done = answered(() => target === undefined ? start(id) : publish(keyedPublicationOf(id, paid, keyOf(target))), () => isOver, failed).then((isAnswered) => { if (isAnswered) { answers.push({ kind, sentMs, atMs: Date.now() }); if (kind === "start") free.push(id); } }).finally(() => { open.delete(done); });
             open.add(done);
           }
           await sleep(3_000);
         }
       })();
+      const isAnswered = (kind: "message" | "start"): boolean => answers.some((each) => each.kind === kind);
+      for (const end = Date.now() + 30_000; Date.now() < end && !(isAnswered("message") && isAnswered("start"));) await sleep(200);
       await sleep(4_000);
       const stopMs = Date.now();
       await docker("stop", "-t", "30", workers.names[0]!);
       const stopped = await standing();
+      const stoppedMs = Date.now();
       await docker("rm", "--force", workers.names[0]!);
       workers.names.length = 0;
       await workers.start(name, 1, () => ({}), eighth);
@@ -122,11 +132,18 @@ async function arm(wantedS: number): Promise<void> {
       await sleep(10_000);
       isOver = true;
       await probing;
-      const run = runOf(stopped.runId, (await client.workflow.getHandle(ingress.workflowId, stopped.runId).fetchHistory()).events ?? []);
-      const gap = gapsOf([run]).filter(({ fromMs, ms }) => fromMs + ms > readyMs || fromMs > stopMs).reduce((most, each) => each.ms > most.ms ? each : most, { run: 0, event: 0, fromMs: stopMs, ms: 0, crosses: false, refused: 0, late: 0, notFetched: 0, failed: 0, hidden: 0 });
-      const firstTask = run.tasks.find(({ end, endMs }) => end === End.Completed && endMs !== null && endMs > readyMs)?.endMs ?? null;
+      const read = { attempt: (await ingress.describe()).raw.pendingWorkflowTask?.attempt ?? 0, atMs: Date.now() };
+      const runs: Run[] = [];
+      for (let runId: string | null = stopped.runId; runId !== null;) {
+        const events: NonNullable<Awaited<ReturnType<typeof ingress.fetchHistory>>["events"]> = (await client.workflow.getHandle(ingress.workflowId, runId).fetchHistory()).events ?? [];
+        runs.push(runOf(runId, events));
+        runId = events.at(-1)?.workflowExecutionContinuedAsNewEventAttributes?.newExecutionRunId ?? null;
+      }
+      const [run, gaps] = [runs[0]!, gapsOf(runs, read)];
+      const gap = gaps.filter(({ fromMs, ms }) => fromMs + ms > readyMs || fromMs > stopMs).reduce((most, each) => each.ms > most.ms ? each : most, { run: 0, event: 0, fromMs: stopMs, ms: 0, crosses: false, refused: 0, late: 0, notFetched: 0, failed: 0, hidden: 0, isOpen: false });
+      const firstTask = runs.flatMap(({ tasks }) => tasks).find(({ end, endMs }) => end === End.Completed && endMs !== null && endMs > readyMs)?.endMs ?? null;
       // Every attempt between the stop and the first completed Task, by its Events and by the number of the one that succeeded.
-      const after = gapsOf([run]).filter(({ fromMs, ms }) => fromMs + ms > stopMs);
+      const after = gaps.filter(({ fromMs, ms }) => fromMs + ms > stopMs);
       const [late, hidden] = [after.reduce((sum, each) => sum + each.late, 0), after.reduce((sum, each) => sum + each.hidden, 0)];
       const lost = firstTask === null ? Math.max(1, late + hidden) : late + hidden;
       const nothing = [...(stopped.events < validEvents ? [`only ${String(stopped.events)} Events`] : []), ...(run.taskS !== wantedS ? [`a Task had ${String(run.taskS)} s`] : [])];
@@ -137,13 +154,14 @@ async function arm(wantedS: number): Promise<void> {
       if (isSmall) {
         const [reached, nobody] = ["to-f", "none"].map((way) => [...kinds].filter(([kind]) => kind.startsWith(way)));
         const most = (found: readonly (readonly [string, number])[] | undefined): string => [...found ?? []].sort(([, left], [, right]) => right - left)[0]?.[0] ?? "none sent";
-        const wrong = [...nothing, ...(firstTask === null ? ["no Task completed after the restart"] : []), ...(message === null ? ["no Message answered"] : []), ...(startAnswer === null ? ["no start answered"] : []),
+        const before = (kind: "message" | "start"): number => answers.filter((each) => each.kind === kind && each.atMs < stopMs).length;
+        const wrong = [...nothing, ...(before("message") === 0 || before("start") === 0 ? ["no Message or no start answered before the stop"] : []),
           ...(most(reached).endsWith(": committed") ? [] : [`Messages to an instance: ${most(reached)}`]), ...(most(nobody).endsWith(": noMatch") ? [] : [`Messages to nobody: ${most(nobody)}`])];
         faults.push(...wrong.map((each) => `${what}: ${each}`));
       }
-      tell("RESULT", `${what}:`, { word: row.word, why: nothing, eventsToRebuild: stopped.events, stopToReadyS: seconds(readyMs - stopMs), readyToFirstTaskS: firstTask === null ? "none" : seconds(firstTask - readyMs), readyToFirstMessageS: row.readyToMessageS ?? "none within three minutes",
+      tell("RESULT", `${what}:`, { word: row.word, why: nothing, eventsToRebuild: stopped.events, stopS: seconds(stoppedMs - stopMs), stopToReadyS: seconds(readyMs - stopMs), readyToFirstTaskS: firstTask === null ? "none" : seconds(firstTask - readyMs), readyToFirstMessageS: row.readyToMessageS ?? "none within three minutes",
         readyToFirstStartS: startAnswer === null ? "none within three minutes" : seconds(startAnswer - readyMs), longestMessageS: seconds(Math.max(0, ...answers.filter(({ kind }) => kind === "message").map(({ sentMs, atMs }) => atMs - sentMs))),
-        longestStartS: seconds(Math.max(0, ...answers.filter(({ kind }) => kind === "start").map(({ sentMs, atMs }) => atMs - sentMs))), lostTasks: lost, lateInHistory: late, withoutEvents: hidden, notFetched: gap.notFetched, noTaskCompletedForS: seconds(gap.ms) });
+        longestStartS: seconds(Math.max(0, ...answers.filter(({ kind }) => kind === "start").map(({ sentMs, atMs }) => atMs - sentMs))), lostTasks: lost, lateInHistory: late, withoutEvents: hidden, notFetched: gap.notFetched, noTaskCompletedForS: seconds(gap.ms), ...gap.isOpen ? { thatStandstillStillLasts: true } : {}, changesOfRun: runs.length - 1, sendersFailedBy: Object.fromEntries([...failures].sort(([, left], [, right]) => right - left).slice(0, 8)) });
     }
   } finally {
     await workers.stop();
