@@ -50,7 +50,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
 
   // Two jobs, since one took 435 of its 600 seconds on a slow runner (2027-01-01). A failure in one part hides nothing in the other.
   assert.match(platformWorkflow, /fail-fast: false\n\s+matrix:\n\s+part: \[engine, product\]\n[\s\S]*PLATFORM_PART: \$\{\{ matrix\.part \}\}\n\s+run: \.\/scripts\/pnpm\.sh run test:pre-push:platform\n/u);
-  assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n[\s\S]*run test:backup-guide:hosted:built\n[\s\S]*run test:calls:hosted:built\n/u);
+  assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n[\s\S]*run test:backup-guide:hosted:built\n[\s\S]*run test:calls:hosted:built\n[\s\S]*run test:sign-in:hosted:built\n/u);
   // A job of its own, since the times that it measures would push the job of the suites past its limit.
   assert.match(postgresqlWorkflow, /^  changes-in-the-lists:\n[\s\S]*?timeout-minutes: 10\n[\s\S]*?run build:platform-postgresql\n[\s\S]*?run test:lists:hosted:built\n/mu);
   assert.match(showcaseWorkflow, /test:pre-push:showcase/u);
@@ -95,8 +95,8 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_clean_1\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_clean_2\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_increments\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_cib_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential_invariance\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_schedule_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_capacity\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_failing\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_silent\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_rebuild\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
   assert.doesNotMatch(uiWorkflow, /test:platform-operations-checkpoint/u);
   assert.doesNotMatch(platformWorkflow, /playwright|chromium|test:ui-quality/iu);
-  assert.doesNotMatch(platformWorkflow, /postgres(?:ql)?:18\.4|BPMN_TEST_POSTGRES_URL/iu);
-  assert.match(postgresqlWorkflow, /postgres:18\.4/u);
+  assert.doesNotMatch(platformWorkflow, /postgres(?:ql)?:\d|BPMN_TEST_POSTGRES_URL/iu);
+  assert.match(postgresqlWorkflow, /postgres:18\.7-bookworm@sha256:/u);
   assert.match(postgresqlWorkflow, /BPMN_TEST_POSTGRES_URL/u);
   assert.doesNotMatch(showcaseWorkflow, /playwright|chromium|test:ui-quality/iu);
   assert.match(showcaseWorkflow, /showcase\/m1-definition-deployment\/\*\*/u);
@@ -132,7 +132,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.equal(matches(root["test:platform-postgresql"] ?? "", /\bbuild:/gu), 1);
   assert.doesNotMatch(root["test:platform-postgresql:built"] ?? "", /(?:^|\s)(?:pnpm\s+)?(?:run\s+)?build(?::|\s)/u);
   assert.equal(root["test:platform-postgresql:built"], "pnpm --filter @bpmn-lean/platform-postgresql-runtime exec node test/run-platform-postgresql-suites.ts");
-  for (const script of ["test:restore:hosted:built", "test:backup-guide:hosted:built", "test:calls:hosted:built", "test:lists:hosted:built"]) {
+  for (const script of ["test:restore:hosted:built", "test:backup-guide:hosted:built", "test:calls:hosted:built", "test:sign-in:hosted:built", "test:lists:hosted:built"]) {
     assert.equal(root[script], `pnpm --filter @bpmn-lean/showcase-m4-incident-operations run ${script}`);
   }
   assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 11);

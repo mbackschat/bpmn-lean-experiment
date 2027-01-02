@@ -52,13 +52,13 @@ export const tablesOfOne = [
 
 /**
  * Stores what is stored of the instance `source` for those with the numbers `first` to `last` in place of its own as well, since reading each of them
- * would take minutes. Their places in the population come `behind` so many others.
+ * would take minutes. Their places in the population come `behind` so many others, and `tables` are those of which something is stored of it.
  */
-export async function copyInstance(runtime: PostgresqlRuntime, source: `${string}-0`, first: number, last: number, behind = 0): Promise<void> {
+export async function copyInstance(runtime: PostgresqlRuntime, source: `${string}-0`, first: number, last: number, behind = 0, tables: readonly string[] = tablesOfOne): Promise<void> {
   const prefix = source.slice(0, -1);
   await runtime.transaction(async (session) => {
     await session.query({ text: "SET LOCAL session_replication_role = replica" });
-    for (const table of tablesOfOne) {
+    for (const table of tables) {
       const { rows } = await session.query({
         text: `SELECT column_name::text AS name, data_type::text AS type FROM information_schema.columns
           WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_identity = 'NO' AND is_generated = 'NEVER' ORDER BY ordinal_position`,

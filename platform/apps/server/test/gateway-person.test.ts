@@ -33,6 +33,7 @@ for (const [name, lines, actor] of [
   ["a name with a comma", withOnly(Person, "Doe, Anna"), { id: "Doe, Anna", groups: ["reviewers"] }],
   ["a name of 255 bytes", withOnly(Person, "a".repeat(255)), { id: "a".repeat(255), groups: ["reviewers"] }],
   ["a list without a group", withOnly(Groups, "[]"), { id: "Anna", groups: [] }],
+  ["an empty groups header, as from a gateway that names groups and found none", withOnly(Groups, ""), { id: "Anna", groups: [] }],
   ["a group twice, which counts once", withOnly(Groups, '["b","a","b"]'), { id: "Anna", groups: ["b", "a"] }],
   ["groups in other letter case, which are others", withOnly(Groups, '["Reviewers","reviewers"]'), { id: "Anna", groups: ["Reviewers", "reviewers"] }],
   ["a group beyond ASCII and with a comma", withOnly(Groups, sent('["Prüfer, Süd"]')), { id: "Anna", groups: ["Prüfer, Süd"] }],
@@ -58,7 +59,7 @@ for (const [name, lines, fault] of [
   ["the person of older histories without a sign-in", withOnly(Person, "demo-user"), "Person"],
   ["the kernel's sign for everybody as the person", withOnly(Person, "*"), "Person"],
   ["no groups", withOnly(Groups), "Groups"],
-  ["an empty groups header", withOnly(Groups, ""), "Groups"],
+  ["groups that are spaces beyond ASCII", withOnly(Groups, sent("\u00a0")), "Groups"],
   ["groups that are no JSON", withOnly(Groups, "reviewers"), "Groups"],
   ["groups with something behind the list", withOnly(Groups, '["reviewers"] x'), "Groups"],
   ["groups as a JSON object", withOnly(Groups, '{"reviewers":true}'), "Groups"],
@@ -88,7 +89,7 @@ for (const [value, groups] of [
   ["a;b|c", ["a;b|c"]],
   [`${"a".repeat(256)}`, null],
   ["reviewers,*", null],
-  ["", null],
+  ["", []],
 ] as const) {
   test(`reads the groups ${JSON.stringify(value.slice(0, 40))} between commas as ${groups === null ? "nobody's" : JSON.stringify(groups)}`, () => {
     assert.deepEqual(read(withOnly(Groups, value), { groupsFormat: GatewayGroupsFormat.Comma }), groups === null ? { fault: SignInFault.Groups } : { actor: { id: "Anna", groups } });

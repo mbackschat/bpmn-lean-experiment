@@ -1,5 +1,6 @@
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { RecoveryCandidatePopulation } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ExecutionPublicationProjectionStatus, ExecutionPublicationStoredValueError } from "./execution-publication-contracts.js";
 import type { ExecutionPublicationHead } from "./execution-publication-contracts.js";
@@ -22,20 +23,12 @@ export const postgresqlStepStatisticsTables: StepStatisticsTables = {
 };
 
 /**
- * The instances that `countStoredSteps` has something to store for: those whose steps nobody has counted up to their head, however far
- * the engine is, and those that count without steps and have no contribution at all. What it stores takes an instance off this
- * list. Steps that contradict the engine are left out, and so is an instance that the totals hold.
+ * Whether `countStoredSteps` has something to store for the registered instance `member`: one whose steps nobody has counted up to their
+ * head, however far the engine is, or one that counts without steps and has no contribution at all. What it stores ends that. Steps
+ * that contradict the engine are left out. It is a value and no join, so that each instance is looked up by its key.
  */
-export const uncountedInstancesSql = `
-  SELECT process.process_instance_id AS candidate_key
-  FROM bpmn_platform.operate_process_instances AS process
-  INNER JOIN bpmn_platform.operate_execution_publications AS execution
-    ON execution.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-    ON occurrence.process_instance_id = process.process_instance_id
-  LEFT JOIN ${postgresqlStepStatisticsTables.contributions} AS contribution
-    ON contribution.process_instance_id = process.process_instance_id
-  WHERE NOT process.counted AND CASE
+export const isUncountedSql = `(
+  SELECT CASE
     WHEN occurrence.status = 'lost' OR (
       (execution.status = 'endedOutside' OR (execution.current_stopped IS NOT NULL AND occurrence.status = 'endedOutside'))
       AND (
@@ -49,7 +42,30 @@ export const uncountedInstancesSql = `
       AND position('"steps":[' in contribution.contribution_json) > 0
     ) IS NOT TRUE
   END
-`;
+  FROM bpmn_platform.operate_execution_publications AS execution
+  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+    ON occurrence.process_instance_id = execution.process_instance_id
+  LEFT JOIN ${postgresqlStepStatisticsTables.contributions} AS contribution
+    ON contribution.process_instance_id = execution.process_instance_id
+  WHERE execution.process_instance_id = member.process_instance_id
+)`;
+
+/**
+ * The instances that the totals do not hold, which are all that run and a few others, in the order of the index over them. Hardly one is
+ * uncounted: whoever writes a page of an instance writes its count too, so only what was stored before the statistics, or lost its
+ * count in a migration, is. To look at all of them each time would take seconds at several hundred thousand.
+ */
+export const instancesOutsideTotals: Omit<RecoveryCandidatePopulation, "family"> = {
+  text: `
+    SELECT process_instance_id, process_id, definition_version, source_sha256, population_ordinal
+    FROM bpmn_platform.operate_process_instances WHERE NOT counted
+  `,
+  key: {
+    columns: "process_id, definition_version, source_sha256, population_ordinal", place: "$2, $3, $4, $5",
+    of: (row) => [row.process_id, row.definition_version, row.source_sha256, row.population_ordinal],
+  },
+  itemKey: (row) => row.process_instance_id as Uint8Array,
+};
 
 type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefinitionVersion }>;
 

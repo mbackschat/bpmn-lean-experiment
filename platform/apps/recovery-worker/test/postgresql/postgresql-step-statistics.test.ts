@@ -260,6 +260,20 @@ if (baseUrl === undefined) {
     assert.deepEqual(await read(), [4, { StartEvent_1: 3, Task_1: 3 }], "the damaged one is left out, and the log names it");
   });
 
+  test("an instance that nobody counted is found in turn among the running ones, also where one look does not see them all", async () => {
+    const ids = ["a", "b", "c", "d", "e"];
+    for (const id of ids) await almostFinished(id, id < "c" ? "Process_0" : undefined);
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const turn = async () => {
+      const looks: string[][] = [];
+      for (let look = 0; look < 3; look += 1) looks.push((await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 2)).map((key) => new TextDecoder().decode(key)));
+      return looks;
+    };
+    assert.deepEqual(await turn(), [[], [], []], "a page of an instance brings its count along");
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_step_contributions WHERE process_instance_id IN ('b', 'e')" });
+    for (let round = 0; round < 2; round += 1) assert.deepEqual(await turn(), [["b"], [], ["e"]]);
+  });
+
   test("many short instances finish at once, and what they wait for each other stays far below the time a lock may take", async (context) => {
     const counts = { "one version": 120, "a version each": 60 } as const;
     for (const versions of ["one version", "a version each"] as const) {

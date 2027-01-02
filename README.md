@@ -27,7 +27,7 @@ If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few mi
 
 ### Open the page to other computers
 
-**Only the computer that runs the stack reaches the page.** Product 2 has no sign-in yet: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that.
+**Only the computer that runs the stack reaches the page.** Started as above, it asks nobody to sign in: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that, or let them [sign in under their own names](docs/SIGN-IN-GUIDE.md), for which the web server below also tells the platform who each one is.
 
 **With a Docker Engine older than 28.0.0, computers in the same network segment may still reach the port,** although it is open at `127.0.0.1` alone ([Docker](https://docs.docker.com/engine/network/port-publishing/)). `docker version` tells yours under **Server**. Update it.
 

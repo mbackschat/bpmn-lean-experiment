@@ -584,6 +584,12 @@ The page Incidents now tells the operations group [how many ended instances are 
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
 
+### People who sign in
+
+A shared server can now take from a web server in front of it who sends each request, so that people work under their own names. The [sign-in guide](../../../docs/SIGN-IN-GUIDE.md) says how to set that up, how to check it, and in which order an installation changes to it. No migration belongs to it.
+
+- **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
+
 ## Tests
 
 The ordinary package loop is database-free:
