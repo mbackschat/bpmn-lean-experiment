@@ -164,7 +164,15 @@ export interface CommandArgs {
   readonly turn: string | null;
   /** The Task Queue of the searches where they follow the rules for a busy part, absent where they go as in the first trial. */
   readonly search?: string;
+  readonly patience?: Patience;
+  /** The instance of which a room just said that it answers again. */
+  readonly back?: string;
 }
+
+/** Rule 11, which a trial shortens: so long somebody must have asked and heard nothing, and so long one waits for an instance that only waits to be rebuilt. */
+export interface Patience { readonly silenceMs: number; readonly waitsMs: number }
+/** The same as today's engine has (`population-silent.ts`, `awaitedLimitMs`). */
+export const patience: Patience = { silenceMs: 600_000, waitsMs: 1_800_000 };
 
 /** What the command did to find its receivers, for the measurement. */
 export interface Effort { readonly looks: number; readonly parts: number; readonly questions: number; readonly again: number; readonly rounds: number; readonly unanswered: number;
@@ -197,6 +205,7 @@ export interface RoomMessage { readonly command: string; readonly waitedMs: numb
 export interface RoomWord { readonly kind: "back" | "over"; readonly waitedMs: number }
 export interface RoomArgs {
   readonly instance: string;
+  readonly patience?: Patience;
   /** Each command with the count at which it would have begun to wait here. */
   readonly waiting: readonly (readonly [command: string, sinceMs: number])[];
   /** The time in which the instance was silent and somebody could ask it, and the time in which it only waited to be rebuilt. */

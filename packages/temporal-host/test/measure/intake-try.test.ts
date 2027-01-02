@@ -193,7 +193,7 @@ test("64 pairs of Message names have 128 parts", () => {
   assert.equal(new Set([paid, confirmed].flatMap((name) => suffixes.map((suffix) => partNumber(name + suffix)))).size, 128);
 });
 
-test("commands share a question to an instance, pause at once at a silent one, and it is asked again until it answers", async () => {
+test("commands share a question to an instance, go to the room of a silent one at once, and ask it again only when the room says that it is back", async () => {
   const look: Look = { name: paid, vars: [] };
   const part = partId("silence", paid);
   const entry: HeldEntry = { instance: "silent", life: 1, revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null };
@@ -208,8 +208,8 @@ test("commands share a question to an instance, pause at once at a silent one, a
     if (isSilent) throw Object.assign(new Error("busy"), { code: 8 });
     return asks.map(() => ({ kind: "waits", life: 1, revision: 1, waits: [["Waits 1 ", 1]], accepts: [] }));
   }), true);
-  const find = (): Promise<Found> => activities.findReceivers({ population: "silence", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look, turn: null, search: "s" });
-  const some = await Promise.all(Array.from({ length: 30 }, find));
+  const find = (back?: string): Promise<Found> => activities.findReceivers({ ...back === undefined ? {} : { back }, population: "silence", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look, turn: null, search: "s" });
+  const some = await Promise.all(Array.from({ length: 30 }, () => find()));
   assert.deepEqual([...new Set(some.map(({ kind }) => kind))], ["later"], "silence is never a no");
   assert.ok(questions < 25, `one command's questions, not those of 30: ${String(questions)}`);
   const before = questions;
@@ -219,10 +219,10 @@ test("commands share a question to an instance, pause at once at a silent one, a
   assert.ok(Date.now() - beganMs < 500);
   isSilent = false;
   await new Promise((resolve) => { setTimeout(resolve, 1_100); });
-  // The first tries it alone; the others pause meanwhile, and then all are heard.
-  const tried = await Promise.all([find(), find(), find()]);
-  assert.deepEqual(tried.map(({ kind }) => kind), ["none", "later", "later"]);
-  const last = await Promise.all(Array.from({ length: 10 }, find));
+  // Only the room asks a silent one, or each Worker process would do so beside it.
+  assert.deepEqual([(await find()).kind, questions], ["later", before]);
+  assert.equal((await find("silent")).kind, "none");
+  const last = await Promise.all(Array.from({ length: 10 }, () => find()));
   assert.deepEqual([...new Set(last.map(({ kind }) => kind))], ["none"]);
   assert.ok(mostAtOnce >= 8, `they share: ${String(mostAtOnce)}`);
 });
@@ -471,6 +471,26 @@ test("a Message to an instance without room is refused and never told that the i
   const again = all.send(keyedPublicationOf("m-2", paid, keyOf("A")));
   await all.until(() => again.answer !== null);
   assert.equal(again.answer?.kind, "committed");
+  all.fine();
+});
+
+test("a stop of an hour does not count as time in which an instance had no room", async () => {
+  const population = "no-room-in-a-stop";
+  const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
+  all.start("A");
+  await all.quiet();
+  const run = all.temporal.run("A")!;
+  while (run.signaled.length < 10_000) run.signaled.push({ name: "filled", args: [], heard: true });
+  const message = all.send(keyedPublicationOf("m", paid, keyOf("A")));
+  const beganMs = all.temporal.now;
+  await all.until(() => all.temporal.now > beganMs + 60_000);
+  all.temporal.now += 3_600_000;
+  const resumedMs = all.temporal.now;
+  await all.until(() => message.answer !== null || all.temporal.now > resumedMs + 60_000);
+  assert.equal(message.answer, null, "it is still tried");
+  run.signaled.length = 0;
+  await all.until(() => message.answer !== null);
+  assert.equal(message.answer?.kind, "committed");
   all.fine();
 });
 

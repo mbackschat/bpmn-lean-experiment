@@ -6,7 +6,7 @@ import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/c
 import { canonicalJson } from "./canonical-json.js";
 
 import { intakeQueue, searchQueue } from "./handler-queue.js";
-import { commandWorkflowId, noEffort, type CommandArgs, type CommandOutcome } from "./intake.js";
+import { commandWorkflowId, noEffort, patience, type CommandArgs, type CommandOutcome } from "./intake.js";
 import { lookOf, populationPort } from "./population-port.js";
 import type { JsonValue } from "./port.js";
 
@@ -22,7 +22,8 @@ export async function acceptMessage(client: Client, population: string, engineQu
   const look = lookOf(read);
   if (look === null) throw new TypeError("the probe takes a Message by its name");
   const workflowId = commandWorkflowId(population, command.commandId);
-  const args: CommandArgs = { population, command: read, look, turn: look.key ?? null, ...isCured ? { search: searchQueue(engineQueue) } : {} };
+  const args: CommandArgs = { population, command: read, look, turn: look.key ?? null, ...isCured ? { search: searchQueue(engineQueue) } : {},
+    ...process.env["INTAKE_SILENCE_MS"] === undefined ? {} : { patience: { ...patience, silenceMs: Number(process.env["INTAKE_SILENCE_MS"]) } } };
   try {
     await client.workflow.start("runIntakeCommand", { workflowId, taskQueue: intakeQueue(engineQueue), args: [args], workflowIdReusePolicy: "REJECT_DUPLICATE", memo: { content: contentOf(command) } });
   } catch (error) {

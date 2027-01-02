@@ -4,7 +4,7 @@ import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowEx
 
 import { closedForGood } from "./closed-chain.js";
 import {
-  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, roomWorkflowId, sidesOf, wantSignal, wayQuery,
+  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, roomWorkflowId, sidesOf, wantSignal, wayQuery,
   type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
 import type { runIntakeKey, runIntakePart, runIntakeRoom } from "./intake-workflows.js";
@@ -18,6 +18,9 @@ const setting = (name: string, otherwise: number): number => Number(process.env[
 const limits: PartLimits = { most: setting("INTAKE_MOST", 700), rest: setting("INTAKE_REST", 500), perSecond: setting("INTAKE_PER_SECOND", 10), brakeMs: setting("INTAKE_BRAKE_MS", 0),
   runEvents: setting("INTAKE_RUN_EVENTS", 0), carries: process.env["INTAKE_CARRIES"] === "1",
   ...setting("INTAKE_BYTES_AN_EVENT", 0) === 0 ? {} : { bytesAnEvent: setting("INTAKE_BYTES_AN_EVENT", 0) }, ...setting("INTAKE_SETTLE_MS", 0) === 0 ? {} : { settleMs: setting("INTAKE_SETTLE_MS", 0) } };
+
+/** Rule 11, shortened by a trial. */
+const ofRooms = { silenceMs: setting("INTAKE_SILENCE_MS", patience.silenceMs), waitsMs: setting("INTAKE_WAITS_MS", patience.waitsMs) };
 
 /** The signposts that this process met; one never becomes a part that holds entries again. */
 const signposts = new Map<string, Children>();
@@ -128,8 +131,10 @@ async function soonAgain<T>(work: () => Promise<T>): Promise<T> {
 
 /** So recently a Worker must have asked for the Tasks of a queue to count as there; one that waits asks again within a minute. */
 const polledMs = 90_000;
+/** `temporal.api.enums.v1`: TIMEOUT_TYPE_SCHEDULE_TO_START. */
+const scheduleToStart = 2;
 /** What the server shows of an instance that did not answer: whether anybody serves it, and whether its own step fails or it only waits for its turn. */
-async function whySilent(client: Client, instance: string): Promise<Asked> {
+export async function whySilent(client: Client, instance: string): Promise<Asked> {
   const { namespace } = client.options;
   const { taskQueue, runId, raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe();
   const { pollers } = await client.workflowService.describeTaskQueue({ namespace, taskQueue: { name: taskQueue, kind: 1 }, taskQueueType: 1 });
@@ -138,7 +143,9 @@ async function whySilent(client: Client, instance: string): Promise<Asked> {
   let read = 0;
   for await (const event of runHistoryBackwards(client, instance, runId, { left: null, leave: () => undefined })) {
     if (event.workflowTaskCompletedEventAttributes != null || (read += 1) > 40) break;
-    if (event.workflowTaskTimedOutEventAttributes != null || (event.workflowTaskFailedEventAttributes != null && !wasGivenBack(event.workflowTaskFailedEventAttributes.failure))) return Asked.Silent;
+    // One that no Worker took within ten seconds because the one that held the Run is gone says nothing of the step itself.
+    const late = event.workflowTaskTimedOutEventAttributes;
+    if ((late != null && late.timeoutType !== scheduleToStart) || (event.workflowTaskFailedEventAttributes != null && !wasGivenBack(event.workflowTaskFailedEventAttributes.failure))) return Asked.Silent;
   }
   return Asked.Waits;
 }
@@ -197,13 +204,12 @@ type Ask = readonly [name: string, publication: Wire];
 type Asks = Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>;
 /** The questions to one instance, kept only while one is under way. */
 const asksTo = new Map<string, Asks>();
-/** An instance that answered nothing for `quietMs`, and when one question may try it again. It never counts as "no". */
-interface Silence { readonly pauseMs: number; readonly againMs: number }
-const silences = new Map<string, Silence>();
-const silenceAfter = (earlier: Silence | undefined): Silence => {
-  const pauseMs = earlier === undefined ? 1_000 : Math.min(30_000, 2 * earlier.pauseMs);
-  return { pauseMs, againMs: Date.now() + pauseMs };
-};
+/**
+ * The instances that answered nothing for `quietMs`, each with the time up to which this process asks it no more unless its room says that it is
+ * back: whoever meets one goes to the room, which alone asks (rule 32). It never counts as "no".
+ */
+const silences = new Map<string, number>();
+const silenceKeptMs = 600_000;
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
 async function asked<T>(client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>): Promise<T | null> {
@@ -266,7 +272,7 @@ class Search {
     const line = asksTo.get(instance) ?? new Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>(async (asks, counts) => {
       const silence = silences.get(instance);
       // Those that waited behind the question that found it silent.
-      if (silence !== undefined && Date.now() < silence.againMs) throw new Later(instance);
+      if (silence !== undefined && Date.now() < silence) throw new Later(instance);
       const untilMs = Date.now() + quietMs;
       try {
         const answer = await asked(this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks));
@@ -275,12 +281,14 @@ class Search {
       } catch (error) {
         // What was refused meanwhile the server's own counter tells.
         if (!(error instanceof Later)) throw error;
-        silences.set(instance, silenceAfter(silence));
+        console.log(`INTAKE ${instance} did not answer a command, ${String(Date.now())}`);
+        if (silences.size > 10_000) silences.clear();
+        silences.set(instance, Date.now() + silenceKeptMs);
         throw new Later(instance);
       }
     }, (answer, at) => answer === null ? null : answer[at] ?? { kind: "again" });
     const silence = silences.get(instance);
-    if (silence !== undefined && (Date.now() < silence.againMs || line.isAsking)) {
+    if (silence !== undefined && (Date.now() < silence || line.isAsking)) {
       this.add({ metSilent: 1 });
       throw new Later(instance);
     }
@@ -471,7 +479,7 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
     enterRoom: async (population, instance, message) => {
       await soonAgain(() => client().workflow.signalWithStart("runIntakeRoom", {
         workflowId: roomWorkflowId(population, instance), taskQueue: Context.current().info.taskQueue, signal: enterSignal, signalArgs: [message],
-        args: [{ instance, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
+        args: [{ instance, patience: ofRooms, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
       }));
     },
     askSilent: async (instance) => {
@@ -481,12 +489,14 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       } catch (error) {
         // Without an answer in its time. Whatever else says that the instance runs no step is silence as well.
         if (!(error instanceof Later)) return error instanceof QueryNotRegisteredError ? Asked.Back : Asked.Silent;
+        console.log(`INTAKE ${instance} did not answer its room, ${String(Date.now())}`);
         return await why(client(), instance);
       }
       silences.delete(instance);
       return Asked.Back;
     },
-    findReceivers: async ({ population, command, look, search: queue }) => {
+    findReceivers: async ({ population, command, look, search: queue, back }) => {
+      if (back !== undefined) silences.delete(back);
       const search = new Search(client(), queue !== undefined, sharesAsks);
       try {
         return await found(search, population, command, look);

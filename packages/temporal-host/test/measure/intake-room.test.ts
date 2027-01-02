@@ -13,7 +13,7 @@ import { keyedPublicationOf, paid, publicationOf } from "./throughput-model.ts";
 Object.assign(process.env, { INTAKE_PER_SECOND: "100000" });
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
-const { createIntakeActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
+const { createIntakeActivities, whySilent } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const { noEffort, partId } = await load("intake") as typeof import("../../src/intake.ts");
@@ -203,3 +203,29 @@ test("a part that nobody opened holds nothing, and one that was closed from outs
   assert.equal((await findBy("never", () => ({ rejected: 5 }), [])).kind, "none");
   assert.equal((await findBy("closed", () => ({ rejected: 5 }), [partId("closed", paid)])).kind, "later");
 });
+
+/** An instance as the server describes it: its last Events from the last one back, whether a Task of it is due, and how long ago each Worker asked for Tasks of its queue. */
+async function whyOf(events: readonly object[], hasTask: boolean, polledAgoMs: readonly number[]): Promise<Asked> {
+  const client = {
+    options: { namespace: "n" },
+    workflow: { getHandle: () => ({ describe: async () => ({ taskQueue: "q", runId: "r", raw: { pendingWorkflowTask: hasTask ? { attempt: 2 } : null } }) }) },
+    workflowService: {
+      describeTaskQueue: async () => ({ pollers: polledAgoMs.map((ms) => ({ lastAccessTime: { seconds: Math.floor((Date.now() - ms) / 1_000), nanos: 0 } })) }),
+      getWorkflowExecutionHistoryReverse: async () => ({ history: { events }, nextPageToken: null }),
+    },
+  };
+  return await whySilent(client as never, "I");
+}
+const [due, begun] = [{ workflowTaskScheduledEventAttributes: {} }, { workflowTaskStartedEventAttributes: {} }];
+/** `temporal.api.enums.v1.TimeoutType`. */
+const timeout = { startToClose: 1, scheduleToStart: 2 } as const;
+for (const [what, expected, events, hasTask, polled] of [
+  ["nobody has asked for its Tasks for over 90 s", silence.away, [due], true, [91_000, 200_000]],
+  ["nobody ever asked", silence.away, [due], true, []],
+  ["it has nothing to do and its Worker does not come to the question", silence.waits, [], false, [30_000]],
+  ["the Worker that held it is gone and the others have not come to it", silence.waits, [due, { workflowTaskTimedOutEventAttributes: { timeoutType: timeout.scheduleToStart } }, due], true, [1_000]],
+  ["a Task of it was only given back", silence.waits, [{ workflowTaskFailedEventAttributes: { failure: { applicationFailureInfo: { type: "GivenBack" } } } }, begun, due], true, [1_000]],
+  ["its step does not come to an end", silence.silent, [due, { workflowTaskTimedOutEventAttributes: { timeoutType: timeout.startToClose } }, begun, due], true, [1_000]],
+  ["its step fails", silence.silent, [due, { workflowTaskFailedEventAttributes: { failure: { message: "no" } } }, begun, due], true, [1_000]],
+  ["a step failed before the last one that succeeded", silence.waits, [due, { workflowTaskCompletedEventAttributes: {} }, begun, due, { workflowTaskFailedEventAttributes: { failure: { message: "no" } } }], true, [1_000]],
+] as const) test(`why an instance does not answer: ${what}`, async () => { assert.equal(await whyOf(events, hasTask, polled), expected); });
