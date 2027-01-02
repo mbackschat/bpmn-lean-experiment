@@ -69,12 +69,12 @@ test("every member is exact: no unknown, missing or loosely typed field is defau
 test("a refusal names the member at fault, a profile by its place, and quotes nothing the deployment holds", () => {
   const marker = "PRIVATE204\nsecond";
   for (const [candidate, message] of [
-    [{ ...deployment, [marker]: true }, 'engine deployment must have exactly the members ["profiles","servedRequirements"]'],
-    [{ ...deployment, profiles: { standard: [], [marker]: false } }, "profile 2 of engine deployment.profiles must be an array of nonempty well-formed relation identifiers"],
-    [{ ...deployment, profiles: { [marker]: [marker, 7] } }, "profile 1 of engine deployment.profiles must be an array of nonempty well-formed relation identifiers"],
-    [{ ...deployment, profiles: { [marker]: [marker, marker] } }, "profile 1 of engine deployment.profiles must not repeat a relation"],
-    [{ ...deployment, profiles: { [`${marker}\ud800`]: [] } }, "profile 1 of engine deployment.profiles must have a nonempty well-formed identifier"],
-    [{ ...deployment, servedRequirements: { ...served, timers: marker } }, "engine deployment.servedRequirements.timers must be a boolean"],
+    [{ ...deployment, [marker]: true }, 'PLATFORM_ENGINE_DEPLOYMENT_JSON must have exactly the members ["profiles","servedRequirements"]'],
+    [{ ...deployment, profiles: { standard: [], [marker]: false } }, "profile 2 of PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles must be an array of nonempty well-formed relation identifiers"],
+    [{ ...deployment, profiles: { [marker]: [marker, 7] } }, "profile 1 of PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles must be an array of nonempty well-formed relation identifiers"],
+    [{ ...deployment, profiles: { [marker]: [marker, marker] } }, "profile 1 of PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles must not repeat a relation"],
+    [{ ...deployment, profiles: { [`${marker}\ud800`]: [] } }, "profile 1 of PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles must have a nonempty well-formed identifier"],
+    [{ ...deployment, servedRequirements: { ...served, timers: marker } }, "PLATFORM_ENGINE_DEPLOYMENT_JSON.servedRequirements.timers must be a boolean"],
   ] as const) {
     assert.throws(() => decodeEngineDeployment(candidate), { name: "EngineDeploymentError", message });
   }

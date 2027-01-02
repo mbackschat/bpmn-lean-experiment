@@ -17,16 +17,16 @@ export const engineDeploymentEnvironmentVariable = "PLATFORM_ENGINE_DEPLOYMENT_J
 
 const capabilities = Object.keys(engineHostRefusalCodes) as EngineHostCapability[];
 
-/** The members a refusal can name. */
+/** The members a refusal can name, each with the setting that holds it, so that an operator finds the line to correct. */
 type DeploymentMember =
-  | "engine deployment"
-  | "engine deployment.profiles"
-  | "engine deployment.servedRequirements"
-  | `engine deployment.servedRequirements.${EngineHostCapability}`
+  | typeof engineDeploymentEnvironmentVariable
+  | "PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles"
+  | "PLATFORM_ENGINE_DEPLOYMENT_JSON.servedRequirements"
+  | `PLATFORM_ENGINE_DEPLOYMENT_JSON.servedRequirements.${EngineHostCapability}`
   | DeploymentProfile;
 
 /** A profile by its place in the catalog, counted from 1 in JavaScript's member order, because its key is a value. */
-type DeploymentProfile = `profile ${number} of engine deployment.profiles`;
+type DeploymentProfile = `profile ${number} of PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles`;
 
 type DeploymentRule =
   | "is required"
@@ -40,7 +40,7 @@ type DeploymentRule =
 
 /** A deployment that cannot be read. Its message names the member at fault and quotes nothing the deployment holds, so it may be shown. */
 export class EngineDeploymentError extends TypeError {
-  constructor(member: typeof engineDeploymentEnvironmentVariable | DeploymentMember, rule: DeploymentRule) {
+  constructor(member: DeploymentMember, rule: DeploymentRule) {
     super(`${member} ${rule}`);
     this.name = "EngineDeploymentError";
   }
@@ -66,12 +66,12 @@ function isIdentifier(value: unknown): value is string {
 }
 
 export function decodeEngineDeployment(value: unknown): EngineDeployment {
-  const record = requireRecord(value, "engine deployment");
-  requireKeys(record, "engine deployment", ["profiles", "servedRequirements"]);
-  const profiles = requireRecord(record.profiles, "engine deployment.profiles");
+  const record = requireRecord(value, "PLATFORM_ENGINE_DEPLOYMENT_JSON");
+  requireKeys(record, "PLATFORM_ENGINE_DEPLOYMENT_JSON", ["profiles", "servedRequirements"]);
+  const profiles = requireRecord(record.profiles, "PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles");
   const catalog: [string, readonly string[]][] = [];
   for (const [index, [profileId, relations]] of Object.entries(profiles).entries()) {
-    const member: DeploymentProfile = `profile ${index + 1} of engine deployment.profiles`;
+    const member: DeploymentProfile = `profile ${index + 1} of PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles`;
     if (!isIdentifier(profileId)) throw new EngineDeploymentError(member, "must have a nonempty well-formed identifier");
     if (!Array.isArray(relations) || !Array.from(relations).every(isIdentifier)) {
       throw new EngineDeploymentError(member, "must be an array of nonempty well-formed relation identifiers");
@@ -79,11 +79,11 @@ export function decodeEngineDeployment(value: unknown): EngineDeployment {
     if (new Set(relations).size !== relations.length) throw new EngineDeploymentError(member, "must not repeat a relation");
     catalog.push([profileId, [...relations]]);
   }
-  const served = requireRecord(record.servedRequirements, "engine deployment.servedRequirements");
-  requireKeys(served, "engine deployment.servedRequirements", capabilities);
+  const served = requireRecord(record.servedRequirements, "PLATFORM_ENGINE_DEPLOYMENT_JSON.servedRequirements");
+  requireKeys(served, "PLATFORM_ENGINE_DEPLOYMENT_JSON.servedRequirements", capabilities);
   for (const capability of capabilities) {
     if (typeof served[capability] !== "boolean") {
-      throw new EngineDeploymentError(`engine deployment.servedRequirements.${capability}`, "must be a boolean");
+      throw new EngineDeploymentError(`PLATFORM_ENGINE_DEPLOYMENT_JSON.servedRequirements.${capability}`, "must be a boolean");
     }
   }
   return {

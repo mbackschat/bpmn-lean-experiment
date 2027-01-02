@@ -32,12 +32,10 @@ export type RecoveryWorkerReadinessOptions = Readonly<{
 }>;
 
 /**
- * Throws unless the database answers with the version and the schema epoch that this Worker is made for, and takes a lease: one
- * that is full, only read or not granted answers a question and yet no family can work with it. The lease is a row of its own, so
- * that it waits for no other.
+ * Throws unless the database takes a lease: one that is full, only read or not granted answers a question and yet no family can
+ * work with it. The lease is a row of its own, so that it waits for no other.
  */
-async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
-  await requireSchemaEpoch(options.runtime);
+async function requireLease(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
   const store = options.leaseStore ?? new PostgresqlRecoveryLeaseStore(options.runtime);
   const itemKey = snapshotNonemptyBytes(options.createReadinessItemKey());
   const queue = await RecoveryQueue.open(store, {
@@ -57,13 +55,14 @@ async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessO
 }
 
 /**
- * `requireRecoveryWorkerStore` for a worker that already works: it throws only where the store refuses, by PostgreSQL's word or by its
+ * The readiness of the store for a worker that already works: it throws only where the store refuses, by PostgreSQL's word or by its
  * contract. One that is slow, cut or away is waited for, however long that lasts. An end would not help it, the failed
  * connections are thrown away, and each family's failure is told where it occurs.
  */
 export async function confirmRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessOptions, "engineRuntime">): Promise<void> {
   try {
-    await requireRecoveryWorkerStore(options);
+    await requireSchemaEpoch(options.runtime);
+    await requireLease(options);
   } catch (error: unknown) {
     const errors: readonly unknown[] = error instanceof AggregateError ? error.errors : [error];
     if (errors.some(isRefusal)) throw error;
@@ -78,7 +77,11 @@ function isRefusal(error: unknown): boolean {
   return state === null ? error instanceof StoreContractError : !passingStates.test(state);
 }
 
-class StoreContractError extends Error {}
+class StoreContractError extends Error {
+  constructor(message: string, readonly diagnosis: FailureDiagnosis = FailureDiagnosis.SharedDatabaseSchema) {
+    super(message);
+  }
+}
 
 async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Promise<void> {
   const result = await runtime.query<ReadinessRow>({
@@ -91,8 +94,10 @@ async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Pr
     `,
   });
   const row = exactlyOne(result.rows);
+  if (decodeInteger(row.server_major) !== 18) {
+    throw new StoreContractError("recovery-worker PostgreSQL readiness contract is not satisfied", FailureDiagnosis.SharedDatabaseVersion);
+  }
   if (
-    decodeInteger(row.server_major) !== 18 ||
     decodeInteger(row.epoch_rows) !== 1 ||
     decodeInteger(row.schema_epoch) !== platformSchemaEpoch
   ) {
@@ -100,11 +105,14 @@ async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Pr
   }
 }
 
-/** Proves only bounded infrastructure health. It never discovers or counts domain work. */
+/** Proves only bounded infrastructure health, and diagnoses what failed as the server does. It never discovers or counts domain work. */
 export async function checkRecoveryWorkerReadiness(
   options: RecoveryWorkerReadinessOptions,
 ): Promise<void> {
-  await requireRecoveryWorkerStore(options);
+  await requireSchemaEpoch(options.runtime).catch((cause: unknown): never => {
+    throw new DiagnosedFailure(cause instanceof StoreContractError ? cause.diagnosis : FailureDiagnosis.SharedDatabaseUnanswered, { cause });
+  });
+  await requireLease(options);
   await options.engineRuntime.ensureConnected().catch((cause: unknown): never => {
     throw new DiagnosedFailure(FailureDiagnosis.EngineConnection, { cause });
   });

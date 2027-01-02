@@ -64,10 +64,10 @@ test("an address needs a word on TLS, and without either the server is this comp
 });
 
 test("an address is a host and a port, not a URL", () => {
-  for (const value of [`https://${secret}:7233`, `${secret}:7233/`, `${secret}:port`, `${secret}:7233:7233`, `${secret}:`, `::1:7233`, ""]) {
+  for (const value of [`https://${secret}:7233`, `${secret}:7233/`, `${secret}:port`, `${secret}:7233:7233`, `${secret}:`, `::1:7233`, `${secret}@temporal:7233`, "temporal:0", "temporal:65536", ""]) {
     for (const TLS of ["on", "off"]) assert.equal(told(() => read({ ADDRESS: value, TLS })), "BPMN_TEMPORAL_ADDRESS must be host:port, without https:// and without a path");
   }
-  for (const value of ["temporal", "temporal:7233", "10.0.0.1:7233", "[::1]:7233"]) assert.equal(read({ ADDRESS: value, TLS: "off" }), null, value);
+  for (const value of ["temporal", "temporal:7233", "10.0.0.1:7233", "temporal:65535", "[::1]:7233", "[::1]"]) assert.equal(read({ ADDRESS: value, TLS: "off" }), null, value);
 });
 
 test("a Task Queue that no Worker can serve is refused with its setting's name and without its value", () => {

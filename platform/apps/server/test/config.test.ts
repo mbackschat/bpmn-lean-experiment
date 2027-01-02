@@ -94,6 +94,12 @@ test("snapshots explicit environment configuration", () => {
   });
 });
 
+test("an IPv6 host stands in brackets in the address that is made of it", () => {
+  for (const [PLATFORM_HOST, publicOrigin] of [["::1", "http://[::1]:3000"], ["127.0.0.1", "http://127.0.0.1:3000"]] as const) {
+    assert.equal(readPlatformServerConfig({ PLATFORM_ENGINE_DEPLOYMENT_JSON, PLATFORM_HOST }).publicOrigin, publicOrigin);
+  }
+});
+
 test("refuses a setting for new timers that is neither active nor held", () => {
   for (const PLATFORM_TIMER_START_DEFAULT of ["", "on", "replaced"]) {
     assert.throws(() => readPlatformServerConfig({ PLATFORM_ENGINE_DEPLOYMENT_JSON, PLATFORM_TIMER_START_DEFAULT }), /PLATFORM_TIMER_START_DEFAULT must be active or held/u);

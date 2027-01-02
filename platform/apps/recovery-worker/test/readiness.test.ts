@@ -54,15 +54,15 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
 });
 
 test("fails readiness for the wrong major, row cardinality, epoch, or lease result", async () => {
-  for (const row of [
-    { server_major: 17, epoch_rows: 1, schema_epoch: platformSchemaEpoch },
-    { server_major: 18, epoch_rows: 2, schema_epoch: platformSchemaEpoch },
-    { server_major: 18, epoch_rows: 1, schema_epoch: 18 },
-    { server_major: 18, epoch_rows: 1, schema_epoch: 24 },
-  ]) {
+  for (const [row, diagnosis] of [
+    [{ server_major: 17, epoch_rows: 1, schema_epoch: platformSchemaEpoch }, FailureDiagnosis.SharedDatabaseVersion],
+    [{ server_major: 18, epoch_rows: 2, schema_epoch: platformSchemaEpoch }, FailureDiagnosis.SharedDatabaseSchema],
+    [{ server_major: 18, epoch_rows: 1, schema_epoch: 18 }, FailureDiagnosis.SharedDatabaseSchema],
+    [{ server_major: 18, epoch_rows: 1, schema_epoch: 24 }, FailureDiagnosis.SharedDatabaseSchema],
+  ] as const) {
     await assert.rejects(
       checkRecoveryWorkerReadiness(readinessFixture(row).options),
-      /readiness/u,
+      (error) => error instanceof DiagnosedFailure && error.diagnosis === diagnosis,
     );
   }
   const fixture = readinessFixture({
@@ -98,9 +98,23 @@ test("a store that PostgreSQL refuses is none to work with, and one that is slow
   for (const slow of passing) {
     for (const options of failing(slow)) {
       await confirmRecoveryWorkerStore(options);
-      await assert.rejects(checkRecoveryWorkerReadiness(options), (error) => error === slow, slow.message);
+      await assert.rejects(checkRecoveryWorkerReadiness(options), (error) => error === slow || (error as Error).cause === slow, slow.message);
     }
   }
+});
+
+test("says which setting to look at where the database gives no answer, and shows nothing of the cause's text", async () => {
+  const { options } = readinessFixture({ server_major: 18, epoch_rows: 1, schema_epoch: platformSchemaEpoch });
+  const cause = new Error("SECRET-7f3a");
+  const failure = await checkRecoveryWorkerReadiness({ ...options, runtime: { query: () => Promise.reject(cause) } as never })
+    .then(() => assert.fail("it was ready"), (error: unknown) => error);
+  assert.ok(failure instanceof DiagnosedFailure);
+  assert.equal(failure.cause, cause);
+  const lines: string[] = [];
+  reportRecoveryWorkerFailure(failure, (line) => lines.push(line));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /PLATFORM_POSTGRESQL_RUNTIME_URL/u);
+  assert.equal(lines[0]!.includes("SECRET"), false, lines[0]);
 });
 
 test("says that the engine refused the connection and which settings to look at, and shows nothing of the cause's text", async () => {

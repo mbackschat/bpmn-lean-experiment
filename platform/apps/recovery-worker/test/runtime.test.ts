@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { TemporalSettingsError } from "@bpmn-lean/platform-engine-gateway";
 import type { RecoveryLoopObserver } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
@@ -96,6 +97,7 @@ test("each wrong setting is told in its own sentence, which names it as the oper
     return lines.join("");
   };
   readRecoveryWorkerConfig(right);
+  assert.equal(readRecoveryWorkerConfig({ ...right, PLATFORM_POSTGRESQL_MAX_CONNECTIONS: "64" }).postgresqlMaxConnections, 64);
   const secret = "SECRET-7f3a";
   const sentences = Object.entries({
     PLATFORM_POSTGRESQL_RUNTIME_URL: secret, PLATFORM_RECOVERY_WORKER_ID: " ", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "4999", PLATFORM_TEMPORAL_NAMESPACE: " ",
@@ -110,6 +112,12 @@ test("each wrong setting is told in its own sentence, which names it as the oper
     assert.match(sentence, new RegExp(`^(?!\\{).*${name}.*\\n$`, "u"));
     assert.equal(sentence.includes(secret), false, name);
   }
+});
+
+test("a file of the connection to Temporal that is no longer readable when it is made is told in the setting's own sentence", () => {
+  const lines: string[] = [];
+  reportRecoveryWorkerFailure(new TemporalSettingsError("PLATFORM_TEMPORAL_TLS_CA_FILE names a file that cannot be read"), (line) => lines.push(line));
+  assert.deepEqual(lines, ["PLATFORM_TEMPORAL_TLS_CA_FILE names a file that cannot be read\n"]);
 });
 
 test("permanent domain failures are reported without aborting siblings", async () => {

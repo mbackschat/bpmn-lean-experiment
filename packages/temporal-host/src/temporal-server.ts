@@ -60,8 +60,14 @@ const settingNames = {
 type Part = keyof typeof settingNames;
 const parts = Object.keys(settingNames) as readonly Part[];
 
-/** What the SDK takes for an address: without a port it takes 7233, and an IPv6 address stands in brackets. */
-const hostAndPort = /^(?:\[[0-9a-fA-F.:]+\]|[^:/\s[\]]+)(?::\d{1,5})?$/u;
+/** What the SDK takes for an address: without a port it takes 7233, and an IPv6 address stands in brackets. A name before an `@` has no meaning there, and may be a secret that the SDK would quote. */
+const hostAndPort = /^(?:\[[0-9a-fA-F.:]+\]|[^:/@\s[\]]+)(?::(?<port>\d{1,5}))?$/u;
+
+function isHostAndPort(address: string): boolean {
+  const read = hostAndPort.exec(address);
+  const port = Number(read?.groups?.port ?? 7233);
+  return read !== null && port >= 1 && port <= 65_535;
+}
 
 /** Whose settings: the Workers' or the platform's. */
 export type TemporalSettingsPrefix = "BPMN_TEMPORAL_" | "PLATFORM_TEMPORAL_";
@@ -82,7 +88,7 @@ export function readTemporalTls(environment: Readonly<Record<string, string | un
     (key.startsWith(`${prefix}TLS`) || key.startsWith(`${prefix}API_KEY`)));
   if (unknown !== undefined) throw new TemporalSettingsError(`${unknown} is no setting; those of a secured connection are ${new Intl.ListFormat("en").format(known)}`);
   const address = environment[`${prefix}ADDRESS`];
-  if (address !== undefined && !hostAndPort.test(address)) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port, without https:// and without a path`);
+  if (address !== undefined && !isHostAndPort(address)) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port, without https:// and without a path`);
   const queue = environment[`${prefix}TASK_QUEUE`];
   const queueRefusal = queue === undefined ? null : engineQueueRefusal(queue);
   if (queueRefusal !== null) throw new TemporalSettingsError(`${prefix}TASK_QUEUE: ${queueRefusal}`);
