@@ -56,6 +56,67 @@ if (baseUrl === undefined) {
     }
   });
 
+  const family = OperatePostgresqlRecoveryFamily.IncidentAction;
+  const untried = async () => textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 1_000)).toSorted();
+  const holdsBack = async () => (await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 1_000)).holdsBack === true;
+  const unanswered = async () => textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listUnansweredActions(300_000));
+
+  test("of the Retries and Releases of one instance only as many are offered as are missing to three without an answer, the oldest first, and every cancellation", async () => {
+    await resetOperateDatabase(runtime);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+    await insertProcess(runtime, "silent", "active");
+    await insertProcess(runtime, "other", "active");
+    // The identifiers run against the order in which the actions were given.
+    const given = Array.from({ length: 200 }, (_, index) => `retry-${String(999 - index)}`);
+    for (const [index, actionId] of given.entries()) {
+      await insertIncidentAction(runtime, actionId, "silent", "reserved", index % 2 === 0 ? "retryIncident" : "releaseHeldStep");
+      await insertIncidentAudit(runtime, index + 1, `event-${actionId}`, actionId);
+    }
+    await insertIncidentAction(runtime, "cancel-incident", "silent", "reserved", "cancelIncidentProcess");
+    await insertIncidentAction(runtime, "cancel-instance", "silent", "reserved", "cancelInstance");
+    await insertIncidentAction(runtime, "elsewhere", "other", "reserved");
+    const always = ["cancel-incident", "cancel-instance", "elsewhere"];
+    for (const [tried, next] of [[0, given.slice(0, 3)], [1, given.slice(1, 3)], [2, given.slice(2, 3)], [3, []]] as const) {
+      if (tried > 0) await insertLease(runtime, given[tried - 1]!, { state: "leased", seconds: 30 });
+      assert.deepEqual(await untried(), [...always, ...next].toSorted(), `${String(tried)} tried`);
+      assert.equal(await holdsBack(), tried < 3, "once three are tried only their answers change the list");
+    }
+    // One that was given up takes none of the three, and neither does one that has its answer. A cancellation that was sent does not count.
+    await insertLease(runtime, given[0]!, { state: "failed", seconds: 0 });
+    assert.deepEqual(await untried(), [...always, given[3]!].toSorted());
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_actions SET state = 'committed' WHERE action_id = $1", values: [Buffer.from(given[1]!)] });
+    await insertLease(runtime, "cancel-instance", { state: "leased", seconds: 30 });
+    assert.deepEqual(await untried(), ["cancel-incident", "elsewhere", given[3]!, given[4]!].toSorted());
+  });
+
+  test("an action whose request is not in the action history is offered after the others of its instance and never lost", async () => {
+    await resetOperateDatabase(runtime);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+    await insertProcess(runtime, "host", "active");
+    for (const actionId of ["a", "b", "c", "d"]) await insertIncidentAction(runtime, actionId, "host", "reserved");
+    for (const [index, actionId] of ["d", "c"].entries()) await insertIncidentAudit(runtime, index + 1, `event-${actionId}`, actionId);
+    assert.deepEqual([await untried(), await holdsBack()], [["a", "c", "d"], true]);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_actions SET state = 'committed' WHERE action_id = $1", values: [Buffer.from("d")] });
+    assert.deepEqual([await untried(), await holdsBack()], [["a", "b", "c"], false]);
+  });
+
+  test("an action without an answer is offered again once its pause or the lease of its Worker is over, also where its instance has three such, and no other one", async () => {
+    await resetOperateDatabase(runtime);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+    await insertProcess(runtime, "host", "active");
+    for (const actionId of ["a-paused", "b-due", "c-left", "d-untried", "e-settled", "f-given-up", "g-under-way"]) {
+      await insertIncidentAction(runtime, actionId, "host", actionId === "e-settled" ? "committed" : "submitting");
+    }
+    await insertLease(runtime, "a-paused", { state: "ready", seconds: 60 });
+    await insertLease(runtime, "b-due", { state: "ready", seconds: -5 });
+    await insertLease(runtime, "c-left", { state: "leased", seconds: -10 });
+    await insertLease(runtime, "e-settled", { state: "ready", seconds: -5 });
+    await insertLease(runtime, "f-given-up", { state: "failed", seconds: 0 });
+    await insertLease(runtime, "g-under-way", { state: "leased", seconds: 30 });
+    assert.deepEqual(await unanswered(), ["c-left", "b-due"]);
+    assert.deepEqual(await untried(), []);
+  });
+
   test("lists an action before its request is in the action history, which may stand still for long", async () => {
     await resetOperateDatabase(runtime);
     await insertProcess(runtime, "host", "active");
@@ -300,7 +361,9 @@ async function insertIncidentAction(
   actionId: string,
   hostingProcessInstanceId: string,
   state: "reserved" | "submitting" | "committed" | "rejected" | "indeterminate",
+  kind: "retryIncident" | "cancelIncidentProcess" | "cancelInstance" | "releaseHeldStep" = "retryIncident",
 ): Promise<void> {
+  const [ofStep, ofHeldStep] = [kind !== "cancelInstance", kind === "releaseHeldStep"];
   await runtime.query({
     text: `
       INSERT INTO bpmn_platform.operate_incident_actions (
@@ -311,18 +374,43 @@ async function insertIncidentAction(
         incident_element_id,
         incident_activation,
         incident_generation,
+        held_step_life,
+        held_step_number,
         action_kind,
         binding_json,
         state,
         result_json
-      ) VALUES ($1, $2, $3, $3, $4, 1, 1, 'retryIncident', '{}', $5, NULL)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '{}', $11, NULL)
     `,
     values: [
       Buffer.from(actionId, "utf8"),
       Buffer.from("actor", "utf8"),
       Buffer.from(hostingProcessInstanceId, "utf8"),
-      Buffer.from("element", "utf8"),
+      ofStep ? Buffer.from(hostingProcessInstanceId, "utf8") : null,
+      ofStep ? Buffer.from("element", "utf8") : null,
+      ofStep ? 1 : null,
+      ofStep && !ofHeldStep ? 1 : null,
+      ofHeldStep ? Buffer.from("life", "utf8") : null,
+      ofHeldStep ? 1 : null,
+      kind,
       state,
+    ],
+  });
+}
+
+/** The lease of an action that was sent once. Its pause or its Worker's time ends in `seconds`. */
+async function insertLease(runtime: PostgresqlRuntime, actionId: string, { state, seconds }: Readonly<{ state: "ready" | "leased" | "failed"; seconds: number }>): Promise<void> {
+  const isLeased = state === "leased";
+  await runtime.query({
+    text: `
+      INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, lease_token, worker_id, lease_expires_at, next_attempt_at, attempt_count, failure_code, failure_evidence)
+      VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'leased' THEN clock_timestamp() + make_interval(secs => $6) END, CASE WHEN $3 = 'ready' THEN clock_timestamp() + make_interval(secs => $6) END, 1, $7, $8)
+      ON CONFLICT (family, item_key) DO UPDATE SET state = excluded.state, lease_token = excluded.lease_token, worker_id = excluded.worker_id, lease_expires_at = excluded.lease_expires_at,
+        next_attempt_at = excluded.next_attempt_at, failure_code = excluded.failure_code, failure_evidence = excluded.failure_evidence
+    `,
+    values: [
+      OperatePostgresqlRecoveryFamily.IncidentAction, Buffer.from(actionId, "utf8"), state, isLeased ? "00000000-0000-4000-8000-000000000001" : null, isLeased ? Buffer.from("worker") : null,
+      seconds, state === "failed" ? "unrecoverableKey" : null, state === "failed" ? Buffer.from("evidence") : null,
     ],
   });
 }

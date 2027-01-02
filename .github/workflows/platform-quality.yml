@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/platform-quality.yml"
+      - ".github/workflows/platform-postgresql-quality.yml"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
@@ -31,6 +32,7 @@ on:
       - main
     paths:
       - ".github/workflows/platform-quality.yml"
+      - ".github/workflows/platform-postgresql-quality.yml"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"

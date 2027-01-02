@@ -131,8 +131,10 @@ if (baseUrl === undefined) {
     "instances without an answer": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: unsettledReadingsSql("instances.reading"), values: [1] })).rows],
     "instances unread for longest": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: longestUnreadSql("instances.reading"), values: [1] })).rows],
     "incident actions": [0, operate(IncidentAction)],
+    "incident actions without an answer": [0, (over: PostgresqlRuntime) => { const source = new PostgresqlOperateRecoveryCandidateSource(over); return async () => await source.listUnansweredActions(300_000); }],
     "incident audit": [0, operate(IncidentAudit)],
     completions: [0, work(WorkPostgresqlRecoveryFamily.WorkCompletion)],
+    "completions without an answer": [0, (over: PostgresqlRuntime) => { const source = new PostgresqlWorkRecoveryCandidateSource(over); return async () => await source.listUnansweredCompletions(300_000); }],
     "work audit": [0, work(WorkPostgresqlRecoveryFamily.WorkAudit)],
     "confirmed registrations": [0, definitions(DefinitionsRecoveryFamily.ConfirmedRegistration)],
     "direct starts": [0, definitions(DefinitionsRecoveryFamily.DirectStart)],
@@ -140,7 +142,7 @@ if (baseUrl === undefined) {
   } as const;
 
   /** How many pages of the database the statements of `list` read, of its first page and of the one that goes on after it. */
-  const pagesRead = async ([found, list]: (typeof lists)[keyof typeof lists]): Promise<number> => {
+  const pagesRead = async ([found, list]: readonly [number, (over: PostgresqlRuntime) => () => Promise<Readonly<{ length: number }>>]): Promise<number> => {
     const asked: PostgresqlQuery[] = [];
     const ask = list({ query: async (query: PostgresqlQuery) => { asked.push(query); return await runtime.query(query); } } as unknown as PostgresqlRuntime);
     for (let turn = 0; turn < 2; turn += 1) assert.equal((await ask()).length, found);
@@ -174,5 +176,31 @@ if (baseUrl === undefined) {
     for (const [name, pages] of Object.entries(after)) {
       assert.ok(pages <= before[name]! * 1.5 + 20, `${name} read ${String(before[name])} pages beside ${String(few)} finished items and ${String(pages)} beside ${String(many)}`);
     }
+  });
+
+  test("the actions of one instance are read once at each look, however many it has", async (context) => {
+    const [fewest, most] = [2_500, 10_000];
+    const undecided = async (first: number, last: number) => {
+      await fill(first, last, `INSERT INTO ${p}.operate_incident_actions (action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+          incident_activation, incident_generation, action_kind, binding_json, state, result_json)
+        SELECT ${id("open-")}, ${bytes("'actor'")}, ${bytes("'silent'")}, ${bytes("'silent'")}, ${bytes("'Task'")}, 1, 1, 'retryIncident', repeat('x', 400), 'reserved', NULL FROM ${numbers}`);
+      await fill(first, last, `INSERT INTO ${p}.operate_incident_action_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id, reading_owed)
+        SELECT 1000000 + number, ${id("open-e-")}, ${id("open-")}, 'reserved', 'x', true, ${bytes("'silent'")}, false FROM ${numbers}`);
+      await runtime.query({ text: `VACUUM (ANALYZE) ${p}.operate_incident_actions, ${p}.operate_incident_action_audit_outbox` });
+      const { rows: [counted] } = await runtime.query({ text: `SELECT count(*)::int AS open FROM ${p}.operate_incident_actions WHERE state = 'reserved'` });
+      assert.equal(counted!.open, last);
+    };
+    const readAll = async () => {
+      const began = performance.now();
+      const pages = await pagesRead([3, operate(IncidentAction)]);
+      return { pages, ms: Math.round(performance.now() - began) };
+    };
+    await undecided(1, fewest);
+    const before = await readAll();
+    await undecided(fewest + 1, most);
+    const after = await readAll();
+    context.diagnostic(JSON.stringify({ evidence: "actions-of-one-instance", undecided: [fewest, most], before, after }));
+    // Four times as many take four times the pages. Were each compared with the others, they would take sixteen times as many.
+    assert.ok(after.pages <= before.pages * 4.5 + 20, `${String(before.pages)} pages with ${String(fewest)} actions and ${String(after.pages)} with ${String(most)}`);
   });
 }

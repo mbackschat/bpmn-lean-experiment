@@ -226,7 +226,7 @@ test("answers a type error of the work as an internal failure and only one of th
 
 test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says what is known", async () => {
   const caused = new WorkTaskNotKnownError(new TypeError("damaged"));
-  const unread = "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is.";
+  const unread = "This task cannot be read at the moment. Nothing was changed, and a claim on it stays as it is. Try again in a moment.";
   const notFound = "This task was not found. It may be done already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
   const tooEarly = "This task was not found, and the engine knows no such Process instance. Check the address. The platform found its engine less than an hour ago, so it cannot say for certain yet that there is none: once the hour is over, it can.";
   const notRecorded = "The Process instance of this task runs, but the platform has not taken it up yet. Try again in a few minutes. If that does not help, ask an operator.";
@@ -471,6 +471,13 @@ test("the freeing of a task tells each of its ends, and why a claim stays while 
   const before = asked.length;
   assert.deepEqual([(await answerTo({}, freeing({ taskId, generation: 1 })))?.status, (await answerTo({}, freeing(undefined, "GET")))?.status], [400, 405]);
   assert.equal(asked.length, before);
+});
+
+test("a completion beside one that is on its way is told so, and how to learn the end of that one", async () => {
+  const answer = await createRoutes({ completeTask: async () => ({ kind: "completionUnderway" }) }).handle(structuredCompletionRequest('{"riskFlags":[]}'));
+  const { error } = await answer?.json() as { error: { code: string; message: string } };
+  assert.deepEqual([answer?.status, error.code], [409, "completionUnderway"]);
+  assert.match(error.message, /^An earlier completion of this task is on its way.* This one was not stored, and nothing of it was sent\. .*under its own action ID/u);
 });
 
 test("maps structured validation issues to the closed 422 Work error", async () => {

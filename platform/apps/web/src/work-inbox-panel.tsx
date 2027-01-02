@@ -76,7 +76,6 @@ export function WorkInboxPanel({
     queryKey: listKey,
     queryFn: () => api.listTasks(find),
     refetchOnWindowFocus: false,
-    retry: false,
   });
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,

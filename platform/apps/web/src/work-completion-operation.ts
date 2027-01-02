@@ -251,7 +251,7 @@ export function resolveCompletionError(
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
       : needsChanged(operation, error)
       ? { kind: WorkCompletionViewKind.NotAccepted, message: changedNeedsMessage, submitAgain: true }
-      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error, operation.request), submitAgain: error.status === 503 || error.status === 413 },
+      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error, operation.request), submitAgain: error.status === 503 || error.status === 413 || error.code === "completionUnderway" },
   };
 }
 
@@ -284,6 +284,11 @@ function excessNote(request: WorkCompletionRequest): string {
 }
 
 function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRequest): string {
+  if (error.code === "completionUnderway") {
+    return "An earlier completion of this task is on its way, and the platform goes on with it by itself. " +
+      `Nothing of this one was sent${completesWithoutEntries(request) ? "" : ", and what you entered is still on this page"}. ` +
+      "If the engine takes the earlier one, the task leaves the list. If it refuses it, the task stays and you can complete it again here. Action history under Operations tells how it ended.";
+  }
   switch (error.status) {
     case 404:
     case 409:
@@ -294,7 +299,7 @@ function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRe
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:
-      return "Completion was not accepted because the current state of this task cannot be read now. Nothing was sent; try again in a moment.";
+      return `Completion was not accepted because this task cannot be read at the moment. Nothing was sent${completesWithoutEntries(request) ? "" : ", and what you entered is still on this page"}. Once it can be read again, complete it again.`;
     default:
       return "Completion was not accepted by the Work API.";
   }

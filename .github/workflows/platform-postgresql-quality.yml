@@ -74,9 +74,14 @@ concurrency:
 
 jobs:
   postgresql-quality:
-    name: PostgreSQL quality
+    name: PostgreSQL quality (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # By owned contract: what the modules, the migration and the server keep in the database, and what goes on by itself, with the whole installations.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [modules, recovery]
     env:
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     services:
@@ -126,25 +131,27 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Verify Product 2 PostgreSQL
+        env:
+          POSTGRESQL_PART: ${{ matrix.part }}
         run: ./scripts/pnpm.sh run test:pre-push:platform-postgresql
 
       # Uses what the step before built, beside a Temporal server of its own.
       - name: Verify the restore of either database
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'recovery' }}
         run: ./scripts/pnpm.sh run test:restore:hosted:built
 
       # Starts two servers of its own from the image of the service above, one of them without anything of the platform.
       - name: Verify the commands of the backup guide
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'recovery' }}
         timeout-minutes: 3
         run: ./scripts/pnpm.sh run test:backup-guide:hosted:built
 
       - name: Verify the calls between files
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'recovery' }}
         run: ./scripts/pnpm.sh run test:calls:hosted:built
 
       - name: Verify the work of two people behind a gateway
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'recovery' }}
         run: ./scripts/pnpm.sh run test:sign-in:hosted:built
 
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.

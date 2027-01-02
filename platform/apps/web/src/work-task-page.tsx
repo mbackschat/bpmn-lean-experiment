@@ -76,8 +76,8 @@ function CompletionState({
     case WorkCompletionViewKind.Indeterminate:
       return (
         <div className={styles.completionState} role="status">
-          <p>Completion is indeterminate. Retry the exact completion request.</p>
-          <Button everyPress ref={retryRef} onPress={onRetry}>Retry completion</Button>
+          <p>The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself. Ask again how it stands: nothing is done twice.</p>
+          <Button everyPress ref={retryRef} onPress={onRetry}>Ask again</Button>
         </div>
       );
     case WorkCompletionViewKind.Rejected:

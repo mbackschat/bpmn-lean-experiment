@@ -4,7 +4,7 @@ import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 import type { HistoryCompleteness, HistoryMark, IncidentAuditEvent, IncidentAuditSubject, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { Button, DataTable, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
-import { auditedSubjectLabel, unknownIncidentOutcomeText } from "./incident-action-operation.ts";
+import { auditedSubjectLabel, refusedIncidentActionText, unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
 import { historyRows, joinedHistory } from "./history-rows.ts";
 import { LatestRequest } from "./latest-request.ts";
@@ -174,8 +174,9 @@ export function incidentHistoryRow(event: IncidentAuditEvent): ActionRow {
     case "cancelInstance": action = "Cancel process"; break;
     case "releaseHeldStep": action = "Allow one more attempt"; break;
   }
+  const refused = event.outcome === "rejected" ? refusedIncidentActionText(event.actionKind) : null;
   return { ...event, action,
-    outcome: event.outcome === "outcomeUnknown" ? `Outcome unknown. ${unknownIncidentOutcomeText(event.actionKind)}` : outcomeLabel(event.outcome),
+    outcome: refused !== null ? `${outcomeLabel("rejected")}. ${refused}` : event.outcome === "outcomeUnknown" ? `Outcome unknown. ${unknownIncidentOutcomeText(event.actionKind)}` : outcomeLabel(event.outcome),
     technical: event };
 }
 

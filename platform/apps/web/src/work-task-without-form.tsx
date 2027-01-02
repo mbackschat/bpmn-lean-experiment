@@ -1,6 +1,7 @@
 import type { PublicCalledProcess, PublicEmptyCompletion, PublicFormValue, PublicTakenOverValue, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
+import { failureSentence } from "./failure-sentence.ts";
 import { workTaskRowId } from "./work-task-row.ts";
 import styles from "./work-inbox.module.css";
 import type { WorkApiClient } from "./work-tasks-api.ts";
@@ -84,13 +85,16 @@ function hasForm({ task: { metadata }, catalogPresentation }: PublicWorkTask): b
 
 /**
  * Claims a task unless nobody can complete it here, which its detail tells and the list does not. Where that holds only for
- * the moment, the first press says so and the next one claims; `told` keeps the rows of which it was said. A detail that
- * cannot be read keeps nobody from the claim.
+ * the moment, or the detail cannot be read, the first press says so and the next one claims; `told` keeps the rows of which
+ * it was said. A claim behind a failed reading would wait for the same silent engine once more before the person hears of it.
  */
 export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "claim">, task: PublicWorkTask, actionId: string, told: Set<string>): Promise<WorkClaimResult> {
   const row = workTaskRowId(task);
-  const detail = hasForm(task) || told.has(row) ? null : await api.getTask(task.task.id).catch(() => null);
   const name = task.task.name ?? task.task.id.elementId;
+  const detail = hasForm(task) || told.has(row) ? null : await api.getTask(task.task.id).catch((error: unknown) => {
+    told.add(row);
+    throw new Error(`${name} is not claimed yet. ${failureSentence(error)} To claim it without reading it, choose Claim again.`, { cause: error });
+  });
   switch (detail?.emptyCompletion?.kind) {
     case "refused":
       throw new Error(`${name} was not claimed. ${missingFormText}`);

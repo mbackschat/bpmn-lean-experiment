@@ -17,7 +17,9 @@ import {
   IncidentActionView,
   endedIncidentActionNotices,
   incidentActionLabel,
+  openIncidentActionMessage,
   incidentActionView,
+  rejectedIncidentActionMessage,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
   rootProcessOverMessage,
@@ -130,7 +132,7 @@ export function IncidentDetailWorkspace({
         return;
       case "indeterminate":
         setActionNotice({
-          message: `${incidentActionLabel(result.interaction.kind)} outcome is indeterminate. Submit the exact action again.`,
+          message: openIncidentActionMessage(result.interaction.kind),
           retryable: true,
           checking: false,
           view: IncidentActionView.Indeterminate,
@@ -168,7 +170,7 @@ export function IncidentDetailWorkspace({
       return;
     }
     await showCurrentIncident(
-      `${incidentActionLabel(result.interaction.kind)} rejected with ${engineResult.kind === "semantic" ? engineResult.outcome : engineResult.kind}.`,
+      rejectedIncidentActionMessage(result.interaction.kind, engineResult),
       incidentActionView(result, true),
     );
   }

@@ -329,7 +329,7 @@ function requireCompletionResult(action: StoredWorkCompletionAction): WorkComple
   return structuredClone(action.result);
 }
 
-function indeterminateResult(binding: WorkCompletionBinding): WorkCompletionResult {
+export function indeterminateResult(binding: WorkCompletionBinding): WorkCompletionResult {
   return {
     state: "indeterminate",
     actionId: binding.actionId,

@@ -135,6 +135,7 @@ import type {
 import { FailingFamilies } from "./failing-families.js";
 import { createRecoveryFailureReporter } from "./recovery-failure-reporter.js";
 import type { RecoveryFailureFamily } from "./recovery-failure-reporter.js";
+import { sendingShares } from "./sending-shares.js";
 import {
   RecoveryWorkerRuntime,
 } from "./runtime.js";
@@ -260,6 +261,7 @@ function createDomainRecoveryLoops(
     retryDelayMs: config.retryDelayMs,
     concurrency: config.concurrencyPerFamily,
     readingsAtOnce: config.readingsAtOnce,
+    sendingsAtOnce: config.sendingsAtOnce,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
     confirmStore: async () => { await confirmRecoveryWorkerStore(storeCheck(database, config, store)); },
@@ -522,10 +524,10 @@ function createDomainRecoveryBindings(
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
       neededBy: null,
-      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
-        OperatePostgresqlRecoveryFamily.IncidentAction,
-        config.candidateLimit,
-      ),
+      shares: sendingShares({
+        listUntried: async () => await operateCandidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, config.candidateLimit),
+        listUnanswered: async () => await operateCandidates.listUnansweredActions(longestLeaseWaitMs(config)),
+      }, config),
       handle: async (lease, context) => await handleIncidentActionRecovery(
         incidentReconciliation,
         lease.itemKey,
@@ -617,10 +619,10 @@ function createDomainRecoveryBindings(
       family: RecoveryWorkerFamily.WorkCompletion,
       // A deadline in the engine can overtake the completion, but the platform does not know its date.
       neededBy: null,
-      listCandidateKeys: async () => await workCandidates.listCandidateKeys(
-        WorkPostgresqlRecoveryFamily.WorkCompletion,
-        config.candidateLimit,
-      ),
+      shares: sendingShares({
+        listUntried: async () => await workCandidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, config.candidateLimit),
+        listUnanswered: async () => await workCandidates.listUnansweredCompletions(longestLeaseWaitMs(config)),
+      }, config),
       handle: workCompletion.handle.bind(workCompletion),
     },
     {

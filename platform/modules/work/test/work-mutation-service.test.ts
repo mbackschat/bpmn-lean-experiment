@@ -352,7 +352,7 @@ test("two completion actions racing one claim reserve once and call the host onc
     const winner = harness.service.completeTask("complete-1", completionRequest());
     await new Promise<void>((resolve) => setImmediate(resolve));
     const loser = await harness.service.completeTask("complete-2", completionRequest());
-    assert.deepEqual(loser, { kind: "conflict" });
+    assert.deepEqual(loser, { kind: "completionUnderway" });
     assert.equal(harness.completionCalls, 1);
     releaseHost?.();
     const winnerResult = await winner;
@@ -636,7 +636,8 @@ test("a repeat the instance did not take leaves a lost answer uncertain", async 
       assert.equal(result.kind === "result" ? result.result.state : result.kind, "indeterminate");
     }
     assert.equal(calls, 3);
-    assert.deepEqual(await harness.service.completeTask("complete-2", completionRequest()), { kind: "conflict" });
+    assert.deepEqual(await harness.service.completeTask("complete-2", completionRequest()), { kind: "completionUnderway" });
+    assert.equal(calls, 3, "nothing of the second one was sent");
   } finally {
     await harness.close();
   }

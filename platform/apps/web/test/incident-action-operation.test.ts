@@ -15,14 +15,19 @@ import {
   IncidentActionOperation,
   IncidentActionView,
   auditedIncidentOutcomeLabel,
+  rejectedIncidentActionMessage,
   endedIncidentActionNotices,
   incidentActionView,
+  openIncidentActionMessage,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
   rootProcessOverMessage,
   unknownIncidentActionMessage,
 } from "../src/incident-action-operation.ts";
 import { IncidentOperationsApiClient, IncidentOperationsApiError } from "../src/incident-operations-api.ts";
+import { loadPart } from "./page-part.ts";
+
+const { incidentHistoryRow } = await loadPart<Pick<typeof import("../src/action-history-stream.tsx"), "incidentHistoryRow">>("action-history-stream.tsx");
 
 test("an action on a step whose instance was over tells how it ended, and of one that stopped without an end that it stopped", () => {
   assert.equal(rootProcessOverMessage("completed"), "Rejected, no longer current. The root Process is completed.");
@@ -92,6 +97,18 @@ test("clears only terminal actions and never presents processClosed rejection as
   assert.deepEqual(await operation.submit(), rejected);
   assert.equal(operation.hasRetainedAction, false);
   assert.equal(incidentActionView(rejected, true), IncidentActionView.RejectedNoLongerCurrent);
+});
+
+test("whoever cancelled by an incident that was over is told that nothing was cancelled and what cancels the instance", () => {
+  const way = "Cancel Process on the page of the instance cancels it.";
+  assert.equal(rejectedIncidentActionMessage("cancelIncidentProcess", { kind: "semantic", outcome: "rejected" }),
+    `Cancel Process cancelled nothing. This failure of the step had ended in another way by then, as by a Retry, and the Process instance runs on. ${way}`);
+  assert.equal(rejectedIncidentActionMessage("cancelIncidentProcess", { kind: "semantic", outcome: "unsupported" }), "Cancel Process rejected with unsupported.");
+  assert.equal(rejectedIncidentActionMessage("retryIncident", { kind: "semantic", outcome: "rejected" }), "Retry rejected with rejected.");
+  const inHistory = `It cancelled nothing, mostly because the step's failure had ended in another way by then, as by a Retry. If the instance still runs, ${way}`;
+  assert.equal(auditedIncidentOutcomeLabel({ actionKind: "cancelIncidentProcess", outcome: "rejected" }), `rejected. ${inHistory}`);
+  const event = { actionKind: "cancelIncidentProcess", outcome: "rejected" } as unknown as Parameters<typeof incidentHistoryRow>[0];
+  assert.equal(incidentHistoryRow(event).outcome, `Not applied. ${inHistory}`);
 });
 
 test("an action whose outcome nobody can tell any more ends as neither rejected nor successful, and leaves room for another", async () => {
@@ -319,3 +336,10 @@ function answering(...script: readonly Answer[]) {
   );
   return { operation, sent };
 }
+
+test("whoever waits for an undecided action learns that the platform sends it, what may go first, and that a cancellation does not wait for it", () => {
+  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start.";
+  const beside = "Other Retries and permissions for this Process instance may go first. Cancel Process on the page of the instance does not wait for it.";
+  assert.equal(openIncidentActionMessage("retryIncident"), `Retry outcome is indeterminate. ${sent} ${beside} Submit the exact action again to ask how it stands.`);
+  assert.equal(openIncidentActionMessage("cancelIncidentProcess"), `Cancel Process outcome is indeterminate. ${sent} Submit the exact action again to ask how it stands.`);
+});

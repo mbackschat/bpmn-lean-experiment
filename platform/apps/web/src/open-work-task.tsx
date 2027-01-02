@@ -63,7 +63,6 @@ export function OpenWorkTask({
   const linked = useQuery({
     queryKey: ["work", "linked-task", rowId],
     queryFn: linkedId === null ? skipToken : () => api.getTask(linkedId),
-    retry: false,
   });
   const selected = own ?? (linked.data !== undefined && isClaimedAs(linked.data.workTask, rowId) ? linked.data.workTask : null);
   useEffect(() => { setHeld(selected); }, [selected]);

@@ -16,6 +16,8 @@ import {
   validatePublicOrigin,
 } from "./public-origin.js";
 import type { ValidatedPublicOrigin } from "./public-origin.js";
+import { RequestTime, engineShare } from "./request-time.js";
+import type { WaitingRequest } from "./request-time.js";
 import type { SignIn } from "./sign-in.js";
 
 /**
@@ -45,6 +47,7 @@ export type PlatformHttpServerOptions = Readonly<{
   reportInternalFailure: InternalFailureReporter;
   reportUnreadable?: UnreadableRequestReporter;
   answerLimitMs?: number;
+  requestTime?: RequestTime;
   unanswered?: UnansweredReply;
   /** What names the web build the server serves, which every answer under `/api` then carries. */
   webBuild?: string | null;
@@ -73,6 +76,7 @@ export function createPlatformHttpServer(
     reportInternalFailure: options.reportInternalFailure,
     reportUnreadable: options.reportUnreadable ?? (() => undefined),
     answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
+    ...(options.requestTime === undefined ? {} : { requestTime: options.requestTime }),
     ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
     webBuild: options.webBuild ?? null,
   });
@@ -87,6 +91,8 @@ export function createPlatformHttpServerFromValidatedOrigin(
     reportInternalFailure: InternalFailureReporter;
     reportUnreadable: UnreadableRequestReporter;
     answerLimitMs: number;
+    /** Told how long the person of each request waits, for whatever its routes ask the engine. */
+    requestTime?: RequestTime;
     unanswered?: UnansweredReply;
     webBuild: string | null;
   }>,
@@ -95,7 +101,7 @@ export function createPlatformHttpServerFromValidatedOrigin(
   const openRoutes = snapshotRoutes(options.openRoutes);
   const personal = options.personal === null ? null : { ...options.personal, routes: snapshotRoutes(options.personal.routes) };
   const reportInternalFailure = options.reportInternalFailure;
-  const { answerLimitMs, unanswered = () => null, webBuild, reportUnreadable } = options;
+  const { answerLimitMs, requestTime = new RequestTime(), unanswered = () => null, webBuild, reportUnreadable } = options;
   const server = new PlatformHttpServer();
   server.on("request", (incoming, outgoing) => {
     // Set before anything is answered, so that every answer has it, a failure's too.
@@ -107,6 +113,7 @@ export function createPlatformHttpServerFromValidatedOrigin(
       reportInternalFailure,
       reportUnreadable,
       answerLimitMs,
+      requestTime,
       unanswered,
       incoming,
       outgoing,
@@ -153,6 +160,7 @@ async function serveIncomingRequest(
   reportInternalFailure: InternalFailureReporter,
   reportUnreadable: UnreadableRequestReporter,
   answerLimitMs: number,
+  requestTime: RequestTime,
   unansweredReply: UnansweredReply,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
@@ -179,8 +187,9 @@ async function serveIncomingRequest(
       return;
     }
     body = isRead(incoming.method) ? null : requestBody(incoming);
-    request = createFetchRequest(url, incoming, body, signal, personal?.signIn.ownHeaders ?? noHeaders);
-    const response = await answerWithin(answerLimitMs, incoming, answerOf(openRoutes, personal, request, incoming, outgoing), report)
+    const asked = createFetchRequest(url, incoming, body, signal, personal?.signIn.ownHeaders ?? noHeaders);
+    request = asked;
+    const response = await answerWithin(answerLimitMs, requestTime, incoming, () => answerOf(openRoutes, personal, asked, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     body?.discard();
     await writeFetchResponse(incoming, response, outgoing, over);
@@ -233,15 +242,18 @@ async function answerOf(
  */
 async function answerWithin(
   limitMs: number,
+  requestTime: RequestTime,
   incoming: IncomingMessage,
-  work: Promise<Response | null>,
+  answer: () => Promise<Response | null>,
   reportLate: (error: unknown) => void,
 ): Promise<Response | null> {
   let expire!: () => void;
   const expired = new Promise<typeof unanswered>((resolve) => { expire = () => { resolve(unanswered); }; });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const waiting: WaitingRequest = { untilMs: 0 };
   const begin = (): void => {
     clearTimeout(timer);
+    waiting.untilMs = performance.now() + limitMs * engineShare;
     timer = setTimeout(() => {
       // The stream still flows, so the client is slow with its body, for which Node has a limit of its own
       // (`Server.requestTimeout`). One that no route reads at the moment does not flow, and has this limit.
@@ -251,10 +263,12 @@ async function answerWithin(
   };
   begin();
   incoming.on("data", begin).on("end", begin);
+  const work = requestTime.within(waiting, answer);
   try {
-    const answer = await Promise.race([work, expired]);
-    if (answer !== unanswered) return answer;
+    const first = await Promise.race([work, expired]);
+    if (first !== unanswered) return first;
   } finally {
+    waiting.untilMs = Infinity;
     incoming.off("data", begin).off("end", begin);
     clearTimeout(timer);
   }

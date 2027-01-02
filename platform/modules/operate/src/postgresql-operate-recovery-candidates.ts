@@ -1,6 +1,6 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { columnKey, isHistoryDueSql, isOpenSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, isHistoryDueSql, isOpenSql, latelyActedOnSql, RecoveryCandidatePager, unansweredAtOnce, unansweredItemsSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
@@ -31,16 +31,6 @@ const sentMessagesKey = new TextEncoder().encode("messages");
 const historyDeletionKey = new TextEncoder().encode("deletion");
 const instanceDeletionKey = new TextEncoder().encode("instances");
 
-/**
- * The actions that are not decided. None waits for the action history, which can stand still for days at an event that cannot be read: a
- * cancellation held back until then would end an instance that somebody has repaired meanwhile.
- */
-const undecidedActionsSql = `
-  SELECT action_id AS candidate_key
-  FROM bpmn_platform.operate_incident_actions
-  WHERE state IN ('reserved', 'submitting', 'indeterminate')
-`;
-
 export enum OperatePostgresqlRecoveryFamily {
   IncidentAction = "operate.incident-action",
   IncidentAudit = "operate.incident-audit",
@@ -52,11 +42,57 @@ export enum OperatePostgresqlRecoveryFamily {
   InstanceDeletion = "operate.instance-deletion",
 }
 
+/** Whether the outcome of `action` is still unknown. */
+const isUndecidedSql = (action: string): string => `${action}.state IN ('reserved', 'submitting', 'indeterminate')`;
+
+/**
+ * How many Retries and Releases of one instance may have been sent without an answer. Temporal keeps ten inputs of one Workflow that are not answered and
+ * refuses the next one, a cancellation or a person's own completion too. So those of an instance that does not answer must not fill that.
+ */
+const unansweredOfOneInstance = 3;
+
+/**
+ * The undecided actions that were not sent yet. Of the Retries and Releases of one instance only as many as are missing to `unansweredOfOneInstance`, the
+ * ones given first before the others. The others follow once an answer came, and `holds_back` says of an action that its instance has such others. Cancellations are not limited, and no kind waits for another one.
+ *
+ * None waits for the action history, which can stand still for days at an event that cannot be read: a cancellation held back until then would end an
+ * instance that somebody has repaired meanwhile.
+ *
+ * Every undecided action is read once at each look, in whatever number one instance has them. To look for the others of its instance from each of them
+ * would take a time that grows with the square of their number.
+ */
+const untriedActionsSql = `
+  SELECT candidate_key, is_limited AND untried > ${String(unansweredOfOneInstance)} - tried_of_instance AS holds_back FROM (
+    SELECT candidate_key, is_limited, was_tried, tried_of_instance,
+      count(*) OVER (PARTITION BY instance, is_limited, was_tried) AS untried,
+      row_number() OVER (PARTITION BY instance, is_limited, was_tried ORDER BY given, candidate_key) AS place
+    FROM (
+      SELECT action.action_id AS candidate_key, action.hosting_process_instance_id AS instance, kind.is_limited, lease.item_key IS NOT NULL AS was_tried,
+        count(*) FILTER (WHERE kind.is_limited AND lease.state <> 'failed') OVER of_instance AS tried_of_instance,
+        CASE WHEN count(*) OVER of_instance > ${String(unansweredOfOneInstance)} THEN (
+          SELECT event.ordinal FROM bpmn_platform.operate_incident_action_audit_outbox AS event
+          WHERE event.action_id = action.action_id AND event.action_outcome = 'reserved'
+        ) END AS given
+      FROM bpmn_platform.operate_incident_actions AS action
+      CROSS JOIN LATERAL (SELECT action.action_kind IN ('retryIncident', 'releaseHeldStep') AS is_limited) AS kind
+      LEFT JOIN bpmn_platform.recovery_leases AS lease
+        ON lease.family = '${OperatePostgresqlRecoveryFamily.IncidentAction}' AND lease.item_key = action.action_id AND lease.attempt_count > 0
+      WHERE ${isUndecidedSql("action")}
+      WINDOW of_instance AS (PARTITION BY action.hosting_process_instance_id)
+    ) AS undecided
+  ) AS ranked
+  WHERE NOT was_tried AND (NOT is_limited OR place <= ${String(unansweredOfOneInstance)} - tried_of_instance)
+`;
+
+const isOpenActionSql = `EXISTS (
+  SELECT 1 FROM bpmn_platform.operate_incident_actions AS action WHERE action.action_id = lease.item_key AND ${isUndecidedSql("action")}
+)`;
+
 /**
  * Discovers one bounded, deterministic candidate page over a caller-owned PostgreSQL runtime.
  *
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
- * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
+ * keys bytewise with the shared pager, whose place lives with this source. The actions are those that were not sent yet, and `listUnansweredActions` has the others. The audit family returns the
  * exact `stream` singleton at cardinality zero or one, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, the sent Messages without an answer `messages` where the turn of one has come, and the ended instances `deletion` where one has no time of its end or they are to be counted, and `instances` where some of them may be decided on, cleared or brought back. The step statistics list the instances whose steps are not counted up to their head, which are
  * those stored before the statistics were and those of which a migration deleted the count, and look for them in turn among the running ones, at 200 in each call. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
@@ -75,8 +111,9 @@ export class PostgresqlOperateRecoveryCandidateSource {
       case OperatePostgresqlRecoveryFamily.IncidentAction:
         return await this.#pager.page(this.runtime, {
           family,
-          text: undecidedActionsSql,
+          text: untriedActionsSql,
           key: columnKey("candidate_key"),
+          holdsBack: "holds_back",
         }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentAudit:
         return await this.#pager.singleton(this.runtime, auditStreamKey, `
@@ -99,6 +136,13 @@ export class PostgresqlOperateRecoveryCandidateSource {
       default:
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }
+  }
+
+  /** The actions that were sent and had no answer, once their pause is over. `longestWaitMs` is how far ahead the time of a lease can be. */
+  async listUnansweredActions(longestWaitMs: number): Promise<RecoveryCandidatePage> {
+    return await this.#pager.inOrder(this.runtime, {
+      text: unansweredItemsSql(OperatePostgresqlRecoveryFamily.IncidentAction, isOpenActionSql, longestWaitMs), key: columnKey("candidate_key"),
+    }, unansweredAtOnce);
   }
 
   /** The instances of whose histories something has still to be read (`historyBacklogSql`), page by page through all of them. */

@@ -40,7 +40,6 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
     queryKey: [...claimedTasksKey, find ?? null],
     queryFn: async () => await answerOf(() => api.listClaimedTasks(find)),
     refetchOnWindowFocus: false,
-    retry: false,
   });
   const list = tasks.data !== undefined && "answer" in tasks.data ? tasks.data.answer : undefined;
   const refusal = tasks.data !== undefined && "refusal" in tasks.data ? tasks.data.refusal : null;

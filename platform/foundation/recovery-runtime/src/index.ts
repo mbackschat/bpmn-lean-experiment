@@ -19,4 +19,5 @@ export * from "./removed-item.js";
 export * from "./sqlite-exact-rows.js";
 export * from "./start-recovery.js";
 export * from "./stored-text.js";
+export { unansweredAtOnce, unansweredItemsSql, withoutAttemptSql } from "./tried-items.js";
 export { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";

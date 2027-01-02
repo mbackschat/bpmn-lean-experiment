@@ -164,6 +164,7 @@ import { requireSoundLocalStores } from "./local-store-epochs.js";
 import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
 import { createSentCommandRoutes } from "./sent-commands.js";
+import { RequestTime } from "./request-time.js";
 import { createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
@@ -255,7 +256,10 @@ async function createLocalPlatformServer(
   const web = snapshot.webAssetDirectory === null ? null : await createStaticAssets(snapshot.webAssetDirectory);
   await mkdir(snapshot.dataDirectory, { recursive: true });
 
+  const requestTime = new RequestTime();
+  const { inPersonsTime } = requestTime;
   const engineRuntime = createBpmnEngineGatewayRuntime({
+    inPersonsTime,
     maxSourceBytes: snapshot.maxSourceBytes,
     temporalAddress: snapshot.temporalAddress,
     temporalTls: snapshot.temporalTls,
@@ -359,6 +363,7 @@ async function createLocalPlatformServer(
     const incidentAuditOutbox = toldDelivery(incidentDelivery, (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error));
     const isReleased = async (processInstanceId: string) => await instanceReleases.audit(processInstanceId) !== null;
     const incidentMutations = new IncidentMutationService({
+      inPersonsTime,
       isReleased,
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
       aggregation: incidents,
@@ -681,6 +686,7 @@ async function createLocalPlatformServer(
       }),
     });
     const workMutations = new WorkMutationService({
+      inPersonsTime,
       work: workService,
       details: workDetails,
       actors,
@@ -766,6 +772,7 @@ async function createLocalPlatformServer(
       reportInternalFailure,
       reportUnreadable: (error) => reportServiceFailure(ServiceFailureFamily.UnreadableRequest, error),
       answerLimitMs,
+      requestTime,
       unanswered: unansweredDefinitionRequest,
       webBuild: web?.webBuild ?? null,
       openRoutes: [

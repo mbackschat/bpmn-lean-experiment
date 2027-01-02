@@ -198,9 +198,11 @@ export type WorkCompletionReservationInput = NamedForTask & DeepReadonly<{
   audit: WorkAuditEvent;
 }>;
 
+/** `completionUnderway`: another action of the same claim is not decided yet, so this one was not stored. */
 export type WorkCompletionReservationResult =
   | DeepReadonly<{ kind: "reserved"; action: StoredWorkCompletionAction }>
   | DeepReadonly<{ kind: "retained"; action: StoredWorkCompletionAction }>
+  | DeepReadonly<{ kind: "completionUnderway" }>
   | DeepReadonly<{ kind: "conflict" }>
   | DeepReadonly<{ kind: "notFound" }>;
 

@@ -106,6 +106,42 @@ export function unknownIncidentOutcomeText(kind: IncidentAuditActionKind): strin
   return `The engine's answer was lost and is no longer held, so the action may have taken effect. Look at ${subject}.`;
 }
 
+const waysToCancel = "Cancel Process on the page of the instance cancels it.";
+
+/** What is told in every audit of an action that was not applied, `null` where the outcome says it all. The audit does not tell why it was refused. */
+export function refusedIncidentActionText(kind: IncidentAuditActionKind): string | null {
+  return kind === "cancelIncidentProcess"
+    ? `It cancelled nothing, mostly because the step's failure had ended in another way by then, as by a Retry. If the instance still runs, ${waysToCancel}`
+    : null;
+}
+
+/** What an operator is told on the page of the incident whose action the engine refused. */
+export function rejectedIncidentActionMessage(
+  kind: IncidentActionRequest["kind"],
+  refusal: Extract<IncidentActionResult, { state: "rejected" }>["engineResult"],
+): string {
+  return kind === "cancelIncidentProcess" && refusal.kind === "semantic" && refusal.outcome === "rejected"
+    ? `Cancel Process cancelled nothing. This failure of the step had ended in another way by then, as by a Retry, and the Process instance runs on. ${waysToCancel}`
+    : `${incidentActionLabel(kind)} rejected with ${refusal.kind === "semantic" ? refusal.outcome : refusal.kind}.`;
+}
+
+/** What the platform does about an action that it recorded and whose outcome is open. Of one instance it sends only some Retries and Releases at once. */
+export function openIncidentActionText(kind: IncidentActionRequest["kind"]): string {
+  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start.";
+  switch (kind) {
+    case "retryIncident":
+    case "releaseHeldStep":
+      return `${sent} Other Retries and permissions for this Process instance may go first. Cancel Process on the page of the instance does not wait for it.`;
+    case "cancelIncidentProcess":
+    case "cancelInstance":
+      return sent;
+  }
+}
+
+export function openIncidentActionMessage(kind: IncidentActionRequest["kind"]): string {
+  return `${incidentActionLabel(kind)} outcome is indeterminate. ${openIncidentActionText(kind)} Submit the exact action again to ask how it stands.`;
+}
+
 export function unknownIncidentActionMessage(
   result: Readonly<{ actionId: string; interaction: IncidentActionRequest }>,
 ): string {
@@ -155,7 +191,9 @@ function occurrenceLabel({ processInstanceId, elementId, activation }: PublicEff
 export function auditedIncidentOutcomeLabel(
   { actionKind, outcome }: Readonly<{ actionKind: IncidentAuditActionKind; outcome: IncidentAuditOutcome }>,
 ): string {
-  return outcome === "outcomeUnknown" ? `${outcome}. ${unknownIncidentOutcomeText(actionKind)}` : outcome;
+  if (outcome === "outcomeUnknown") return `${outcome}. ${unknownIncidentOutcomeText(actionKind)}`;
+  const refused = outcome === "rejected" ? refusedIncidentActionText(actionKind) : null;
+  return refused === null ? outcome : `${outcome}. ${refused}`;
 }
 
 export function refusedIncidentActionMessage(refusal: IncidentActionRefusal): string {
