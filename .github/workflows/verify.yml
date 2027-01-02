@@ -83,7 +83,7 @@ jobs:
       - name: the measurement's own rules
         if: ${{ steps.build.outcome == 'success' && matrix.mode == 'seen' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 240 100 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=60000 packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
+        run: node .github/trial-part.mjs part "rules" 240 100 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=60000 packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -93,17 +93,18 @@ jobs:
           PART: ${{ matrix.part }}
           MODE: ${{ matrix.mode }}
           PROGRAM: ${{ matrix.program }}
+          EXPECTS_RESULT: '1'
         run: |
           left=$(( LIMIT_MINUTES * 60 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
           node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
 
-      - name: Name what did not run
+      - name: Tell the job's time
+        if: always()
+        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its $(( LIMIT_MINUTES * 60 )) s"
+
+      - name: Name what did not run or measured nothing
         if: always()
         env:
           PART: ${{ matrix.part }}
         run: node .github/trial-part.mjs end "$PART"
-
-      - name: Tell the job's time
-        if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its $(( LIMIT_MINUTES * 60 )) s"
