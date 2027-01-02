@@ -1,0 +1,207 @@
+diff --git a/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts b/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
+index f47eab386b..5493e9987a 100644
+--- a/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
++++ b/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
+@@ -73,7 +73,7 @@ const lackingSinceSql = (shown: string, reading: string): string => `CASE WHEN $
+ END`;
+ 
+ /** Whether the instance of `column` is open, as a value and no join, so that PostgreSQL looks it up by its key for each row that it is asked for. */
+-const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
++export const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
+ 
+ /** Finds a row while a look at the list is due. One that began at a time to come counts as none, or a clock put back would stop the looks. */
+ export const instanceLookDueSql = `
+@@ -659,7 +659,7 @@ export function longestUnreadSql(family: string, now: string = nowSql): string {
+   return `
+     SELECT reading.process_instance_id AS candidate_key
+     FROM ${readingsTable} AS reading
+-    WHERE EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = reading.process_instance_id)
++    WHERE ${isOpenSql("reading.process_instance_id")}
+       AND NOT EXISTS (
+         SELECT 1 FROM bpmn_platform.recovery_leases AS lease
+         WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id
+diff --git a/platform/foundation/recovery-runtime/src/recovery-candidate-pager.ts b/platform/foundation/recovery-runtime/src/recovery-candidate-pager.ts
+index 4bfb308ee2..e66d6310a2 100644
+--- a/platform/foundation/recovery-runtime/src/recovery-candidate-pager.ts
++++ b/platform/foundation/recovery-runtime/src/recovery-candidate-pager.ts
+@@ -64,6 +64,38 @@ export class RecoveryCandidatePager {
+     return asPage(result.rows.map((row) => leaseKey(row, key, itemKey)));
+   }
+ 
++  /**
++   * The wanted ones among the next `limit` members, for a population of which hardly one is wanted while no index tells which. To find none,
++   * `page` looks at all of them at every call; here a call looks at `limit` of them, and a wanted one is found as the turn comes to it.
++   * `wanted` is a condition over the row `member` of `text`, and an index has to have the members in the order of the key.
++   */
++  async walk(
++    session: Pick<PostgresqlSession, "query">,
++    population: RecoveryCandidatePopulation,
++    wanted: string,
++    limit: number,
++  ): Promise<RecoveryCandidatePage> {
++    validateBoundedInteger(limit, "candidateLimit", recoveryBounds.candidateCount);
++    const { family, text, key, itemKey = onlyColumn(key) } = population;
++    const place = this.#places.get(family);
++    const { rows } = await session.query<WalkedRow>({
++      text: `
++        SELECT * FROM (
++          SELECT member.*, (${wanted}) IS TRUE AS is_wanted, row_number() OVER (ORDER BY ${key.columns}) AS nth, count(*) OVER () AS members
++          FROM (
++            SELECT * FROM (${text}) AS population ${place === undefined ? "" : `WHERE (${key.columns}) > (${key.place})`} ORDER BY ${key.columns} LIMIT $1
++          ) AS member
++        ) AS looked_at
++        WHERE is_wanted OR nth = members ORDER BY nth
++      `,
++      values: [limit, ...(place ?? [])],
++    });
++    const last = rows.at(-1);
++    if (last !== undefined && Number(last.members) === limit) this.#places.set(family, key.of(last));
++    else this.#places.delete(family);
++    return asPage(rows.filter((row) => row.is_wanted).map((row) => leaseKey(row, key, itemKey)));
++  }
++
+   /**
+    * The members that `text` selects, in its order and always from its beginning, for `listWished` and `listAtRest` of
+    * `RecoveryLoopOptions`: the loop gives them a share of its claims only, so they keep no other member from its turn. `text`
+@@ -95,6 +127,8 @@ export class RecoveryCandidatePager {
+ export const noRecoveryCandidates: RecoveryCandidatePage = asPage([]);
+ 
+ type CyclicRow = PostgresqlRow & Readonly<{ wrapped: boolean }>;
++/** The last member stands in the answer for its place, also where nobody wants it. `members` is how many were looked at. */
++type WalkedRow = PostgresqlRow & Readonly<{ is_wanted: boolean; members: unknown }>;
+ 
+ /** Both halves stop at the limit by themselves, so an index on the key spares reading the population. */
+ function pageStatement({ text, key: { columns, place } }: RecoveryCandidatePopulation, continued: boolean): string {
+diff --git a/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts b/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts
+index 1c93220f9b..9edb43ebdc 100644
+--- a/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts
++++ b/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts
+@@ -1,6 +1,6 @@
+ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+-import { columnKey, isHistoryDueSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
++import { columnKey, isHistoryDueSql, isOpenSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+ import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
+ 
+ import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
+@@ -8,7 +8,7 @@ import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js
+ import { sentMessagesDueSql } from "./postgresql-sent-message-repository.js";
+ import { historyBacklogSql } from "./postgresql-instance-history-state.js";
+ import { countingWishSql, readingWishesTable } from "./postgresql-reading-wishes.js";
+-import { uncountedInstancesSql } from "./postgresql-step-statistics.js";
++import { instancesOutsideTotals, isUncountedSql } from "./postgresql-step-statistics.js";
+ 
+ const maximumCandidateLimit = 1_000;
+ 
+@@ -17,6 +17,11 @@ const maximumCandidateLimit = 1_000;
+  * more the more pages are open. Who asks for one behind them waits until these are read or a minute old.
+  */
+ const maximumWishes = 100;
++/**
++ * How many of the instances outside the totals one look for uncounted ones sees. Each Worker looks about four times a second for as long as it
++ * runs, while after a migration, when all of them are uncounted, a batch takes 100.
++ */
++const lookedAtForCount = 200;
+ const auditStreamKey = new TextEncoder().encode("stream");
+ const enginePopulationKey = new TextEncoder().encode("population");
+ const instanceSearchKey = new TextEncoder().encode("search");
+@@ -47,7 +52,7 @@ export enum OperatePostgresqlRecoveryFamily {
+  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
+  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
+  * exact `stream` singleton at cardinality zero or one, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, and the sent Messages without an answer `messages` where the turn of one has come. The step statistics list the instances whose steps are not counted up to their head, which are
+- * those stored before the statistics were and those of which a migration deleted the count. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
++ * those stored before the statistics were and those of which a migration deleted the count, and look for them in turn among the running ones, at 200 in each call. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
+  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
+  */
+ export class PostgresqlOperateRecoveryCandidateSource {
+@@ -74,11 +79,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
+           WHERE delivered = false
+         `);
+       case OperatePostgresqlRecoveryFamily.StepStatistics:
+-        return await this.#pager.page(this.runtime, {
+-          family,
+-          text: uncountedInstancesSql,
+-          key: columnKey("candidate_key"),
+-        }, limit);
++        return await this.#pager.walk(this.runtime, { ...instancesOutsideTotals, family }, isUncountedSql, Math.min(limit, lookedAtForCount));
+       case OperatePostgresqlRecoveryFamily.EnginePopulation:
+         return await this.#pager.singleton(this.runtime, enginePopulationKey, enginePopulationDueSql);
+       case OperatePostgresqlRecoveryFamily.InstanceSearch:
+@@ -106,7 +107,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
+         WITH offered (process_instance_id, place) AS (
+           SELECT acted.process_instance_id, 2 * row_number() OVER (ORDER BY acted.behind, acted.process_instance_id) - 1
+           FROM (${latelyActedOnSql}) AS acted
+-          WHERE EXISTS (SELECT 1 FROM bpmn_platform.open_instances AS open WHERE open.process_instance_id = acted.process_instance_id)
++          WHERE ${isOpenSql("acted.process_instance_id")}
+           UNION ALL
+           SELECT wish.process_instance_id, 2 * row_number() OVER (ORDER BY wish.asked_at_epoch_ms, wish.process_instance_id)
+           FROM ${readingWishesTable} AS wish
+diff --git a/platform/modules/operate/src/postgresql-step-statistics.ts b/platform/modules/operate/src/postgresql-step-statistics.ts
+index 054004cdb1..56675558f4 100644
+--- a/platform/modules/operate/src/postgresql-step-statistics.ts
++++ b/platform/modules/operate/src/postgresql-step-statistics.ts
+@@ -1,5 +1,6 @@
+ import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+ import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
++import type { RecoveryCandidatePopulation } from "@bpmn-lean/platform-recovery-runtime";
+ 
+ import { ExecutionPublicationProjectionStatus, ExecutionPublicationStoredValueError } from "./execution-publication-contracts.js";
+ import type { ExecutionPublicationHead } from "./execution-publication-contracts.js";
+@@ -22,20 +23,12 @@ export const postgresqlStepStatisticsTables: StepStatisticsTables = {
+ };
+ 
+ /**
+- * The instances that `countStoredSteps` has something to store for: those whose steps nobody has counted up to their head, however far
+- * the engine is, and those that count without steps and have no contribution at all. What it stores takes an instance off this
+- * list. Steps that contradict the engine are left out, and so is an instance that the totals hold.
++ * Whether `countStoredSteps` has something to store for the registered instance `member`: one whose steps nobody has counted up to their
++ * head, however far the engine is, or one that counts without steps and has no contribution at all. What it stores ends that. Steps
++ * that contradict the engine are left out. It is a value and no join, so that each instance is looked up by its key.
+  */
+-export const uncountedInstancesSql = `
+-  SELECT process.process_instance_id AS candidate_key
+-  FROM bpmn_platform.operate_process_instances AS process
+-  INNER JOIN bpmn_platform.operate_execution_publications AS execution
+-    ON execution.process_instance_id = process.process_instance_id
+-  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+-    ON occurrence.process_instance_id = process.process_instance_id
+-  LEFT JOIN ${postgresqlStepStatisticsTables.contributions} AS contribution
+-    ON contribution.process_instance_id = process.process_instance_id
+-  WHERE NOT process.counted AND CASE
++export const isUncountedSql = `(
++  SELECT CASE
+     WHEN occurrence.status = 'lost' OR (
+       (execution.status = 'endedOutside' OR (execution.current_stopped IS NOT NULL AND occurrence.status = 'endedOutside'))
+       AND (
+@@ -49,7 +42,30 @@ export const uncountedInstancesSql = `
+       AND position('"steps":[' in contribution.contribution_json) > 0
+     ) IS NOT TRUE
+   END
+-`;
++  FROM bpmn_platform.operate_execution_publications AS execution
++  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
++    ON occurrence.process_instance_id = execution.process_instance_id
++  LEFT JOIN ${postgresqlStepStatisticsTables.contributions} AS contribution
++    ON contribution.process_instance_id = execution.process_instance_id
++  WHERE execution.process_instance_id = member.process_instance_id
++)`;
++
++/**
++ * The instances that the totals do not hold, which are all that run and a few others, in the order of the index over them. Hardly one is
++ * uncounted: whoever writes a page of an instance writes its count too, so only what was stored before the statistics, or lost its
++ * count in a migration, is. To look at all of them each time would take seconds at several hundred thousand.
++ */
++export const instancesOutsideTotals: Omit<RecoveryCandidatePopulation, "family"> = {
++  text: `
++    SELECT process_instance_id, process_id, definition_version, source_sha256, population_ordinal
++    FROM bpmn_platform.operate_process_instances WHERE NOT counted
++  `,
++  key: {
++    columns: "process_id, definition_version, source_sha256, population_ordinal", place: "$2, $3, $4, $5",
++    of: (row) => [row.process_id, row.definition_version, row.source_sha256, row.population_ordinal],
++  },
++  itemKey: (row) => row.process_instance_id as Uint8Array,
++};
+ 
+ type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefinitionVersion }>;
+ 
