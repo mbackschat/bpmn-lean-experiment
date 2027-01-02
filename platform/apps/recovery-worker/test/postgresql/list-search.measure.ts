@@ -20,6 +20,8 @@ import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test
 import { explain } from "../support/statement-plans.ts";
 import type { PlanNode } from "../support/statement-plans.ts";
 import { groupOf, readingOver } from "./list-pages.engine.ts";
+import { inContainers, ProcessorUse, waitedOf } from "./list-pages.processors.ts";
+import type { Use } from "./list-pages.processors.ts";
 import type { WorkerMessage, WorkerReport, WorkerTask } from "./list-pages.worker.ts";
 import { holdersSql, lacksKeysIndex, searchClaimed, searchInbox, tasks, textColumn, TextForm, textIndexes } from "./list-search.statements.ts";
 
@@ -43,7 +45,15 @@ const shown = (times: readonly number[]): string => times.length === 0 ? "none"
 const isWithin = (times: readonly number[], mostMs: number): boolean => times.length > 0 && inMs(times, 0.99) <= mostMs;
 const sum = (numbers: readonly number[]): number => numbers.reduce((all, one) => all + one, 0);
 
+/** From here on a time of this computer may be that of waiting for a processor. */
+const fullFrom = 0.7;
+const busyOf = ({ share, steal }: Use): number => share + steal;
+/** What a bar for times says of the computer. A fallen one stays fallen, but on a full computer it says nothing of the statement alone. */
+const onComputer = (use: Use, holds: boolean): string => `; the processors were used to ${(100 * busyOf(use)).toFixed(0)} %${holds || busyOf(use) <= fullFrom ? "" : `. ON A FULL COMPUTER: this is the time of ${String(use.processors)} processors that had more to do, and not of the statement alone`}`;
+
 const children = new Set<ChildProcess>();
+/** What each child is for, by its number. */
+const purposesOfChildren = new Map<number, string>([[process.pid, "the trial itself"]]);
 const cutOff: string[] = [];
 /** What makes a part say nothing. Any of it keeps the small trial from letting the large ones begin. */
 const unexpected: string[] = [];
@@ -81,6 +91,40 @@ const patient = connect("search-patient", 4, 900_000);
 const asking = connect("search-people", 16, 30_000);
 const product = connect("search-product", 16, 5_000);
 const count = async (text: string): Promise<number> => Number((await patient.query({ text })).rows[0]?.count);
+
+// ---- Who uses the processors
+
+type Watch = Readonly<{ stop: (name: string, searches: () => readonly number[]) => Promise<Use> }>;
+/** What PostgreSQL's processes for the searching people had and waited for until now, by their numbers on this computer. */
+async function ofSearches(): Promise<ReadonlyMap<number, Readonly<{ ranMs: number; waitedMs: number }>>> {
+  const { rows } = await patient.query({ text: "SELECT pid FROM pg_stat_activity WHERE application_name = 'search-people'" });
+  const here = inContainers("postgres");
+  return new Map(rows.flatMap(({ pid }) => {
+    const number = here.get(Number(pid));
+    const waited = number === undefined ? null : waitedOf(number);
+    return waited === null ? [] : [[number!, waited] as const];
+  }));
+}
+/** From now on until it is stopped. Many searches run at once, so what they waited for a processor is told of all of them together. */
+async function watch(): Promise<Watch> {
+  const before = await ofSearches();
+  const use = new ProcessorUse(() => purposesOfChildren, async () => {
+    const { rows } = await patient.query({ text: "SELECT pid, COALESCE(NULLIF(application_name, ''), backend_type) AS name FROM pg_stat_activity" });
+    return new Map(rows.map(({ pid, name }) => [Number(pid), String(name).replace(/-\d+$/u, "")]));
+  });
+  return {
+    stop: async (name, searches) => {
+      const after = await ofSearches();
+      const told = await use.stop();
+      const busyOnes = told.programs.filter(([, used]) => used >= 0.005);
+      tell(`${name}: of ${String(told.processors)} processors ${(100 * told.share).toFixed(0)} % were used, which is ${(told.share * told.processors).toFixed(2)}, and ${(100 * told.steal).toFixed(1)} % were taken from the computer; in parts of one processor: ${busyOnes.map(([program, used]) => `${program} ${used.toFixed(2)}`).toString()}`);
+      const more = [...after].map(([pid, { ranMs, waitedMs }]) => ({ ranMs: ranMs - (before.get(pid)?.ranMs ?? 0), waitedMs: waitedMs - (before.get(pid)?.waitedMs ?? 0) }));
+      tell(after.size === 0 ? `${name}: NOT KNOWN how long the searches waited for a processor`
+        : `${name}: of the ${(sum(searches()) / 1_000).toFixed(1)} s that all searches took PostgreSQL had a processor for ${(sum(more.map(({ ranMs }) => ranMs)) / 1_000).toFixed(1)} s and waited for one for ${(sum(more.map(({ waitedMs }) => waitedMs)) / 1_000).toFixed(1)} s`);
+      return told;
+    },
+  };
+}
 
 // ---- The tasks
 
@@ -241,6 +285,7 @@ async function startLoad(name: string): Promise<Load> {
   const workers = await Promise.all(Array.from({ length: recoveryWorkers }, async (_, index) => {
     const worker = fork(fileURLToPath(new URL("list-pages.worker.ts", import.meta.url)), [JSON.stringify({ connectionString: target.connectionString, readsOnlyNamed: true, number: index + 1 } satisfies WorkerTask)]);
     children.add(worker);
+    if (worker.pid !== undefined) purposesOfChildren.set(worker.pid, `recovery Worker ${String(index + 1)} with its engine stand-in`);
     const gone = new Promise<void>((resolve) => { worker.once("exit", () => { children.delete(worker); isOver = true; resolve(); }); });
     await new Promise<void>((resolve, reject) => {
       worker.on("message", (report: WorkerReport) => {
@@ -327,6 +372,7 @@ const planText = (node: PlanNode): string => `${node["Node Type"]}${node["Index 
 
 async function quiet(form: TextForm, each: number): Promise<void> {
   const all: Asked[] = [];
+  const watching = await watch();
   for (const [who, person] of [["three groups, the largest among them", people[4]!], ["20 groups", people[0]!]] as const) {
     const first = await search(form, searchOf("a whole key", person, 1));
     tell(`${form}, quiet, ${who}: the very first search ${first.ms.toFixed(1)} ms`);
@@ -338,14 +384,10 @@ async function quiet(form: TextForm, each: number): Promise<void> {
     const explained = await explain(asking, "ANALYZE, BUFFERS", query, "SELECT 1");
     tell(`${form}, quiet, ${who}: planned in ${explained["Planning Time"].toFixed(1)} ms and done in ${explained["Execution Time"].toFixed(1)}: ${planText(explained.Plan)}`);
   }
+  const use = await watching.stop(`${form}, quiet`, () => all.map(({ ms }) => ms));
   const falling = Object.entries(Object.groupBy(all, ({ kind }) => kind)).filter(([, some = []]) => !isWithin(some.map(({ ms }) => ms), 300)).map(([kind]) => kind);
-  bar(`l1, ${form}, quiet: each kind of search within 300 ms`, falling.length === 0, `${shown(all.map(({ ms }) => ms))}${falling.length === 0 ? "" : `; not within: ${falling.toString()}`}`);
+  bar(`l1, ${form}, quiet: each kind of search within 300 ms`, falling.length === 0, `${shown(all.map(({ ms }) => ms))}${falling.length === 0 ? "" : `; not within: ${falling.toString()}`}${onComputer(use, falling.length === 0)}`);
 }
-
-const busy = () => cpus().reduce(({ used, all }, { times }) => {
-  const total = sum(Object.values(times));
-  return { used: used + total - times.idle, all: all + total };
-}, { used: 0, all: 0 });
 
 /** What decides how often an open page with a search may ask again. */
 const mayBeEvery5Seconds: boolean[] = [];
@@ -361,7 +403,7 @@ async function work(form: TextForm, seconds: number, holdsSnapshot: boolean): Pr
     while (!isOver) await pause(500);
   }) : Promise.resolve();
   holding.catch(() => undefined);
-  const [began, before] = [Date.now(), busy()];
+  const [watching, began] = [await watch(), Date.now()];
   const until = began + seconds * 1_000;
   const all: Asked[] = [];
   await Promise.all(people.map(async (person, index) => {
@@ -371,7 +413,8 @@ async function work(form: TextForm, seconds: number, holdsSnapshot: boolean): Pr
       all.push(await search(form, own));
     }
   }));
-  const [after, tookMs] = [busy(), Date.now() - began];
+  const tookMs = Date.now() - began;
+  const use = await watching.stop(name, () => all.map(({ ms }) => ms));
   isOver = true;
   await holding;
   await load.stop();
@@ -379,9 +422,9 @@ async function work(form: TextForm, seconds: number, holdsSnapshot: boolean): Pr
   if (all.length < 0.9 * seconds * 1_000 / lookEveryMs * people.length) tell(`${name}: only ${String(all.length)} searches, as the next one of a page waits for the one before it`);
   const judged = holdsSnapshot ? all.filter(({ at }) => at >= until - seconds * 250) : all;
   const holds = isWithin(judged.map(({ ms }) => ms), 300);
-  bar(`${holdsSnapshot ? "l3" : "l2"}, ${name}${holdsSnapshot ? ", in the last quarter" : ""}: a search within 300 ms`, holds, shown(judged.map(({ ms }) => ms)));
+  bar(`${holdsSnapshot ? "l3" : "l2"}, ${name}${holdsSnapshot ? ", in the last quarter" : ""}: a search within 300 ms`, holds, `${shown(judged.map(({ ms }) => ms))}${onComputer(use, holds)}`);
   const share = sum(judged.map(({ ms }) => ms)) / (holdsSnapshot ? seconds * 250 : tookMs);
-  tell(`${name}: ${(all.length / tookMs * 1_000).toFixed(1)} searches a second were under way for ${(100 * share).toFixed(0)} % of the time, all processors were used to ${(100 * (after.used - before.used) / (after.all - before.all)).toFixed(0)} %`);
+  tell(`${name}: ${(all.length / tookMs * 1_000).toFixed(1)} searches a second were under way for ${(100 * share).toFixed(0)} % of the time`);
   mayBeEvery5Seconds.push(holds, share <= 0.5);
 }
 
@@ -389,15 +432,17 @@ async function work(form: TextForm, seconds: number, holdsSnapshot: boolean): Pr
 async function together(form: TextForm, rounds: number): Promise<void> {
   const load = await startLoad(`${form}, together`);
   const all: Asked[] = [];
+  const watching = await watch();
   for (let round = 0; round < rounds; round += 1) {
     const at = Date.now();
     all.push(...await Promise.all(people.map(async (person, index) => await search(form, searchOf(mix[(index + round) % mix.length]!, person, 20 + round)))));
     await pause(Math.max(0, at + lookEveryMs - Date.now()));
   }
+  const use = await watching.stop(`${form}, together`, () => all.map(({ ms }) => ms));
   await load.stop();
   tellKinds(`${form}, together`, all);
   const holds = isWithin(all.map(({ ms }) => ms), 1_000);
-  bar(`l6, ${form}, together: each of 20 searches at the same moment within 1 s`, holds, shown(all.map(({ ms }) => ms)));
+  bar(`l6, ${form}, together: each of 20 searches at the same moment within 1 s`, holds, `${shown(all.map(({ ms }) => ms))}${onComputer(use, holds)}`);
   mayBeEvery5Seconds.push(holds);
 }
 
@@ -413,22 +458,28 @@ async function claimed(form: TextForm, each: number): Promise<void> {
   const load = await startLoad(`${form}, claimed`);
   const all: Asked[] = [];
   const finds = { "the holder": (number: number) => `person-${String(number)}`, "a word that nobody has": (number: number) => `ORD-2025-${String(number)}`, "a word of many tasks": () => "approve", "a word and the holder": (number: number) => `approve person-${String(number)}` };
-  for (let number = 0; number < each; number += 1) for (const [kind, findOf] of Object.entries(finds)) {
+  const [watching, beganAt] = [await watch(), Date.now()];
+  // So few searches end before the Workers come to their pace, so they go on for a while.
+  for (let number = 0; number < each || Date.now() < beganAt + 15_000; number += 1) for (const [kind, findOf] of Object.entries(finds)) {
     const began = performance.now();
-    const { found } = await searchHeld(findOf(number));
+    const { found } = await searchHeld(findOf(number % each));
     all.push({ kind, at: Date.now(), ms: performance.now() - began, found });
     if (!isTry && (kind === "a word that nobody has" ? found !== 0 : found === 0)) unexpected.push(`${form}, claimed: ${findOf(number)} found ${String(found)}`);
   }
+  const use = await watching.stop(`${form}, claimed`, () => all.map(({ ms }) => ms));
   await load.stop();
   tellKinds(`${form}, claimed`, all);
   const falling = Object.entries(Object.groupBy(all, ({ kind }) => kind)).filter(([, some = []]) => !isWithin(some.map(({ ms }) => ms), 300)).map(([kind]) => kind);
-  bar(`l4, ${form}, claimed: each kind within 300 ms, the names of the holders among it`, falling.length === 0, `${shown(all.map(({ ms }) => ms))}${falling.length === 0 ? "" : `; not within: ${falling.toString()}`}`);
+  bar(`l4, ${form}, claimed: each kind within 300 ms, the names of the holders among it`, falling.length === 0, `${shown(all.map(({ ms }) => ms))}${falling.length === 0 ? "" : `; not within: ${falling.toString()}`}${onComputer(use, falling.length === 0)}`);
 }
 
 /** The mean time of a reading of the product that replaces a task, from its question to the end of its transaction. */
 async function readingTime(rounds: number): Promise<number> {
   const { lists, readOnce } = movingReading();
   const times: number[] = [];
+  // The Workers of the parts before have read on since, and an engine never has fewer steps than somebody read.
+  const { rows: heads } = await patient.query({ text: "SELECT convert_from(process_instance_id, 'UTF8') AS id, head_revision AS head FROM bpmn_platform.operate_execution_publications" });
+  for (const { id, head } of heads) steps.set(String(id), Number(head));
   for (let round = 0; round <= rounds; round += 1) {
     for (const id of movingIds.slice(0, 300)) {
       steps.set(id, (steps.get(id) ?? 1) + 1);

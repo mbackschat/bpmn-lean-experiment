@@ -57,3 +57,23 @@ The last four digits of a key also stand in the digests of some hundred instance
 - More than 450,000 open tasks. The time of a rare word grows with the tasks of the reader's groups, so it can be calculated.
 - A database whose tables are not in the memory of the computer, after a restart for example.
 - Other databases than PostgreSQL 18.4 on a computer that it shares with the trial.
+
+## Added on 2 January 2027, after run 53268533858 and before the next one
+
+In that run both forms found the same as the product's search in 712 searches each, and the small part was not whole, so the large ones did not begin. The bars stay as they are.
+
+**What was repaired.** The engine stand-in of a new Worker began to count the steps of an instance anew and so contradicted what an earlier part had stored. Such a reading is given up for good, which happened 658 and 60 times, and the searches had less work beside them than they say: the times of "row, together" and "index, work" of that run are not used. The step now follows what is stored, also where the trial itself reads. The searches of the claimed tasks in the small part were over before the Workers had begun, and now go on for at least 15 seconds.
+
+**PostgreSQL's version.** That run, and the one of the trial of the pages before this one, used `postgres:18.4`. The product ships 18.7, and from here on the trial uses the same image as the product. Nothing known changes a plan between the two, and nothing proves it.
+
+**A search's time and waiting for a processor.** The bars are for the whole time, as people wait for the whole time. Where more than 70 % of all processors were used or taken away, a fallen bar stays fallen and says ON A FULL COMPUTER: it is then the time of too few processors and not of the statement alone. Each part tells for how much of the searches' time PostgreSQL had a processor and for how much it waited for one, from Linux's own count, and how much of a processor each program used: PostgreSQL's processes by whom they work for, each recovery Worker with its engine stand-in, and the trial itself. Where the rule for the form meets a bar that fell on a full computer, somebody decides with these numbers.
+
+**What can keep the large parts from beginning**
+
+| The small part stops where | It holds because |
+|---|---|
+| a part is cut off or fails | none was in the last run, and only the claimed tasks take longer, by 15 seconds for each form |
+| a reading is given up, or more than one failure in a hundred | see above |
+| fewer than 9/10 of the readings were stored | the parts with work last at least 15 seconds, which gave 78 a second of 80 wherever no reading was given up |
+| a search finds another number than its kind can have | none did in the last run, and nothing of the tasks is another |
+| the two forms or the order are another than what the product's own search finds | they were the same in the last run |

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-list-search-1-${{ github.ref }}
+  group: measure-list-search-2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   small:
@@ -20,7 +20,7 @@ jobs:
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     services:
       postgres:
-        image: postgres:18.4
+        image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
         env:
           POSTGRES_DB: postgres
           POSTGRES_PASSWORD: postgres
@@ -94,7 +94,7 @@ jobs:
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     services:
       postgres:
-        image: postgres:18.4
+        image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
         env:
           POSTGRES_DB: postgres
           POSTGRES_PASSWORD: postgres
@@ -168,7 +168,7 @@ jobs:
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     services:
       postgres:
-        image: postgres:18.4
+        image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
         env:
           POSTGRES_DB: postgres
           POSTGRES_PASSWORD: postgres
