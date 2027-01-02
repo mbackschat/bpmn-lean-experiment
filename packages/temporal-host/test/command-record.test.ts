@@ -12,7 +12,7 @@ import { WorkflowUpdateFailedError } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { HostConfig } from "../src/host-contract.ts";
-import type { CommandAnswer, PopulationRefusal, PopulationResult } from "../src/population-contract.ts";
+import type { CommandAnswer, CommandReading, PopulationRefusal, PopulationResult } from "../src/population-contract.ts";
 import type { SettledCommand, Unrecorded } from "../src/population-record.ts";
 import type { JsonValue, PopulationPort } from "../src/port.ts";
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
@@ -352,7 +352,7 @@ test("a command's result stays its first answer while a repeat waits, and once t
   assert.deepEqual(await result(), { kind: "settled", answer: first });
   const named = (name: string) => answered(() => population.result("m1", populationCommandDigest("publish", publication("m1", name))));
   assert.deepEqual([await named("M"), await named("other")], [{ kind: "settled", answer: first }, { kind: "otherContent" }]);
-  let read: PopulationResult | undefined;
+  let read: CommandReading | undefined;
   const looks = temporal.history.length;
   void temporal.as("a caller", () => population.command("publish", publication("m1"))).catch(() => undefined);
   assert.ok(await temporal.settle(() => temporal.history.slice(looks).some((past) => past.startsWith("readCommandRecord of Ingress")), { patient: false }));
