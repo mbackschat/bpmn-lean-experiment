@@ -147,8 +147,9 @@ class JudgingWorker extends DiscardableWorker {
     const { runId, isReplaying, timestamp, jobs } = given[1].activation;
     const isEviction = jobs.every((job) => job.removeFromCache != null);
     if (!this.#minutes.isOn || isEviction) return super.handleActivation(...given);
-    const startedMs = timestamp == null || jobs.some((job) => job.queryWorkflow != null) ? null : Number(timestamp.seconds ?? 0) * 1_000 + (timestamp.nanos ?? 0) / 1e6;
-    return this.#minutes.turn(runId, isReplaying, startedMs, () => super.handleActivation(...given));
+    const is = jobs.some((job) => job.queryWorkflow != null) ? "question" : isReplaying ? "repetition" : "step";
+    const startedMs = timestamp == null ? null : Number(timestamp.seconds ?? 0) * 1_000 + (timestamp.nanos ?? 0) / 1e6;
+    return this.#minutes.turn(runId, is, startedMs, () => super.handleActivation(...given));
   }
 
   /**

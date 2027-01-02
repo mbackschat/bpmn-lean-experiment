@@ -3,8 +3,8 @@ import type { GateEvent } from "./rebuild-gate.js";
 
 /** One kind of Workflow in one span; `Ms` are sums. */
 interface Kind {
-  /** Activations, of which a step has at least one, and those that only repeat a history. */
-  turns: number; replayed: number;
+  /** Activations, of which a step has at least one, those that only repeat a history, and those with a question, which the core marks as repetitions as well. */
+  turns: number; replayed: number; asked: number;
   /** From an activation to its answer, so its wait for the Workflow thread and its work; the longest as well. */
   turnMs: number; longestMs: number;
   /** From the moment the server handed the step over to the first activation that is no repetition, and to its answer. */
@@ -15,7 +15,7 @@ interface Kind {
   /** Why the core let go of a Run, by the SDK's number. */
   readonly dropped: Record<string, number>;
 }
-const empty = (): Kind => ({ turns: 0, replayed: 0, turnMs: 0, longestMs: 0, waitedMs: 0, heldMs: 0, oldestMs: 0, lives: 0, rebuilt: 0, rebuildMs: 0, gate: {}, dropped: {} });
+const empty = (): Kind => ({ turns: 0, replayed: 0, asked: 0, turnMs: 0, longestMs: 0, waitedMs: 0, heldMs: 0, oldestMs: 0, lives: 0, rebuilt: 0, rebuildMs: 0, gate: {}, dropped: {} });
 /** The SDK's `EvictionReason` (1.27.0, `workflow_activation.proto`). */
 const reasons: Readonly<Record<number, string>> = { 1: "cache full", 2: "cache miss", 3: "nondeterminism", 4: "step failed", 6: "too late", 7: "something came", 8: "fatal", 9: "history", 10: "ended" };
 const spanMs = 15_000;
@@ -49,7 +49,7 @@ export class StepMinutes {
   }
   names(runId: string, type: string): void { if (this.isOn) this.#types.set(runId, type); }
   /** `startedMs` is when the server handed the step over, by its clock on the same machine. */
-  async turn<T>(runId: string, isReplay: boolean, startedMs: number | null, work: () => Promise<T>): Promise<T> {
+  async turn<T>(runId: string, is: "step" | "repetition" | "question", startedMs: number | null, work: () => Promise<T>): Promise<T> {
     if (!this.isOn) return await work();
     const fromMs = performance.now();
     const beganMs = Date.now();
@@ -62,7 +62,8 @@ export class StepMinutes {
       kind.turns += 1;
       kind.turnMs += tookMs;
       kind.longestMs = Math.max(kind.longestMs, tookMs);
-      if (isReplay) kind.replayed += 1;
+      if (is === "question") kind.asked += 1;
+      else if (is === "repetition") kind.replayed += 1;
       else if (startedMs !== null) {
         kind.lives += 1;
         kind.waitedMs += beganMs - startedMs;

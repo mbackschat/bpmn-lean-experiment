@@ -223,7 +223,7 @@ async function course(context: TestContext, name: string, its: Course) {
   // HELD=1: steps that hold places and have a time of their own; it needs the prices of PRICES=K.
   const farm = process.env["HELD"] !== "1" ? plain : new HeldSteps({ nowMs, stoodMs: (p) => plain.stoodMs(p), awake: (p) => plain.awake(p), isThere: (p) => plain.isThere(p),
     price: (of, isTask) => {
-      const [kind, scale] = [kindOf(of), its.scale ?? 1];
+      const [kind, scale] = [kindOf(of), its.scale ?? Number(process.env["SCALE"] ?? 1)];
       return { stepMs: ((isTask ? prices!.task[kind] ?? 3 : prices!.question) + (isTask && ownSteps.delete(of) ? prices!.ownStep : 0)) * scale, rebuildMs: (prices!.rebuild[kind] ?? prices!.rebuildOther) * scale, activations: isTask && asksHere.delete(of) ? 2 : 1 };
     },
     comes: (of) => {

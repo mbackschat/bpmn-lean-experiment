@@ -7,6 +7,7 @@ import type { Client } from "@temporalio/client";
 /** The part of a history's Event that is read here. */
 export interface StepEvent {
   readonly eventTime?: { readonly seconds?: unknown; readonly nanos?: number | null } | null;
+  readonly workflowExecutionStartedEventAttributes?: { readonly workflowId?: string | null } | null;
   readonly workflowTaskStartedEventAttributes?: object | null;
   readonly workflowTaskCompletedEventAttributes?: object | null;
   readonly workflowTaskFailedEventAttributes?: { readonly cause?: number | null } | null;
@@ -34,6 +35,10 @@ export function endingsOf(histories: readonly (readonly StepEvent[])[], fromMs: 
   }
   return Array.from(minutes, (minute) => minute ?? {});
 }
+
+/** The Workflows that had a step after `fromMs` which the server refused because something had come for the Run. */
+export const refusedIn = (histories: readonly (readonly StepEvent[])[], fromMs: number): readonly string[] =>
+  [...new Set(histories.filter((history) => history.some((event) => event.workflowTaskFailedEventAttributes?.cause === 1 && atMsOf(event) >= fromMs)).map(([first]) => first?.workflowExecutionStartedEventAttributes?.workflowId ?? "?"))];
 
 /** One line of a Worker. */
 interface Told { readonly worker: string; readonly atMs: number; readonly turnsAtOnce: number; readonly line: number; readonly kinds: Readonly<Record<string, Readonly<Record<string, number | Counted>>>> }

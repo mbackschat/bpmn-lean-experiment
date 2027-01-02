@@ -21,7 +21,7 @@ import { World, mode, reading, rounded, setting, within } from "./intake-world.t
 import { kindOf, paced, sleep, type Deployed } from "./throughput-load.ts";
 import { came, completionOf, documents, keyOf, keyedPublicationOf, modelsOfCosts, paid, publicationOf } from "./throughput-model.ts";
 import { Disk, busiest, fullnessOf, groupOf, grown, namespace, prepared, refusals, requests, requestsDuring, threadsOf, useOf, writeMsOf } from "./throughput-parts.ts";
-import { PlacesRead, endingsOf, historiesOf, historiesOfRuns, minutesOf } from "./step-record.ts";
+import { PlacesRead, endingsOf, historiesOf, historiesOfRuns, minutesOf, refusedIn } from "./step-record.ts";
 import { spread, windowOf } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -450,13 +450,14 @@ async function stopOf(course: Course) {
     for (const { kind } of ends) kinds[kind] = (kinds[kind] ?? 0) + 1;
     const minutes = marks.filter(({ s }) => s % 60 === 0).map(({ open: count }) => count);
     await places?.end();
+    const ofParts = record === undefined ? [] : await historiesOf(world.client, `intake-part:${world.name}:`, 400);
     const minutesAfter = record === undefined || places === null ? null : {
       steps: minutesOf(await world.workers.log("worker-1"), backMs), places: places.minutes(backMs),
-      parts: endingsOf(await historiesOf(world.client, `intake-part:${world.name}:`, 400), backMs),
+      parts: endingsOf(ofParts, backMs),
       commands: endingsOf(await historiesOf(world.client, `intake-command:${world.name}:`, 150), backMs),
       instances: endingsOf(await historiesOfRuns(world.client, Array.from({ length: 150 }, (_, at) => ({ workflowId: world.workflowIdOf(idOf(Math.floor(at * sent / 150))) }))), backMs),
     };
-    return { sent, minutesAfter, full, needOfAProcessor: rounded(need, 3), share: rounded(share, 3), wantedPercent: Math.round(use * 100), usedBeforeTheStopPercent: rounded(limited.workersOfTheirSharePercent[0]!, 1), machinePercent: Math.max(needed.machinePercent, limited.machinePercent),
+    return { sent, minutesAfter, partsWithARefusedStep: refusedIn(ofParts, backMs).length, full, needOfAProcessor: rounded(need, 3), share: rounded(share, 3), wantedPercent: Math.round(use * 100), usedBeforeTheStopPercent: rounded(limited.workersOfTheirSharePercent[0]!, 1), machinePercent: Math.max(needed.machinePercent, limited.machinePercent),
       openBefore, openEachMinute: minutes, falls: falls(openBefore, minutes),
       finished: finishesOf(ends.flatMap(({ kind, endedMs }) => kind === "committed" ? [endedMs] : []), backMs + goesOnS * 250, backMs + goesOnS * 1_000, perMinute, use),
       waitingForDiskPercent: limited.waitingForDiskPercent, takenByTheHostPercent: limited.takenByTheHostPercent, diskMs: spread(disk.between(from.atMs, endMs)), openAfterTheLast: openAtTheEnd, marks, oldOnes, oldOnesOpenAfterTwoMinutes: ends.slice(0, oldOnes).filter(({ endedMs }) => endedMs > backMs + 120_000).length, kinds,
