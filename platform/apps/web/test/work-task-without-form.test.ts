@@ -159,6 +159,19 @@ test("a task that nobody can complete here is not claimed, and any other is", as
   assert.deepEqual(claims, Array.from({ length: 5 }, () => ({ actionId: "claim-1", expectedGeneration: 0 })));
 });
 
+test("whoever claims a task that cannot be read is told so after one question, and the next press claims without that question", async () => {
+  const asked: string[] = [];
+  const told = new Set<string>();
+  const claiming = async () => await claimUnlessHopeless({
+    getTask: async () => { asked.push("read"); throw new WorkApiError(503, "workSnapshotUnavailable", "This task cannot be read at the moment. Nothing was changed."); },
+    claim: async (id) => { asked.push("claim"); return { taskId: id, claim: { actorId: "demo-user", generation: 1 } }; },
+  }, { ...unclaimed.workTask, hostingInstance: { processInstanceId: "process-1" }, claimGeneration: 0 } as PublicWorkTask, "claim-1", told);
+  await assert.rejects(claiming(), /^Error: Review is not claimed yet\. This task cannot be read at the moment\. Nothing was changed\. To claim it without reading it, choose Claim again\.$/u);
+  assert.deepEqual(asked, ["read"]);
+  await claiming();
+  assert.deepEqual(asked, ["read", "claim"]);
+});
+
 test("its completion sends an empty list, and only for a task without a form", () => {
   const { request } = createRetainedCompletionOperation(claimed, { kind: "none" }, () => "action-1");
   assert.deepEqual(request, { taskId, expectedClaimGeneration: 3, submittedValues: [] });

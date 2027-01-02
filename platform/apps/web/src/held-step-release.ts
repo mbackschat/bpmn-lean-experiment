@@ -1,6 +1,7 @@
 import { HeldStepReason, HeldStepReceived, isSameHold, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { IncidentActionResult, PublicHeldStep, PublicHeldStepId, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
 
+import { failureSentence } from "./failure-sentence.ts";
 import { openIncidentActionText, unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import type { IncidentActionOperation, IncidentActionRefusal } from "./incident-action-operation.ts";
 import { scriptEndText, tooMuchForScriptText } from "./script-end-texts.ts";
@@ -48,7 +49,7 @@ export async function* releaseNotices(
   try {
     release = await operation.submit();
   } catch (cause: unknown) {
-    yield uncertainRelease(step, `${cause instanceof Error ? `${cause.message} ` : ""}Submit it again:`);
+    yield uncertainRelease(step, `${failureSentence(cause)} Submit it again:`);
     return;
   }
   yield releaseNotice(release, held, release.state === "indeterminate" ? null : await readList());

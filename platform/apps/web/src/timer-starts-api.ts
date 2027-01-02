@@ -7,6 +7,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import { browserFetch } from "./browser-fetch.ts";
+import { failureSentence } from "./failure-sentence.ts";
 import { NotAdmittedError } from "./page-person.ts";
 
 export type TimerStartsApi = Readonly<{
@@ -33,11 +34,6 @@ export function failedChangeText(cause: unknown): string {
   return cause instanceof NotAdmittedError || (cause instanceof TimerStartsApiError && cause.status < 500)
     ? cause.message
     : `It is not known whether this was done: ${failureSentence(cause)} Look at the timer below before you try again.`;
-}
-
-export function failureSentence(cause: unknown): string {
-  const message = cause instanceof Error ? cause.message : "Unknown platform failure";
-  return /[.!?]$/u.test(message) ? message : `${message}.`;
 }
 
 /** Same-origin client of the operations group's requests about timers. */

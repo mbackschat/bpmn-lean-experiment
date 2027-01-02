@@ -99,7 +99,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
       await tasks.getByRole("button", { name: "Complete task", exact: true }).click();
       expect((await refusal).status()).toBe(404);
       await expect(tasks.getByRole("alert")).toBeFocused();
-      await expect(tasks.getByRole("button", { name: "Retry completion", exact: true })).toHaveCount(0);
+      await expect(tasks.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u })).toHaveCount(0);
       page.once("dialog", (question) => { void question.accept(); });
       await tasks.getByRole("button", { name: "Back to tasks", exact: false }).click();
       await tasks.getByRole("button", { name: "Refresh", exact: true }).click();

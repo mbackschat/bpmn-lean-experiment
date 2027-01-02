@@ -1,6 +1,7 @@
 import { candidateGroupOf } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 
+import { failureSentence } from "./failure-sentence.ts";
 import { NotAdmittedError } from "./page-person.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
@@ -40,6 +41,5 @@ export function notFreedText(task: ClaimedTask, cause: unknown): string {
     return `This try changed nothing, as ${holder} no longer holds ${name} as this page showed it. You may have freed it already, or the task was done, given back or claimed again.`;
   }
   if (cause instanceof NotAdmittedError || (cause instanceof WorkApiError && cause.status < 500)) return cause.message;
-  const message = cause instanceof Error ? cause.message : "Unknown platform failure";
-  return `It is not known whether ${name} was freed: ${/[.!?]$/u.test(message) ? message : `${message}.`} Look at the list before you try again.`;
+  return `It is not known whether ${name} was freed: ${failureSentence(cause)} Look at the list before you try again.`;
 }

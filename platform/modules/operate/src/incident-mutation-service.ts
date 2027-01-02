@@ -397,22 +397,26 @@ export class IncidentMutationService {
 
   /**
    * Whether the engine itself shows that no submission of this Cancel was carried out or ever will be: the instance runs, which a
-   * Cancel would have ended, and the incident that it names is over and never comes back. Without that answer it stays open.
+   * Cancel would have ended, and the incident that it names is over and never comes back. Throws where the instance gives no answer
+   * at all, which decides nothing, so the action stays open and is looked at again after the next refusal. A repeat is refused
+   * without this question once the instance has ended, so at the latest then it is decided.
    */
   async #hasCancelledNothing(binding: IncidentActionBinding, refusal: IncidentActionRefusal, attempt?: IncidentActionRecoveryAttempt): Promise<boolean> {
     if (binding.interaction.kind !== "cancelIncidentProcess" || refusal.kind !== "semantic") return false;
     const { locator, hostingInstance: { processInstanceId }, interaction: { incidentId } } = binding;
     const look = () => this.#options.gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+    const answer = attempt === undefined ? await answerOrSilence(look) : await answerWithinAttempt(look, attempt);
+    let observed: ReturnType<typeof snapshotObservationResult> | null;
     try {
-      const answer = attempt === undefined ? await answerOrSilence(look) : await answerWithinAttempt(look, attempt);
-      const observed = answer === null ? null : snapshotObservationResult(answer, processInstanceId);
-      const { effectId } = incidentId;
-      return observed?.status === "observed" && !observed.incidents.some(({ incident }) => incidentIdsEqual(incident.id, incidentId)) &&
-        !observed.unsupportedIncidents.some((entry) => entry.processInstanceId === effectId.processInstanceId && entry.elementId === effectId.elementId);
+      observed = answer === null ? null : snapshotObservationResult(answer, processInstanceId);
     } catch (error: unknown) {
       this.#reportFailure(error);
       return false;
     }
+    if (observed === null || observed.status === "unavailable") throw new Error("the instance did not say whether a refused Cancel had cancelled it");
+    const { effectId } = incidentId;
+    return observed.status === "observed" && !observed.incidents.some(({ incident }) => incidentIdsEqual(incident.id, incidentId)) &&
+      !observed.unsupportedIncidents.some((entry) => entry.processInstanceId === effectId.processInstanceId && entry.elementId === effectId.elementId);
   }
 
   async #submit(binding: BoundIncidentAction, sendBeforeEpochMs: number): Promise<IncidentActionResult> {

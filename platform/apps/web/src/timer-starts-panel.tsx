@@ -6,6 +6,7 @@ import { Button, ButtonVariant, ConfirmationDialog, DataTable, DataTableCardWidt
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { RefObject } from "react";
 
+import { failureSentence } from "./failure-sentence.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { isRefusedReading } from "./refused-reading.ts";
 import { changeNotice, inShownOrder, noticeOfReading } from "./timer-start-notices.ts";
@@ -13,7 +14,7 @@ import type { TimerChange, TimerNotice } from "./timer-start-notices.ts";
 import {
   ageText, byHandText, changeQuestion, doneActionName, doneText, nextText, notMadeText, requestedText, scheduleText, sinceText, sourceText, startedText, stateText, timerName, untilDeployedText,
 } from "./timer-start-texts.ts";
-import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
+import { failedChangeText } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import styles from "./timer-starts-panel.module.css";

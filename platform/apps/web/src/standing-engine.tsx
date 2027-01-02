@@ -89,8 +89,8 @@ export function StandingEngineSection({ view, openInstance }: Readonly<{ view: F
       </p>
       <p>
         Completing a task may get no answer: where the Process then waits for other Messages or Signals or sends a Signal, and after that for
-        every task of the same instance. The page of the task says after 30 seconds that the delivery is unknown, says so again after each
-        retry, and leads back to the tasks only once an answer came. The list of tasks, opened in another window, is only a hint: a task that is
+        every task of the same instance. The page of the task says after 24 seconds that the end is still open, says so again whenever
+        somebody asks again, and leads back to the tasks only once an answer came. The list of tasks, opened in another window, is only a hint: a task that is
         still there may be the next one of a loop, and one that is gone may have ended in another way, as by a Timer or a cancellation.
       </p>
       <p>

@@ -386,6 +386,31 @@ for (const [what, refusal] of refusals) {
   });
 }
 
+test("a refused Cancel whose instance did not answer stays open, and the next look decides it", async () => {
+  await withStore(async ({ processRepository, actionRepository }) => {
+    const published = incidentPublication("instance", true);
+    await processRepository.recordConfirmed(publication("instance"));
+    let sent = 0;
+    let isSilent = true;
+    const gateway = gatewayFor([published], async ({ stimulus: { commandId } }) => {
+      sent += 1;
+      if (sent === 1) throw new Error("the answer was lost");
+      return { kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" };
+    });
+    const first = gateway.observeIncidents;
+    const look = async () => sent < 2 ? await first() : isSilent ? { status: "unavailable" } : { status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
+    const mutations = service(processRepository, actionRepository, { ...gateway, observeIncidents: look } as unknown as typeof gateway);
+    const send = async () => {
+      const answered = await mutations.submitAuthorized({ actorId: "operator" }, "cancel", published.interactions[1]!);
+      return answered.kind === "result" ? answered.result.state : answered.kind;
+    };
+    assert.deepEqual([await send(), await send()], ["indeterminate", "indeterminate"]);
+    isSilent = false;
+    assert.deepEqual([await send(), await send()], ["rejected", "rejected"]);
+    assert.equal(sent, 3, "the same command is sent again until the instance has answered, and not after that");
+  });
+});
+
 test("a refused Cancel of an incident after an uncertain sending has cancelled nothing where the engine says that the instance runs on without that incident", async () => {
   const published = incidentPublication("instance", true);
   const later = structuredClone(published) as { incident: { id: { generation: number } } };
@@ -399,8 +424,9 @@ test("a refused Cancel of an incident after an uncertain sending has cancelled n
     ["an incident of the step cannot be presented", 1, observed([], [{ ...effect, reason: "job" }]), "outcomeUnknown"],
     ["the instance is over", 1, async () => ({ status: "closed" }), "outcomeUnknown"],
     ["the engine does not know the instance", 1, async () => ({ status: "unknown" }), "outcomeUnknown"],
-    ["the engine answers nothing", 1, async () => ({ status: "unavailable" }), "outcomeUnknown"],
-    ["the question fails", 1, async () => { throw new Error("lost"); }, "outcomeUnknown"],
+    ["the answer cannot be read", 1, async () => ({ status: "observed" }), "outcomeUnknown"],
+    ["the engine answers nothing", 1, async () => ({ status: "unavailable" }), "indeterminate"],
+    ["the question fails", 1, async () => { throw new Error("lost"); }, "indeterminate"],
     ["it was a Retry, whose end the instance does not tell", 0, observed([]), "outcomeUnknown"],
   ] as const;
   for (const [what, kind, look, state] of cases) {
