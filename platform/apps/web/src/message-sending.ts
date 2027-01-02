@@ -16,6 +16,7 @@ export const messageKind: SendKind<SentMessage> = {
   hasActed: ({ kind }) => kind === "delivered" || kind === "started",
   mayHaveActed: ({ kind }) => acting.includes(kind),
   onlyOperators: "Only members of the operations group can send a Message to an instance that waits. Ask one of them to send it.",
+  openWithoutRight: "Only members of the operations group can send a Message to an instance that waits. What became of the earlier sending of this Message is still open: choose “Ask what became of it” before anybody sends it anew, since from another person it is a second Message.",
 };
 
 /** Sends a Message as `sendOnce` does. */

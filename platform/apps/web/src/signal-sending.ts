@@ -18,6 +18,7 @@ export const signalKind: SendKind<SentSignal> = {
   hasActed: hasReached,
   mayHaveActed: (result) => hasReached(result) || result.kind === "mayHaveBeenDelivered",
   onlyOperators: "Only members of the operations group can send a Signal. Ask one of them to send it.",
+  openWithoutRight: "Only members of the operations group can send a Signal. What became of the earlier sending of this Signal is still open: ask one of them to look for it among the Signals sent last before anybody sends it anew, since that is a second Signal, which reaches everybody who waits by then.",
 };
 
 export type SignalEntries = Readonly<{ name: string; variables: readonly ValueEntry[] }>;

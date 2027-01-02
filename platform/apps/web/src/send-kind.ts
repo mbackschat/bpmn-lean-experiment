@@ -16,4 +16,6 @@ export type SendKind<Sent extends SentAnswer> = Readonly<{
   mayHaveActed: (result: Sent["result"]) => boolean;
   /** Who can send it, for a person who cannot. */
   onlyOperators: string;
+  /** The same for somebody who may not send any more while an earlier sending is open: the same entries are refused, and another person's are a second one. */
+  openWithoutRight: string;
 }>;
