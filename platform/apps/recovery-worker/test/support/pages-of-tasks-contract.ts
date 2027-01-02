@@ -217,6 +217,38 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     assert.equal(JSON.stringify(await notices() ?? null).includes("Sign"), false);
   },
 
+  "a task is stored and listed by the longest names that the engine permits, and two long names that begin alike stay two": async (runtime) => {
+    const p = openLists(runtime);
+    // No two parts of them are alike, or the database would store them in less room.
+    let seed = 20_270_102;
+    const name = (start: string, bytes: number): string => start + Array.from({ length: bytes - start.length }, () => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[seed % 64]!;
+    }).join("");
+    const [free, given] = [name("free-", 1_024), name("given-", 1_024)];
+    const alike = name("", 300);
+    const [group, otherGroup] = [name(alike, 1_024), name(alike, 1_024)];
+    // The sign-in sets no limit for the name of a person.
+    const [holder, otherHolder] = [name(alike, 1_024), name(alike, 4_000)];
+    p.engine.groups.set(free, [group, otherGroup, group]);
+    p.engine.groups.set(given, [group]);
+    p.engine.steps.set(free, { elementId: name("", 256) });
+    p.engine.steps.set(given, { elementId: name("", 256), namedPerson: holder });
+    await p.start(free, given, "a");
+    await p.turn();
+    assert.deepEqual(p.reported, []);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+    // Holders whose names begin alike stand in the order of their checksums and not of their names.
+    await claim(p, otherHolder, "a");
+    const activations = async (person: Parameters<typeof tasksFor>[2], which?: WorkTaskList) =>
+      (await look(runtime, person, which, { shownTasks: 1 })).flatMap(({ value }) => value.tasks.map(({ hostingInstance: { processInstanceId: id }, task }) => [id.slice(0, 5), task.id.activation]));
+    assert.deepEqual(await activations({ id: "ada", groups: [group] }), [["free-", 1], ["free-", 3]]);
+    assert.deepEqual(await activations({ id: "ada", groups: [otherGroup] }), [["free-", 2]]);
+    assert.deepEqual(await activations({ id: holder, groups: [] }), [["given", 1]]);
+    assert.deepEqual(await activations({ id: otherHolder, groups: ["reviewers"] }), [["a", 1]]);
+    assert.deepEqual((await activations(otto, WorkTaskList.Claimed)).toSorted(), [["a", 1], ["given", 1]]);
+  },
+
   "more than a thousand instances without a reading are only told to be more than that, and a hundred are named": async (runtime) => {
     const p = openLists(runtime);
     await p.start("read");

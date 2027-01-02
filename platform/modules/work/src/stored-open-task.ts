@@ -29,6 +29,15 @@ export const openTaskColumns = [
   ["search_text", "text"], ["lacks_keys", "boolean"], ["shown_json", "text"], ["shown_form", "integer"], ["shown_hash", "bytea"],
 ] as const;
 
+/**
+ * The name of a group or a person as the indexes of the open tasks have it, which have no room for a long one: the columns `group_key` and `holder_key`,
+ * which PostgreSQL calculates by the same rule from the whole names. Two long names never become one, and the order is that of their first 200 bytes.
+ */
+export function boundedKey(name: string): Buffer {
+  const bytes = Buffer.from(name);
+  return bytes.length <= 232 ? bytes : Buffer.concat([bytes.subarray(0, 200), hash("sha256", bytes, "buffer")]);
+}
+
 export type OpenTaskRow = Readonly<Record<typeof openTaskColumns[number][0], Uint8Array | string | number | boolean | null>>;
 
 type KnownTask = Pick<SystemWorkTask, "registration" | "task" | "structuredTask">;

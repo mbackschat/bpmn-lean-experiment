@@ -1,4 +1,5 @@
 /** The tables of the open lists over SQLite, so that the statements of the shared database run without one. The real database runs the same tests. */
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
@@ -68,7 +69,7 @@ const earlier = `
 
 const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
-  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys", "is_read",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys", "is_read", "is_named",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
@@ -87,6 +88,10 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
       return known.length === 0 ? null : asSqlite(choose(...known));
     });
   }
+  database.function("bounded", { deterministic: true }, (name) => {
+    const bytes = name as Uint8Array | null;
+    return bytes === null || bytes.length <= 232 ? bytes : Buffer.concat([bytes.subarray(0, 200), createHash("sha256").update(bytes).digest()]);
+  });
   database.exec(`ATTACH ':memory:' AS bpmn_platform; ${earlier}`);
   const files = await readdir(migrations);
   for (const [number, wanted] of [["0047", /instance_action_heads/u], ["0052", /./u], ["0065", /lost_instance_records/u]] as const) {
@@ -108,7 +113,11 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
 
   // Of the columns beside the tasks the names alone, as the tables from before the readings have them.
   const pages = await readFile(new URL(files.find((name) => name.startsWith("0067_"))!, migrations), "utf8");
-  for (const [, column] of pages.matchAll(/^  ADD COLUMN ([a-z_]+) /gmu)) database.exec(`ALTER TABLE bpmn_platform.work_open_tasks ADD COLUMN ${column!}`);
+  for (const [, column, generated] of pages.matchAll(/^  ADD COLUMN ([a-z_]+) [^\n]*?(?:GENERATED ALWAYS AS \((.*)\) STORED)?[,;]$/gmu)) {
+    // SQLite joins bytes to a text, so the long names are for a function here.
+    const as = generated?.replace(/^CASE WHEN octet_length\((\w+)\) <= 232 THEN \1 ELSE substr\(\1, 1, 200\) \|\| sha256\(\1\) END$/u, "bounded($1)");
+    database.exec(`ALTER TABLE bpmn_platform.work_open_tasks ADD COLUMN ${column!}${as === undefined ? "" : ` GENERATED ALWAYS AS (${as}) VIRTUAL`}`);
+  }
 
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     const parameters: Record<string, SQLInputValue> = {};

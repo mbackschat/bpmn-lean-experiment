@@ -80,7 +80,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false,
     /** How far from now the time is that the engine names to read again, `null` where it names none. */
     lookAgainInMs: null as number | null, /** The group of each open task of an instance, `null` for one that the model gives to none. Without an entry there is one for the reviewers. */
-    groups: new Map<string, readonly (string | null)[]>(), answersIn: async (_id: string): Promise<void> => undefined,
+    groups: new Map<string, readonly (string | null)[]>(), /** The step of an instance and whom the model names for it, where they are others than by its name. */
+    steps: new Map<string, Readonly<{ elementId: string; namedPerson?: string }>>(), answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
@@ -105,8 +106,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
           work: state === "unreadableTasks" ? { status: "unreadable", cause: new TypeError("secret") } : {
             status: "open", unsupportedTasks: [],
             openUserTasks: (state === "reviewed" ? [] : state === "crowded" ? Array.from({ length: maxEntries + 1 }, (_, index) => index + 1) : id.startsWith("parallel") ? [1, 2, 3] : engine.groups.get(id)?.map((_, index) => index + 1) ?? [1]).map((activation) => ({
-              id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", ...assignedTo(engine.groups.get(id)?.[activation - 1]),
-              ...(id.startsWith("named") ? { namedPerson: "anna" } : {}),
+              id: { processInstanceId: id, elementId: engine.steps.get(id)?.elementId ?? "Review", activation }, name: "Review", state: "active", ...assignedTo(engine.groups.get(id)?.[activation - 1]),
+              ...(id.startsWith("named") ? { namedPerson: "anna" } : {}), ...(engine.steps.get(id)?.namedPerson === undefined ? {} : { namedPerson: engine.steps.get(id)!.namedPerson }),
             })),
           },
           incidents: {

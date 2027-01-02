@@ -27,13 +27,22 @@ ALTER TABLE bpmn_platform.work_open_tasks
   ADD COLUMN shown_form integer NOT NULL CHECK (shown_form > 0),
   ADD COLUMN shown_hash bytea NOT NULL CHECK (octet_length(shown_hash) = 32);
 
+-- An entry of an index has room for about 2,700 bytes, and a group and a person can each have a name of 1,024 and more. So the indexes have a name of
+-- up to 232 bytes as it is, and of a longer one the beginning, for the order, with the checksum of the whole (`boundedKey` in the Work module).
+ALTER TABLE bpmn_platform.work_open_tasks
+  ADD COLUMN group_key bytea NOT NULL GENERATED ALWAYS AS (CASE WHEN octet_length(group_id) <= 232 THEN group_id ELSE substr(group_id, 1, 200) || sha256(group_id) END) STORED,
+  ADD COLUMN holder_key bytea GENERATED ALWAYS AS (CASE WHEN octet_length(holder) <= 232 THEN holder ELSE substr(holder, 1, 200) || sha256(holder) END) STORED,
+  -- Whether the model itself names who holds the task, who then needs no group for it.
+  ADD COLUMN is_named boolean NOT NULL GENERATED ALWAYS AS (COALESCE(named_person = holder, false)) STORED;
+
+-- The registration is found by the place, so its name needs no room in the entries: with it they would be longer than those of the primary key.
 -- The tasks that nobody holds, of each group in the order in which they are to be worked on, and the held ones of each person in the same order.
 CREATE INDEX work_open_tasks_free_idx
-  ON bpmn_platform.work_open_tasks (group_id, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (process_instance_id)
-  WHERE holder IS NULL;
+  ON bpmn_platform.work_open_tasks (group_key, rank, stands_back, place, task_process_instance_id, element_id, activation)
+  WHERE holder_key IS NULL;
 CREATE INDEX work_open_tasks_held_idx
-  ON bpmn_platform.work_open_tasks (holder, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (process_instance_id, group_id, named_person)
-  WHERE holder IS NOT NULL;
+  ON bpmn_platform.work_open_tasks (holder_key, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (group_key, is_named)
+  WHERE holder_key IS NOT NULL;
 
 -- PostgreSQL clears up and analyzes a table by itself only after a fifth and a tenth of its rows changed. The count of a page is only cheap while
 -- it knows the rows as cleared, and tasks come and go all the time (as migration 0056 did for the readings).
