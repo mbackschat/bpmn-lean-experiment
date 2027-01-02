@@ -568,6 +568,14 @@ A model whose start Event has `camunda:initiator="starter"` now finds [the name 
 - The notice `engine.starterNotGiven` is new. It names a start at which the variable stays empty all the same, and what to change in the model.
 - The name is a value of the start like any other. So it also stands in the Event History of the instance in Temporal, for everybody who may open Temporal, and for as long as Temporal keeps that history.
 
+### How long ended instances are kept
+
+The page of each version now says how long its model lets [ended instances](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names) be kept. Nothing is deleted yet. Migration 0063 belongs to it. It adds one table with a row for each stored version and changes no other. Stop all servers and recovery Workers, as always.
+
+- The recovery Workers read the file of every stored version once after the update. Until then the page says that nobody has read it yet. It goes on saying that the engine cannot read the files where the engine refuses them as it is set up now; those are tried again once a day.
+- **Look at the versions whose page says that their days were not understood.** They were accepted under the profile `bpmn-2.0.2` with a value such as `P1Y`. Write whole days into the file, such as `P365D`, and deploy it again, so that new instances have days. Those of the old version will stay.
+- The answers to a deployment and of `GET /api/v1/definitions/{processId}/versions/{version}/notices` have the new field `historyDays`, and the notice `reader.historyDaysNotUnderstood` is new. A program that refuses what it does not know has to learn them first.
+
 ## Tests
 
 The ordinary package loop is database-free:
