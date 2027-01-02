@@ -272,6 +272,173 @@ for (const [load, perTick, mostMs] of [["more steps than half of the places can 
   });
 }
 
+/** The pages of the product: each goes on behind the last item of the one before and begins anew at the end. */
+function pagesOf(due: () => readonly number[], size: number): () => readonly number[] {
+  let place = 0;
+  return () => {
+    const all = due().toSorted((left, right) => left - right);
+    const page = [...all.filter((id) => id > place), ...all.filter((id) => id <= place)].slice(0, size);
+    place = page.at(-1) ?? place;
+    return page.toSorted((left, right) => left - right);
+  };
+}
+
+test("a full page of which only silent items are left does not hold up what is due behind it", async (context) => {
+  stoppedClock(context);
+  // The times of the database as a trial measured them.
+  const store = new class extends ClockedStore {
+    override async claimFirst(input: Parameters<ClockedStore["claimFirst"]>[0]) { await after(4); return await super.claimFirst(input); }
+    override async complete(...[lease, apply]: Parameters<ClockedStore["complete"]>) { await after(15); return await super.complete(lease, apply); }
+  }();
+  const [silent, fellSilentAt, seconds] = [300, 2_000, 50];
+  const due = new Set<number>();
+  const underWay = new Set<number>();
+  let [told, read, twice] = [0, 0, 0];
+  // Spread over the keys, while the silent ones have the first of them. 600 are always due.
+  const tell = (count: number): void => { for (let index = 0; index < count; index += 1) due.add(1_000 + (told += 1) * 7_919 % 60_000); };
+  const keep = (): void => { tell(Math.max(0, 600 - [...due].filter((id) => id > silent).length)); setTimeout(keep, 100); };
+  keep();
+  // With 300 more there are more than one page has.
+  setTimeout(() => { for (const id of range(1, silent)) due.add(id); tell(300); }, fellSilentAt);
+  const loops = range(0, 2).map(() => loopOver({
+    news: pagesOf(() => [...due].filter((id) => store.isNew(keyOf(id))), 1_000), unsettled: () => store.unsettled().map(idOf).slice(0, 32),
+  }, async (id) => {
+    if (underWay.has(id)) twice += 1;
+    underWay.add(id);
+    await after(id <= silent ? 7_500 : 68);
+    underWay.delete(id);
+    if (id <= silent) return unsettled;
+    if (!due.delete(id)) twice += 1;
+    if (Date.now() >= fellSilentAt && Date.now() < fellSilentAt + seconds * 1_000) read += 1;
+    return complete;
+  }, { store }).loop);
+  const both = { runUntilAborted: async (...terms: Parameters<RecoveryLoop["runUntilAborted"]>) => { await Promise.all(loops.map(async (loop) => { await loop.runUntilAborted(...terms); })); } };
+  await runFor(context, both as RecoveryLoop, fellSilentAt + seconds * 1_000, 12);
+  context.diagnostic(`${(read / seconds).toFixed(1)} a second were read beside ${String(silent)} silent ones`);
+  // Where the page is not full they are 66 a second.
+  assert.ok(read / seconds >= 66 * 6 / 7, `${(read / seconds).toFixed(1)} a second`);
+  assert.equal(twice, 0, "an item was under way twice or read twice");
+});
+
+for (const kind of ["news", "again", "histories"] as const) {
+  test(`a page that is given up for the next one passes over no item: ${kind}`, async (context) => {
+    stoppedClock(context);
+    const store = new ClockedStore();
+    const [silent, others] = [range(1, 60), range(1_000, 100)];
+    const [due, tried, readAt] = [new Set([...silent, ...others]), new Map<number, number>(), new Map<number, number>()];
+    const { loop } = loopOver({ [kind]: pagesOf(() => [...due].filter((id) => store.isNew(keyOf(id))), 50) }, async (id) => {
+      tried.set(id, (tried.get(id) ?? 0) + 1);
+      await after(id < 1_000 ? 7_500 : 60);
+      if (id < 1_000) return unsettled;
+      readAt.set(id, Date.now());
+      due.delete(id);
+      return complete;
+    }, { store, pageSize: 50 });
+    await runFor(context, loop, 90_000);
+    context.diagnostic(`the last was read after ${String(Math.max(...readAt.values()))} ms, and ${String(tried.size)} were tried`);
+    assert.equal(readAt.size, others.length);
+    assert.ok(Math.max(...readAt.values()) <= 10_000, `the last was read after ${String(Math.max(...readAt.values()))} ms`);
+    assert.deepEqual([tried.size, Math.max(...tried.values())], [silent.length + others.length, 1]);
+  });
+}
+
+test("a full page is kept while others of it get their answers, however many of its items are silent", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  const due = new Set([...range(1, 300), ...range(1_000, 1_500)]);
+  const pages = pagesOf(() => [...due].filter((id) => store.isNew(keyOf(id))), 1_000);
+  let [looks, read] = [0, 0];
+  const { loop } = loopOver({ news: () => { looks += 1; return pages(); } }, async (id) => {
+    await after(id <= 300 ? 7_500 : 60);
+    if (id <= 300) return unsettled;
+    read += 1;
+    due.delete(id);
+    return complete;
+  }, { store });
+  await runFor(context, loop, 9_000);
+  context.diagnostic(`${String(read)} read, ${String(looks)} looks`);
+  assert.ok(read >= 400 && read < 700, `${String(read)} read`);
+  assert.equal(looks, 1);
+});
+
+test("a full page is kept while its items are only seldom claimed", async (context) => {
+  stoppedClock(context);
+  const due = new Set(range(1, 1_500));
+  const pages = pagesOf(() => [...due], 1_000);
+  const news = new Set(range(2_000, 200));
+  let [looks, read] = [0, 0];
+  const { loop } = loopOver({ news: () => [...news], again: () => { looks += 1; return pages(); } }, async (id) => {
+    await after(400);
+    if (!news.delete(id)) read += 1;
+    due.delete(id);
+    return complete;
+  }, { places: 1 });
+  await runFor(context, loop, 30_000);
+  assert.ok(read >= 10 && read < 40, `${String(read)} read`);
+  assert.equal(looks, 1);
+});
+
+test("what is told while a full page has silent items alone is in one of the next pages", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  const due = new Set(range(1, 300));
+  let readAt = Infinity;
+  const { loop } = loopOver({ news: pagesOf(() => [...due].filter((id) => store.isNew(keyOf(id))), 100) }, async (id) => {
+    if (id <= 300) { await after(7_500); return unsettled; }
+    await after(60);
+    readAt = Date.now();
+    due.delete(id);
+    return complete;
+  }, { store, pageSize: 100 });
+  setTimeout(() => { due.add(9_000); }, 1_000);
+  await runFor(context, loop, 20_000);
+  context.diagnostic(`read after ${String(readAt - 1_000)} ms`);
+  assert.ok(readAt - 1_000 <= 5_000, `read after ${String(readAt - 1_000)} ms`);
+});
+
+test("while the engine answers nobody the list is asked for its next page ever more rarely", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  const pages = pagesOf(() => range(1, 30_000).filter((id) => store.isNew(keyOf(id))), 1_000);
+  const askedAt: number[] = [];
+  let [underWay, most] = [0, 0];
+  const { loop } = loopOver({ news: () => { askedAt.push(Date.now()); return pages(); } }, async () => {
+    most = Math.max(most, underWay += 1);
+    await after(7_500);
+    underWay -= 1;
+    return unsettled;
+  }, { store });
+  await runFor(context, loop, 120_000, 50);
+  const [first, second] = [askedAt.filter((at) => at < 60_000).length, askedAt.filter((at) => at >= 60_000).length];
+  context.diagnostic(`asked ${String(first)} times in the first minute and ${String(second)} times in the second, at most ${String(most)} items at once`);
+  assert.ok(first <= 16 && second <= 13, `${String(first)} and ${String(second)} times`);
+  assert.ok(most <= 24, `${String(most)} at once`);
+});
+
+for (const [answerMs, differsMs, places, atOnce] of [[1_000, 0, 4, 9], [7_000, 0, 4, 14], [2_000, 1_000, 1, 3], [3_000, 2_000, 4, 11]] as const) {
+  test(`an engine that is slow for all keeps its page until that is used up: ${String(places)} places, answers after ${String(answerMs)} to ${String(answerMs + differsMs)} ms`, async (context) => {
+    stoppedClock(context);
+    const store = new ClockedStore();
+    const due = new Set(range(1, 3_000));
+    const pages = pagesOf(() => [...due].filter((id) => store.isNew(keyOf(id))), 1_000);
+    const looksAt: number[] = [];
+    let [underWay, most] = [0, 0];
+    const { loop } = loopOver({ news: () => { looksAt.push(Date.now()); return pages(); } }, async (id) => {
+      most = Math.max(most, underWay += 1);
+      await after(answerMs + id * 37 % 11 / 10 * differsMs);
+      underWay -= 1;
+      due.delete(id);
+      return complete;
+    }, { store, places });
+    await runFor(context, loop, 60_000);
+    context.diagnostic(`looks at ${looksAt.join(", ")} ms, at most ${String(most)} at once, ${String(3_000 - due.size)} read`);
+    // Until the first answer nobody can know that it only comes late.
+    assert.deepEqual(looksAt.filter((at) => at > answerMs + differsMs), []);
+    assert.ok(looksAt.length <= 4, `${String(looksAt.length)} looks at the list`);
+    assert.ok(most <= atOnce, `${String(most)} at once`);
+  });
+}
+
 test("an engine that answers late to everything loses no answer and is asked about nine at once at most", async (context) => {
   stoppedClock(context);
   const store = new ClockedStore();

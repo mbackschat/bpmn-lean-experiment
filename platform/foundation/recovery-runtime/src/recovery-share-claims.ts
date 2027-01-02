@@ -75,7 +75,7 @@ export class RecoveryShareClaims {
     this.places = new RecoveryPlaces(shares.attemptsAtMost);
     this.#ordinary = { places: options.concurrency };
     const looks: LookOptions = { ...options, underWay: this.#underWay, patienceMs: () => this.#pages().some(({ hasItems }) => hasItems) ? patienceMs.whileOthersWait : patienceMs.atRest };
-    const listOf = (list: RecoveryShares["listNews"]) => new SharedList(store, { ...options, ...looks }, list, shares.pageSize);
+    const listOf = (list: RecoveryShares["listNews"]) => new SharedList(store, { ...options, ...looks }, list, shares.pageSize, this.places);
     this.#news = listOf(shares.listNews);
     this.#unsettled = listOf(shares.listUnsettled);
     this.#others = shares.listOthers.map(({ list, places }) => ({ list: listOf(list), places }));
@@ -115,6 +115,7 @@ export class RecoveryShareClaims {
    */
   end({ lease, attempt }: ShareClaim, isAnswered: boolean): boolean {
     this.places.end(attempt, isAnswered);
+    if (isAnswered) this.#pages().find((list) => list === attempt.kind || (attempt.kind === latest && list === this.#news))?.answered(performance.now() - attempt.beganAtMs);
     this.#underWay.delete(keyText(lease.itemKey));
     return isAnswered && attempt.kind === this.#unsettled;
   }
@@ -161,13 +162,17 @@ export class RecoveryShareClaims {
     return claimed;
   }
 
-  /** From the lists beside the news in turns, from each only as many as it has places for if `isBounded`. */
+  /**
+   * From the lists beside the news in turns, from each only as many as it has places for if `isBounded`. While the item of a list that was tried last gets no
+   * answer, the one that became due last is next: silent items are soon the longest due of every page, and would hide the others of it.
+   */
   async #claimOther(isBounded: boolean): Promise<ShareClaim | null> {
     for (let index = 0; index < this.#others.length; index += 1) {
       const place = (this.#turnOfOthers + index) % this.#others.length;
       const { list, places } = this.#others[place]!;
-      if (isBounded && this.places.inPlace(list, performance.now()) >= places) continue;
-      const claimed = this.#begin(this.#ordinary, list, await list.claim());
+      const nowMs = performance.now();
+      if (isBounded && this.places.inPlace(list, nowMs) >= places) continue;
+      const claimed = this.#begin(this.#ordinary, list, await list.claim(this.places.isAnswered(list, nowMs) === false));
       if (claimed === null) continue;
       this.#turnOfOthers = (place + 1) % this.#others.length;
       return claimed;
@@ -325,12 +330,15 @@ class SharedList {
   #listedAtMs = -Infinity;
   /** Whether any item of the page was taken. */
   #gave = false;
+  /** When an item of the list was answered last, how long that took, and how many pages were given up since. */
+  #lastAnswer = { atMs: -Infinity, tookMs: 0, pagesSince: 0 };
 
   constructor(
     private readonly store: RecoveryLeaseStore,
     private readonly options: ShareClaimOptions & LookOptions,
     private readonly list: RecoveryShares["listNews"],
     private readonly pageSize: number,
+    private readonly places: RecoveryPlaces,
   ) {
     this.#look = new ListLook(options);
   }
@@ -348,7 +356,16 @@ class SharedList {
     this.#look.took(key);
   }
 
+  /** Notes an answer of one of its items, whichever claim took it. */
+  answered(tookMs: number): void {
+    this.#lastAnswer = { atMs: performance.now(), tookMs, pagesSince: 0 };
+  }
+
   async claim(isLatest = false): Promise<RecoveryLease | null> {
+    if (this.#isGivenUp()) {
+      this.#page = { ...this.#page, queue: null };
+      this.#lastAnswer = { ...this.#lastAnswer, pagesSince: this.#lastAnswer.pagesSince + 1 };
+    }
     // A full page that is used up is followed by the next one at once.
     return await this.#claimFromPage(isLatest) ?? (this.#isToBeAskedFor() ? await this.#claimFromPage(isLatest) : null);
   }
@@ -389,6 +406,21 @@ class SharedList {
     } finally {
       this.#listedAtMs = performance.now();
     }
+  }
+
+  /**
+   * Whether a full page is left for the next one although items of it are due: the one that was tried last gets no answer, and for a while no
+   * other one did. Silent items can be all that is left of it. Each of them would then be waited for, while the many behind the page would
+   * get their answers. What is left stays due, and its turn comes again with the pages.
+   *
+   * Where the engine is slow for all, answers come as late as it is slow, so the while is longer than the last one took. Where it answers nobody,
+   * no page is better than another, so the pages follow one another ever more slowly.
+   */
+  #isGivenUp(): boolean {
+    const nowMs = performance.now();
+    if (!this.hasItems || !this.#page.isFull || this.places.isAnswered(this, nowMs) !== false) return false;
+    const { atMs, tookMs, pagesSince } = this.#lastAnswer;
+    return nowMs - Math.max(atMs, this.#listedAtMs) >= recoveryBackoffMs(Math.max(refreshAfterMs, 2 * tookMs), pagesSince + 1, longestFamilyPauseMs);
   }
 
   /** A full page is used up first, as the next one goes on behind it. One that gave nothing is no reason to ask again at once. */

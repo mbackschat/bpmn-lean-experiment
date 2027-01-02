@@ -164,7 +164,8 @@ export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByR
 
 /**
  * How a loop shares its places among several lists of due items, instead of taking one page after the other as a batch. An item that gets
- * no answer then holds up none of any list for longer than half a second, and a list that fails stops its own items alone.
+ * no answer then holds up none of any list for longer than half a second, and a list that fails stops its own items alone. A full page of
+ * which only such items are left is given up for the next one.
  *
  * An item that gets its answer late is not given up before its attempt ends, so more attempts are under way than there are places: as a rule
  * twice as many at most (`RecoveryPlaces`), and `attemptsAtMost` in any case.
