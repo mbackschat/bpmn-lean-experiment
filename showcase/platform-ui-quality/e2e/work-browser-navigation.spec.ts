@@ -130,7 +130,7 @@ test("uncertain Work completion survives browser Back and workspace navigation w
   await expect(page.getByRole("button", { name: "Complete task", exact: true })).toHaveCount(0);
   expect(mutations).toHaveLength(1);
   await page.getByRole("button", { name: "Retry completion" }).click();
-  await expect(page.getByText("The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself. Ask again how it stands: nothing is done twice.")).toBeVisible();
+  await expect(page.getByText("The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself, at the latest after its next start. Ask again how it stands: nothing is done twice.")).toBeVisible();
   await page.goBack();
   await navigation.getByRole("link", { name: "Work", exact: true }).click();
   await expect(page.getByRole("button", { name: "Ask again", exact: true })).toBeVisible();

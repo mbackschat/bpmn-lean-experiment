@@ -194,6 +194,8 @@ Local mode shows a history of at most 16,000 revisions, on the page of its insta
 
 Above the limit the process instance itself is not affected. Its User Tasks, its incidents, Cancel Process and its operator history work here as before, since none of them reads the history; its page shows no overview, history or diagram, and it has no export. Only processes started on an installation with the shared database have no such limit, and there is no supported way to move an instance from local mode to such an installation.
 
+A completion of a task that the engine did not answer stays open until the same page asks again or the server starts anew, since no recovery Worker takes it further. After a reload of the page nobody can complete, give back or free the task before that: start the server again once the engine answers.
+
 The step metrics of a definition version have no limit: each request for them reads the whole history of every running instance of the version, and holds up all other requests while it reads each one.
 
 In local mode, a complete history of a long-running instance is not guaranteed. Product 2 reads it only when somebody opens the instance, and steps that Temporal has deleted by then are missing for good. The history, its export and the metrics then say what is missing, but nothing warns before. A long history may need several attempts. One request reads on in a history for 20 seconds and keeps what it read. If the history is longer, the answer is a 503 that says it is not available yet: an open execution page asks again by itself, the statistics of a definition only when somebody asks for them again.
