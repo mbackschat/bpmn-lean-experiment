@@ -1,0 +1,379 @@
+diff --git a/platform/apps/recovery-worker/src/composition.ts b/platform/apps/recovery-worker/src/composition.ts
+index 4dbb1903ae..9e200e6cdf 100644
+--- a/platform/apps/recovery-worker/src/composition.ts
++++ b/platform/apps/recovery-worker/src/composition.ts
+@@ -83,6 +83,7 @@ import {
+   columnKey,
+   instanceLookDueSql,
+   InstanceLookService,
++  longestLeaseWaitMs,
+   PostgresqlInstanceLookRepository,
+   PostgresqlRecoveryLeaseStore,
+   RecoveryCandidatePager,
+@@ -435,6 +436,7 @@ function createDomainRecoveryBindings(
+   const instanceReading = new InstanceReading({
+     database,
+     family: RecoveryWorkerFamily.InstancesReading,
++    longestWaitMs: longestLeaseWaitMs(config),
+     engine: engine.processReading,
+     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: config.maxIncidentsPerProcess }),
+     tasks: new PostgresqlOpenTasks({
+diff --git a/platform/apps/recovery-worker/src/instance-reading.ts b/platform/apps/recovery-worker/src/instance-reading.ts
+index a0af9c02ed..a9e5013c1c 100644
+--- a/platform/apps/recovery-worker/src/instance-reading.ts
++++ b/platform/apps/recovery-worker/src/instance-reading.ts
+@@ -37,6 +37,8 @@ export type InstanceReadingOptions = Readonly<{
+   database: PostgresqlRuntime;
+   /** The family under which the instances are leased. */
+   family: string;
++  /** How far ahead the time of a lease of the family can be (`longestLeaseWaitMs`). */
++  longestWaitMs: number;
+   engine: Pick<BpmnProcessReadingGateway, "read">;
+   tasks: PostgresqlOpenTasks;
+   incidents: PostgresqlOpenIncidents;
+@@ -97,8 +99,8 @@ export class InstanceReading {
+ 
+   /** The instances whose last question had no answer, once their pause is over. */
+   async listUnsettled(): Promise<RecoveryCandidatePage> {
+-    const { database, family } = this.#options;
+-    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family), key: columnKey("candidate_key") }, unsettledAtOnce);
++    const { database, family, longestWaitMs } = this.#options;
++    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family, longestWaitMs), key: columnKey("candidate_key") }, unsettledAtOnce);
+   }
+ 
+   /** The instances of whose histories something has still to be read. */
+@@ -134,8 +136,8 @@ export class InstanceReading {
+   }
+ 
+   async #longestUnread(): Promise<RecoveryCandidatePage> {
+-    const { database, family } = this.#options;
+-    return await this.#pager.inOrder(database, { text: longestUnreadSql(family), key: columnKey("candidate_key") }, offeredInTurn);
++    const { database, family, longestWaitMs } = this.#options;
++    return await this.#pager.inOrder(database, { text: longestUnreadSql(family, undefined, longestWaitMs), key: columnKey("candidate_key") }, offeredInTurn);
+   }
+ 
+   #nowMs(): number {
+diff --git a/platform/foundation/recovery-runtime/src/index.ts b/platform/foundation/recovery-runtime/src/index.ts
+index 027dfb5df2..e704b3a648 100644
+--- a/platform/foundation/recovery-runtime/src/index.ts
++++ b/platform/foundation/recovery-runtime/src/index.ts
+@@ -12,7 +12,7 @@ export { RequestPace } from "./request-pace.js";
+ export type { RequestPaceOptions } from "./request-pace.js";
+ export * from "./recovery-contracts.js";
+ export * from "./recovery-loop.js";
+-export { longestFamilyPauseMs } from "./recovery-backoff.js";
++export { longestFamilyPauseMs, longestLeaseWaitMs } from "./recovery-backoff.js";
+ export * from "./recovery-queue.js";
+ export * from "./removed-item.js";
+ export * from "./sqlite-exact-rows.js";
+diff --git a/platform/foundation/recovery-runtime/src/lease-due.ts b/platform/foundation/recovery-runtime/src/lease-due.ts
+new file mode 100644
+index 0000000000..2eb1d4a15a
+--- /dev/null
++++ b/platform/foundation/recovery-runtime/src/lease-due.ts
+@@ -0,0 +1,11 @@
++/**
++ * Since when the item of the lease row `lease` is due, or from when on it will be, as an expression; `NULL` for one that was given up.
++ *
++ * The clock of the database may be put back. A time that was written before would then hold its item up for as long as that, so one further ahead
++ * than `longestWait` counts as long over (`longestLeaseWaitMs`). An item that had no attempt is due from its listing on, so for it any time to come
++ * is one of before. Somebody may still hold a lease that counts as over so. Its token then tells him that he lost it, as after any lease that ran out.
++ */
++export function leaseDueAtSql(lease: string, longestWait: string, now: string): string {
++  const at = `coalesce(${lease}.next_attempt_at, ${lease}.lease_expires_at)`;
++  return `CASE WHEN ${at} > ${now} AND (${lease}.attempt_count = 0 OR ${at} > ${now} + ${longestWait}) THEN to_timestamp(0) ELSE ${at} END`;
++}
+diff --git a/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts b/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
+index 8db0156174..5fc3005a87 100644
+--- a/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
++++ b/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
+@@ -5,6 +5,8 @@ import { severalMarks } from "./instance-look.js";
+ import type { InstanceLookRepository, ListedInstance, ListedPage, LookBeingStored, WholeLook } from "./instance-look.js";
+ import { actionHeadsSql, anyKeySql, dropOwedReadingsOfEnded, owedReadingsSql, settleOwedReading } from "./later-actions.js";
+ import type { ActionHeads } from "./later-actions.js";
++import { leaseDueAtSql } from "./lease-due.js";
++import { longestBackoffMs } from "./recovery-backoff.js";
+ import type { RecoveryCause } from "./recovery-contracts.js";
+ 
+ const lookTable = "bpmn_platform.instance_look";
+@@ -661,19 +663,29 @@ export function withoutAttemptSql(text: string, family: string): string {
+   ) IS NULL`;
+ }
+ 
+-/** The open instances whose last attempt settled nothing and whose pause, or the lease of a Worker that ended, is over, the longest first. The limit is `$1`. */
+-export function unsettledReadingsSql(family: string): string {
+-  // Each half follows `recovery_leases_tried_idx`, which holds none of those that were listed and never tried: while the engine answers nobody, they
+-  // gather by the thousand. In that index a row has only one of the two times. Sorted by one of them alone, a half would not follow it:
++const milliseconds = (ms: number): string => `interval '${String(ms)} milliseconds'`;
++
++/**
++ * The open instances whose last attempt settled nothing and whose pause, or the lease of a Worker that ended, is over, the longest first. The limit
++ * is `$1`. `longestWaitMs` is how far ahead the time of a lease row can be (`longestLeaseWaitMs`).
++ */
++export function unsettledReadingsSql(family: string, longestWaitMs: number = longestBackoffMs): string {
++  // Each part follows `recovery_leases_tried_idx`, which holds none of those that were listed and never tried: while the engine answers nobody, they
++  // gather by the thousand. In that index a row has only one of the two times. Sorted by one of them alone, a part would not follow it:
+   // PostgreSQL does not see that an index is in the order of its next column where this one is NULL.
+   // The family is given as a list. PostgreSQL then takes it to have more rows than one state of it has, also while the table was last
+   // analyzed almost empty, as it mostly is, and so follows that index and not the primary key, by which it would read every lease of the family.
+-  const half = (state: string, since: string, other: string): string => `SELECT candidate_key, since FROM (
+-    SELECT lease.item_key AS candidate_key, lease.${since} AS since FROM bpmn_platform.recovery_leases AS lease
+-    WHERE lease.family = ANY ((SELECT ARRAY['${family}'])::text[]) AND lease.state = '${state}' AND lease.${other} IS NULL AND lease.${since} <= statement_timestamp() AND lease.attempt_count > 0 AND ${isOpenSql("lease.item_key")}
++  // What is from before the clock was put back stands at the other end of the index, so it is looked for by itself (`leaseDueAtSql`).
++  const part = (name: string, state: string, at: string, other: string, since: string, isOver: string): string => `SELECT candidate_key, since FROM (
++    SELECT lease.item_key AS candidate_key, ${since} AS since FROM bpmn_platform.recovery_leases AS lease
++    WHERE lease.family = ANY ((SELECT ARRAY['${family}'])::text[]) AND lease.state = '${state}' AND lease.${other} IS NULL AND lease.${at} ${isOver} AND lease.attempt_count > 0 AND ${isOpenSql("lease.item_key")}
+     ORDER BY lease.family, lease.state, lease.next_attempt_at, lease.lease_expires_at LIMIT $1
+-  ) AS ${state}`;
+-  return `SELECT candidate_key FROM (${half("ready", "next_attempt_at", "lease_expires_at")} UNION ALL ${half("leased", "lease_expires_at", "next_attempt_at")}) AS unsettled ORDER BY since LIMIT $1`;
++  ) AS ${name}`;
++  const parts = ([["ready", "next_attempt_at", "lease_expires_at"], ["leased", "lease_expires_at", "next_attempt_at"]] as const).flatMap(([state, at, other]) => [
++    part(state, state, at, other, `lease.${at}`, "<= statement_timestamp()"),
++    part(`${state}_before`, state, at, other, "to_timestamp(0)", `> statement_timestamp() + ${milliseconds(longestWaitMs)}`),
++  ]);
++  return `SELECT candidate_key FROM (${parts.reduce((all, each) => `${all} UNION ALL ${each}`)}) AS unsettled ORDER BY since LIMIT $1`;
+ }
+ 
+ /**
+@@ -681,12 +693,12 @@ export function unsettledReadingsSql(family: string): string {
+  * Temporal's list may lack a step without a sign of it. `InstanceReading` keeps the pace. An instance has its turn 30 seconds after its
+  * reading at the earliest, and at once while nothing else shows how things are: while the engine is silent, and while the look at its list
+  * or the list itself is late. One whose question waits for its next attempt is passed over, so that a silent engine is asked about
+- * another one. The limit is `$1`.
++ * another one. The limit is `$1`, and `longestWaitMs` is as for `unsettledReadingsSql`.
+  *
+  * The lease is looked up by key and not left out with NOT EXISTS: where about as many items have a lease as instances are open, PostgreSQL
+  * expects that hardly any instance remains then, and goes through all of them instead of stopping at the limit.
+  */
+-export function longestUnreadSql(family: string, now: string = nowSql): string {
++export function longestUnreadSql(family: string, now: string = nowSql, longestWaitMs: number = longestBackoffMs): string {
+   return `
+     SELECT reading.process_instance_id AS candidate_key
+     FROM ${readingsTable} AS reading
+@@ -694,7 +706,7 @@ export function longestUnreadSql(family: string, now: string = nowSql): string {
+       AND (
+         SELECT lease.item_key FROM bpmn_platform.recovery_leases AS lease
+         WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id
+-          AND (lease.next_attempt_at <= statement_timestamp() OR lease.lease_expires_at <= statement_timestamp()) IS NOT TRUE
++          AND (${leaseDueAtSql("lease", milliseconds(longestWaitMs), "statement_timestamp()")} <= statement_timestamp()) IS NOT TRUE
+       ) IS NULL
+       AND (
+         reading.read_at_epoch_ms <= ${now} - ${String(turnForEachMs)}
+diff --git a/platform/foundation/recovery-runtime/src/postgresql-recovery-lease-store.ts b/platform/foundation/recovery-runtime/src/postgresql-recovery-lease-store.ts
+index 6bf2fdd327..ca99b5b622 100644
+--- a/platform/foundation/recovery-runtime/src/postgresql-recovery-lease-store.ts
++++ b/platform/foundation/recovery-runtime/src/postgresql-recovery-lease-store.ts
+@@ -4,6 +4,7 @@ import type {
+   PostgresqlSession,
+ } from "@bpmn-lean/platform-postgresql-runtime";
+ 
++import { leaseDueAtSql } from "./lease-due.js";
+ import {
+   LeaseMutationResult,
+   RecoveryLeaseIntegrityError,
+@@ -78,13 +79,13 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
+   }
+ 
+   /**
+-   * The items due longest come first, items due alike in the supplied order. A completed item that is supplied again is due anew
++   * The items due longest come first (`leaseDueAtSql`), items due alike in the supplied order. A completed item that is supplied again is due anew
+    * from then, so it waits behind every item that a batch left out; in the supplied order alone the first items would take every
+    * batch. One transaction adds the rows that are missing, reads the order and then deletes the family's abandoned rows, unless they are to be spared. It
+    * deletes last: another Worker's insert may wait for a row deleted here, and this transaction must then wait for nothing itself.
+    */
+   async enqueueCandidates(input: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
+-    const { family, candidateKeys, sparesAbandoned } = snapshotCandidates(input);
++    const { family, candidateKeys, sparesAbandoned, longestWaitMs } = snapshotCandidates(input);
+     if (candidateKeys.length === 0) return [];
+     const keys = candidateKeys.map((key) => Buffer.from(key));
+     return await this.#runtime.transaction(async (session) => {
+@@ -105,15 +106,16 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
+           SELECT
+             lease.item_key,
+             lease.attempt_count,
+-            greatest(0, ceil(extract(epoch FROM coalesce(lease.next_attempt_at, lease.lease_expires_at) - clock_timestamp()) * 1000))::bigint
++            greatest(0, ceil(extract(epoch FROM due.at - clock_timestamp()) * 1000))::bigint
+               AS due_in_ms
+           FROM unnest($2::bytea[]) WITH ORDINALITY AS candidate(item_key, supplied_order)
+           JOIN bpmn_platform.recovery_leases AS lease
+             ON lease.family = $1 AND lease.item_key = candidate.item_key
++          CROSS JOIN LATERAL (SELECT ${leaseDueAtSql("lease", "$3 * interval '1 millisecond'", "clock_timestamp()")} AS at) AS due
+           WHERE lease.state <> 'failed'
+-          ORDER BY coalesce(lease.next_attempt_at, lease.lease_expires_at), candidate.supplied_order
++          ORDER BY due.at, candidate.supplied_order
+         `,
+-        values: [family, keys],
++        values: [family, keys, longestWaitMs],
+       });
+       if (!sparesAbandoned) await session.query({ text: deleteAbandonedRows, values: [family, keys] });
+       return waiting.rows.map((row) => ({
+@@ -130,7 +132,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
+    * outer table would lease more than one item.
+    */
+   async claimFirst(input: ClaimFirstInput): Promise<RecoveryLease | null> {
+-    const { family, itemKeys, firstAttempt, leaseToken, workerId, leaseDurationMs } = snapshotClaim(input);
++    const { family, itemKeys, firstAttempt, leaseToken, workerId, leaseDurationMs, longestWaitMs } = snapshotClaim(input);
+     const claimed = await this.#runtime.query<ClaimedRow>({
+       text: `
+         /* recovery:claim-first */
+@@ -140,10 +142,8 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
+           JOIN bpmn_platform.recovery_leases AS waiting
+             ON waiting.family = $1 AND waiting.item_key = offered.item_key
+           WHERE (NOT $3::boolean OR waiting.attempt_count = 0)
+-            AND (
+-              (waiting.state = 'ready' AND waiting.next_attempt_at <= clock_timestamp())
+-              OR (waiting.state = 'leased' AND waiting.lease_expires_at <= clock_timestamp())
+-            )
++            AND waiting.state <> 'failed'
++            AND ${leaseDueAtSql("waiting", "$7 * interval '1 millisecond'", "clock_timestamp()")} <= clock_timestamp()
+           ORDER BY offered.place
+           LIMIT 1
+           FOR UPDATE OF waiting SKIP LOCKED
+@@ -167,7 +167,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
+           lease.attempt_count,
+           first.left_behind
+       `,
+-      values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs],
++      values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs, longestWaitMs],
+     });
+     if (claimed.rows.length === 0) return null;
+     const row = exactlyOne(claimed.rows, "claim");
+diff --git a/platform/foundation/recovery-runtime/src/recovery-backoff.ts b/platform/foundation/recovery-runtime/src/recovery-backoff.ts
+index 80a4a60209..a22ba7d9a0 100644
+--- a/platform/foundation/recovery-runtime/src/recovery-backoff.ts
++++ b/platform/foundation/recovery-runtime/src/recovery-backoff.ts
+@@ -12,6 +12,17 @@ export const longestBackoffMs = 300_000;
+  */
+ export const longestFamilyPauseMs = 5_000;
+ 
++/**
++ * How far ahead the time of a lease row can be at most: the longest pause of its item, or the lease where that is longer. One further ahead was
++ * written before the clock of the database was put back (`leaseDueAtSql`). Workers whose settings have leases of more than five minutes have to
++ * agree on them, or one of them takes what another one holds.
++ */
++export function longestLeaseWaitMs(
++  { leaseDurationMs, retryDelayMs = 0, longestItemPauseMs = 0 }: Readonly<{ leaseDurationMs: number; retryDelayMs?: number; longestItemPauseMs?: number }>,
++): number {
++  return Math.max(longestBackoffMs, longestItemPauseMs, retryDelayMs, leaseDurationMs);
++}
++
+ /**
+  * The delay before the next attempt of an item that was not settled: the family's retry delay, doubled with every earlier lease the
+  * item counts (`RecoveryHandlerOutcomeKind`).
+diff --git a/platform/foundation/recovery-runtime/src/recovery-contracts.ts b/platform/foundation/recovery-runtime/src/recovery-contracts.ts
+index 632ea292a6..abc834c0bf 100644
+--- a/platform/foundation/recovery-runtime/src/recovery-contracts.ts
++++ b/platform/foundation/recovery-runtime/src/recovery-contracts.ts
+@@ -29,6 +29,8 @@ export type RecoveryLease = Readonly<{
+ export type EnqueueCandidatesInput = Readonly<{
+   family: string;
+   candidateKeys: readonly Uint8Array[];
++  /** How far ahead the time of a row can be (`longestLeaseWaitMs`), five minutes when absent. */
++  longestWaitMs?: number;
+   /**
+    * Leaves the family's abandoned rows as they are. After a long outage the items of a batch under way look abandoned to whoever
+    * does not name them, and would lose their places and their counts of attempts.
+@@ -45,6 +47,8 @@ export type ClaimFirstInput = Readonly<{
+   itemKeys: readonly Uint8Array[];
+   /** Whether only an item that had no attempt yet is taken. */
+   firstAttempt: boolean;
++  /** As for `EnqueueCandidatesInput`. */
++  longestWaitMs?: number;
+   leaseDurationMs: number;
+   workerId: Uint8Array;
+   leaseToken: string;
+diff --git a/platform/foundation/recovery-runtime/src/recovery-queue.ts b/platform/foundation/recovery-runtime/src/recovery-queue.ts
+index 3e6e0c92bf..500bf25bc8 100644
+--- a/platform/foundation/recovery-runtime/src/recovery-queue.ts
++++ b/platform/foundation/recovery-runtime/src/recovery-queue.ts
+@@ -1,3 +1,4 @@
++import { longestLeaseWaitMs } from "./recovery-backoff.js";
+ import type { RecoveryLease, RecoveryLeaseStore, WaitingCandidate } from "./recovery-contracts.js";
+ import { keyText } from "./recovery-values.js";
+ 
+@@ -11,6 +12,9 @@ export type RecoveryQueueOptions = Readonly<{
+   family: string;
+   workerId: Uint8Array;
+   leaseDurationMs: number;
++  /** What a family's items wait after an attempt that settled nothing (`RecoveryLoopOptions`), for a queue of such a family. */
++  retryDelayMs?: number;
++  longestItemPauseMs?: number;
+   createLeaseToken: () => string;
+ }>;
+ 
+@@ -38,12 +42,13 @@ export class RecoveryQueue {
+   }
+ 
+   static async open(store: RecoveryLeaseStore, options: RecoveryQueueOptions, keys: readonly Uint8Array[]): Promise<RecoveryQueue> {
+-    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys }));
++    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys, longestWaitMs: longestLeaseWaitMs(options) }));
+   }
+ 
+   /** The items that somebody asks for, in the order of `keys` and not in the one in which they became due. */
+   static async openAsked(store: RecoveryLeaseStore, options: RecoveryQueueOptions, keys: readonly Uint8Array[]): Promise<RecoveryQueue> {
+-    const waiting = new Map((await store.enqueueCandidates({ family: options.family, candidateKeys: keys, sparesAbandoned: true })).map((each) => [keyText(each.itemKey), each]));
++    const listed = await store.enqueueCandidates({ family: options.family, candidateKeys: keys, sparesAbandoned: true, longestWaitMs: longestLeaseWaitMs(options) });
++    const waiting = new Map(listed.map((each) => [keyText(each.itemKey), each]));
+     return new RecoveryQueue(store, options, keys.flatMap((key) => waiting.get(keyText(key)) ?? []));
+   }
+ 
+@@ -74,7 +79,9 @@ export class RecoveryQueue {
+       if (offered.length === 0) return null;
+       const { family, workerId, leaseDurationMs, createLeaseToken } = this.#options;
+       const itemKeys = offered.map(({ itemKey }) => itemKey);
+-      const lease = await this.#store.claimFirst({ family, itemKeys, firstAttempt, workerId, leaseDurationMs, leaseToken: createLeaseToken() });
++      const lease = await this.#store.claimFirst({
++        family, itemKeys, firstAttempt, workerId, leaseDurationMs, longestWaitMs: longestLeaseWaitMs(this.#options), leaseToken: createLeaseToken(),
++      });
+       const taken = lease === null ? offered.length : itemKeys.map(keyText).indexOf(keyText(lease.itemKey)) + 1;
+       const tried = new Set(offered.slice(0, taken));
+       this.#waiting = this.#waiting.filter((candidate) => !tried.has(candidate));
+diff --git a/platform/foundation/recovery-runtime/src/recovery-values.ts b/platform/foundation/recovery-runtime/src/recovery-values.ts
+index 708bf121d7..1f86bd1077 100644
+--- a/platform/foundation/recovery-runtime/src/recovery-values.ts
++++ b/platform/foundation/recovery-runtime/src/recovery-values.ts
+@@ -1,3 +1,4 @@
++import { longestBackoffMs } from "./recovery-backoff.js";
+ import {
+   InvalidRecoveryInputError,
+   recoveryBounds,
+@@ -14,7 +15,7 @@ const canonicalUuidPattern =
+   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+ const textEncoder = new TextEncoder();
+ 
+-export function snapshotCandidates(input: EnqueueCandidatesInput): EnqueueCandidatesInput {
++export function snapshotCandidates(input: EnqueueCandidatesInput): Required<EnqueueCandidatesInput> {
+   validateFamily(input.family);
+   if (input.candidateKeys.length > recoveryBounds.candidateCount) {
+     throw new InvalidRecoveryInputError(
+@@ -22,20 +23,28 @@ export function snapshotCandidates(input: EnqueueCandidatesInput): EnqueueCandid
+       `must contain at most ${recoveryBounds.candidateCount}`,
+     );
+   }
+-  return { family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys"), sparesAbandoned: input.sparesAbandoned === true };
++  return {
++    family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys"), sparesAbandoned: input.sparesAbandoned === true, longestWaitMs: longestWaitOf(input),
++  };
+ }
+ 
+-export function snapshotClaim(input: ClaimFirstInput): ClaimFirstInput {
++export function snapshotClaim(input: ClaimFirstInput): Required<ClaimFirstInput> {
+   validateFamily(input.family);
+   validateBoundedInteger(input.itemKeys.length, "itemKeys", recoveryBounds.offeredKeys);
+   validateLeaseToken(input.leaseToken);
+   return {
+     ...input,
+     itemKeys: distinctKeys(input.itemKeys, "itemKeys"),
++    longestWaitMs: longestWaitOf(input),
+     ...snapshotLeaseTerms(input),
+   };
+ }
+ 
++function longestWaitOf({ longestWaitMs = longestBackoffMs }: Readonly<{ longestWaitMs?: number }>): number {
++  validateBoundedInteger(longestWaitMs, "longestWaitMs", recoveryBounds.durationMs);
++  return longestWaitMs;
++}
++
+ /** What every lease of one Worker has alike. */
+ export function snapshotLeaseTerms(
+   { workerId, leaseDurationMs }: Readonly<{ workerId: Uint8Array; leaseDurationMs: number }>,
