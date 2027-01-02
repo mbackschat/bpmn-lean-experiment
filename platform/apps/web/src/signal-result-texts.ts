@@ -1,4 +1,4 @@
-import { CompletionRefusalReason, fanOutCutCodes } from "@bpmn-lean/platform-contracts";
+import { CompletionRefusalReason, fanOutCutCodes, listedFailedReceivers } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal, SignalResult } from "@bpmn-lean/platform-contracts";
 
 import { codeText, openResultText, refusalText } from "./send-result-texts.ts";
@@ -69,13 +69,12 @@ function broadcastText(result: Broadcast): SendResultText {
   };
 
   /** Those whom it did not reach although they were there. Where it was cut short, its one failure stands for all that were left out. */
-  function leftOut({ failed, firstFailed }: Broadcast): readonly string[] {
+  function leftOut({ failed }: Broadcast): readonly string[] {
     return [
-      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long. Those whom its receivers reach by Signals of their own count with them, and there were more: others were left out, who wait on or did not begin. How many is not known.",
+      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long or many do not take it. Those whom its receivers reach by Signals of their own count with them. This one came to its end before all: others were left out, who wait on or did not begin. How many is not known.",
         ...failed > 1 ? ["Some did not take it for a reason of their own, which stands below."] : []]
         : failed === 0 ? []
-        : [failed === 1 ? "1 did not take it and stays as it was. It stands below." : `${number(failed)} did not take it and stay as they were. ${failed === firstFailed.length ? "They stand below."
-          : `The first ${String(firstFailed.length)} stand below, and the platform names no others. Look for them among the running instances of the process, where they still wait at the same step. A process that did not begin has no instance.`}`],
+        : [failed === 1 ? "1 did not take it and stays as it was. It stands below." : `${number(failed)} did not take it and stay as they were. They stand below${failed > listedFailedReceivers ? `, at first ${String(listedFailedReceivers)} of them` : ""}.`],
       ...startsNotAsked === 0 ? [] : [`The engine has lost the deployed version of ${counted(startsNotAsked, "process", "processes")}, so nobody knows whether a Signal that a receiver sent should have begun ${startsNotAsked === 1 ? "it" : "them"}. Tell whoever runs the platform to deploy what is lost again.`],
     ];
   }
@@ -85,6 +84,11 @@ function unable(code: string): string {
   return fanOutCutCodes.includes(code)
     ? `There are so many who wait for it that the engine cannot hold them at once. Tell whoever runs the platform the code ${code}.`
     : `Tell whoever runs the platform the code ${code}, and send the Signal again once they say that the cause is gone.`;
+}
+
+/** Those who did not take the Signal and whom nobody names, since one answer has no room for more. */
+export function unnamedFailedText(count: number): string {
+  return `${number(count)} more did not take it and cannot be named here, since one answer has no room for them. Look for them among the running instances of the process, where they still wait at the same step. A process that did not begin has no instance.`;
 }
 
 /** Why one receiver did not take the Signal. None of it advises to send the Signal again, which helps a whole refused one and here would reach all the others once more. */
