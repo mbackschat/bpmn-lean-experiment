@@ -2,14 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { temporalTlsSettings } from "../packages/temporal-host/src/temporal-server.ts";
 import { tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import type { Source } from "./kernel-guard-scan.ts";
 import { operationsFindings, repositoryInputs } from "./operations-reference.ts";
 import type { OperationsInputs } from "./operations-reference.ts";
 
 test("every limit, code, setting, log line and time stands once in the operations reference or in what it leaves out", () => {
-  assert.deepEqual(operationsFindings(repositoryInputs(temporalTlsSettings)), []);
+  assert.deepEqual(operationsFindings(repositoryInputs()), []);
 });
 
 const source = (file: string, text: string): Source => ({ file, text, nonblank: 0, ...tokenizeTypeScript(text) });
@@ -25,6 +24,8 @@ const otherTimes = { runMs: 10_000 } as const;`,
 const waitMs = 2 * 30_000;`,
   "platform/apps/server/src/config.ts": `read(environment, "PLATFORM_PORT"); writeFactLine({ event: "serverFailure" });
 process.stderr.write("The server says this in plain words");`,
+  "packages/temporal-host/src/temporal-server.ts": `const settingNames = { caFile: "TLS_CA_FILE" } as const;
+export type TemporalSettingsPrefix = "PLATFORM_TEMPORAL_";`,
 };
 
 const reference = `## Limits
@@ -47,6 +48,7 @@ const reference = `## Limits
 | Setting | What it sets |
 |---|---|
 | \`PLATFORM_PORT\` | a |
+| \`PLATFORM_TEMPORAL_TLS\` or \`PLATFORM_TEMPORAL_TLS_CA_FILE\` | a |
 
 ## Lines in the log
 | Event | What to do |
@@ -86,7 +88,6 @@ function inputs(change: Partial<Record<"reference" | "leftOut" | "register", str
     register: change.register ?? "### CIB-LIM-0001: a\n",
     reference: change.reference ?? reference,
     leftOut: change.leftOut ?? leftOut,
-    tlsSettings: () => [],
   };
 }
 
@@ -131,6 +132,13 @@ test("a plain line that no source writes, and a grouped time that no source hold
   only(operationsFindings(inputs({ reference: replaced(reference, "`otherTimes.runMs`", "`otherTimes.goneMs`") })), "otherTimes.goneMs", "remove");
 });
 
+test("the settings of a secured connection are read from the names the code forms them of", () => {
+  const row = "| `PLATFORM_TEMPORAL_TLS` or `PLATFORM_TEMPORAL_TLS_CA_FILE` | a |";
+  only(operationsFindings(inputs({ reference: replaced(reference, row, "| `PLATFORM_TEMPORAL_TLS` | a |") })), "PLATFORM_TEMPORAL_TLS_CA_FILE", '"Settings"');
+  const moved = operationsFindings(inputs({ code: { "packages/temporal-host/src/temporal-server.ts": `export type TemporalSettingsPrefix = "PLATFORM_TEMPORAL_";` } }));
+  assert.ok(moved.some((finding) => finding.includes("`settingNames`")), moved.join("\n"));
+});
+
 test("a group of times that is frozen is read like one that is not", () => {
   const frozen = { "packages/temporal-host/src/frozen.ts": "export const restTimes = Object.freeze({ afterMs: 30_000 });" };
   const row = "| a | 10 s | `otherTimes.runMs` |";
@@ -163,7 +171,8 @@ const empty = [
   ["limits", { register: "no heading\n" }],
   ["answers", { code: { "platform/contracts/src/definitions.ts": "export const Other = {};" } }],
   ["engine codes", { code: { "packages/temporal-host/src/run.ts": "const waitMs = 2 * 30_000;", "packages/temporal-host/src/capacity.ts": "const otherTimes = { runMs: 10_000 } as const;" } }],
-  ["settings", { code: { "platform/apps/server/src/config.ts": `writeFactLine({ event: "serverFailure" }); write("The server says this in plain words");` } }],
+  ["settings", { code: { "platform/apps/server/src/config.ts": `writeFactLine({ event: "serverFailure" }); write("The server says this in plain words");`,
+    "packages/temporal-host/src/temporal-server.ts": "export const other = 1;" } }],
   ["log events", { code: { "platform/apps/server/src/config.ts": `read("PLATFORM_PORT"); write("The server says this in plain words");` } }],
   ["diagnoses", { code: { "platform/contracts/src/diagnosed-failure.ts": "export const Other = {};" } }],
   ["times", { code: { "packages/temporal-host/src/run.ts": `export const refusal = "host.chain.movedOn";` } }],

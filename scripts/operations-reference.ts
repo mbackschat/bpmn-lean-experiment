@@ -8,7 +8,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import type { TemporalSettingsPrefix } from "../packages/temporal-host/src/temporal-server.ts";
 import { closeOf, loadTree, repositoryRoot, TokenKind, typeScriptEnums } from "./kernel-guard-scan.ts";
 import type { Source, Token } from "./kernel-guard-scan.ts";
 
@@ -22,13 +21,11 @@ export type OperationsInputs = Readonly<{
   register: string;
   reference: string;
   leftOut: string;
-  /** The names a secured connection adds for a prefix, as the programs form them. */
-  tlsSettings: (prefix: TemporalSettingsPrefix) => readonly string[];
 }>;
 
-export function repositoryInputs(tlsSettings: OperationsInputs["tlsSettings"], root: string = repositoryRoot): OperationsInputs {
+export function repositoryInputs(root: string = repositoryRoot): OperationsInputs {
   const read = (file: string): string => readFileSync(path.join(root, file), "utf8");
-  return { sources: loadTree(root).boundary, register: read(registerPath), reference: read(referencePath), leftOut: read(leftOutPath), tlsSettings };
+  return { sources: loadTree(root).boundary, register: read(registerPath), reference: read(referencePath), leftOut: read(leftOutPath) };
 }
 
 /** What a set holds: each entry with the place that shows it, for the message about a missing row. */
@@ -84,15 +81,19 @@ function engineCodes(sources: readonly Source[]): Readonly<{ codes: Entries; for
 
 const wholeSetting = /^(?:PLATFORM|BPMN)_[A-Z0-9_]*[A-Z0-9]$/u;
 
-/** Every name a program reads from its environment: written out, read as a member of it, or formed for a secured connection. */
-function settings(sources: readonly Source[], tlsSettings: OperationsInputs["tlsSettings"]): Entries {
+/**
+ * Every name a program reads from its environment: written out, read as a member of it, or formed for a secured connection,
+ * which for each prefix is `TLS` and each of `secured`, as `temporalTlsSettings` of `temporal-server.ts` forms them. They are
+ * read from its source: the module imports its neighbours by their built names, so no test can load it unbuilt.
+ */
+function settings(sources: readonly Source[], secured: readonly string[]): Entries {
   const entries: Entries = new Map();
   for (const source of sources.filter(isProgram)) {
     const { tokens } = source;
     for (const [i, token] of tokens.entries()) {
       if (token.kind === TokenKind.String && wholeSetting.test(token.text)) add(entries, token.text, place(source, token));
       if (token.kind === TokenKind.String && token.text.endsWith("_TEMPORAL_")) {
-        for (const name of tlsSettings(token.text as TemporalSettingsPrefix)) add(entries, name, place(source, token));
+        for (const name of ["TLS", ...secured]) add(entries, `${token.text}${name}`, place(source, token));
       }
       if (token.text !== "env" && token.text !== "environment") continue;
       const member = tokens[i + 1]?.text === "[" && tokens[i + 2]?.kind === TokenKind.String ? tokens[i + 2]
@@ -488,7 +489,7 @@ function quotedFindings(sources: readonly Source[], rows: readonly Row[]): strin
 
 const shortly = (text: string): string => text.length > 70 ? `"${text.slice(0, 70)}…"` : `"${text}"`;
 
-export function operationsFindings({ sources, register, reference, leftOut, tlsSettings }: OperationsInputs): string[] {
+export function operationsFindings({ sources, register, reference, leftOut }: OperationsInputs): string[] {
   const findings: string[] = [];
   const rows = [...rowsOf(reference, referencePath, findings), ...rowsOf(leftOut, leftOutPath, findings)];
   for (const row of rows) {
@@ -499,6 +500,7 @@ export function operationsFindings({ sources, register, reference, leftOut, tlsS
   const engine = engineCodes(sources);
   const { events, unread } = logEvents(sources);
   const diagnoses = objectValues(sources, "FailureDiagnosis");
+  const secured = [...objectValues(sources, "settingNames").keys()];
   /** A diagnosed failure is named by how its message begins, which a person searches the log for. */
   const diagnosisMentions = mentionsIn("Lines in the log", ["Message begins with"], (cell) => [beginning(cell)]).map(({ key, row }) => {
     const meant = [...diagnoses.keys()].filter((message) => message.startsWith(key));
@@ -509,7 +511,7 @@ export function operationsFindings({ sources, register, reference, leftOut, tlsS
     { set: "limits", section: "Limits", entries: limits(register), mentions: mentionsIn("Limits", ["Entry", "Entries"], (cell) => [...cell.matchAll(/CIB-LIM-\d{4}/gu)].map((match) => match[0])), shown: (key: string) => key },
     { set: "answers", section: "Codes in an answer", entries: objectValues(sources, "PublicApiErrorCode"), mentions: mentionsIn("Codes in an answer", ["Code", "Codes"], backticked), shown: (key: string) => `\`${key}\`` },
     { set: "engine codes", section: "Codes from the engine", entries: engine.codes, mentions: mentionsIn("Codes from the engine", ["Code", "Codes"], backticked), shown: (key: string) => `\`${key}\`` },
-    { set: "settings", section: "Settings", entries: settings(sources, tlsSettings), mentions: mentionsIn("Settings", ["Setting", "Settings"], backticked), shown: (key: string) => `\`${key}\`` },
+    { set: "settings", section: "Settings", entries: settings(sources, secured), mentions: mentionsIn("Settings", ["Setting", "Settings"], backticked), shown: (key: string) => `\`${key}\`` },
     { set: "log events", section: "Lines in the log", entries: events, mentions: mentionsIn("Lines in the log", ["Event", "Events"], backticked), shown: (key: string) => `\`${key}\`` },
     { set: "diagnoses", section: "Lines in the log", entries: diagnoses, mentions: diagnosisMentions, shown: shortly },
   ];
@@ -518,5 +520,6 @@ export function operationsFindings({ sources, register, reference, leftOut, tlsS
     findings.push(...compare(set, section, entries, mentions, shown));
   }
   if (engine.formed === 0) findings.push("No capacity codes were found: `capacityCodePrefix` or `CapacityBound` has moved");
+  if (secured.length === 0) findings.push("No names of a secured connection were found: `settingNames` has moved");
   return [...findings, ...unread, ...timeFindings(sources, rows), ...quotedFindings(sources, rows)];
 }
