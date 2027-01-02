@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
-import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
+import { FakeActorResolver, TaskAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 import {
   ExactCurrentWorkTaskReader,
-  PostgresqlWorkSnapshotService,
+  PostgresqlWorkTaskCandidates,
   PostgresqlWorkTaskLookup,
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
@@ -63,11 +63,7 @@ function tasks({ stored, registered, callers = [], engine = "notFound", withoutR
     ...policies,
     gateway,
     catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-    candidates: new PostgresqlWorkSnapshotService({
-      shownTasks: 10, countedTasks: 1_000,
-      ...policies,
-      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-      reader: { read: async () => { throw new WorkSnapshotUnavailableError(); } },
+    candidates: new PostgresqlWorkTaskCandidates({
       lookup: { find: async () => stored ?? null },
       registrations: {
         getProcessRegistration: async (id) => registered?.instance.processInstanceId === id ? registered : null,

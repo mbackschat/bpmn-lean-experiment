@@ -41,15 +41,11 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
     callersWithin: (_, own) => callers[own] ?? [],
     reportFailure: () => { state.reported += 1; },
   });
-  const refuse = async () => assert.fail("a list asks for no single task");
   // An instance is as old as its first task here.
   const hosts = [...new Set(tasks.map(({ registration }) => registration.instance.processInstanceId))];
   const listed = tasks.map((item) => ({ ...item, place: hosts.indexOf(item.registration.instance.processInstanceId) + 1 }));
   const service = new PostgresqlWorkSnapshotService({
     shownTasks, countedTasks: 1_000, reader: { read: async () => (state.read += 1, { value: { tasks: listed, unsupportedTasks: [], unread: [], ...more }, freshness: null }) },
-    lookup: { find: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
-    callersOf: () => [],
-    withoutRecord: async () => assert.fail("every instance here has a record"),
     actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
     authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });

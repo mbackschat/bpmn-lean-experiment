@@ -15,8 +15,11 @@ test("a search by keyboard keeps the focus and what is being typed while the pag
   await expect(page.getByText("2 tasks match.", { exact: true })).toBeVisible();
   await expect(field).toBeFocused();
   await page.keyboard.type(" act");
-  // The page reads by itself every five seconds.
-  await page.waitForResponse((response) => new URL(response.url()).searchParams.get("find") === "customer", { timeout: 10_000 });
+  // The page reads by itself every five seconds, and says so, as only who asks for it by hand has the whole list searched at once.
+  await page.waitForResponse((response) => {
+    const { searchParams } = new URL(response.url());
+    return searchParams.get("find") === "customer" && searchParams.get("again") === "true";
+  }, { timeout: 10_000 });
   await expect(field).toHaveValue("customer act");
   await expect(field).toBeFocused();
   await page.reload();

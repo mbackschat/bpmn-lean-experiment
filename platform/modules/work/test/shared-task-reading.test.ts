@@ -88,12 +88,9 @@ function store(...groups: readonly string[]) {
     state.finished.add(id);
     state.claims.delete(id);
   };
-  const refuse = async () => assert.fail("a list asks for no single task");
   const listedBy = (id: string, group: string) => {
     const service = new PostgresqlWorkSnapshotService({
-      shownTasks: 10, countedTasks: 1_000, reader, lookup: { find: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
-      callersOf: () => [],
-      withoutRecord: async () => assert.fail("every instance here has a record"),
+      shownTasks: 10, countedTasks: 1_000, reader,
       actors: new FakeActorResolver({ id, groups: [group] }), authorization: new TaskAuthorizationPolicy("operators"),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     });

@@ -25,6 +25,24 @@ test("closes every composed owner once and does not connect merely to close", as
   assert.deepEqual(closed, ["definitions", "temporal"]);
 });
 
+test("accepts nobody before what has to come first is done, and closes after it", async () => {
+  const [events, prepared]: [string[], PromiseWithResolvers<void>] = [[], Promise.withResolvers<void>()];
+  const server = createServer();
+  server.once("listening", () => { events.push("listening"); });
+  const runtime = new NodePlatformServerRuntime(server, [{ close: () => { events.push("closed"); } }], { host: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1" }, async () => {
+    events.push("prepares");
+    await prepared.promise;
+    events.push("prepared");
+  });
+  const listening = runtime.listen();
+  await new Promise(setImmediate);
+  const closing = runtime.close();
+  assert.deepEqual(events, ["prepares"]);
+  prepared.resolve();
+  await Promise.all([listening, closing]);
+  assert.deepEqual(events, ["prepares", "prepared", "listening", "closed"]);
+});
+
 test("attempts every composed close after one owner fails", async () => {
   const closed: string[] = [];
   const runtime = new NodePlatformServerRuntime(

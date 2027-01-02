@@ -8,7 +8,7 @@ import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPoli
 import { readPostgresqlBusinessKeys } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import {
-  InstanceBusinessKeys, PostgresqlWorkSnapshotReader, PostgresqlWorkSnapshotService, PostgresqlWorkTaskList, TaskBusinessKeys, WorkSnapshotUnavailableError, WorkTaskList,
+  decodeTaskPlace, encodeTaskPlace, InstanceBusinessKeys, PostgresqlWorkSnapshotReader, PostgresqlWorkSnapshotService, PostgresqlWorkTaskList, TaskBusinessKeys, WorkSnapshotUnavailableError, WorkTaskList,
 } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkTaskListOptions, TaskPlace, WorkTaskPage } from "@bpmn-lean/platform-work";
 
@@ -73,8 +73,7 @@ export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxA
       const whole = await answerOf(async () => {
         const reader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: (failure) => { damaged.push(failure); } });
         const service = new PostgresqlWorkSnapshotService({
-          ...policies, reader, shownTasks: 10_000, countedTasks: 10_000, lookup: { find: async () => null }, registrations: { getProcessRegistration: async () => null, getClaim: async () => assert.fail() },
-          callersOf: () => [], withoutRecord: async () => "none",
+          ...policies, reader, shownTasks: 10_000, countedTasks: 10_000,
         });
         const keys = new TaskBusinessKeys(keysOf(runtime));
         const read = await service.listTasks(keys.questionOf(find === undefined ? {} : { find }, which));
@@ -91,10 +90,12 @@ export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxA
         continue;
       }
       assert.deepEqual(shown, whole.value.tasks, label);
-      for (const { value, freshness, tasksOfList } of pages) {
-        const { tasks: _tasks, unread, ...told } = value;
-        const { tasks: _whole, unread: _unread, ...wanted } = whole.value;
-        const wholeUnread: WorkTaskSnapshot["unread"] = whole.value.unread;
+      const { tasks: _whole, unread: wholeUnread, ...wanted } = whole.value;
+      for (const [index, { value, freshness, next, tasksOfList }] of pages.entries()) {
+        const { tasks: _tasks, unread, allTasks, nextPage, ...told } = value;
+        assert.deepEqual(allTasks, pages.length === 1 ? undefined : { counted: Math.min(tasksOfList, 1_000) }, "a page says how many tasks there are where it is not the whole list");
+        assert.deepEqual([nextPage ?? null, next === null], [next === null ? null : encodeTaskPlace(next), index === pages.length - 1], label);
+        if (nextPage !== undefined) decodeTaskPlace(nextPage, which);
         assert.deepEqual(told, wanted, label);
         // For an instance that was never read this is the time that the list is from, which a page knows only as no later than it was.
         const since = (of: typeof unread) => of?.causes.find(({ cause }) => cause === "notReadYet")?.sinceEpochMs ?? 0;

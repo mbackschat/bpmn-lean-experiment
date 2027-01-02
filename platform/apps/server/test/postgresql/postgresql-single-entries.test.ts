@@ -81,8 +81,8 @@ if (baseUrl === undefined) {
         UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - 31000, listed_at_epoch_ms = listed_at_epoch_ms - 31000;
       ` });
       assert.equal(await openInstances(), withEntries.length);
-      // A server shares a reading for two seconds, and the statements above changed the times of what it read.
-      await wait(2_100);
+      // The statements above changed the times of what the servers share.
+      await untilReadAnew(ann!);
       const [tasksOld, incidentsOld] = await bothLists(ann!, otto!);
       for (const { aged } of [tasksOld, incidentsOld]) {
         assert.deepEqual([aged?.processInstances, aged?.ofProcessInstances], [withEntries.length, withEntries.length]);
@@ -109,7 +109,7 @@ if (baseUrl === undefined) {
     }
     await readBothLists();
     await runtime.query({ text: `
-      UPDATE bpmn_platform.work_open_tasks SET task_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
+      UPDATE bpmn_platform.work_open_tasks SET task_json = '{}', shown_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
       UPDATE bpmn_platform.operate_open_incidents SET incident_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
     ` });
     const told: unknown[] = [];
@@ -120,7 +120,8 @@ if (baseUrl === undefined) {
       const last = tasks.get("many-501")!.id;
       await requestJson(ann!, workTaskClaimPath(last), 201, put({ actionId: "claim-last", expectedGeneration: 0 }));
       const [listed, failed] = await bothLists(ann!, otto!);
-      assert.deepEqual([listed.tasks.length, listed.allTasks], [500, { counted: 501 }]);
+      // The damaged one has its place on the page and in the number, and is told as missing.
+      assert.deepEqual([listed.tasks.length, listed.allTasks], [499, { counted: 502 }]);
       assert.deepEqual(listed.tasks.slice(0, 2).map(({ task }) => task.id.processInstanceId), ["many-501", "many-000"], "what Ann works on comes first, then what waits longest");
       assert.deepEqual([failed.incidents.length, failed.omittedIncidents], [500, 1]);
       for (const { unread } of [listed, failed]) assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
@@ -130,7 +131,7 @@ if (baseUrl === undefined) {
       const byKey = await requestJson(ann!, workTasksPath("order 471"), 200) as WorkTaskSnapshot;
       assert.deepEqual([byKey.tasks.map(({ task }) => task.id.processInstanceId), byKey.unsearchedBusinessKeys], [["many-500"], undefined]);
       const byName = await requestJson(ann!, workTasksPath("review many"), 200) as WorkTaskSnapshot;
-      assert.deepEqual([byName.tasks.length, byName.allTasks], [500, { counted: 501 }]);
+      assert.deepEqual([byName.tasks.length, byName.allTasks], [499, { counted: 502 }]);
       const incident = await requestJson(otto!, incidentsPath("many-501"), 200) as PublicIncidentSnapshot;
       assert.deepEqual(incident.incidents.map(({ hostingInstance, stepName }) => [hostingInstance.processInstanceId, stepName]), [["many-501", "Charge the card"]]);
       const byStep = await requestJson(otto!, incidentsPath("charge many"), 200) as PublicIncidentSnapshot;
@@ -167,7 +168,7 @@ if (baseUrl === undefined) {
       await lookAtList(runtime);
       for (const [read, unread] of [[["filled-1"], [["notReadYet", 2]]], [ids, undefined]] as const) {
         await readInstances(read);
-        await wait(2_100);
+        await untilReadAnew(ann!);
         for (const words of ["4711", "review filled", "charge filled"]) {
           const [tasksFound, incidentsFound] = await found(words);
           if (words !== "charge filled") assert.deepEqual(tasksFound, [read, unread], `${words} among the tasks`);
@@ -180,6 +181,13 @@ if (baseUrl === undefined) {
     }
     assert.deepEqual(reports, []);
   });
+
+  /** Until a server has read anew what it shares: for the incidents two seconds, and for what the list of tasks tells beside its tasks five, after which one more look still gets the last one. */
+  async function untilReadAnew(ann: string): Promise<void> {
+    await wait(5_100);
+    await requestJson(ann, workTasksPath(), 200);
+    await wait(1_000);
+  }
 
   async function bothLists(ann: string, otto: string): Promise<readonly [WorkTaskSnapshot, PublicIncidentSnapshot]> {
     return [await requestJson(ann, workTasksPath(), 200) as WorkTaskSnapshot, await requestJson(otto, incidentsPath(), 200) as PublicIncidentSnapshot];

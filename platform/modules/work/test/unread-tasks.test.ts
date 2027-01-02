@@ -19,10 +19,6 @@ function service(value: SystemWorkSnapshot, group: string) {
   return new PostgresqlWorkSnapshotService({
     shownTasks: 10, countedTasks: 1_000,
     reader: { read: async () => ({ value, freshness: null }) },
-    lookup: { find: async () => assert.fail("a list looks for no task") },
-    registrations: { getProcessRegistration: async () => assert.fail("nor for its instance"), getClaim: async () => assert.fail("nor for its claim") },
-    callersOf: () => [],
-    withoutRecord: async () => assert.fail("every instance here has a record"),
     actors: new FakeActorResolver({ id: "demo-user", groups: [group] }),
     authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),

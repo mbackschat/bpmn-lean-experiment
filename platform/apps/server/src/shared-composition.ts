@@ -124,11 +124,10 @@ import type {
 import {
   ExactCurrentWorkTaskReader,
   PostgresqlWorkRepository,
-  PostgresqlWorkSnapshotReader,
-  PostgresqlWorkSnapshotService,
+  PostgresqlWorkTaskCandidates,
+  PostgresqlWorkTaskList,
   PostgresqlWorkTaskLookup,
   InstanceBusinessKeys,
-  TaskBusinessKeys,
   WorkAuditService,
   WorkHttpRoutes,
   WorkMutationService,
@@ -136,6 +135,7 @@ import {
   WorkTaskDetailService,
   emptyCompletion,
 } from "@bpmn-lean/platform-work";
+import type { WorkTaskPageRequest } from "@bpmn-lean/platform-work";
 
 import type {
   ValidatedPlatformServerConfig,
@@ -206,12 +206,21 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
 }>;
 
 /**
- * How long one reading of the open tasks or incidents serves all who look. A page looks every 5 seconds, and checking 10,000 stored
- * tasks takes the one thread about 0.6 s (measured on 2026-12-29), so without it nine open pages would keep it busy for good. A page that
+ * How long one reading of the open incidents serves all who look. A page looks every 5 seconds, and checking 10,000 stored
+ * ones takes the one thread about 0.6 s (measured on 2026-12-29), so without it nine open pages would keep it busy for good. A page that
  * gets an earlier reading learns what is new only when it looks again, up to 30 seconds later, so a quick reading is shared for ten times
  * as long as it took only: readings fill a tenth of the time at most until they take 0.2 s.
  */
-const listReadingSharedForMs = (tookMs: number): number => Math.min(2_000, 10 * tookMs);
+const incidentsSharedForMs = (tookMs: number): number => Math.min(2_000, 10 * tookMs);
+
+/**
+ * How long one reading of what the list of tasks tells beside its tasks serves all who look: how old it is and which instances it lacks. The tasks
+ * themselves, and what was done since they were read, are of each look's own moment.
+ */
+const besideTasksSharedForMs = 5_000;
+
+/** So long a server waits at most for what the list of tasks tells beside its tasks before it accepts people. Without an answer by then it accepts them, and the first ones wait for it. */
+const preparedForMs = 3_000;
 
 /** How long one answer of Temporal's list about the instances without a record serves all who ask. */
 const listedInstancesSharedForMs = 2_000;
@@ -391,7 +400,7 @@ function composeSharedPlatformServer(
     maxAgeMs: projectionMaxAgeMs,
     maxIncidentsPerProcess: maximumIncidentsPerProcess,
     shownEntries: currentListSizes.shownEntries,
-    sharedForMs: listReadingSharedForMs,
+    sharedForMs: incidentsSharedForMs,
     reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotService(incidentReader);
@@ -429,25 +438,26 @@ function composeSharedPlatformServer(
     deliveryMode: IncidentMutationDeliveryMode.BackgroundRecovery,
   });
 
-  const workSnapshot = new PostgresqlWorkSnapshotService({
-    reader: new PostgresqlWorkSnapshotReader({
-      runtime: database,
-      maxAgeMs: projectionMaxAgeMs,
-      sharedForMs: listReadingSharedForMs,
-      reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
-    }),
+  const reportTaskList = (error: unknown): void => { reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }); };
+  const workTasks = new PostgresqlWorkTaskList({
+    runtime: database,
+    maxAgeMs: projectionMaxAgeMs,
+    sharedForMs: besideTasksSharedForMs,
     shownTasks: config.maxWorkTasks,
     countedTasks: currentListSizes.countedTasks,
-    lookup: new PostgresqlWorkTaskLookup(database),
-    registrations: workRepository,
-    callersOf: instanceCallersOf,
-    withoutRecord: async (processInstanceId) => await withoutRecord.ask(processInstanceId),
+    businessKeys: new InstanceBusinessKeys({ reader: processRepository, callersWithin: instanceCallersWithin, reportFailure: reportTaskList }),
+    reportUnread: reportTaskList,
     actors,
     authorization: taskAuthorization,
     operationsAuthorization,
   });
   const exactWork = new ExactCurrentWorkTaskReader({
-    candidates: workSnapshot,
+    candidates: new PostgresqlWorkTaskCandidates({
+      lookup: new PostgresqlWorkTaskLookup(database),
+      registrations: workRepository,
+      callersOf: instanceCallersOf,
+      withoutRecord: async (processInstanceId) => await withoutRecord.ask(processInstanceId),
+    }),
     gateway: engine.processWork,
     actors,
     authorization: taskAuthorization,
@@ -518,7 +528,7 @@ function composeSharedPlatformServer(
     incidentMutations,
     instanceSearch,
     processOperations: engine.processOperations,
-    workSnapshot,
+    workTasks,
     workDetails,
     workMutations,
     readingWishes,
@@ -547,8 +557,9 @@ function composeSharedPlatformServer(
     unanswered: unansweredDefinitionRequest,
     webBuild: web?.webBuild ?? null,
   });
-  const resources: CloseableResource[] = [database, engine, readingWishes];
-  return new NodePlatformServerRuntime(server, resources, config);
+  // What is still counted beside the looks ends before its connections do.
+  const resources: CloseableResource[] = [database, engine, readingWishes, { close: async () => { await workTasks.settled(); } }];
+  return new NodePlatformServerRuntime(server, resources, config, async () => { await workTasks.prepare(preparedForMs); });
 }
 
 type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
@@ -582,7 +593,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   incidentMutations: IncidentMutationService;
   instanceSearch: InstanceSearchService;
   processOperations: BpmnEngineGatewayRuntime["processOperations"];
-  workSnapshot: PostgresqlWorkSnapshotService;
+  workTasks: PostgresqlWorkTaskList;
   workDetails: WorkTaskDetailService;
   workMutations: WorkMutationService;
   readingWishes: PostgresqlReadingWishes;
@@ -758,21 +769,12 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     outbox: backgroundAuditDelivery,
     audit: new AuditSearchService(workAuditRepository),
   });
-  const taskKeys = new TaskBusinessKeys({
-    reader: dependencies.processRepository,
-    callersWithin: instanceCallersWithin,
-    reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
-  });
+  const readPage = async (list: WorkTaskList, { find, after, isRepeated }: WorkTaskPageRequest) =>
+    await dependencies.workTasks.read(list, after, find === undefined ? undefined : { find, ...(isRepeated === undefined ? {} : { isRepeated }) });
   const workRoutes = new WorkHttpRoutes({
     tasks: {
-      listTasks: async (page) => {
-        const { value, freshness } = await dependencies.workSnapshot.listTasks(taskKeys.questionOf(page, WorkTaskList.Inbox));
-        return { value: await taskKeys.addTo(value, page.find), freshness };
-      },
-      listClaimedTasks: async (page) => {
-        const { value, freshness } = await dependencies.workSnapshot.listTasks(taskKeys.questionOf(page, WorkTaskList.Claimed));
-        return { value: await taskKeys.addTo(value, page.find, true), freshness };
-      },
+      listTasks: async (page) => await readPage(WorkTaskList.Inbox, page),
+      listClaimedTasks: async (page) => await readPage(WorkTaskList.Claimed, page),
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>
         dependencies.workMutations.claimTask(taskId, request),

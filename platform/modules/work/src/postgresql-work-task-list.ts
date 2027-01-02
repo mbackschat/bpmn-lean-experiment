@@ -1,3 +1,5 @@
+import { setTimeout as pause } from "node:timers/promises";
+
 import { DiagnosedFailure, FailureDiagnosis, findTextWords, missingWords, nowOfReadings, publicUnreadInstances, publicUnsupportedEntries, storedFindWords, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 import type { ActorContext } from "@bpmn-lean/platform-identity-policy";
@@ -19,7 +21,7 @@ import { encodeTaskPlace, WorkTaskList } from "./task-order.js";
 import type { TaskPlace } from "./task-order.js";
 import { leftOutTasks } from "./work-repository-values.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
-import { decodeStoredUnsupportedTasks, requireClaimOverseer, searchedNotice } from "./work-task-projection.js";
+import { decodeStoredUnsupportedTasks, partOfList, requireClaimOverseer, searchedNotice } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOpenTaskPagesOptions, "countedTasks" | "shownTasks"> & Readonly<{
@@ -29,7 +31,7 @@ export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOp
   maxAgeMs: number;
   /** Told once when something stored begins to be unreadable or lost, because the list itself goes on, and once while nothing was ever read. */
   reportUnread(failure: DiagnosedFailure): void;
-  /** For how long after it ended one reading of what holds for the whole list serves everybody. Without it each look reads it anew. */
+  /** For how long after it ended one reading of what holds for the whole list serves everybody, before a look has it read anew. Without it each look reads it. */
   sharedForMs?: SharedFor;
   /** For so long a repeated look at a search takes the tasks that it found, `searchedForMs` without this. */
   searchedForMs?: number;
@@ -40,6 +42,12 @@ export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOp
  * through the whole list again, which costs many times as much as a page. So a new match may stand there so much later, and nothing else.
  */
 const searchedForMs = 30_000;
+
+/**
+ * For so long after that nobody waits for the next reading, and gets the last one. Every open page asks more often, so only who looks after a pause
+ * waits, and nobody is told how the instances stood long ago.
+ */
+const servedMeanwhileForMs = 10_000;
 
 /** So many searches are remembered, each for one person and one page. Whoever's search is forgotten gets a new one. */
 const rememberedSearches = 1_000;
@@ -52,6 +60,9 @@ export type WorkTaskPage = ProjectionRead<WorkTaskSnapshot> & Pick<OpenTaskPage,
   /** More instances have notices of tasks that cannot be shown than the list names. */
   hasMoreNotices: boolean;
 }>;
+
+/** No recovery Worker has read anything yet, which is told to whoever operates the server once somebody looks. */
+class NothingReadYetError extends WorkSnapshotUnavailableError {}
 
 type WholeList = Readonly<{
   facts: ListFacts;
@@ -92,14 +103,22 @@ export class PostgresqlWorkTaskList {
     const reportFailure = (cause: unknown) => { options.reportUnread(new DiagnosedFailure(FailureDiagnosis.ListNumberUncounted, { cause })); };
     this.#facts = new PostgresqlListFacts({ ...tables, runtime, maxAgeMs, reportFailure });
     this.#lost = new LostRecords({ runtime, reportFailure, registrations: tables.registrations, control: "bpmn_platform.work_snapshot_control" });
-    this.#shared = sharedForMs === undefined ? null : new SharedReading(async () => await this.#readWhole(), sharedForMs);
+    this.#shared = sharedForMs === undefined ? null : new SharedReading(async () => await this.#readWhole(), sharedForMs, undefined, servedMeanwhileForMs);
+  }
+
+  /** Reads what everybody shares before anybody looks, as nobody else would wait for it, but for `longestMs` at most. What fails is told to the first look. */
+  async prepare(longestMs: number): Promise<void> {
+    if (this.#shared === null) return;
+    const waiting = new AbortController();
+    await Promise.race([this.#shared.look().catch(() => undefined), pause(longestMs, undefined, { signal: waiting.signal }).catch(() => undefined)]);
+    waiting.abort();
   }
 
   /** The page of `list` that begins after `after`, the first one without it, and of a search among the tasks that it finds. */
   async read(list: WorkTaskList, after: TaskPlace | null = null, search?: WorkTaskSearch): Promise<WorkTaskPage> {
     // Before anything is read for somebody who may not have it.
     if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
-    const whole = this.#shared === null ? await this.#readWhole() : (await this.#shared.look()).value;
+    const whole = await this.#whole();
     const actor = this.#options.actors.resolveActor();
     const page = search === undefined ? await this.#pages.read(actor, list, after) : await this.#search(actor, list, after, search);
     const acted = await this.#facts.actedOn();
@@ -117,6 +136,7 @@ export class PostgresqlWorkTaskList {
     return {
       value: {
         tasks: search === undefined ? page.tasks : await this.#withReasons(page.tasks, search.find, list),
+        ...partOfList(page.tasksOfList, this.#options, after, page.next),
         ...(lostRecords === null ? { lostRecordsNotCounted: true } : lostRecords === 0 ? {} : { lostRecords }),
         ...(facts.aged === null ? {} : { aged: facts.aged }),
         ...(facts.everyInstanceAskedSinceEpochMs === null ? {} : { everyInstanceAskedSinceEpochMs: facts.everyInstanceAskedSinceEpochMs }),
@@ -168,14 +188,22 @@ export class PostgresqlWorkTaskList {
     await Promise.all([this.#facts.settled(), this.#lost.settled()]);
   }
 
+  async #whole(): Promise<WholeList> {
+    try {
+      return this.#shared === null ? await this.#readWhole() : (await this.#shared.look()).value;
+    } catch (error: unknown) {
+      if (error instanceof NothingReadYetError && !this.#hasToldNothingRead) {
+        this.#hasToldNothingRead = true;
+        this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.NothingReadYet));
+      }
+      throw error;
+    }
+  }
+
   async #readWhole(): Promise<WholeList> {
     try {
       const facts = await this.#facts.read();
-      if (facts === null) {
-        if (!this.#hasToldNothingRead) this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.NothingReadYet));
-        this.#hasToldNothingRead = true;
-        throw new WorkSnapshotUnavailableError();
-      }
+      if (facts === null) throw new NothingReadYetError();
       const [lostRecords, { rows }] = [this.#lost.look(), await this.#options.runtime.query({ text: noticesSql })];
       const damaged = new Map<string, DiagnosedFailure>();
       // Reported again when more are lost.

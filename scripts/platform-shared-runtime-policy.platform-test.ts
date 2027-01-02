@@ -15,7 +15,7 @@ test("shared API startup and request handling never scan Product 1 populations",
     "PostgresqlExecutionProjectionReader",
     "PostgresqlFlowNodeMetricsReader",
     "PostgresqlIncidentSnapshotReader",
-    "PostgresqlWorkSnapshotReader",
+    "PostgresqlWorkTaskList",
     "ExactCurrentWorkTaskReader",
     "IncidentMutationDeliveryMode.BackgroundRecovery",
   ]) {

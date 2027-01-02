@@ -8,24 +8,34 @@ export type SharedFor = number | ((tookMs: number) => number);
  * One reading of the store for everybody who looks while it runs or shortly after it. It holds one value at most, for as long as it is
  * shared, and begins no second reading beside a running one. A failed reading reaches those who waited for it and nobody
  * else. Whoever gets an earlier reading has to see to what must not be missing from it, and to who may see what of it.
+ *
+ * With `meanwhileForMs` nobody waits for a reading that only replaces another: for so long after it was shared, an old one is still given to who looks,
+ * and the first of these looks has it read anew for those after it. Only who looks later than that, or first of all, waits.
  */
 export class SharedReading<Value> {
   readonly #read: () => Promise<Value>;
   readonly #sharedForMs: (tookMs: number) => number;
   readonly #now: () => number;
+  readonly #meanwhileForMs: number;
   #running: Promise<Value> | null = null;
   #next: Promise<Value> | null = null;
   #held: Readonly<{ value: Value; untilMs: number }> | null = null;
 
-  constructor(read: () => Promise<Value>, sharedForMs: SharedFor, now: () => number = () => performance.now()) {
+  constructor(read: () => Promise<Value>, sharedForMs: SharedFor, now: () => number = () => performance.now(), meanwhileForMs = 0) {
     if (typeof sharedForMs === "number" && (!Number.isSafeInteger(sharedForMs) || sharedForMs < 1)) throw new TypeError("a reading must be shared for a positive time");
     this.#read = read;
     this.#sharedForMs = typeof sharedForMs === "number" ? () => sharedForMs : sharedForMs;
     this.#now = now;
+    this.#meanwhileForMs = meanwhileForMs;
   }
 
   async look(): Promise<SharedLook<Value>> {
-    if (this.#held !== null && this.#now() < this.#held.untilMs) return { value: this.#held.value, isEarlier: true };
+    const [held, now] = [this.#held, this.#now()];
+    if (held !== null && now < held.untilMs + this.#meanwhileForMs) {
+      // What fails here is asked again by the next look, and told once nothing is left to give meanwhile.
+      if (now >= held.untilMs && this.#running === null) this.#begin().catch(() => undefined);
+      return { value: held.value, isEarlier: true };
+    }
     if (this.#running !== null) return { value: await this.#running, isEarlier: true };
     return { value: await this.#begin(), isEarlier: false };
   }
@@ -62,6 +72,6 @@ export class SharedReading<Value> {
     const held = { value, untilMs: this.#now() + forMs };
     this.#held = held;
     // Nobody may look again for long, and the value is large.
-    setTimeout(() => { if (this.#held === held) this.#held = null; }, forMs).unref();
+    setTimeout(() => { if (this.#held === held) this.#held = null; }, forMs + this.#meanwhileForMs).unref();
   }
 }

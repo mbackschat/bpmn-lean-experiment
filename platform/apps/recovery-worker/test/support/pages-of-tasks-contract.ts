@@ -5,7 +5,7 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { takingUp } from "@bpmn-lean/platform-operate";
-import { ClaimsForbiddenError, WorkTaskList } from "@bpmn-lean/platform-work";
+import { ClaimsForbiddenError, WorkSnapshotUnavailableError, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "@bpmn-lean/platform-work";
 
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
@@ -79,7 +79,8 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
       assert.deepEqual(new Set(pages.map(({ tasksOfList }) => tasksOfList)), new Set([6]));
     }
     // More than are counted are told as one more.
-    assert.equal((await look(runtime, ada, WorkTaskList.Inbox, { countedTasks: 3 }))[0].tasksOfList, 4);
+    const [counted] = await look(runtime, ada, WorkTaskList.Inbox, { countedTasks: 3 });
+    assert.deepEqual([counted.tasksOfList, counted.value.allTasks], [4, { counted: 3, isMore: true }]);
   },
 
   "a higher priority comes first, and within one the twenty-first of an instance and its group comes after all others": async (runtime) => {
@@ -139,6 +140,32 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     await cancel(runtime, "a");
     await p.work.recordObservation("b", "closed");
     for (const page of await all()) assert.deepEqual([named(page), causes(page), page.next], [[], { notReadYet: 1, taskCompleted: 1 }, null]);
+  },
+
+  "a server reads what everybody shares before anybody looks, and waits for it only so long": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a");
+    // Nothing was read yet, which is no failure of a server that begins: only who looks is told.
+    const early = tasksFor(runtime, maxAgeMs, ada, { sharedForMs: 600_000 });
+    await early.list.prepare(60_000);
+    assert.deepEqual(early.reported, []);
+    for (let looks = 0; looks < 2; looks += 1) await assert.rejects(early.list.read(WorkTaskList.Inbox), WorkSnapshotUnavailableError);
+    assert.deepEqual(early.reported.map((failure) => (failure as DiagnosedFailure).diagnosis), [FailureDiagnosis.NothingReadYet]);
+    await p.turn();
+    const { over, sent } = listened(runtime);
+    const { list } = tasksFor(over, maxAgeMs, ada, { sharedForMs: 600_000 });
+    await list.prepare(60_000);
+    await list.settled();
+    sent.length = 0;
+    assert.deepEqual([named(await list.read(WorkTaskList.Inbox)), sent.length], [["a/1"], 2], "the first look reads the page and what was done since, as every other");
+    const answer = Promise.withResolvers<void>();
+    const slow = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { await answer.promise; return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
+    const waiting = tasksFor(slow, maxAgeMs, ada, { sharedForMs: 600_000 });
+    await waiting.list.prepare(10);
+    const looking = waiting.list.read(WorkTaskList.Inbox);
+    answer.resolve();
+    assert.deepEqual(named(await looking), ["a/1"]);
+    await waiting.list.settled();
   },
 
   "who asks is decided for each look, also where the rest of the reading is shared: whoever left a group sees nothing of it any more": async (runtime) => {

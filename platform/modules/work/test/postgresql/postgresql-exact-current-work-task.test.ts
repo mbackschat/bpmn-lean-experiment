@@ -25,8 +25,7 @@ import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/
 
 import { ExactCurrentWorkTaskReader } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
-import { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
-import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
+import { PostgresqlWorkTaskCandidates } from "@bpmn-lean/platform-work";
 import { WorkAuditOutboxService } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkTaskLookup, WorkMutationService, WorkTaskNotFoundError, WorkTaskNotRecordedYetError } from "@bpmn-lean/platform-work";
 import { WorkTaskDetailService } from "@bpmn-lean/platform-work";
@@ -66,13 +65,7 @@ if (baseUrl === undefined) {
     const counted = countingRuntime(runtime);
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
     const authorization = new TaskAuthorizationPolicy("operators");
-    const snapshot = new PostgresqlWorkSnapshotService({
-      shownTasks: 10, countedTasks: 1_000,
-      reader: new PostgresqlWorkSnapshotReader({
-        runtime: counted.runtime,
-        maxAgeMs: 30_000,
-        reportUnread: () => assert.fail("no stored row is damaged"),
-      }),
+    const candidates = new PostgresqlWorkTaskCandidates({
       lookup: new PostgresqlWorkTaskLookup(counted.runtime),
       registrations: repository,
       callersOf: () => [],
@@ -80,9 +73,6 @@ if (baseUrl === undefined) {
         askedWithoutRecord.push(processInstanceId);
         return toldWithoutRecord ?? assert.fail(`${processInstanceId} has a record`);
       },
-      actors,
-      authorization,
-      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     });
     const currentTasks = new Map<string, PublicWorkTask["task"]>([
       ["other-host", openTask("other-host")],
@@ -131,7 +121,7 @@ if (baseUrl === undefined) {
       },
     };
     const exact = new ExactCurrentWorkTaskReader({
-      candidates: snapshot,
+      candidates,
       gateway,
       actors,
       authorization,

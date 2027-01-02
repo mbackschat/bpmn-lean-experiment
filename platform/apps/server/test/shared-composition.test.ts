@@ -335,7 +335,7 @@ test("shared composition contains no local owner, startup scan, or request-time 
     assert.equal(source.includes(forbidden), false, forbidden);
   }
   for (const required of [
-    "PostgresqlWorkSnapshotReader",
+    "PostgresqlWorkTaskList",
     "ExactCurrentWorkTaskReader",
     "PostgresqlIncidentSnapshotReader",
     "PostgresqlExecutionProjectionReader",
@@ -347,7 +347,7 @@ test("shared composition contains no local owner, startup scan, or request-time 
   ]) {
     assert.equal(source.includes(required), true, required);
   }
-  assert.equal(source.split("sharedForMs: listReadingSharedForMs").length - 1, 2, "both lists share their reading");
+  assert.deepEqual(["incidentsSharedForMs", "besideTasksSharedForMs"].map((time) => source.split(`sharedForMs: ${time}`).length - 1), [1, 1], "both lists share what everybody gets the same of");
   assert.equal(source.split("sharedForMs: listedInstancesSharedForMs").length - 1, 1, "the questions about an instance without a record share their answers");
 });
 

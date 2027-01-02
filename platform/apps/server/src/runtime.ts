@@ -16,6 +16,7 @@ export class NodePlatformServerRuntime implements PlatformServerRuntime {
   readonly #host: string;
   readonly #port: number;
   readonly #publicOrigin: string;
+  readonly #prepare: () => Promise<void>;
   #listenPromise: Promise<string> | null = null;
   #closePromise: Promise<void> | null = null;
 
@@ -27,24 +28,27 @@ export class NodePlatformServerRuntime implements PlatformServerRuntime {
       port: number;
       publicOrigin: string;
     }>,
+    /** What is done before the server accepts anybody. */
+    prepare: () => Promise<void> = async () => undefined,
   ) {
     this.#server = server;
     this.#resources = [...resources];
     this.#host = options.host;
     this.#port = options.port;
     this.#publicOrigin = options.publicOrigin;
+    this.#prepare = prepare;
   }
 
   listen(): Promise<string> {
     if (this.#closePromise !== null) {
       return Promise.reject(new Error("platform server runtime is closed"));
     }
-    this.#listenPromise ??= listenOnce(
+    this.#listenPromise ??= this.#prepare().then(async () => await listenOnce(
       this.#server,
       this.#host,
       this.#port,
       this.#publicOrigin,
-    );
+    ));
     return this.#listenPromise;
   }
 

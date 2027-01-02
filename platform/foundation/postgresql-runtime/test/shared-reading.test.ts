@@ -4,14 +4,14 @@ import { test } from "node:test";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 /** Readings that end when the test says so, each with its number as its value. */
-function readings(sharedForMs: number | ((tookMs: number) => number) = 2_000) {
+function readings(sharedForMs: number | ((tookMs: number) => number) = 2_000, meanwhileForMs?: number) {
   const begun: PromiseWithResolvers<number>[] = [];
   const clock = { ms: 0 };
   const shared = new SharedReading<number>(async () => {
     const reading = Promise.withResolvers<number>();
     begun.push(reading);
     return await reading.promise;
-  }, sharedForMs, () => clock.ms);
+  }, sharedForMs, () => clock.ms, meanwhileForMs);
   return { begun, clock, shared, end: (number: number) => { begun[number - 1]!.resolve(number); } };
 }
 const earlier = (value: number) => ({ value, isEarlier: true });
@@ -90,6 +90,32 @@ test("each one who needs a newer reading while none runs gets one of its own tim
     end(number);
     assert.equal(await renewed, number);
   }
+});
+
+test("nobody waits for a reading that only replaces another, but whoever looks after a pause gets no old one", async () => {
+  const { begun, clock, shared, end } = readings(2_000, 1_000);
+  const first = shared.look();
+  end(1);
+  assert.deepEqual(await first, { value: 1, isEarlier: false }, "the very first look has nothing to get meanwhile");
+  clock.ms = 2_000;
+  assert.deepEqual([await shared.look(), await shared.look(), begun.length], [earlier(1), earlier(1), 2], "one reading runs for both of them");
+  end(2);
+  await new Promise(setImmediate);
+  assert.deepEqual([await shared.look(), begun.length], [earlier(2), 2]);
+  clock.ms = 4_999;
+  assert.deepEqual([await shared.look(), begun.length], [earlier(2), 3]);
+  begun[2]!.reject(new Error("the store is away"));
+  await new Promise(setImmediate);
+  assert.deepEqual([await shared.look(), begun.length], [earlier(2), 4], "a failed one is begun again by the next look");
+  begun[3]!.reject(new Error("the store is away"));
+  await new Promise(setImmediate);
+  clock.ms = 5_000;
+  const waiting = shared.look();
+  begun[4]!.reject(new Error("the store is away"));
+  await assert.rejects(waiting, /the store is away/u, "and is told once there is nothing to give meanwhile");
+  const last = shared.look();
+  end(6);
+  assert.deepEqual(await last, { value: 6, isEarlier: false });
 });
 
 test("refuses to share for no time", () => {

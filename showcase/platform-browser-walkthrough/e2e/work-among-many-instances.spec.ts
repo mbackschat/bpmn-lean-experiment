@@ -42,10 +42,10 @@ test("one person works from both lists, by link and after a reload at 101 and at
   const [second] = await startMany(startIncident, 1);
   await startMany(startTask, 403);
   await page.goto("/#/work");
-  await expect(tasks.getByText("500 of 502 tasks are shown.")).toBeVisible({ timeout: nextListMs });
-  await expect(rows).toHaveCount(500);
+  await expect(tasks.getByText("100 of 502 tasks are shown.")).toBeVisible({ timeout: nextListMs });
+  await expect(rows).toHaveCount(100);
   await workOnOne(page, tasks, rows, token);
-  await expect(tasks.getByText("500 of 501 tasks are shown.")).toBeVisible();
+  await expect(tasks.getByText("100 of 501 tasks are shown.")).toBeVisible();
   await repeatIncident(page, second!);
 });
 
