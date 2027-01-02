@@ -19,6 +19,8 @@ test("every call of a population that nobody created says so", async () => {
   const { host } = createMemoryEngineHostRuntime({ created: false });
   const population = diagnosedPopulation(host.population, (error) => { reported.push(error); });
   const gone = diagnosis(FailureDiagnosis.EnginePopulationGone);
+  assert.match(FailureDiagnosis.EnginePopulationGone, /check .* first; .*whether the engine ever registered a definition version of this installation.*; if it did, make no new population.*restore Temporal from its backup; if it never did, .*create-population/u,
+    "a new population is no way back for an installation whose Temporal was emptied");
   await assert.rejects(population.deployments(), gone);
   await assert.rejects(population.deployment("request"), gone);
   await assert.rejects(population.command("publish", command), gone);
