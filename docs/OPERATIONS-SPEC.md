@@ -538,7 +538,7 @@ The engine asks every instance that waits for the name, one Message after anothe
 #### Many incidents after an outage
 
 - **It means:** each failed step stands there by itself. Nothing repeats them when the service is back, and there is no Retry for all.
-- **Do not simply retry all.** A Retry calls the service under another key. Behind each incident are up to 15 calls, and one whose answer alone was lost did its work: a Retry would pay twice. So divide them first:
+- **Do not simply retry all.** A Retry calls the service under another key. Behind each incident are often up to 15 calls, and more where calls ran out of time or the model sets more runs. One whose answer alone was lost did its work: a Retry would pay twice. So divide them first:
 
 | Retry these together | Look these up one by one, in the service itself |
 |---|---|
@@ -574,7 +574,7 @@ The engine asks every instance that waits for the name, one Message after anothe
 
 - **You see:** an entry under Held steps, with its reason.
 - **It means:** the step got something that the engine cannot use, for example an answer that is too large or has the wrong form. It is no incident. The other paths of the instance go on.
-- **Do:** correct the handler, and the answer that it may have kept for this step. Then allow one more attempt. That calls the handler again with the same key. If the same comes back, the step is held again.
+- **Do:** correct the handler, and the answer that it may have kept for this step. Then allow one more attempt. That calls the handler again with the same key. If the call did its work and only its answer was unusable, a service that [does not recognise a repeat](#service-steps) does it twice: look there first. If the same comes back, the step is held again.
 - **Some reasons do not go away by another attempt:** see the next section.
 
 #### An instance that cannot go on
