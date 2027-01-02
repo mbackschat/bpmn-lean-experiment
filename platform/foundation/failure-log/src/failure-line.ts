@@ -141,11 +141,11 @@ function localFileOf(error: Error): Pick<RenderedFailure, "file"> {
 const entryKinds: ReadonlySet<unknown> = new Set(Object.values(DamagedEntryKind));
 
 /** Its identity alone, whatever else the value carries. */
-function identityOf({ kind, processId, version, scheduleId, releaseId, ordinal }: DamagedEntry): DamagedEntry {
+function identityOf({ kind, processId, version, scheduleId, releaseId, ordinal, sha256 }: DamagedEntry): DamagedEntry {
   return {
     kind, ...(typeof processId === "string" ? { processId } : {}), ...(Number.isSafeInteger(version) ? { version: version! } : {}),
     ...(typeof scheduleId === "string" ? { scheduleId } : {}), ...(typeof releaseId === "string" ? { releaseId } : {}),
-    ...(Number.isSafeInteger(ordinal) ? { ordinal: ordinal! } : {}),
+    ...(Number.isSafeInteger(ordinal) ? { ordinal: ordinal! } : {}), ...(typeof sha256 === "string" && /^[0-9a-f]{64}$/u.test(sha256) ? { sha256 } : {}),
   };
 }
 

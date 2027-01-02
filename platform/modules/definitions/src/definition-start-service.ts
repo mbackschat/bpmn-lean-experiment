@@ -473,7 +473,7 @@ export class DefinitionStartService {
         } catch (error: unknown) {
           if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
           // BPD-RETAIN-01: a known artifact fault precedes the dispatch and cannot become uncertain delivery.
-          return { status: "integrityFailure", evidence: error.message };
+          return { status: "integrityFailure", evidence: error.evidence };
         }
         const readiness = await this.#starter.readyDefinitionVersionStart({
           ...startRequest(definition, retained, reservation.instance.processInstanceId, command, reservation.starter),

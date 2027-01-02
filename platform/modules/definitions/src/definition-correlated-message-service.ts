@@ -131,7 +131,7 @@ export class DefinitionCorrelatedMessageService
       return { definition, ...retained };
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-      throw new DefinitionCorrelatedMessageIntegrityError(error.message);
+      throw new DefinitionCorrelatedMessageIntegrityError(error.evidence, { cause: error });
     }
   }
 

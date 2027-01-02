@@ -7,9 +7,6 @@ import type {
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
 
-import {
-  DefinitionArtifactIntegrityError,
-} from "./contracts.js";
 import type {
   DefinitionReference,
   DefinitionRepository,
@@ -23,6 +20,7 @@ import type {
   BpmnDiagramPresentationSidecar,
   DefinitionPresentationRepository,
 } from "./definition-presentation-contracts.js";
+import { readRetainedSourceBytes } from "./definition-artifacts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 
 export type DefinitionPresentationServiceDependencies = Readonly<{
@@ -52,17 +50,7 @@ export class DefinitionPresentationService {
   ): Promise<ResolvedBpmnDiagramPresentation | null> {
     const definition = await this.#dependencies.definitions.get(reference);
     if (definition === null) return null;
-    const bytes = await this.#dependencies.artifacts.get(definition.source.sha256);
-    if (bytes === null || bytes.byteLength !== definition.source.byteLength) {
-      throw new DefinitionArtifactIntegrityError(
-        reference,
-        definition.source.sha256,
-        bytes === null ? null : {
-          expected: definition.source.byteLength,
-          actual: bytes.byteLength,
-        },
-      );
-    }
+    const bytes = await readRetainedSourceBytes(this.#dependencies.artifacts, definition);
     if (bytes.byteLength > this.#dependencies.maxSourceBytes) {
       throw new DefinitionPresentationIntegrityError(
         "stored definition source exceeds the presentation byte ceiling",

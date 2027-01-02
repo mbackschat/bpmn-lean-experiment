@@ -5,6 +5,8 @@ const sha256Pattern = /^[0-9a-f]{64}$/u;
 export const ArtifactPutStatus = {
   Stored: "stored",
   AlreadyPresent: "already-present",
+  /** What was stored there did not fit its identity any more, and these bytes have taken its place. */
+  Repaired: "repaired",
 } as const;
 
 export type ArtifactPutStatus =
@@ -50,12 +52,12 @@ export class ArtifactDigestMismatchError extends Error {
   }
 }
 
-/** Raised when occupied artifact storage does not contain the claimed exact bytes. */
+/** Raised when what is stored under an identity does not fit it, and a `put` could not replace it. */
 export class ArtifactConflictError extends Error {
   readonly sha256: string;
 
-  constructor(sha256: string) {
-    super(`artifact storage for SHA-256 ${sha256} is occupied by different content`);
+  constructor(sha256: string, options?: ErrorOptions) {
+    super(`artifact storage for SHA-256 ${sha256} is occupied by different content`, options);
     this.name = "ArtifactConflictError";
     this.sha256 = sha256;
   }

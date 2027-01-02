@@ -61,11 +61,8 @@ export async function readRetainedDecisionFile(
   return bytes;
 }
 
-/** Reconstructs only the source and overlay named by an exact version or reservation. */
-export async function readRetainedDefinitionSource(
-  artifacts: ExactArtifactStore,
-  definition: DefinitionMetadata,
-): Promise<RetainedDefinitionSource> {
+/** The exact bytes of a version's BPMN file. */
+export async function readRetainedSourceBytes(artifacts: ExactArtifactStore, definition: DefinitionMetadata): Promise<Uint8Array> {
   const source = await readArtifact(artifacts, definition, definition.source.sha256);
   if (source === null) throw new DefinitionArtifactIntegrityError(definition, definition.source.sha256);
   const bytes = Uint8Array.from(source);
@@ -74,6 +71,15 @@ export async function readRetainedDefinitionSource(
       expected: definition.source.byteLength, actual: bytes.byteLength,
     });
   }
+  return bytes;
+}
+
+/** Reconstructs only the source and overlay named by an exact version or reservation. */
+export async function readRetainedDefinitionSource(
+  artifacts: ExactArtifactStore,
+  definition: DefinitionMetadata,
+): Promise<RetainedDefinitionSource> {
+  const bytes = await readRetainedSourceBytes(artifacts, definition);
   if (definition.sourceOverlay === null) return { bytes, sourceOverlay: null };
   const identity = { ...definition.sourceOverlay };
   const artifact = await readArtifact(artifacts, definition, identity.sha256);

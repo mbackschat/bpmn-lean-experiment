@@ -124,25 +124,29 @@ export function registerExactArtifactStoreContract(
     });
   });
 
-  test(`${implementationName} fails closed on corrupt occupied content`, async () => {
+  test(`${implementationName} refuses corrupt content until the right bytes are stored again`, async () => {
     await withFixture(async ({ store, corruptStoredContent, readStoredRecord }) => {
       const bytes = encoder.encode("immutable corrupt target");
       const sha256 = digest(bytes);
+      const sound = { sha256, byteLength: bytes.byteLength, bytes };
       await store.put({ sha256, bytes });
       await corruptStoredContent(sha256);
       const corruptRecord = await readStoredRecord(sha256);
+      const isRefused = (error: unknown): boolean => error instanceof ArtifactConflictError && error.sha256 === sha256;
 
-      await assert.rejects(
-        store.get(sha256),
-        (error: unknown) =>
-          error instanceof ArtifactConflictError && error.sha256 === sha256,
-      );
-      await assert.rejects(
-        store.put({ sha256, bytes }),
-        (error: unknown) =>
-          error instanceof ArtifactConflictError && error.sha256 === sha256,
-      );
-      assert.deepEqual(await readStoredRecord(sha256), corruptRecord);
+      await assert.rejects(store.get(sha256), isRefused);
+      await assert.rejects(store.put({ sha256, bytes: encoder.encode("other bytes") }), ArtifactDigestMismatchError);
+      assert.deepEqual(await readStoredRecord(sha256), corruptRecord, "only the right bytes may take their place");
+
+      assert.deepEqual(await store.put({ sha256, bytes }), { status: ArtifactPutStatus.Repaired });
+      assert.deepEqual(await readStoredRecord(sha256), sound);
+      assert.deepEqual(await store.get(sha256), bytes);
+      assert.deepEqual(await store.put({ sha256, bytes }), { status: ArtifactPutStatus.AlreadyPresent });
+
+      await corruptStoredContent(sha256);
+      const statuses = (await Promise.all([1, 2, 3].map(async () => await store.put({ sha256, bytes })))).map(({ status }) => status);
+      assert.ok(statuses.includes(ArtifactPutStatus.Repaired) && !statuses.includes(ArtifactPutStatus.Stored), statuses.join());
+      assert.deepEqual(await readStoredRecord(sha256), sound);
     });
   });
 }
