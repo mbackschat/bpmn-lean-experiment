@@ -1,6 +1,19 @@
 /** When the data of an ended instance was deleted, and for how many days after its end its version keeps one. */
 export type InstanceDeletion = Readonly<{ deletedAtEpochMs: number; days: number }>;
 
+/** Why an ended instance whose days are over cannot be deleted yet. */
+export const DeletionObstacle = Object.freeze({
+  /** The records of the instance do not all say that it ended, or another transaction is writing one of them. */
+  StateUncertain: "stateUncertain",
+  HistoryBeingRead: "historyBeingRead",
+  EntryNotCopied: "entryNotCopied",
+  ActionUndecided: "actionUndecided",
+  /** An operator released the instance, and the engine has not said since, 30 days later or more, that it does not run. */
+  EngineNotAsked: "engineNotAsked",
+} as const);
+
+export type DeletionObstacle = typeof DeletionObstacle[keyof typeof DeletionObstacle];
+
 /** The instance ended and its data was deleted. The note of it keeps its identity used up, so that nothing begins a second one under it. */
 export class InstanceDeletedError extends Error {
   readonly processInstanceId: string;

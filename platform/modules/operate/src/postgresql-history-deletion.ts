@@ -12,9 +12,15 @@ import { encodePostgresqlByteText } from "./process-instance-values.js";
 const processes = "bpmn_platform.operate_process_instances";
 const changesTable = "bpmn_platform.operate_history_deletion_changes";
 const countTable = "bpmn_platform.operate_history_deletion_count";
-const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
+export const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
 const lastRevisionSql = `COALESCE((SELECT max(revision) FROM ${changesTable}), 0)`;
-const dayMs = 86_400_000;
+export const dayMs = 86_400_000;
+
+/** The change that is the setting now, if there was one. */
+export const lastChangeSql = `SELECT revision, is_on, default_days, deletes_from_epoch_ms FROM ${changesTable} ORDER BY revision DESC LIMIT 1`;
+
+/** Whether the days of an ended instance count: it was not deleted and is not held back. An index holds these alone. */
+export const deletableSql = (of: string): string => `${of}.counted AND ${of}.ended_at_epoch_ms IS NOT NULL AND ${of}.observation <> 'deleted' AND NOT ${of}.deletion_held`;
 
 /** How old a count gets before the next one is made. A change of the setting does not wait for it. */
 const countEveryMs = 600_000;
@@ -132,7 +138,7 @@ const endedSql = (of: string, range = ""): string => `(
     SELECT 1 FROM version CROSS JOIN LATERAL (
       SELECT 1 FROM ${processes} AS process
       WHERE process.process_id = version.process_id AND process.definition_version = version.definition_version
-        AND process.counted AND process.ended_at_epoch_ms IS NOT NULL ${range}
+        AND ${deletableSql("process")} ${range}
       ORDER BY process.ended_at_epoch_ms LIMIT ${String(maximumCountedHistories)}
     ) AS ended
     WHERE ${of} LIMIT ${String(maximumCountedHistories)}
@@ -147,30 +153,32 @@ const namedSql = (kind: "notUnderstood" | "notRead"): string => `COALESCE((
   ) AS named
 ), '[]'::jsonb)`;
 
+/** The versions with ended instances, found by one step through the index from each to the next, whatever the number of their instances. */
+export const endedVersionSql = `ended_version AS (
+  (
+    SELECT process.process_id, process.definition_version FROM ${processes} AS process WHERE ${deletableSql("process")}
+    ORDER BY process.process_id, process.definition_version, process.ended_at_epoch_ms LIMIT 1
+  )
+  UNION ALL
+  SELECT following.process_id, following.definition_version
+  FROM ended_version AS one CROSS JOIN LATERAL (
+    SELECT process.process_id, process.definition_version FROM ${processes} AS process
+    WHERE ${deletableSql("process")} AND (process.process_id, process.definition_version) > (one.process_id, one.definition_version)
+    ORDER BY process.process_id, process.definition_version, process.ended_at_epoch_ms LIMIT 1
+  ) AS following
+)`;
+
 /**
- * All numbers of a count. The versions are found by one step through the index from each to the next, whatever the number of their instances, and
- * no number reads more entries than it can tell. The instances that are open, and those within their days, are not read. Each part asks for the
+ * All numbers of a count, without the instances that were deleted or are held back. No number reads more entries than it can tell. The instances that are open, and those within their days, are not read. Each part asks for the
  * order of that index, or PostgreSQL could take another one, which holds the open instances too.
  *
  * A version without a record of its days is joined only to be told as one that was not read. Whatever deletes joins the record inward: taken
  * for a version without days it could lose its instances to the default.
  */
 export const historyDeletionCountSql = `
-  WITH RECURSIVE ended_version AS (
-    (
-      SELECT process_id, definition_version FROM ${processes} WHERE counted AND ended_at_epoch_ms IS NOT NULL
-      ORDER BY process_id, definition_version, ended_at_epoch_ms LIMIT 1
-    )
-    UNION ALL
-    SELECT following.process_id, following.definition_version
-    FROM ended_version AS one CROSS JOIN LATERAL (
-      SELECT process_id, definition_version FROM ${processes} AS process
-      WHERE process.counted AND process.ended_at_epoch_ms IS NOT NULL AND (process.process_id, process.definition_version) > (one.process_id, one.definition_version)
-      ORDER BY process.process_id, process.definition_version, process.ended_at_epoch_ms LIMIT 1
-    ) AS following
-  ), setting AS MATERIALIZED (
+  WITH RECURSIVE ${endedVersionSql}, setting AS MATERIALIZED (
     SELECT last.revision, last.default_days, ${nowSql} AS now
-    FROM (SELECT 1) AS always LEFT JOIN (SELECT revision, default_days FROM ${changesTable} ORDER BY revision DESC LIMIT 1) AS last ON true
+    FROM (SELECT 1) AS always LEFT JOIN (${lastChangeSql}) AS last ON true
   ), version AS MATERIALIZED (
     SELECT one.process_id, one.definition_version, COALESCE(kept.kind, 'notRead') AS kind,
       setting.now - (CASE kept.kind WHEN 'days' THEN kept.days WHEN 'none' THEN setting.default_days END)::bigint * ${String(dayMs)} AS due_until

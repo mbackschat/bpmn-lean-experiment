@@ -26,7 +26,7 @@ const earlier = `
   CREATE TABLE bpmn_platform.work_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
   CREATE TABLE bpmn_platform.operate_process_instances (
     ordinal INTEGER PRIMARY KEY, process_instance_id BLOB UNIQUE, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation,
-    population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms, has_part DEFAULT false, ended_at_epoch_ms
+    population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms, has_part DEFAULT false, ended_at_epoch_ms, deletion_held DEFAULT false
   );
   CREATE TABLE bpmn_platform.operate_incident_actions (
     action_id PRIMARY KEY, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation, action_kind,

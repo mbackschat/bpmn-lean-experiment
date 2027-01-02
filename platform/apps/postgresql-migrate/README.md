@@ -594,6 +594,8 @@ The page Incidents now tells the operations group [how many ended instances are 
 
 Migration 0065 prepares the lists and the starts for [instances that were deleted](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). No version can delete one yet, so nothing looks different.
 
+- **It holds up every start and every step while it looks at all instances,** like migration 0064, and builds the index of the ended ones anew.
+- Each [released instance](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) is asked for once more, also where the release is years old, since nobody noted until now when the engine last answered. One that runs in Temporal after all is then named on the page Incidents.
 - Nine answers of the interface can be 410 with the new code `instanceDeleted` once an instance was deleted: those to a start, a Message that starts, a task, a claim, a completion, an incident, an operator's action, the execution and the waiting steps. A program that refuses a code it does not know has to learn it before the first release that deletes.
 
 ## Tests

@@ -88,7 +88,10 @@ export interface InstanceReleaseRepository {
   release(write: InstanceReleaseWrite): Promise<InstanceReleaseWritten>;
   /** Who released the instance, `null` where nobody did. */
   audit(processInstanceId: string): Promise<InstanceReleaseAudit | null>;
-  /** The released instances that are to be looked for, those due longest first; none that was released more than `releasedAskedForMs` ago, unless it ran at the last question. */
+  /**
+   * The released instances that are to be looked for, those due longest first. One is looked for until `releasedAskedForMs` after its release, and
+   * longer where it ran at the last question. In shared mode it is also looked for until one answer has come after that time, since it is deleted only then.
+   */
   dueReleased(limit: number): Promise<readonly string[]>;
   /**
    * Writes what the engine answered to them, so that one that ran again and ended is told no more. They are due again after

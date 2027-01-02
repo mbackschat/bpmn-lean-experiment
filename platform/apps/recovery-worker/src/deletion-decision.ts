@@ -1,0 +1,43 @@
+/** Which ended instances are deleted. The decision marks them in the records of all three modules at once; their data is cleared later. */
+import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
+import { noteDeletions } from "@bpmn-lean/platform-definitions";
+import {
+  askHeldBackAgain, holdBack, markOperateDeleted, operateObstacles, pickDueInstances, readDeletionInForce, settleOperateRecords,
+} from "@bpmn-lean/platform-operate";
+import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { markWorkDeleted, settleWorkRecords, workObstacles } from "@bpmn-lean/platform-work";
+
+/** How many instances one transaction takes, which holds their rows until it ends. */
+const decidedAtOnce = 50;
+
+/**
+ * Decides on up to 50 instances whose days are over, in the transaction of `session`: nothing of them is deleted, or all three records say so. One
+ * that cannot go is held back with the reason and looked at again later. Both numbers are 0 while the deletion is off.
+ */
+export async function decideDeletions(session: Pick<PostgresqlSession, "query">): Promise<Readonly<{ deleted: number; heldBack: number }>> {
+  const inForce = await readDeletionInForce(session);
+  if (inForce === null) return { deleted: 0, heldBack: 0 };
+  await askHeldBackAgain(session, decidedAtOnce);
+  const due = await pickDueInstances(session, inForce.defaultDays, decidedAtOnce);
+  if (due.length === 0) return { deleted: 0, heldBack: 0 };
+  const obstacles = new Map<string, DeletionObstacle>();
+  const inOperate = await operateObstacles(session, due.map(({ key }) => key));
+  for (const { key } of due) {
+    const obstacle = inOperate.get(key)?.obstacle;
+    if (obstacle !== null) obstacles.set(key, obstacle ?? DeletionObstacle.StateUncertain);
+  }
+  const inWork = await workObstacles(session, due.filter(({ key }) => !obstacles.has(key)).map(({ key }) => ({ key, isReleased: inOperate.get(key)?.isReleased === true })));
+  for (const [key, obstacle] of inWork) if (obstacle !== null) obstacles.set(key, obstacle);
+  const ready = due.filter(({ key }) => !obstacles.has(key));
+  const noted = ready.length === 0 ? new Set<string>() : await noteDeletions(session, ready);
+  for (const { key } of ready) if (!noted.has(key)) obstacles.set(key, DeletionObstacle.StateUncertain);
+  if (obstacles.size > 0) await holdBack(session, [...obstacles].map(([key, obstacle]) => ({ key, obstacle })));
+  if (noted.size > 0) {
+    await markOperateDeleted(session, [...noted]);
+    await markWorkDeleted(session, [...noted]);
+    // Every start waits for these two rows, which it takes in this order too, so nothing follows them.
+    await settleOperateRecords(session, noted.size);
+    await settleWorkRecords(session, noted.size);
+  }
+  return { deleted: noted.size, heldBack: obstacles.size };
+}

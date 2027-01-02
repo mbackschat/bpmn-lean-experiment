@@ -16,6 +16,8 @@ export const releaseId = (last: number) => `0d9f6b54-6f0e-4a5b-9a53-${String(las
 /** One store with its writers. A time is one of the store's own clock. */
 export type InstanceReleaseStore = Readonly<{
   repository: InstanceReleaseRepository;
+  /** Whether a released instance is asked for until an answer came after its 30 days, as where ended instances can be deleted. */
+  asksUntilAnswered: boolean;
   now(): Promise<number>;
   register(processInstanceId: string, version?: number): Promise<void>;
   /** Stores the first page and its steps, or the instance to its end, or that it ended outside the engine. */
@@ -267,7 +269,7 @@ export async function exerciseRelease(store: InstanceReleaseStore): Promise<void
   assert.deepEqual((await repository.read(day)).runningAgain, { count: 1, first: [named("read")] });
   assert.deepEqual(await store.stored("read"), ["closed", "released", 2, "lost", 2], "nothing else changes");
   for (const id of ["other", "unread", "read"]) await store.watch(id, now, now - 31 * day);
-  assert.deepEqual(await repository.dueReleased(10), ["read"], "one that runs again is asked for until it ended");
+  assert.deepEqual(await repository.dueReleased(10), store.asksUntilAnswered ? ["other", "read"] : ["read"], "one that runs again is asked for until it ended, and one without any answer until it has one");
   await repository.noteReleased(["read"], ["read"], []);
   assert.equal((await repository.read(day)).runningAgain.count, 1);
   await repository.noteReleased(["other"], ["other"], []);

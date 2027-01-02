@@ -54,6 +54,32 @@ CREATE OR REPLACE VIEW bpmn_platform.lost_instance_records (work_records, operat
       FROM bpmn_platform.operate_incident_snapshot_control AS control WHERE control.singleton = true
     );
 
+-- An ended instance that could not be deleted when its days were over: why, how often that was found, and when it is looked at again, NULL once it may
+-- be picked again. The registration says it too, so that the index of those that are due holds none of them and they never stand before the others.
+CREATE TABLE bpmn_platform.operate_history_deletion_held_back (
+  process_instance_id bytea PRIMARY KEY REFERENCES bpmn_platform.operate_process_instances (process_instance_id),
+  obstacle text NOT NULL CHECK (obstacle IN ('stateUncertain', 'historyBeingRead', 'entryNotCopied', 'actionUndecided', 'engineNotAsked')),
+  tries bigint NOT NULL CHECK (tries BETWEEN 1 AND 9007199254740991),
+  asks_at_epoch_ms bigint CHECK (asks_at_epoch_ms BETWEEN 0 AND 9007199254740991)
+);
+
+CREATE INDEX operate_history_deletion_held_back_asks_at_idx
+  ON bpmn_platform.operate_history_deletion_held_back (asks_at_epoch_ms) WHERE asks_at_epoch_ms IS NOT NULL;
+
+ALTER TABLE bpmn_platform.operate_process_instances ADD COLUMN deletion_held boolean NOT NULL DEFAULT false;
+
+DROP INDEX bpmn_platform.operate_process_instances_ended_idx;
+CREATE INDEX operate_process_instances_ended_idx
+  ON bpmn_platform.operate_process_instances (process_id, definition_version, ended_at_epoch_ms)
+  WHERE counted AND ended_at_epoch_ms IS NOT NULL AND observation <> 'deleted' AND NOT deletion_held;
+
+-- Each decision asks for the actions of its instances.
+CREATE INDEX operate_incident_actions_host_idx ON bpmn_platform.operate_incident_actions (hosting_process_instance_id);
+
+-- When the engine last said whether a released instance runs, NULL where it never did or where that was before this migration.
+ALTER TABLE bpmn_platform.operate_released_instance_watch
+  ADD COLUMN answered_at_epoch_ms bigint CHECK (answered_at_epoch_ms BETWEEN 0 AND 9007199254740991);
+
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;
 

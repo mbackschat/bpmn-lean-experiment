@@ -308,6 +308,7 @@ export type { TimerStartChanged, TimerStartMarked } from "./definition-timer-sta
 export { DefinitionTimerStartHttpRoutes } from "./definition-timer-start-http-routes.js";
 export { SqliteDefinitionTimerStartRepository } from "./sqlite-definition-timer-start-repository.js";
 export { PostgresqlDefinitionTimerStartRepository } from "./postgresql-definition-timer-start-repository.js";
+export { noteDeletions } from "./postgresql-deletion-note.js";
 export { MissingHistoryDays, unreadHistoryDaysRestMs } from "./postgresql-history-days.js";
 export { PostgresqlHistoryDaysRecoveryStep } from "./postgresql-history-days-recovery-step.js";
 export { PostgresqlTimerStartRecoveryStep } from "./postgresql-timer-start-recovery-step.js";
