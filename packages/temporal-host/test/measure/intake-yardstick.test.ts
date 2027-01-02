@@ -34,11 +34,13 @@ interface Course {
   readonly silent?: Silent;
   /** One more Worker begins at this second. */
   readonly joinsS?: number;
+  /** So many more instances wait with the key of each Message and do not accept it; in every `each`-th Message alone. */
+  readonly rivals?: number; readonly each?: number;
   /** Instead of the measured length of a turn. */
   readonly turnMs?: number;
   readonly sendS?: number; readonly endS?: number;
 }
-const isSilent = (id: string): boolean => id.includes("silent-0");
+const isSilent = (id: string): boolean => id === "silent-0";
 const kindOf = (id: string): string => /^(?:intake-)?([a-z]+)/u.exec(id)?.[1] ?? id;
 const nobody = new Promise<void>(() => undefined);
 
@@ -234,20 +236,20 @@ async function course(context: TestContext, name: string, its: Course) {
   const activities = Object.fromEntries(Object.keys(own[0]!).map((id) => [id, async (...args: unknown[]) => { const { taskQueue } = Context.current().info; return await places.run(taskQueue, async (p) => { await farm.awake(p); return await own[p]![id]!(...args); }); }]));
 
   /** An instance: five steps, one wait that stores its entry, the Message that is meant for it, three steps, its end. */
-  const runInstance = async ({ of, key }: { readonly of: string; readonly key: string }): Promise<void> => {
+  const runInstance = async ({ of, key, accepts }: { readonly of: string; readonly key: string; readonly accepts: boolean }): Promise<void> => {
     const { workflowId } = workflowInfo();
     const entry = { instance: workflowId, life: 1, revision: 1, wait: "W 1 ", name: of, key, vars: [["orderId", 1]] } as unknown as HeldEntry;
     const part = partId(name, of);
     let [isOpen, isStored, isTaken] = [false, false, false];
-    const standing = () => ({ kind: "waits", life: 1, revision: 1, waits: isTaken ? [] : [["W 1 ", 1]], accepts: isTaken ? [] : [["W 1 ", { processInstanceId: workflowId, elementId: "W", activation: 1 }, { name: of }]] });
+    const standing = () => ({ kind: "waits", life: 1, revision: 1, waits: isTaken ? [] : [["W 1 ", 1]], accepts: isTaken || !accepts ? [] : [["W 1 ", { processInstanceId: workflowId, elementId: "W", activation: 1 }, { name: of }]] });
     const takes = (): void => { assert.ok(!isTaken); isTaken = true; taken.set(workflowId, (taken.get(workflowId) ?? 0) + 1); };
     const tell = async (to: string, signal: string, ...args: unknown[]): Promise<void> => { await getExternalWorkflowHandle(to).signal(defineSignal(signal) as never, ...args as never[]).catch(() => undefined); };
     setHandler(defineQuery("intakeAskTogether") as never, ((asks: readonly unknown[]) => asks.map(() => isOpen && !isStored ? { kind: "again" } : standing())) as never);
     setHandler(defineSignal("intakeStored") as never, (() => { isStored = true; }) as never);
-    setHandler(defineSignal<[DeliverMessage]>("intakeDeliver") as never, (async ({ command }: DeliverMessage) => { const isFirst = !isTaken; if (isFirst) takes(); await tell(command, "intakeAnswer", { kind: isFirst ? "committed" : "skipped" }); }) as never);
+    setHandler(defineSignal<[DeliverMessage]>("intakeDeliver") as never, (async ({ command }: DeliverMessage) => { const isFirst = !isTaken && accepts; if (isFirst) takes(); await tell(command, "intakeAnswer", { kind: isFirst ? "committed" : "skipped" }); }) as never);
     setHandler(defineSignal<[WordMessage]>("intakeWord") as never, (async ({ from, id, take }: WordMessage) => {
       const isLate = take !== undefined && Date.now() > take.untilMs;
-      const isMine = take !== undefined && !isLate && !isTaken;
+      const isMine = take !== undefined && !isLate && !isTaken && accepts;
       if (isMine) takes();
       await tell(from, "intakeWordAnswer", id, isLate ? { kind: "late" } : isMine ? { kind: "taken", answer: { kind: "committed" } } : standing());
     }) as never);
@@ -275,7 +277,10 @@ async function course(context: TestContext, name: string, its: Course) {
   const start = (type: string, workflowId: string, args: unknown): void => { void temporal.as("a client", async () => { await temporal.client().workflow.start(type, { workflowId, taskQueue: "q", args: [args] as never }); }); };
   for (const part of new Set(names.map((of) => partId(name, of)))) start("runIntakePart", part, { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents: 2_000, carries: true }, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 });
   const told: { readonly id: string; readonly isSilent: boolean; readonly fromMs: number; endedMs: number; outcome: CommandOutcome | null }[] = [];
-  const begins = (id: string, at: number): void => { start("runInstance", id, { of: nameOf(at), key: keyOf(id) }); };
+  const begins = (id: string, at: number): void => {
+    start("runInstance", id, { of: nameOf(at), key: keyOf(id), accepts: true });
+    if (at % (its.each ?? 1) === 0 && !isSilent(id)) for (let rival = 1; rival <= (its.rivals ?? 0); rival += 1) start("runInstance", `rival-${String(rival)}-${id}`, { of: nameOf(at), key: keyOf(id), accepts: false });
+  };
   const send = (id: string, to: string, at: number): void => {
     const mine = { id: commandWorkflowId(name, id), isSilent: isSilent(to), fromMs: nowMs(), endedMs: Infinity, outcome: null as CommandOutcome | null };
     told.push(mine);
@@ -336,5 +341,14 @@ for (const way of ways) {
     const cases: Readonly<Record<string, Partial<Course>>> = { whole: {}, "all stand": { stand: all, backS: 50 }, "one stands": { stand: [0], backS: 50 }, "one hangs": { stand: [0] }, "silent fails": { silent: "fails" }, "silent blocks": { silent: "blocks" } };
     for (const [what, more] of Object.entries(cases)) test(`${of}, ${what}`, async (context) => { await course(context, `${of}, ${what}`.replaceAll(/[ ,]+/gu, "-"), { way, workers, perSecond, ...more }); });
   }
-  for (const use of [73, 90]) test(`${way} a second one joins at ${String(use)}`, async (context) => { await course(context, `joins-${way}-${String(use)}`, { way, workers: 1, perSecond: 5, stand: [0], backS: 50, joinsS: 110, ...use === 73 ? {} : { turnMs: turnMs * 90 / 72.5 } }); });
+  for (const each of [1, 10]) {
+    const turns = Number(process.env[`TURNS_${String(each)}`] ?? 1);
+    test(`need ${way}, two rivals in each ${String(each)}`, async (context) => { await course(context, `need-rivals-${way}-${String(each)}`, { way, workers: 1, perSecond: 5, turnMs: 1, rivals: 2, each, sendS: 60, endS: 60 }); });
+    for (const use of [73, 145]) test(`${way} at ${String(use)}, two rivals in each ${String(each)}`, async (context) => {
+      await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, ...use === 73 ? { stand: [0], backS: 50 } : {} });
+    });
+  }
+  for (const use of [73, 90, 110]) for (const joins of [true, false]) test(`${way} at ${String(use)}, ${joins ? "a second one joins" : "alone"}`, async (context) => {
+    await course(context, `joins-${way}-${String(use)}-${joins ? "second" : "alone"}`, { way, workers: 1, perSecond: 5, stand: [0], backS: 50, ...joins ? { joinsS: 110 } : {}, turnMs: turnMs * use / 72.5 });
+  });
 }
