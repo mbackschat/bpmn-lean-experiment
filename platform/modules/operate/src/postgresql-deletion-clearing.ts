@@ -141,18 +141,24 @@ export async function removeOperateRegistrations(session: Session, keys: readonl
   });
 }
 
+/** Finds a row while a rest lasts. One that ends later than the longest one is from before the clock was put back. */
+const restingSql = `SELECT 1 FROM ${restTable} WHERE rests_until_epoch_ms > ${nowSql} AND rests_until_epoch_ms <= ${nowSql} + ${String(longestDeletionRestMs)}`;
+
 /**
  * Finds a row while somebody has to decide or clear: outside a rest, where the deletion is in force, or where it is not and instances that were decided on
- * are still to come back. A rest that ends later than the longest one is from before the clock was put back.
+ * are still to come back.
  */
 export const instanceDeletionDueSql = `
-  SELECT 1 WHERE NOT EXISTS (
-    SELECT 1 FROM ${restTable} WHERE rests_until_epoch_ms > ${nowSql} AND rests_until_epoch_ms <= ${nowSql} + ${String(longestDeletionRestMs)}
-  ) AND (
+  SELECT 1 WHERE NOT EXISTS (${restingSql}) AND (
     EXISTS (${deletionInForceSql}) OR EXISTS (${heldBackDueSql})
     OR EXISTS (SELECT 1 FROM ${processes} WHERE observation = 'deleted' AND NOT deletion_held AND NOT clearing_began)
   )
 `;
+
+/** Whether nobody may decide or clear now. Asked under the lease, it also knows of the rest that the turn before left at its end. */
+export async function isDeletionResting(session: Session): Promise<boolean> {
+  return (await session.query({ text: restingSql })).rows.length > 0;
+}
 
 /** Lets nobody decide or clear for so long. */
 export async function restFromDeletion(session: Session, forMs: number): Promise<void> {

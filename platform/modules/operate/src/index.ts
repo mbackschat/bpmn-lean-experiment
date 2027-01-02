@@ -216,7 +216,7 @@ export {
 } from "./postgresql-deletion-decision.js";
 export type { DueInstance } from "./postgresql-deletion-decision.js";
 export {
-  bringOperateBack, instancesWithMessages, longestDeletionRestMs, noteClearingBegan, operateRegistrationTables, operateRows, pickInstancesToClear, removeOperateRegistrations,
+  bringOperateBack, instancesWithMessages, isDeletionResting, longestDeletionRestMs, noteClearingBegan, operateRegistrationTables, operateRows, pickInstancesToClear, removeOperateRegistrations,
   restFromDeletion, sentMessageRows,
 } from "./postgresql-deletion-clearing.js";
 export type { InstanceToClear, PickedToClear } from "./postgresql-deletion-clearing.js";

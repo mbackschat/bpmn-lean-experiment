@@ -28,6 +28,7 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
   const tries = new Map<string, number>();
   let isOwned = true;
   let attemptEndsAtMs = Infinity;
+  let restsUntilMs = 0;
   const query = async ({ text, values }: PostgresqlQuery) => {
     if (/INSERT INTO bpmn_platform\.operate_history_deletion_held_back/u.test(text)) {
       const held = (values![0] as readonly Uint8Array[]).map((bytes) => Buffer.from(bytes).toString("hex"));
@@ -39,7 +40,10 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
       }
       return { rows: held.map((key) => ({ key, tries: tries.get(key) })), rowCount: held.length };
     }
-    if (/operate_history_deletion_rest/u.test(text)) rests.push(Number(values![0]));
+    if (/INSERT INTO bpmn_platform\.operate_history_deletion_rest/u.test(text)) {
+      rests.push(Number(values![0]));
+      restsUntilMs = nowMs + Number(values![0]);
+    } else if (/operate_history_deletion_rest/u.test(text) && restsUntilMs > nowMs) return { rows: [{}], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
   const work = async (what: string, list: string[], session: { query: typeof query }, { only, except = [], onPicked }: Parameters<Steps["decide"]>[1] & object) => {
@@ -81,9 +85,9 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
   return {
     log, reported, rests, engine, toClear, toDecide, failing, controller,
     loseLease: () => { isOwned = false; },
-    /** One turn of ten seconds, which begins `laterMs` after the one before. */
-    turn: async (laterMs = 0) => {
-      nowMs += laterMs;
+    /** One turn of ten seconds, which begins `laterMs` after the one before, and not before the rest that it left is over, unless it `isEarly`. */
+    turn: async (laterMs = 0, isEarly = false) => {
+      nowMs = isEarly ? nowMs + laterMs : Math.max(nowMs + laterMs, restsUntilMs);
       const from = nowMs;
       attemptEndsAtMs = from + 10_000;
       const outcome = await deletion.turn({ applyWhileOwned, deadlineEpochMs: attemptEndsAtMs, signal: controller.signal } as never);
@@ -109,6 +113,16 @@ test("a slow database is given as much time for the others as a beat took", asyn
   await p.turn();
   const clears = p.log.filter(([what]) => what === "clears").map(([, at]) => at);
   assert.deepEqual(clears.slice(0, 2), [0, 2_800], "1.4 s for both transactions, and as long a pause");
+});
+
+test("a Worker that gets the turn while the pause of the one before lasts does nothing and leaves the pause as it is", async () => {
+  const p = platform({ toClear: keys(900), tookMs: () => 700 });
+  await p.turn();
+  const [done, rests] = [p.log.length, [...p.rests]];
+  const { outcome, tookMs } = await p.turn(10, true);
+  assert.deepEqual([outcome.kind, tookMs, p.log.length, p.rests], [RecoveryHandlerOutcomeKind.Complete, 0, done, rests]);
+  await p.turn();
+  assert.ok(p.log.length > done, "once it is over the clearing goes on");
 });
 
 test("nothing found is not looked for again for a minute, and nothing is decided while the clearing is behind", async () => {
@@ -160,7 +174,7 @@ test("one that alone takes more than a whole turn is held back, and one that beg
   const [failing, times] = [new Set(keys(2)), [10, 10, 8_900, 8_900]];
   const late = platform({ toClear: keys(2), failing, tookMs: () => { const ms = times.shift() ?? 10; if (ms > 10) failing.clear(); return ms; } });
   await late.turn();
-  assert.deepEqual([late.reported.length, late.toClear, late.rests], [1, [keys(2)[1]], [0]]);
+  assert.deepEqual([late.reported.length, late.toClear, late.rests], [1, [keys(2)[1]], [8_900]], "what was taken back took its time from the others as well");
   await late.turn();
   assert.deepEqual([late.reported.length, late.toClear], [1, []]);
 });

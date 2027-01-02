@@ -2,7 +2,7 @@
 import { setTimeout as pauseFor } from "node:timers/promises";
 
 import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
-import { askHeldBackAgain, holdBack, longestDeletionRestMs, restFromDeletion } from "@bpmn-lean/platform-operate";
+import { askHeldBackAgain, holdBack, isDeletionResting, longestDeletionRestMs, restFromDeletion } from "@bpmn-lean/platform-operate";
 import type { EngineRetention } from "@bpmn-lean/platform-operate";
 import { isConnectionLost } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
@@ -93,12 +93,20 @@ export class InstanceDeletion {
     const resting = (forMs: number): RecoveryHandlerOutcome => ({
       kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply: async (session) => { await restFromDeletion(session, forMs); },
     });
+    const nothing: RecoveryHandlerOutcome = { kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply: async () => undefined };
     let isFirst = true;
+    let beganAtMs = now();
     try {
-      await this.#owned(context, endsAtMs, async (session) => { await askHeldBackAgain(session, askedAgainAtOnce); });
+      // Whoever listed the item while the turn before was being stored has not seen the rest which that one left.
+      const isResting = await this.#owned(context, endsAtMs, async (session) => {
+        if (await isDeletionResting(session)) return true;
+        await askHeldBackAgain(session, askedAgainAtOnce);
+        return false;
+      });
+      if (isResting) return nothing;
       const retentionMs = await this.#retentionMs();
       for (let longestMs = 0;; isFirst = false) {
-        const beganAtMs = now();
+        beganAtMs = now();
         const { hasMore, everyMs: least } = await this.#beat(context, endsAtMs, retentionMs, isFirst);
         const tookMs = now() - beganAtMs;
         if (!hasMore) return resting(longestDeletionRestMs);
@@ -109,8 +117,8 @@ export class InstanceDeletion {
       }
     } catch (error: unknown) {
       // Another Worker has the turn, or this one is to stop.
-      if (error instanceof RecoveryLeaseLostError || context.signal.aborted) return { kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply: async () => undefined };
-      if (error instanceof DeletionTurnOverError && !isFirst) return resting(0);
+      if (error instanceof RecoveryLeaseLostError || context.signal.aborted) return nothing;
+      if (error instanceof DeletionTurnOverError && !isFirst) return resting(Math.min(now() - beganAtMs, longestDeletionRestMs));
       throw error;
     }
   }
