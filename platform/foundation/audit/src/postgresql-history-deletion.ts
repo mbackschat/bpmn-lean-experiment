@@ -11,13 +11,14 @@ export const marksTable = "bpmn_platform.action_history_marks";
 /**
  * Removes the entries of ended instances from both records of a history, the earliest of each instance first, and leaves the mark of each in the same
  * statement, so that no number is ever without its entry and its mark. `share` is how many rows and bytes may go of each instance, and the first
- * entry goes whatever its size is. `keys` have the bytes of the identities in hexadecimal.
+ * entry goes whatever its size is. `keys` have the bytes of the identities in hexadecimal. An entry that names another instance stays.
  */
 function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
   const entriesOf = (table: string) => `(
     SELECT entry.ordinal, pg_column_size(entry.event_json)::bigint AS size FROM ${table} AS entry
     WHERE entry.hosting_process_instance_id = given.process_instance_id ORDER BY entry.hosting_process_instance_id, entry.ordinal LIMIT $2::bigint + 1
   )`;
+  const isTheirs = "(hosting_process_instance_id IS NULL OR hosting_process_instance_id = ANY ($1::bytea[]))";
   const text = `
     WITH found AS MATERIALIZED (
       SELECT given.process_instance_id, own.ordinal, own.size,
@@ -27,9 +28,9 @@ function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
       ) AS own
       WINDOW own_entries AS (PARTITION BY given.process_instance_id ORDER BY own.ordinal)
     ), gone_from_source AS (
-      DELETE FROM ${source} WHERE ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes)) RETURNING 1
+      DELETE FROM ${source} WHERE ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes)) AND ${isTheirs} RETURNING 1
     ), gone_from_sink AS (
-      DELETE FROM ${sink} WHERE ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes)) RETURNING 1
+      DELETE FROM ${sink} WHERE ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes)) AND ${isTheirs} RETURNING 1
     ), no_longer_damaged AS (
       DELETE FROM ${damageTable} WHERE history = '${history}' AND ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes))
     ), marked AS (
@@ -63,6 +64,26 @@ export async function isUnnamedEntryWaiting(session: Pick<PostgresqlSession, "qu
   const first = ({ source }: PostgresqlAuditTables) => `COALESCE((SELECT entry.hosting_process_instance_id IS NULL FROM ${source} AS entry WHERE NOT entry.delivered ORDER BY entry.ordinal LIMIT 1), false)`;
   const { rows: [row] } = await session.query({ text: `SELECT ${first(workStream)} OR ${first(incidentStream)} AS waits` });
   return row?.waits === true;
+}
+
+/**
+ * Those of `keys` of which one record has an entry under whose number the other names another instance, as after damage or a restore of a part. An
+ * entry goes by its number from both records, so nobody can say which of the two is right, and neither may go. Each entry is looked up once.
+ */
+export async function instancesWithForeignEntries(session: Pick<PostgresqlSession, "query">, keys: readonly string[]): Promise<ReadonlySet<string>> {
+  if (keys.length === 0) return new Set();
+  const isForeign = (own: string, other: string) => `EXISTS (
+    SELECT 1 FROM ${own} AS entry CROSS JOIN LATERAL (SELECT copy.hosting_process_instance_id FROM ${other} AS copy WHERE copy.ordinal = entry.ordinal OFFSET 0) AS copy
+    WHERE entry.hosting_process_instance_id = given.process_instance_id AND copy.hosting_process_instance_id <> given.process_instance_id
+  )`;
+  const { rows } = await session.query({
+    text: `
+      SELECT encode(given.process_instance_id, 'hex') AS key FROM unnest($1::bytea[]) AS given (process_instance_id)
+      WHERE ${[workStream, incidentStream].flatMap(({ source, sink }) => [isForeign(source, sink), isForeign(sink, source)]).reduce((all, one) => `${all} OR ${one}`)}
+    `,
+    values: [keys.map((key) => Buffer.from(key, "hex"))],
+  });
+  return new Set(rows.map(({ key }) => key as string));
 }
 
 /** The entries of ended instances in both histories. Those about operators' actions refer to the actions, which go after them. */

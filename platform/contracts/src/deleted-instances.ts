@@ -7,6 +7,8 @@ export const DeletionObstacle = Object.freeze({
   StateUncertain: "stateUncertain",
   HistoryBeingRead: "historyBeingRead",
   EntryNotCopied: "entryNotCopied",
+  /** The two records of the action history name different instances under the number of an entry, so one of them belongs to somebody else. */
+  EntriesDisagree: "entriesDisagree",
   ActionUndecided: "actionUndecided",
   /** An operator released the instance, and the engine has not said since, 30 days later or more, that it does not run. */
   EngineNotAsked: "engineNotAsked",

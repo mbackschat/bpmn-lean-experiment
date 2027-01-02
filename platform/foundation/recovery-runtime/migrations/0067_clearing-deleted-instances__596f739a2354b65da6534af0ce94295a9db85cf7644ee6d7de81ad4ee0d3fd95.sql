@@ -13,12 +13,12 @@ CREATE INDEX operate_process_instances_to_clear_idx
   ON bpmn_platform.operate_process_instances (clearing_began, deleted_at_epoch_ms)
   WHERE observation = 'deleted' AND NOT deletion_held;
 
--- Two reasons more: PostgreSQL refused to decide on the instance or to clear it, or a Message whose answer names it has to stay for as long as Temporal
--- could still be told the same one.
+-- Three reasons more: PostgreSQL refused to decide on the instance or to clear it, a Message whose answer names it has to stay for as long as Temporal
+-- could still be told the same one, or one of its entries has the number of an entry of another instance in the other record.
 ALTER TABLE bpmn_platform.operate_history_deletion_held_back
   DROP CONSTRAINT operate_history_deletion_held_back_obstacle_check,
   ADD CONSTRAINT operate_history_deletion_held_back_obstacle_check CHECK (
-    obstacle IN ('stateUncertain', 'historyBeingRead', 'entryNotCopied', 'actionUndecided', 'engineNotAsked', 'failed', 'messageKept')
+    obstacle IN ('stateUncertain', 'historyBeingRead', 'entryNotCopied', 'actionUndecided', 'engineNotAsked', 'failed', 'messageKept', 'entriesDisagree')
   );
 
 -- Until when nobody decides or clears: a pause after each transaction, and longer where nothing was found.

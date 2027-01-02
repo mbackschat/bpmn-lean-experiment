@@ -96,6 +96,16 @@ if (baseUrl === undefined) {
     await unchecked(`INSERT INTO bpmn_platform.${table} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id) VALUES ($1::bigint, $2, $2, 'reserved', '{}', false, $3)`,
       ordinal, Buffer.from(`event-${String(ordinal)}`), host === null ? null : Buffer.from(host));
   };
+  /** An entry that is copied, where the copy names `named`. */
+  const copied = async (source: string, sink: string, host: string, named: string) => {
+    await entry(source, host, 1);
+    await unchecked(`UPDATE bpmn_platform.${source} SET delivered = true`);
+    const ofItsTask = sink === "audit_work_events";
+    await unchecked(`
+      INSERT INTO bpmn_platform.${sink} (ordinal, event_id, actor_id, hosting_process_instance_id, action_id, action_kind, ${ofItsTask ? "action_outcome" : "outcome"}, event_json${ofItsTask ? ", task_process_instance_id, task_element_id, task_activation" : ""})
+      VALUES (1, 'event-1'::bytea, 'anna'::bytea, $1, 'act'::bytea, ${ofItsTask ? "'completion'" : "'cancelInstance'"}, 'reserved', '{}'${ofItsTask ? ", $1, 'Review'::bytea, 1" : ""})
+    `, Buffer.from(named));
+  };
   const action = "INSERT INTO bpmn_platform.operate_incident_actions (action_id, actor_id, hosting_process_instance_id, action_kind, binding_json, state) VALUES ('act'::bytea, 'anna'::bytea, 'held'::bytea, 'cancelInstance', '{}', 'reserved')";
   /** A completion under the first claim of a task, whose claim is the `current` one by now. */
   const completion = async (state: string, current: number) => {
@@ -113,6 +123,8 @@ if (baseUrl === undefined) {
     "a completion of its task is still to be sent": ["actionUndecided", async () => { await completion("reserved", 1); }, sql("UPDATE bpmn_platform.work_claims SET claim_generation = 2")],
     "an entry about its task is not copied": ["entryNotCopied", async () => { await entry("work_audit_outbox", "held", 1); }, sql("UPDATE bpmn_platform.work_audit_outbox SET delivered = true")],
     "an entry about an operator's action is not copied": ["entryNotCopied", async () => { await entry("operate_incident_action_audit_outbox", "held", 1); }, sql("UPDATE bpmn_platform.operate_incident_action_audit_outbox SET delivered = true")],
+    "the copy of an entry about its task names another instance": ["entriesDisagree", async () => { await copied("work_audit_outbox", "audit_work_events", "held", "young"); }, sql("UPDATE bpmn_platform.audit_work_events SET hosting_process_instance_id = 'held'::bytea")],
+    "an entry about another instance has its name in the copy": ["entriesDisagree", async () => { await copied("operate_incident_action_audit_outbox", "audit_incident_events", "young", "held"); }, sql("UPDATE bpmn_platform.audit_incident_events SET hosting_process_instance_id = 'young'::bytea")],
     "no answer of the engine came since its release": ["engineNotAsked", async () => { await released(); await watched(null); }, async () => { await watched(0); }],
     "the last answer came within 30 days of its release": ["engineNotAsked", async () => { await released(); await watched(2); }, async () => { await watched(0); }],
     "it runs after its release": ["engineNotAsked", async () => { await released(); await watched(0, true); }, async () => { await watched(0); }],

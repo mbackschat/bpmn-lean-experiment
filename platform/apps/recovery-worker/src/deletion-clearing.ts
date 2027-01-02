@@ -3,15 +3,16 @@ import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
 import { historyRows } from "@bpmn-lean/platform-audit";
 import { definitionsRows, emptyNotes, withdrawNotes } from "@bpmn-lean/platform-definitions";
 import {
-  bringOperateBack, holdBack, instancesWithMessages, noteClearingBegan, operateObstacles, operateRegistrationTables, operateRows, OperatePostgresqlRecoveryFamily,
+  bringOperateBack, holdBack, instancesWithMessages, noteClearingBegan, operateRegistrationTables, operateRows, OperatePostgresqlRecoveryFamily,
   pickInstancesToClear, readDeletionInForce, removeOperateRegistrations, sentMessageRows, settleOperateRecords,
 } from "@bpmn-lean/platform-operate";
 import type { InstanceToClear } from "@bpmn-lean/platform-operate";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { dropLeases, readingRows } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceRows } from "@bpmn-lean/platform-recovery-runtime";
-import { bringWorkBack, removeWorkRegistrations, settleWorkRecords, workObstacles, workRegistrationTables, workRows } from "@bpmn-lean/platform-work";
+import { bringWorkBack, removeWorkRegistrations, settleWorkRecords, workRegistrationTables, workRows } from "@bpmn-lean/platform-work";
 
+import { obstaclesOf } from "./deletion-decision.js";
 import type { PickOfInstances } from "./deletion-decision.js";
 import { RecoveryWorkerFamily } from "./family-loops.js";
 
@@ -60,6 +61,10 @@ class Budget {
     return this.#rows;
   }
 
+  get bytes(): number {
+    return this.#bytes;
+  }
+
   get isSpent(): boolean {
     return this.#rows < 1 || this.#bytes < 1;
   }
@@ -93,9 +98,9 @@ export async function clearDeletions(session: Session, { only, onPicked, retenti
   let left = 0;
   if (begun.length > 0) {
     const part = begun.length < begunAtMost ? new Budget(shareOfBegun) : budget;
-    const before = part.rows;
+    const before = { rows: part.rows, bytes: part.bytes };
     const finished = await clearRows(session, begun.map(({ key }) => key), part, retentionMs);
-    if (part !== budget) budget.take({ rows: before - part.rows, bytes: 0 });
+    if (part !== budget) budget.take({ rows: before.rows - part.rows, bytes: before.bytes - part.bytes });
     left = begun.length - finished.length;
     await finish(finished);
   }
@@ -167,14 +172,8 @@ async function bringBack(session: Session, instances: readonly InstanceToClear[]
 /** The instances on which nobody acted while it was decided on them. The others are held back, and stay deleted for everybody. */
 async function withoutObstacles(session: Session, instances: readonly InstanceToClear[]): Promise<readonly string[]> {
   const keys = instances.map(({ key }) => key);
-  const inOperate = await operateObstacles(session, keys, true);
-  const inWork = await workObstacles(session, keys.map((key) => ({ key, isReleased: inOperate.get(key)?.isReleased === true })), true);
-  const held = keys.flatMap((key) => {
-    const obstacle = inOperate.get(key)?.obstacle ?? inWork.get(key);
-    return obstacle === null || obstacle === undefined ? [] : [{ key, obstacle }];
-  });
-  if (held.length === 0) return keys;
-  await holdBack(session, held);
-  const names = new Set(held.map(({ key }) => key));
-  return keys.filter((key) => !names.has(key));
+  const held = await obstaclesOf(session, keys, true);
+  if (held.size === 0) return keys;
+  await holdBack(session, [...held].map(([key, obstacle]) => ({ key, obstacle })));
+  return keys.filter((key) => !held.has(key));
 }

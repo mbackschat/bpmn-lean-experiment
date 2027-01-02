@@ -1,5 +1,5 @@
 /** Which ended instances are deleted. The decision marks them in the records of all three modules at once; their data is cleared later. */
-import { isUnnamedEntryWaiting } from "@bpmn-lean/platform-audit";
+import { instancesWithForeignEntries, isUnnamedEntryWaiting } from "@bpmn-lean/platform-audit";
 import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
 import { noteDeletions } from "@bpmn-lean/platform-definitions";
 import {
@@ -31,14 +31,7 @@ export async function decideDeletions(
   const due = await pickDueInstances(session, inForce.defaultDays, decidedAtOnce, only);
   onPicked(due.map(({ key }) => key));
   if (due.length === 0) return { deleted: 0, heldBack: 0 };
-  const obstacles = new Map<string, DeletionObstacle>();
-  const inOperate = await operateObstacles(session, due.map(({ key }) => key));
-  for (const { key } of due) {
-    const obstacle = inOperate.get(key)?.obstacle;
-    if (obstacle !== null) obstacles.set(key, obstacle ?? DeletionObstacle.StateUncertain);
-  }
-  const inWork = await workObstacles(session, due.filter(({ key }) => !obstacles.has(key)).map(({ key }) => ({ key, isReleased: inOperate.get(key)?.isReleased === true })));
-  for (const [key, obstacle] of inWork) if (obstacle !== null) obstacles.set(key, obstacle);
+  const obstacles = await obstaclesOf(session, due.map(({ key }) => key));
   const ready = due.filter(({ key }) => !obstacles.has(key));
   const noted = ready.length === 0 ? new Set<string>() : await noteDeletions(session, ready);
   for (const { key } of ready) if (!noted.has(key)) obstacles.set(key, DeletionObstacle.StateUncertain);
@@ -51,4 +44,19 @@ export async function decideDeletions(
     await settleWorkRecords(session, noted.size);
   }
   return { deleted: noted.size, heldBack: obstacles.size };
+}
+
+/** What keeps each of `keys` from going, for those that something keeps. Of those `decided` on, only what may have come meanwhile is asked for. */
+export async function obstaclesOf(session: Pick<PostgresqlSession, "query">, keys: readonly string[], decided = false): Promise<Map<string, DeletionObstacle>> {
+  const obstacles = new Map<string, DeletionObstacle>();
+  const inOperate = await operateObstacles(session, keys, decided);
+  for (const key of keys) {
+    const { obstacle } = inOperate.get(key) ?? { obstacle: DeletionObstacle.StateUncertain };
+    if (obstacle !== null) obstacles.set(key, obstacle);
+  }
+  const others = () => keys.filter((key) => !obstacles.has(key));
+  const inWork = await workObstacles(session, others().map((key) => ({ key, isReleased: inOperate.get(key)?.isReleased === true })), decided);
+  for (const [key, obstacle] of inWork) if (obstacle !== null) obstacles.set(key, obstacle);
+  for (const key of await instancesWithForeignEntries(session, others())) obstacles.set(key, DeletionObstacle.EntriesDisagree);
+  return obstacles;
 }
