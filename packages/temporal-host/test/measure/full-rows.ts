@@ -148,6 +148,16 @@ export function mostWithin(timesMs: readonly number[], spanMs: number): number {
   for (let [at, first] = [0, 0]; at < sorted.length; at += 1) { while (sorted[first]! <= sorted[at]! - spanMs) first += 1; most = Math.max(most, at - first + 1); }
   return most;
 }
+/** The searches that were put off from `fromMs` to `toMs`: for a name of the healthy ones or another, and whether nobody was asked, nobody answered or an instance was silent. */
+export function putOffIn(log: string, healthy: string, { fromMs, toMs }: { readonly fromMs: number; readonly toMs: number }): Readonly<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const [, name, why, atMs] of log.matchAll(/INTAKE (\S+) put off, (silent|unasked|asked), (\d+)/gu)) {
+    if (Number(atMs) < fromMs || Number(atMs) >= toMs) continue;
+    const what = `${name === healthy ? "healthy" : "others"}, ${why!}`;
+    counts[what] = (counts[what] ?? 0) + 1;
+  }
+  return counts;
+}
 /** The questions that a silent instance left unanswered, by the lines of our own Workers: who asked, and when. */
 export function unansweredOf(log: string): readonly { readonly instance: string; readonly byRoom: boolean; readonly atMs: number }[] {
   return [...log.matchAll(/INTAKE (\S+) did not answer (its room|a command), (\d+)/gu)].map(([, instance, who, atMs]) => ({ instance: instance!, byRoom: who === "its room", atMs: Number(atMs) }));

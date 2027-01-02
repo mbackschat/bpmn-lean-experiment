@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, orderWord, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
+import { fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, orderWord, partPhase, putOffIn, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
 import { gapsOf, runOf } from "./task-rows.ts";
 
 const data = (value: unknown) => ({ payloads: [{ data: new TextEncoder().encode(JSON.stringify(value)) }] });
@@ -118,4 +118,9 @@ test("questions that nobody answered are read from the Workers' own lines and co
   assert.deepEqual(said, [{ instance: "silent-0-w", byRoom: false, atMs: 1_000 }, { instance: "silent-0-w", byRoom: true, atMs: 2_000 }]);
   assert.equal(mostWithin([0, 10, 19, 20, 50], 20), 3);
   assert.equal(mostWithin([], 20), 0);
+});
+
+test("a search that was put off counts in its own time, by whom it was for and why", () => {
+  const log = ["INTAKE order-paid put off, unasked, 1500", "INTAKE order-paid put off, asked, 2500", "INTAKE stuck-1 put off, asked, 1600", "INTAKE stuck-2 put off, asked, 1700", "INTAKE hung did not answer a command, 1800"].join("\n");
+  assert.deepEqual(putOffIn(log, "order-paid", { fromMs: 1_000, toMs: 2_000 }), { "healthy, unasked": 1, "others, asked": 2 });
 });

@@ -162,9 +162,9 @@ export class World {
 export interface Measured { readonly window: Window; readonly use: Use; readonly refused: Readonly<Record<string, number>>; readonly requests: Readonly<Record<string, number>>; readonly seconds: number; readonly partEvents: Readonly<Record<string, number>> }
 
 /** What the commands that had an outcome did to find their instances. */
-function effortOf(load: Load) {
+export function effortOf(load: Load, fromMs = 0, toMs = Infinity) {
   return Object.fromEntries((["key", "variable"] as const).map((way) => {
-    const outcomes = load.book.efforts.filter((effort) => effort.way === way).map(({ outcome }) => outcome);
+    const outcomes = load.book.efforts.filter(({ atMs, way: its }) => its === way && atMs >= fromMs && atMs < toMs).map(({ outcome }) => outcome);
     const of = (name: keyof CommandOutcome["effort"]) => mean(outcomes.map(({ effort }) => effort[name]));
     return [way, { commands: outcomes.length, looks: of("looks"), partsAsked: of("parts"), questions: of("questions"), looksInOneQuestion: of("together"), refused: outcomes.reduce((all, { effort }) => all + effort.refused, 0), givenUp: outcomes.reduce((all, { effort }) => all + effort.givenUp, 0), foundNobodyThoughOneWaited: outcomes.filter(({ kind: told }) => told === "noMatch").length, againInAll: outcomes.reduce((sum, { effort }) => sum + effort.again, 0),
       queriesWithoutAnswer: outcomes.reduce((sum, { effort }) => sum + effort.unanswered, 0), mostQuestions: outcomes.reduce((most, { effort }) => Math.max(most, effort.questions), 0),
@@ -190,7 +190,7 @@ export async function measured(name: string, world: World, load: Load, seconds: 
   const refused = grown(refusedBefore, await refusals());
   reading(`${name}: Temporal refused or dropped`, refused);
   reading(`${name}: looks of the people a minute`, String(rounded((load.book.looks - looked) / window.minutes, 0)));
-  reading(`${name}: what finding an instance took`, effortOf(load));
+  reading(`${name}: what finding an instance took, of this time alone`, effortOf(load, from.atMs, to.atMs));
   const partEvents = Object.fromEntries([...partsAfter].map(([id, events]) => [id.replace(world.name, "P"), rounded((events - (partsBefore.get(id) ?? 0)) / seconds)]));
   if (partsAfter.size <= 4) reading(`${name}: Events a second of each part`, partEvents); else reading(`${name}: parts and the most Events a second of one`, [partsAfter.size, Math.max(...Object.values(partEvents))]);
   if (partsAfter.size <= 4) for (const id of partsAfter.keys()) reading(`${name}: lives in`, `${id.replace(world.name, "P")} ${await world.homeOf(id).catch((error: unknown) => kindOf(error))}`);

@@ -45,7 +45,7 @@ export class Book {
   readonly troubles: { atMs: number; what: string }[] = [];
   looks = 0;
   /** What each Message that had an outcome took, by the way it found its instance. */
-  readonly efforts: { readonly way: "key" | "variable"; readonly outcome: CommandOutcome }[] = [];
+  readonly efforts: { readonly atMs: number; readonly way: "key" | "variable"; readonly outcome: CommandOutcome }[] = [];
 
   trouble(what: string): void { this.troubles.push({ atMs: Date.now(), what }); }
 }
@@ -153,7 +153,7 @@ export class Load {
       const id = `${way}-${instanceId}-${String(attempt)}`;
       const command = way === "key" ? keyedPublicationOf(id, paid + suffix, keyOf(instanceId)) : publicationOf(id, confirmed + suffix, instanceId);
       const outcome = await this.#answered(`message by ${way}`, fromMs, () => this.#engine.send(command));
-      this.book.efforts.push({ way, outcome });
+      this.book.efforts.push({ atMs: Date.now(), way, outcome });
       if (outcome.kind === "committed") return;
       this.book.trouble(`message by ${way} sent anew: ${outcome.kind} ${outcome.code ?? ""}`.trim());
       await this.#pause(pauses.nobodyMs);

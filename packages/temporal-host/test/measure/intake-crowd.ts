@@ -1,5 +1,5 @@
 /**
- * Two lines that a cold reading of version 7 added; the limits were written before, in `INTAKE-6-FULL.md`.
+ * Two lines that a cold reading of version 7 added; the limits were written before, in `INTAKE-6-FULL.md`, and for the cured crowd in `INTAKE-7-CURES.md`.
  *   small-name   a short round of `name`.
  *   name         one part that takes what 600 instances of one model and their Messages bring in a minute, and then twice that; it does not divide by its rate.
  *   small-crowd  a short round of `crowd`.
@@ -7,14 +7,14 @@
  * Never merged.
  */
 import { Entries, beginOf, each, eventsOf, fact, proves, readNow, resultLine, runs } from "./intake-entries.ts";
-import { nameWord, partPhase } from "./full-rows.ts";
+import { nameWord, partPhase, putOffIn } from "./full-rows.ts";
 import { leastMessages, messageTimes } from "./intake-judgement.ts";
 import { foundNobody } from "./intake-service.ts";
-import { World, measured, mode, reading, rounded, within } from "./intake-world.ts";
+import { World, effortOf, measured, mode, reading, rounded, within } from "./intake-world.ts";
 import { silentWord } from "./silent-rows.ts";
 import { kindOf, sleep, steadily } from "./throughput-load.ts";
 import { paid, publicationOf } from "./throughput-model.ts";
-import { prepared, useOf } from "./throughput-parts.ts";
+import { logsOf, prepared, useOf } from "./throughput-parts.ts";
 import { spread } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -100,7 +100,7 @@ async function crowdOf(what: string, { warmS, phaseS, rooms, stuckParts, newASec
     const spanOf = async (name: string) => {
       const [fromMs, told] = [Date.now(), await measured(`${what}: ${name}`, world, current, phaseS, 1)];
       const toMs = Date.now();
-      return { name, fromMs, toMs, told, messages: spread(messageTimes(current.book, fromMs, toMs)) };
+      return { name, fromMs, toMs, told, effort: effortOf(current, fromMs, toMs)["key"], messages: spread(messageTimes(current.book, fromMs, toMs)) };
     };
     const before = await spanOf("nobody hangs");
 
@@ -143,10 +143,11 @@ async function crowdOf(what: string, { warmS, phaseS, rooms, stuckParts, newASec
     const words = [many, all].map((span) => silentWord({ messages: [before.messages.n, span.messages.n], p95Ms: [before.messages.p95Ms, span.messages.p95Ms], finishedAMinute: [before.told.window.finishedPerMinute, span.told.window.finishedPerMinute],
       lost: span.told.window.lost, foundNobody: foundNobody(current), silentAnswered: 0, partLostTasks: 0, machinePercent: span.told.use.machinePercent }, null));
     const ends = await each(sent, 16, async (id) => (await workflow.getHandle(commandWorkflowId(world.name, id)).describe().catch(kindOf)));
+    const logs = (await each(world.workers.names, 2, async (worker) => await logsOf(worker, before.fromMs))).join("\n");
     const longest: number[] = [];
     for (const { fromMs, toMs } of phases) longest.push(await longestTaskMs(world, parts, fromMs, toMs));
     return { words, numbers: { messagesMs: phases.map(({ messages }) => messages), finishedAMinute: phases.map(({ told }) => told.window.finishedPerMinute), workersPercent: phases.map(({ told }) => told.use.workersOfTheirSharePercent),
-      machinePercent: phases.map(({ told }) => told.use.machinePercent), longestTaskOfThePartsMs: longest, hung, stuckParts: stuck.length, commandsSent: sent.length, unsent,
+      machinePercent: phases.map(({ told }) => told.use.machinePercent), longestTaskOfThePartsMs: longest, effort: phases.map(({ effort }) => effort), putOff: phases.map((span) => putOffIn(logs, paid, span)), hung, stuckParts: stuck.length, commandsSent: sent.length, unsent,
       // Nobody could answer them, so none may be refused or told that nobody waits.
       commandsEnded: ends.filter((told) => typeof told === "string" || told.status.name !== "RUNNING").length, eventsOfOneCommand: (await eventsOf(world, commandWorkflowId(world.name, "to-hung-0"))).length } };
   } finally {
