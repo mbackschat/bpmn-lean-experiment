@@ -298,6 +298,7 @@ export {
   engineInstanceStart,
   engineInstanceIdAt,
   engineInstancesSince,
+  engineEndedInstances,
   engineRunningInstances,
   type EngineListedInstance,
   type EngineListedInstances,

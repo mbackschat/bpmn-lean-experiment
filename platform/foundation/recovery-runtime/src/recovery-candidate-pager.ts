@@ -125,6 +125,15 @@ export class RecoveryCandidatePager {
     const result = await session.query({ text: `SELECT 1 AS pending WHERE EXISTS (${pendingText})` });
     return asPage(result.rows.length === 0 ? [] : [detachedKey(itemKey)]);
   }
+
+  /** The same of a family with two fixed items. */
+  async two(
+    session: Pick<PostgresqlSession, "query">,
+    [[firstKey, firstText], [secondKey, secondText]]: readonly [readonly [Uint8Array, string], readonly [Uint8Array, string]],
+  ): Promise<RecoveryCandidatePage> {
+    const { rows: [row] } = await session.query({ text: `SELECT CASE WHEN EXISTS (${firstText}) THEN 1 ELSE 0 END AS first, CASE WHEN EXISTS (${secondText}) THEN 1 ELSE 0 END AS second` });
+    return asPage([...Number(row?.first) === 1 ? [detachedKey(firstKey)] : [], ...Number(row?.second) === 1 ? [detachedKey(secondKey)] : []]);
+  }
 }
 
 /** The page of a family that has no population at all for the moment. */

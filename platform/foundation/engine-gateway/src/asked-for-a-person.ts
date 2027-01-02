@@ -25,7 +25,7 @@ const calls = {
   processes: {
     start: sends, command: sends, deliver: sends, release: sends,
     observation: question, taskObservation: question, hostView: question, publication: question, describe: question, startVerdict: question,
-    failing: question, instancesSince: question, retentionMs: question,
+    failing: question, instancesSince: question, endedSince: question, retentionMs: question,
   },
   population: {
     registerDeployment: sends, command: sends, standing: question, sighting: question,

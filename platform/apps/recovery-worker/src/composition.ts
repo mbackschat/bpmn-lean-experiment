@@ -83,9 +83,12 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   columnKey,
+  endedLookDueSql,
+  EndedLookService,
   instanceLookDueSql,
   InstanceLookService,
   longestLeaseWaitMs,
+  PostgresqlEndedLookRepository,
   PostgresqlInstanceLookRepository,
   PostgresqlRecoveryLeaseStore,
   RecoveryCandidatePager,
@@ -145,6 +148,7 @@ import type {
 } from "./runtime.js";
 
 const instanceLookKey = new TextEncoder().encode("look");
+const endedLookKey = new TextEncoder().encode("ended");
 
 export type RecoveryWorkerCompositionOverrides = Readonly<{
   createPostgresqlRuntime?: (config: RecoveryWorkerConfig) => PostgresqlRuntime;
@@ -368,6 +372,7 @@ function createDomainRecoveryBindings(
     everyMs: config.projectionRefreshAfterMs,
     reportSlowLook: () => { reportFailure(RecoveryWorkerFamily.InstancesLook, new DiagnosedFailure(FailureDiagnosis.InstanceListSlow)); },
   });
+  const endedLook = new EndedLookService({ repository: new PostgresqlEndedLookRepository(database), ...listRequests.ended });
   const actionHistoryCheck = new ActionHistoryCheck(database);
   const checkCandidates = new RecoveryCandidatePager();
   const lookCandidates = new RecoveryCandidatePager();
@@ -623,8 +628,8 @@ function createDomainRecoveryBindings(
     {
       family: RecoveryWorkerFamily.InstancesLook,
       neededBy: null,
-      listCandidateKeys: async () => await lookCandidates.singleton(database, instanceLookKey, instanceLookDueSql),
-      handle: async (_lease, context) => await handleInstanceLook(instanceLook, context),
+      listCandidateKeys: async () => await lookCandidates.two(database, [[instanceLookKey, instanceLookDueSql], [endedLookKey, endedLookDueSql]]),
+      handle: async (lease, context) => await handleInstanceLook(Buffer.compare(lease.itemKey, endedLookKey) === 0 ? endedLook : instanceLook, context),
     },
     {
       family: RecoveryWorkerFamily.InstancesReading,

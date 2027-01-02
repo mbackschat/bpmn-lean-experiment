@@ -32,7 +32,7 @@ import { inputUpdateId } from "./population-address.js";
 import { EarlierRuns, namespaceRetentionMs, runReads, type EarlierRunTerms } from "./earlier-runs.js";
 import { failingReason, readFailingChains } from "./failing-chains.js";
 import type { FailingChains } from "./failing-step.js";
-import { listChains } from "./listed-chains.js";
+import { listChains, listEndedChains } from "./listed-chains.js";
 import { pendingSteps } from "./pending-steps.js";
 import { PageKind } from "./publication.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
@@ -534,6 +534,10 @@ export class ProcessClient implements ProcessHost {
 
   instancesSince(taskQueue: string, sinceMs: number | null, page: string | null, running = false): Promise<ListedChains> {
     return listChains(this.client, taskQueue, sinceMs, page, running);
+  }
+
+  endedSince(taskQueue: string, sinceMs: number, page: string | null): Promise<ListedChains> {
+    return listEndedChains(this.client, taskQueue, sinceMs, page);
   }
 
   retentionMs(): Promise<number | null> {

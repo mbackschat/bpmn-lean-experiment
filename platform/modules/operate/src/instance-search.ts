@@ -9,8 +9,8 @@ import { compareCanonicalStrings } from "./incident-values.js";
 /** How often a round begins, and how far it looks back behind the one before, since Temporal's list may lack what began just now. */
 export const instanceSearchEveryMs = 600_000;
 
-/** How often what the engine began by itself is looked for, and how far back: a list that lags and clocks that differ stay within it. */
-export const shortInstanceSearchEveryMs = 30_000;
+/** How often what the engine began by itself is looked for, and how far back: a list that lags and clocks that differ stay within it. Nothing else tells of such a start, and who it is for waits so long. */
+export const shortInstanceSearchEveryMs = 5_000;
 const shortBackMs = 120_000;
 
 /** Once in this time a round looks back further, and so late the engine is asked again for an instance that is told. */

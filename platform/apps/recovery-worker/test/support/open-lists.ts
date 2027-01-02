@@ -10,7 +10,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { BoundIncidentAction, EnginePopulationFinding, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { InstanceLookService, LeaseMutationResult, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
+import { EndedLookService, InstanceLookService, LeaseMutationResult, PostgresqlEndedLookRepository, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage, RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
@@ -75,7 +75,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
   const engine = {
     /** What the engine tells of the histories that are not `complete`, and the pages after a gap that it was asked for alone. */
     histories: new Map<string, EngineHistory>(), pagesAlone: [] as number[],
-    states, asked, isListed: true, isBehind: false, lostToList: new Set<string>(), isWorking: true, hasForms: true,
+    states, asked, isListed: true, isBehind: false, lostToList: new Set<string>(), /** What Temporal shows as closed, which one is that somebody reset, too, though it runs. */ closedInList: new Set<string>(), isWorking: true, hasForms: true,
     /** Whether a due step of each instance `waits…` waits for a call, as a stand-in: no engine host lets one wait yet. */
     lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false,
     /** How far from now the time is that the engine names to read again, `null` where it names none. */
@@ -166,6 +166,11 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     },
   });
 
+  const endedLookService = new EndedLookService({
+    repository: new PostgresqlEndedLookRepository(runtime), turn: async () => true, isRefusal: () => false,
+    listEnded: async () => ({ instances: [...engine.closedInList].map((processInstanceId) => ({ processInstanceId })), next: null }),
+  });
+
   /** All that is due, whatever the reason, as the loop has it in two lists. */
   const due = async (): Promise<RecoveryCandidatePage> => {
     const keys = [...await reading.listDue("news"), ...await reading.listDue("again")];
@@ -197,8 +202,11 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
   /** Looks at the engine's list and returns why it could not. */
   const look = async (): Promise<unknown> => (await lookService.step(Date.now() + 10_000))?.error ?? null;
 
+  /** Asks Temporal what has ended since it was asked last. */
+  const lookAtEnds = async (): Promise<unknown> => (await endedLookService.step(Date.now() + 10_000))?.error ?? null;
+
   return {
-    operate, work, engine, /** The engine's answer about one instance. */ read, reported, givenUp, candidates, history, reading, due, prepare, store, turn, readOn, look,
+    lookAtEnds, operate, work, engine, /** The engine's answer about one instance. */ read, reported, givenUp, candidates, history, reading, due, prepare, store, turn, readOn, look,
     start: async (...ids: readonly string[]) => {
       for (const id of ids) {
         await operate.recordConfirmed(processPublication(id));

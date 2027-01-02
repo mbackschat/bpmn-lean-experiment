@@ -10,6 +10,7 @@ import {
   engineInstanceTooLargeCode,
   engineIncidentOfScript,
   engineInstancesSince,
+  engineEndedInstances,
   engineRunningInstances,
   engineScriptFailure,
   failingEngineInstances,
@@ -258,6 +259,11 @@ export class BpmnProcessOperationsGateway {
   /** One page of the running instances, asked for with one request (`engineRunningInstances`). */
   runningInstances(page: string | null, sendBeforeEpochMs: number): Promise<EngineListedInstances> {
     return engineRunningInstances(this.#host, page, sendBeforeEpochMs);
+  }
+
+  /** One page of the instances that Temporal closed at `sinceEpochMs` or later, asked for with one request (`engineEndedInstances`). */
+  endedInstances(sinceEpochMs: number, page: string | null, sendBeforeEpochMs: number): Promise<EngineListedInstances> {
+    return engineEndedInstances(this.#host, sinceEpochMs, page, sendBeforeEpochMs);
   }
 
   /** The version that the engine registered under a number, `null` where nobody can tell it: its Workflow is lost, or it names no version (`engineDeployedVersion`). */

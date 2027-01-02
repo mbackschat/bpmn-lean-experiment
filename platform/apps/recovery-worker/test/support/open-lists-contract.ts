@@ -129,6 +129,24 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await p.turn(), [], "nothing is due while nothing changes");
   },
 
+  "an instance that ended by itself leaves both lists with the next question what has ended, and one that somebody reset in Temporal stays": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "c");
+    await p.turn();
+    await p.look();
+    const lists = p.lists();
+    const told = async () => await Promise.all(lists.map(async (list) => (await list.read()).told));
+    p.engine.states.set("a", "closed");
+    p.engine.closedInList.add("a").add("b").add("never recorded here");
+    assert.deepEqual([await p.turn(), await told()], [[], [["a", "b", "c"], ["a", "b", "c"]]], "nothing has told of the end yet");
+    assert.equal(await p.lookAtEnds(), null);
+    assert.deepEqual([await p.turn(), await told()], [["a", "b"], [["b", "c"], ["b", "c"]]]);
+    assert.equal(await p.lookAtEnds(), null);
+    assert.deepEqual(await p.turn(), ["b"], "whose end was read is not asked about again");
+    assert.equal(await p.look(), null);
+    assert.deepEqual([await p.turn(), await told()], [[], [["b", "c"], ["b", "c"]]]);
+  },
+
   "an instance that ended while the engine was silent stays in both lists with its age, until the engine tells of its end": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();

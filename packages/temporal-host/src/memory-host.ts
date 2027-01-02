@@ -109,6 +109,8 @@ interface Chain<P, S> {
   carry: HeldCarry;
   /** How many steps the chain made, each of which moves its mark: what it took, whatever became of it. */
   steps: number;
+  /** When it made the last one, by the host clock. */
+  steppedMs: number;
 }
 
 /** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program, label and Run. */
@@ -217,11 +219,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       inputs: [],
       carry: noCarry,
       steps: 0,
+      steppedMs: this.now(),
     };
     this.#chains.set(request.workflowId, chain);
     const bound = startBound(this.#frame(chain), request.start);
     if (bound !== null) return { outcome: "rejected", code: capacityCode(bound), revision: null };
-    chain.steps += 1;
+    this.#stepped(chain);
     const started = this.#apply(request.workflowId, chain, request.start, Route.Start);
     return started.outcome === "committed" ? started : { ...started, revision: null };
   }
@@ -247,7 +250,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
     if (chain.instance === null || !this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
     if (chain.config.scheduling !== Scheduling.Durable) throw new TypeError("only a chain under durable scheduling has host arrivals");
-    chain.steps += 1;
+    this.#stepped(chain);
     const { kind, key, wait, outcome } = arrivalOf(chain.instance.view, stimulus);
     // Told before the outcome is read, as the Workflow drops such an arrival unread; the kernel names it by the same codes.
     if (wait === null) {
@@ -270,7 +273,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const tooLarge = oversized(CapacityBound.Stimulus, release);
     if (tooLarge !== null) return { kind: "refused", code: tooLarge };
     if (!readsAsRelease(release)) return { kind: "refused", code: malformedRelease };
-    chain.steps += 1;
+    this.#stepped(chain);
     const permitted = releasedWork(chain.holds, chain.instance.view, workflowId, release);
     if (permitted === null) return { kind: "over", commandId };
     const { work, wait } = permitted;
@@ -443,9 +446,19 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   async instancesSince(_taskQueue: string, sinceMs: number | null, page: string | null, running = false): Promise<ListedChains> {
     const from = Number(page ?? 0);
     const begun = [...this.#startedMs].filter(([workflowId, startedMs]) => (sinceMs === null || startedMs >= sinceMs) && (!running || this.#runs(workflowId)));
-    const chains = begun.slice(from, from + listedChainsAtOnce).map(([workflowId, startedMs]) =>
+    return this.#pageOf(begun, from);
+  }
+
+  async endedSince(_taskQueue: string, sinceMs: number, page: string | null): Promise<ListedChains> {
+    const from = Number(page ?? 0);
+    const ended = [...this.#startedMs].filter(([workflowId, startedMs]) => !this.#runs(workflowId) && (this.#chains.get(workflowId)?.steppedMs ?? startedMs) >= sinceMs);
+    return this.#pageOf(ended, from);
+  }
+
+  #pageOf(all: readonly (readonly [string, number])[], from: number): ListedChains {
+    const chains = all.slice(from, from + listedChainsAtOnce).map(([workflowId, startedMs]) =>
       ({ workflowId, startedMs, memo: this.#chains.get(workflowId)?.memo ?? this.#unstarted.get(workflowId) ?? null, mark: this.#mark(workflowId) }));
-    return { chains, next: from + chains.length < begun.length ? String(from + chains.length) : null };
+    return { chains, next: from + chains.length < all.length ? String(from + chains.length) : null };
   }
 
   /** Nothing is ever removed here. */
@@ -461,6 +474,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const chain = this.#chains.get(workflowId);
     return chain === undefined ? `${workflowId}:0`
       : `${workflowId}:${String(chain.steps)}:${this.#halt(workflowId, chain) ?? ""}:${String(this.#held(workflowId, chain).length)}`;
+  }
+
+  #stepped(chain: Chain<P, S>): void {
+    chain.steps += 1;
+    chain.steppedMs = this.now();
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */
@@ -546,7 +564,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         if (!judged.committed) return { kind: "failed", failure: this.populationPort.capacityFailure(judged.code) };
         this.#chains.set(workflowId, chain);
         this.#startedMs.set(workflowId, this.now());
-        chain.steps += 1;
+        this.#stepped(chain);
         this.#commit(chain, judged);
         return judged.answer;
       },
@@ -558,7 +576,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       },
       answered: (workflowId, deliveryId, outcome) => {
         const chain = this.#chain(workflowId);
-        chain.steps += 1;
+        this.#stepped(chain);
         chain.carry = withDelivery(chain.carry, deliveryId, outcome);
       },
       instant: (state, atMs) => hostInstant(this.port, state, atMs),
@@ -574,7 +592,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (hostScheduled(route, chain.config.scheduling)) return { outcome: "rejected", code: hostScheduledInput, revision: null };
     const tooLarge = oversized(CapacityBound.Stimulus, stimulus);
     if (tooLarge !== null) return { outcome: "rejected", code: tooLarge, revision: null };
-    chain.steps += 1;
+    this.#stepped(chain);
     const result = this.#apply(workflowId, chain, stimulus, route);
     // The answer's revision: what the input threw may have come back to the chain and committed more by now.
     if (result.revision !== null && result.outcome === "committed") chain.inputs = remembered(chain.inputs, updateId, result.revision);

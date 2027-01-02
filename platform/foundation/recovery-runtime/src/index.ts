@@ -1,3 +1,4 @@
+export * from "./ended-look.js";
 export * from "./failure-report.js";
 export * from "./instance-look.js";
 export { joinByKeySql } from "./join-by-key.js";

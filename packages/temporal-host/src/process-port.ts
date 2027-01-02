@@ -222,6 +222,11 @@ export interface ProcessHost {
    * those `running` are asked for. It takes no Worker. Throws `ListRefusedError` where the server has no room for the question.
    */
   instancesSince(taskQueue: string, sinceMs: number | null, page: string | null, running?: boolean): Promise<ListedChains>;
+  /**
+   * One page of the chains on `taskQueue` that the server closed at `sinceMs` or later, as `instancesSince` lists them, those that somebody ended
+   * by hand included. One that somebody reset stands in it though it runs, by the Run that the server closed for that.
+   */
+  endedSince(taskQueue: string, sinceMs: number, page: string | null): Promise<ListedChains>;
   /** For how long Temporal keeps a Run that ended, `null` where it does not say; it takes no Worker. */
   retentionMs(): Promise<number | null>;
 }

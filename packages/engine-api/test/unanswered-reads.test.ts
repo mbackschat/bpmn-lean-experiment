@@ -35,7 +35,7 @@ async function started() {
     observation: (id) => processes.observation(id), taskObservation: (...given) => processes.taskObservation(...given), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
     publication: (...given) => processes.publication(...given),
     failing: (taskQueue) => processes.failing(taskQueue),
-    instancesSince: (...given) => processes.instancesSince(...given),
+    instancesSince: (...given) => processes.instancesSince(...given), endedSince: (...given) => processes.endedSince(...given),
     startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
   };

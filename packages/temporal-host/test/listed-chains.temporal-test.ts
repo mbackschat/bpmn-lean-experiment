@@ -77,6 +77,11 @@ for (const [name, taskQueue] of Object.entries(taskQueues)) {
         assert.deepEqual(await since(last), chains.filter(({ startedMs }) => startedMs >= last).map(({ workflowId }) => workflowId).sort());
         assert.deepEqual(await since(last + 60_000), []);
         assert.deepEqual(running.map(({ workflowId }) => workflowId), [`rolled on ${taskQueue}`]);
+        const endedSince = async (ms: number) => (await processes.endedSince(taskQueue, ms, null)).chains.map(({ workflowId }) => workflowId).sort();
+        assert.deepEqual(await endedSince(0), [`ended on ${taskQueue}`, `terminated on ${taskQueue}`], "neither the one that runs nor a Run that went on");
+        const closedMs = (await environment.client.workflow.getHandle(`terminated on ${taskQueue}`).describe()).closeTime!.getTime();
+        assert.deepEqual(await endedSince(closedMs), [`terminated on ${taskQueue}`]);
+        assert.deepEqual(await endedSince(closedMs + 60_000), []);
         break;
       }
       await delay(100);

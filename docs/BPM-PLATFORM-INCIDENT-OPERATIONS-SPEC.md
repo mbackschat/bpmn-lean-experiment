@@ -796,7 +796,7 @@ A database restored from a backup lacks the versions deployed since, while the e
 
 #### Instances the engine began by itself
 
-A Timer, a Signal, a condition or a Message that another instance throws starts an instance without a caller, so nobody records it here beforehand, whether or not the database was restored. A round of its own looks for such instances every half minute, in local mode too. It reads the running ones of the last two minutes from Temporal's list and [takes each up](#taking-an-instance-up) at once. So such an instance stands in the lists, with its User Tasks and incidents, about half a minute after it began, plus the time until Temporal lists it, mostly seconds, and in shared mode until the lists are read again. Up to then nothing here tells of it.
+A Timer, a Signal, a condition or a Message that another instance throws starts an instance without a caller, so nobody records it here beforehand, whether or not the database was restored. A round of its own looks for such instances every 5 seconds, in local mode too. It reads the running ones of the last two minutes from Temporal's list and [takes each up](#taking-an-instance-up) at once. So such an instance stands in the lists, with its User Tasks and incidents, about 5 seconds after it began, plus the time until Temporal lists it, mostly seconds, and in shared mode until the lists are read again. Up to then nothing here tells of it.
 
 - It was never lost, so it is not marked as taken up, is in no number of the instance search and gives no alarm.
 - One that has ended by then, or that this round missed, is found by the next round of [the search](#how-the-search-goes-on) and recorded then, as closed if it has ended.

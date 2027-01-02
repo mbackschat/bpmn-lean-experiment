@@ -790,7 +790,7 @@ function holdStart(processes: EngineProcesses, hold: "beforeHostStart" | "afterH
     hostView: (workflowId) => processes.hostView(workflowId),
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => processes.failing(taskQueue),
-    instancesSince: (...given) => processes.instancesSince(...given),
+    instancesSince: (...given) => processes.instancesSince(...given), endedSince: (...given) => processes.endedSince(...given),
     startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
     describe: (workflowId) => processes.describe(workflowId),
@@ -837,7 +837,7 @@ function undecidedStart(processes: EngineProcesses) {
     },
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => processes.failing(taskQueue),
-    instancesSince: (...given) => processes.instancesSince(...given),
+    instancesSince: (...given) => processes.instancesSince(...given), endedSince: (...given) => processes.endedSince(...given),
     startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
     describe: async (workflowId) => {
@@ -870,7 +870,7 @@ function unansweredStart(processes: EngineProcesses) {
     publication: (...given) => processes.publication(...given),
     describe: (workflowId) => processes.describe(workflowId),
     failing: (taskQueue) => processes.failing(taskQueue),
-    instancesSince: (...given) => processes.instancesSince(...given),
+    instancesSince: (...given) => processes.instancesSince(...given), endedSince: (...given) => processes.endedSince(...given),
     startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
   };

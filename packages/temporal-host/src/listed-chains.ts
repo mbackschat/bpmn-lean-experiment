@@ -19,9 +19,22 @@ const grpcResourceExhausted = 8;
  * included for as long as the server keeps them, or without them where `running` is given. A page may be empty and not the last.
  */
 export async function listChains(client: Client, taskQueue: string, sinceMs: number | null, page: string | null, running: boolean): Promise<ListedChains> {
-  const { namespace } = client.options;
-  const query = onTaskQueue(taskQueue, `WorkflowType = "${workflowType}"`, running ? 'ExecutionStatus = "Running"' : 'ExecutionStatus != "ContinuedAsNew"',
+  return await pageOf(client, taskQueue, page, running ? 'ExecutionStatus = "Running"' : 'ExecutionStatus != "ContinuedAsNew"',
     ...sinceMs === null ? [] : [`StartTime >= "${new Date(sinceMs).toISOString()}"`]);
+}
+
+/**
+ * One page of the chains on `taskQueue` that the server closed at `sinceMs` or later. For the server a running one closes at the end of the year 9999
+ * (`getCoalesceCloseTimeExpr`, Server 1.31.2), so only the upper edge leaves those out. To ask for what does not run instead had it read all that do:
+ * 116 to 288 ms for each page beside 450,000 (hosted, PostgreSQL 18.4, 2027-01-01).
+ */
+export async function listEndedChains(client: Client, taskQueue: string, sinceMs: number, page: string | null): Promise<ListedChains> {
+  return await pageOf(client, taskQueue, page, 'ExecutionStatus != "ContinuedAsNew"', `CloseTime BETWEEN "${new Date(sinceMs).toISOString()}" AND "9000-01-01T00:00:00Z"`);
+}
+
+async function pageOf(client: Client, taskQueue: string, page: string | null, ...conditions: readonly string[]): Promise<ListedChains> {
+  const { namespace } = client.options;
+  const query = onTaskQueue(taskQueue, `WorkflowType = "${workflowType}"`, ...conditions);
   const { executions, nextPageToken } = await client.workflowService.listWorkflowExecutions({
     namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),
   }).catch((error: unknown): never => { throw isRefused(error) ? new ListRefusedError(error) : error; });

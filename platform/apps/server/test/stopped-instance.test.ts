@@ -77,7 +77,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     taskObservation: (...given: Parameters<typeof processes.taskObservation>) => processes.taskObservation(...given),
     hostView: (id: string) => processes.hostView(id),
     failing: (taskQueue: string) => processes.failing(taskQueue),
-    instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given),
+    instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given), endedSince: (...given: Parameters<typeof processes.endedSince>) => processes.endedSince(...given),
     startVerdict: (workflowId: string) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
     publication: async (...given: Parameters<typeof processes.publication>) => {

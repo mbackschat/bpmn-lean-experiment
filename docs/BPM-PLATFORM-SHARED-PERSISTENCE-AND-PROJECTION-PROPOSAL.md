@@ -296,6 +296,25 @@ What is due by the last row of the table is a list of its own, as after an updat
 
 **Storing may take several attempts.** With 900,000 open instances it takes 2 seconds at rest and 18 when all have moved on, where no statement took longer than 0.6 seconds and no other Worker waited longer than 0.7 (measured on 2027-01-01). An attempt uses 5. The Worker keeps the pages and goes on with the next part, and a part that fails is stored again; after five failures in a row it begins a new look, whose pages tell at least what is new. Until the look counts, every list is as old as it says, since an unchanged instance is as fresh as the last look that counts. Once the look counts, the next attempts of the same Worker delete and settle what is left before a new look begins. If the Worker ends, or another one stored a look first, what is left of this one is dropped. What its slices told stays, as what its pages told does.
 
+#### The near look at starts and ends
+
+A whole look takes as long as Temporal's list is: with 450,000 open instances about seven and a half minutes (derived from 3 questions a second and 500 instances on a page). Two questions ask in between, each every 5 seconds for the whole platform, only for what is new at the two ends of an instance. Together they take 0.4 of the 3 questions a second that one recovery Worker may send, and a whole look takes so much longer.
+
+- **The ends.** Temporal is asked for the instances that it closed since the last such question or the last whole look began, whichever is later, and for 30 seconds before that, since its list is written behind the instances. Each of them that was not read as ended stands with what is to be read now. The list is believed in nothing else: the engine says itself whether the instance has ended, and only a whole look lets go of it.
+- **The starts** that the engine made by itself, which nobody records beforehand, are [looked for](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself) as often. Every other start is recorded here before it is sent and read at once.
+
+What the near look misses, and what finds it then:
+
+| Missed | Found by |
+|---|---|
+| Every step in between, as a step after a Timer, a Message or a service: the instance neither begins nor ends | its page of the next whole look |
+| An end that the list shows more than 30 seconds late, as where Temporal repeats a failed entry, after up to 3 minutes | the next whole look, whose list lacks the instance |
+| An end where Temporal's clock is more than 30 seconds behind the one of the platform's database | the same |
+| An instance that somebody deleted in Temporal: nothing says when it was closed | the same |
+| A start of the engine that stands behind the 500 newest of the last two minutes, or that has ended before it was seen | the next round of the search for instances without a record, every ten minutes |
+
+Nothing is missed for a Worker that stood still: the next question begins where the last complete one or the last whole look did, however long ago, and reads as many pages as there are. An instance that somebody reset in Temporal stands there as closed and as running. It is read a few times more while its entry is in the window, each time as running, and nothing else comes of it.
+
 #### The history in a reading
 
 A reading asks for at most 100 batches of the execution and of the occurrences each, after the stored revision. An instance at rest has none, and then nothing of its history is written. What is left of a longer one is read page by page in readings of its own, which hold up neither the lists nor another instance, and the page of the instance is not available until all is there. The steps are read once the execution is whole.

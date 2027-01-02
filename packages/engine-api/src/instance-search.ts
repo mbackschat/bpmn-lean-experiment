@@ -49,6 +49,16 @@ export async function engineRunningInstances(host: EngineHost, page: string | nu
   return await sendingOnce(() => engineInstancesSince(host, null, page, sendBeforeEpochMs, true));
 }
 
+/**
+ * One page of the instances that the server closed at `sinceEpochMs` or later, however they ended, asked for with one request as
+ * `engineRunningInstances` asks. One that somebody reset in Temporal stands in it though it runs, so only a reading tells whether it has ended.
+ */
+export async function engineEndedInstances(host: EngineHost, sinceEpochMs: number, page: string | null, sendBeforeEpochMs: number): Promise<EngineListedInstances> {
+  const { chains, next } = await sendingOnce(() => sendingBefore(sendBeforeEpochMs, () => host.processes.endedSince(host.taskQueue, sinceEpochMs, page)));
+  const instances = chains.map((chain) => listedInstance(host, chain)).filter((instance) => instance !== null);
+  return { instances, foreign: chains.length - instances.length, next };
+}
+
 function listedInstance(host: EngineHost, { workflowId, memo, startedMs, mark }: ListedChain): EngineListedInstance | null {
   const processInstanceId = retainedInstanceId(memo);
   if (processInstanceId === null || !addresses(host, processInstanceId, workflowId)) return null;

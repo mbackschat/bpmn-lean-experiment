@@ -10,17 +10,19 @@ type Engine = Parameters<typeof pacedListRequests>[0];
 
 const nothing = { instances: [], foreign: 0, next: null };
 
-function asked({ runningInstances = async () => nothing, instancesSince = async () => nothing, hasTime = true }: Partial<Pick<Engine, "runningInstances" | "instancesSince">> & { hasTime?: boolean } = {}) {
+function asked({ runningInstances = async () => nothing, endedInstances = async () => nothing, instancesSince = async () => nothing, hasTime = true }: Partial<Pick<Engine, "runningInstances" | "endedInstances" | "instancesSince">> & { hasTime?: boolean } = {}) {
   const turns: number[] = [];
-  const engine = { runningInstances, instancesSince } as Engine;
+  const engine = { runningInstances, endedInstances, instancesSince } as Engine;
   return { turns, ...pacedListRequests(engine, { turn: async (beforeEpochMs) => { turns.push(beforeEpochMs); return hasTime; } }) };
 }
 
-test("the look and the instance search take their turns from one pace, the look before it measures", async () => {
-  const { turns, look, search } = asked();
+test("the looks and the instance search take their turns from one pace, a look before it measures", async () => {
+  const { turns, look, ended, search } = asked();
   assert.equal(await look.turn(7), true);
   assert.deepEqual(await look.listRunning("page", 7), nothing);
-  assert.deepEqual([await search.instancesSince(0, null, 9, true), turns], [nothing, [7, 9]]);
+  assert.equal(await ended.turn(8), true);
+  assert.deepEqual(await ended.listEnded(5, "page", 8), nothing);
+  assert.deepEqual([await search.instancesSince(0, null, 9, true), turns], [nothing, [7, 8, 9]]);
 });
 
 test("the instance search asks nothing once its attempt has no time for a turn", async () => {
@@ -31,10 +33,10 @@ test("the instance search asks nothing once its attempt has no time for a turn",
 test("only the refusal of a list without room is told as such, in the log too", async () => {
   const [refused, lost] = [new EngineListRefusedError(new Error("namespace rate limit exceeded")), new Error("no connection")];
   for (const error of [refused, lost]) {
-    const { look, search } = asked({ runningInstances: async () => { throw error; }, instancesSince: async () => { throw error; } });
-    for (const question of [look.listRunning(null, 1), search.instancesSince(null, null, 1)]) {
+    const { look, ended, search } = asked({ runningInstances: async () => { throw error; }, endedInstances: async () => { throw error; }, instancesSince: async () => { throw error; } });
+    for (const question of [look.listRunning(null, 1), ended.listEnded(0, null, 1), search.instancesSince(null, null, 1)]) {
       const thrown = await question.then(() => null, (cause: unknown) => cause);
-      assert.equal(look.isRefusal(thrown), error === refused);
+      assert.deepEqual([look, ended].map(({ isRefusal }) => isRefusal(thrown)), [error === refused, error === refused]);
       if (error === lost) assert.equal(thrown, lost);
       else assert.ok(thrown instanceof DiagnosedFailure && thrown.diagnosis === FailureDiagnosis.InstanceListRefused);
     }

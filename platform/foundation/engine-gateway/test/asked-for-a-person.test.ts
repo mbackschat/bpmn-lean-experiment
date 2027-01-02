@@ -32,7 +32,7 @@ test("whoever waits is told that a question got no answer, and nothing that was 
     }
   }
   assert.deepEqual(ended, {
-    processes: ["observation", "taskObservation", "hostView", "publication", "describe", "startVerdict", "failing", "instancesSince", "retentionMs"],
+    processes: ["observation", "taskObservation", "hostView", "publication", "describe", "startVerdict", "failing", "instancesSince", "endedSince", "retentionMs"],
     population: ["standing", "sighting"],
   });
 });

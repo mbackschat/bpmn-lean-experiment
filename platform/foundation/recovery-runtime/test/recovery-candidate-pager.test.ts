@@ -109,7 +109,12 @@ test("each family keeps its own place, and a singleton has none", async () => {
   assert.deepEqual(texts(await pager.page(session, items, 1)), ["b"]);
   assert.deepEqual(texts(await pager.singleton(session, key, items.text)), ["stream"]);
   assert.deepEqual(texts(await pager.singleton(session, key, items.text)), ["stream"]);
-  assert.deepEqual(await pager.singleton(session, key, "SELECT id FROM items WHERE state = 'lost'"), []);
+  const none = "SELECT id FROM items WHERE state = 'lost'";
+  assert.deepEqual(await pager.singleton(session, key, none), []);
+  const other = Buffer.from("other");
+  for (const [first, second, due] of [[items.text, items.text, ["stream", "other"]], [items.text, none, ["stream"]], [none, items.text, ["other"]], [none, none, []]] as const) {
+    assert.deepEqual(texts(await pager.two(session, [[key, first], [other, second]])), due);
+  }
 });
 
 test("the members never read are listed from their beginning in the order of their statement, and move no place", async () => {

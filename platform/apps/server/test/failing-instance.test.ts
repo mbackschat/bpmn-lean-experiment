@@ -54,7 +54,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     failing: async () => ({ more: false, population: { more: false, parts: failing ? [{ part: EnginePart.Ingress, reason: EngineFailingReason.Failed, sinceMs: 500 }] : [] }, chains: !failing ? [] : await Promise.all([...chains].map(async (workflowId, index) => ({
       workflowId, memo: (await processes.describe(workflowId))?.memo ?? null, reason: EngineFailingReason.Failed, sinceMs: 1_000 + index,
     }))) }),
-    instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given),
+    instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given), endedSince: (...given: Parameters<typeof processes.endedSince>) => processes.endedSince(...given),
     retentionMs: async () => 604_800_000,
   } } };
   const runtime = await createPlatformServer({

@@ -9,7 +9,7 @@ import { after, mock, test } from "node:test";
 
 import { FailureDiagnosis, decodePublicInstanceSearch } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, DiagnosedFailure, EnginePopulationLook } from "@bpmn-lean/platform-contracts";
-import { InstanceSearchService, SqliteInstanceSearchRepository, SqliteProcessInstanceRepository } from "@bpmn-lean/platform-operate";
+import { InstanceSearchService, shortInstanceSearchEveryMs, SqliteInstanceSearchRepository, SqliteProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { InstanceSearchEngine, InstanceToTakeUp } from "@bpmn-lean/platform-operate";
 
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -199,8 +199,8 @@ test("what the engine began by itself in the last minutes is taken up by the nex
   assert.deepEqual(at.short, [at.now - 10 * minute], "the first one reads what a pause may have left out");
   at.held = [byItself("signalled", at.now - 1_000), direct("a caller's", at.now - 1_000), byItself("over already", at.now - 1_000)];
   at.ended.add("over already");
-  at.now += 29_999;
-  assert.deepEqual([await step(), at.short.length], [{ again: false, failure: null }, 1], "it rests half a minute");
+  at.now += 4_999;
+  assert.deepEqual([await step(), at.short.length], [{ again: false, failure: null }, 1], "it rests five seconds");
   at.now += 1;
   assert.deepEqual([await step(), at.short.at(-1)], [{ again: false, failure: null }, at.now - 2 * minute]);
   assert.deepEqual(at.taken.map(({ instance, directIntent, startedByEngine }) => [instance.processInstanceId, instance.definition.version, directIntent, startedByEngine]), [["signalled", 4, null, true]]);
@@ -406,7 +406,7 @@ test("nothing is taken up where the engine is another one after the question tha
   at.versions = held;
   at.held = [direct("elsewhere", at.now - day)];
   await step();
-  await repository.endShortRound(at.now + 30_000, []);
+  await repository.endShortRound(at.now + shortInstanceSearchEveryMs, []);
   at.meanwhile = () => { at.look = "other"; };
   await step();
   assert.deepEqual([at.asked, at.taken], [["elsewhere"], []]);

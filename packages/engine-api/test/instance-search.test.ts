@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, cancelEngineProcess, engineDirectStartProtocol, engineInstanceIdAt, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
+  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, cancelEngineProcess, engineDirectStartProtocol, engineEndedInstances, engineInstanceIdAt, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
   startBpmnDefinitionVersion, type EngineHost,
 } from "@bpmn-lean/engine-api";
 import { ChainState, type ListedChain, type ProcessHost } from "@bpmn-lean/temporal-host/host";
@@ -50,6 +50,18 @@ test("the engine lists a caller's start with its definition, one it made itself 
   const { instances: [listed] } = await engineInstancesSince(host, null, null, Infinity);
   assert.deepEqual([listed?.processInstanceId, listed?.definition], ["direct", definition], "the memory host lists what it was given");
   assert.equal(listed?.mark, (await host.processes.describe(workflowIdOf("direct")))!.mark, "and the mark that it describes");
+});
+
+test("the engine lists what the server closed, asked for once, and counts what is no instance of it", async () => {
+  const { host, at } = await begun();
+  const { memo } = (await host.processes.describe(workflowIdOf("direct")))!;
+  const asked: unknown[] = [];
+  const answer = await engineEndedInstances(at({ endedSince: async (...given) => {
+    asked.push(given);
+    return { next: null, chains: [{ workflowId: workflowIdOf("direct"), memo, startedMs: 5_000, mark: "run:9" }, { workflowId: "another client's", memo: null, startedMs: 5_000, mark: null }] };
+  } }), 4_000, "page", Infinity);
+  assert.deepEqual([answer.instances.map(({ processInstanceId, mark }) => [processInstanceId, mark]), answer.foreign, answer.next, asked], [[["direct", "run:9"]], 1, null, [[testPopulation, 4_000, "page"]]]);
+  assert.deepEqual((await engineEndedInstances(host, 0, null, Infinity)).instances, [], "the one that runs is none of them");
 });
 
 test("the instance at a locator is told by what its chain retains, and none where nobody can tell", async () => {

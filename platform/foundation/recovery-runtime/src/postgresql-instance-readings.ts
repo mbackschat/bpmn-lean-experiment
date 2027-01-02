@@ -1,6 +1,7 @@
 import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
+import type { EndedLookRepository } from "./ended-look.js";
 import { severalMarks } from "./instance-look.js";
 import type { InstanceLookRepository, ListedInstance, ListedPage, LookBeingStored, WholeLook } from "./instance-look.js";
 import { actionHeadsSql, anyKeySql, dropOwedReadingsOfEnded, owedReadingsSql, settleOwedReading } from "./later-actions.js";
@@ -97,6 +98,50 @@ export class PostgresqlInstanceLookRepository implements InstanceLookRepository 
 
   store(after: number | null, look: WholeLook, sinceMs: () => number): LookBeingStored {
     return new PostgresqlLookBeingStored(this.runtime, after, look, sinceMs);
+  }
+}
+
+/** How often Temporal is asked what has ended. */
+const endedLookEveryMs = 5_000;
+
+/** Finds a row while it is time to ask what has ended. A question of a time to come counts as none, or a clock put back would stop them. */
+export const endedLookDueSql = `
+  SELECT 1 WHERE NOT EXISTS (
+    SELECT 1 FROM ${lookTable} WHERE ended_asked_to_epoch_ms <= ${nowSql} AND ended_asked_to_epoch_ms > ${nowSql} - ${String(endedLookEveryMs)}
+  )
+`;
+
+export class PostgresqlEndedLookRepository implements EndedLookRepository {
+  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">) {}
+
+  async read(): ReturnType<EndedLookRepository["read"]> {
+    const { rows: [row] } = await this.runtime.query({
+      text: `SELECT ${nowSql} AS now_epoch_ms, (SELECT ended_asked_to_epoch_ms FROM ${lookTable}) AS ended_asked_to_epoch_ms, (SELECT began_at_epoch_ms FROM ${lookTable}) AS began_at_epoch_ms`,
+    });
+    return { askedToEpochMs: timeOrNull(row?.ended_asked_to_epoch_ms), lookBeganAtEpochMs: timeOrNull(row?.began_at_epoch_ms), nowEpochMs: time(row?.now_epoch_ms) };
+  }
+
+  async readNow(processInstanceIds: readonly string[]): Promise<void> {
+    await this.runtime.transaction(async (session) => {
+      await holdLook(session);
+      await session.query({
+        text: `
+          UPDATE ${readingsTable} AS reading SET look_again_at_epoch_ms = ${nowSql}
+          WHERE reading.process_instance_id = ANY ($1::bytea[]) AND reading.read_mark <> '${endedMark}' AND (reading.due_at_epoch_ms <= ${nowSql}) IS NOT TRUE
+        `,
+        values: [processInstanceIds.map((id) => Buffer.from(id, "utf8"))],
+      });
+    });
+  }
+
+  async write(after: number | null, askedToEpochMs: number): Promise<void> {
+    await this.runtime.query({
+      text: `
+        INSERT INTO ${lookTable} AS stored (ended_asked_to_epoch_ms) VALUES (CAST($1 AS bigint)) ON CONFLICT (singleton) DO UPDATE
+        SET ended_asked_to_epoch_ms = excluded.ended_asked_to_epoch_ms WHERE stored.ended_asked_to_epoch_ms IS NOT DISTINCT FROM CAST($2 AS bigint)
+      `,
+      values: [askedToEpochMs, after],
+    });
   }
 }
 

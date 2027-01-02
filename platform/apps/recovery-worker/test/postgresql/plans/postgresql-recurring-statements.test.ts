@@ -147,9 +147,11 @@ if (baseUrl === undefined) {
       const [first, next] = [Number(page ?? 0), Number(page ?? 0) + 5_000];
       return { instances: Array.from({ length: Math.min(next, open) - first }, (_, index) => ({ processInstanceId: `open-${String(first + index)}`, mark: "run:1" })), next: next < open ? String(next) : null };
     };
-    /** Anything but a reading and that list gets no answer. */
+    /** A full page of what ended. None of them is stored here, or they would be read again each time. */
+    const endedInstances = async () => ({ instances: Array.from({ length: 500 }, (_, index) => ({ processInstanceId: `ended-${String(index)}` })), next: null });
+    /** Anything but a reading and those lists gets no answer. */
     const silent: unknown = new Proxy(async () => { throw new Error("the engine is silent"); }, { get: (_, name) => name === "then" ? undefined : silent });
-    const engine = new Proxy({ processReading: { read: lists.read }, processOperations: new Proxy({ runningInstances }, { get: (own, name) => Reflect.get(own, name) ?? silent }), close: async () => undefined }, { get: (own, name) => Reflect.get(own, name) ?? silent });
+    const engine = new Proxy({ processReading: { read: lists.read }, processOperations: new Proxy({ runningInstances, endedInstances }, { get: (own, name) => Reflect.get(own, name) ?? silent }), close: async () => undefined }, { get: (own, name) => Reflect.get(own, name) ?? silent });
     const batches = new Map<string, number>();
     const worker = await createRecoveryWorker(readRecoveryWorkerConfig({
       PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://runtime@127.0.0.1/platform", PLATFORM_RECOVERY_WORKER_ID: "watched", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000",
@@ -181,7 +183,7 @@ if (baseUrl === undefined) {
     const after = await pagesRead(2, many, before[plannedFor.ownValues]);
     for (const [what, part] of [
       ["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"], ["the news", withoutAttemptSql(dueReadingsSql("news"), readingFamily)],
-      ["what is to be read again", withoutAttemptSql(dueReadingsSql("again"), readingFamily)], ["what had no answer", unsettledReadingsSql(readingFamily)], ["the histories", historyBacklogSql()],
+      ["what is to be read again", withoutAttemptSql(dueReadingsSql("again"), readingFamily)], ["what had no answer", unsettledReadingsSql(readingFamily)], ["the histories", historyBacklogSql()], ["what has ended", "SET look_again_at_epoch_ms"],
       ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`],
     ] as const) {
       for (const pages of [before, after]) assert.ok([...pages[plannedFor.ownValues].keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);

@@ -283,7 +283,7 @@ export async function handleStepOfMany(work: Pick<InstanceSearchService | SentMe
   return cause === null || again ? { ...completeWithoutChange(), cause } : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
 }
 
-/** Goes on with the look at the engine's list. A page that failed is asked for again soon, since every instance of both lists waits for the look. */
+/** Goes on with a look at the engine's list. A page that failed is asked for again soon, since every instance of both lists waits for the look. */
 export async function handleInstanceLook(look: Pick<InstanceLookService, "step">, context: Pick<RecoveryHandlerContext, "deadlineEpochMs">): Promise<RecoveryHandlerOutcome> {
   const cause = await look.step(context.deadlineEpochMs);
   return cause === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
