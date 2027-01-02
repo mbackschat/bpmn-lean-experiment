@@ -3,12 +3,13 @@
  *   seen         how a real server shows that no Worker serves an instance. V1 begins only if it shows that as rule 32 takes for granted.
  *   small-stop   everything is ended and started again with a few Messages on their way.
  *   stop         V1: WHAT (`instances` or `everything`) is ended, by HOW (`kill` or `stop`), for longer than the patience of rule 11 that this trial sets.
+ *   order        O: nothing is ended; pairs of Messages with one key, the second sent once the first was accepted.
  *   small-kill   V2 with few parts.
  *   kill         V2: a Worker dies that holds 300 parts, while they are asked.
  * Never merged.
  */
 import { beginOf, each, eventsOf, fact, orderOfSilent, proves, readNow, resultLine, runs, silentId, silentOnes, until } from "./intake-entries.ts";
-import { killedWord, stopWord, unansweredOf, type Ended } from "./full-rows.ts";
+import { killedWord, orderWord, stopWord, unansweredOf, type Ended, type Pairs } from "./full-rows.ts";
 import { World, mode, reading, rounded, setting, within } from "./intake-world.ts";
 import { spread } from "./throughput-statistics.ts";
 import { End } from "./task-rows.ts";
@@ -17,11 +18,11 @@ import { keyOf, keyedPublicationOf, modelsOfIntake, paid, publicationOf } from "
 import { docker, logsOf, namespace, prepared } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
-const { Asked, commandWorkflowId, entriesSignal, looksQuery, partId, partNumber, standingQuery, trialNumberSignal } = await load("intake") as typeof import("../../src/intake.ts");
+const { Asked, commandWorkflowId, entriesSignal, keyWorkflowId, looksQuery, partId, partNumber, standingQuery, trialNumberSignal } = await load("intake") as typeof import("../../src/intake.ts");
 type Asked = import("../../src/intake.ts").Asked;
 type CommandOutcome = import("../../src/intake.ts").CommandOutcome;
 type HeldEntry = import("../../src/intake.ts").HeldEntry;
-const { acceptMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
+const { acceptMessage, startCommand } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { whySilent } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { intakeQueue } = await load("handler-queue") as typeof import("../../src/handler-queue.ts");
 
@@ -213,6 +214,57 @@ async function smallStop(): Promise<void> {
   });
 }
 
+// O
+
+/** The commands in the order in which they came into the line of a key, by its history. */
+async function lineOf(world: World, key: string): Promise<readonly string[]> {
+  const { runs: all } = await readNow(world, keyWorkflowId(world.name, key));
+  const events = (await each(all, 1, async ({ runId }) => await eventsOf(world, keyWorkflowId(world.name, key), runId))).flat();
+  const wants = events.map((event) => event.workflowExecutionSignaledEventAttributes).filter((signal) => signal?.signalName === "intakeWant");
+  return [...new Set(wants.map((signal) => JSON.parse(Buffer.from(signal?.input?.payloads?.[0]?.data as Uint8Array).toString("utf8")) as string))];
+}
+async function order(): Promise<void> {
+  await within("O", 720, async () => {
+    const world = await World.open("order", "plain", 2, 1, cured);
+    try {
+      const waits = await world.deploy("waits", await modelsOfIntake.waits());
+      const [bursts, atOnce] = [12, 20];
+      const ids = Array.from({ length: bursts * atOnce }, (_, at) => `O-${String(at)}`);
+      await each(ids, 6, async (id) => await world.start(waits, id));
+      const standing = async (): Promise<number> => (await world.client.workflow.getHandle(partId(world.name, paid)).query(standingQuery)).entries;
+      if (!await until(60, async () => await standing() >= ids.length)) throw new Error("not every instance stands in its part");
+      const isInLine = (at: number): boolean => Math.floor(at / atOnce) % 2 === 0;
+      const tookMs: [inLine: number[], left: number[]] = [[], []];
+      for (let burst = 0; burst < bursts; burst += 1) {
+        // Twenty pairs at once, as in the stop after which two of five were turned round.
+        await each(ids.slice(burst * atOnce, (burst + 1) * atOnce), atOnce, async (id, each) => {
+          const at = burst * atOnce + each;
+          for (const which of ["first", "second"]) {
+            const fromMs = performance.now();
+            await (isInLine(at) ? acceptMessage : startCommand)(world.client, world.name, world.name, keyedPublicationOf(`${which}-${String(at)}`, paid, keyOf(id)), true);
+            tookMs[isInLine(at) ? 0 : 1].push(performance.now() - fromMs);
+          }
+        });
+        await sleep(5_000);
+      }
+      const [first, second] = ["first", "second"].map((which) => ids.map((_, at) => `${which}-${String(at)}`)) as [string[], string[]];
+      await until(120, async () => (await endsOf(world, [...first, ...second])).every(({ kind }) => kind !== null), 3_000);
+      const [firsts, seconds] = [await endsOf(world, first), await endsOf(world, second)];
+      const lines = await each(ids, 8, async (id) => await lineOf(world, keyOf(id)));
+      const pairsOf = (inLine: boolean): Pairs & { readonly secondCameFirst: number; readonly turnedAsTheyCame: number } => {
+        const those = ids.map((_, at) => at).filter((at) => isInLine(at) === inLine);
+        const isTurned = (at: number): boolean => firsts[at]?.kind === "noMatch" && seconds[at]?.kind === "committed";
+        const cameTurned = (at: number): boolean => lines[at]?.[0] === commandWorkflowId(world.name, second[at]!);
+        return { pairs: those.length, turned: those.filter(isTurned).length, inOrder: those.filter((at) => firsts[at]?.kind === "committed" && seconds[at]?.kind === "noMatch").length,
+          secondCameFirst: those.filter(cameTurned).length, turnedAsTheyCame: those.filter((at) => isTurned(at) && cameTurned(at)).length };
+      };
+      const [inLine, left] = [pairsOf(true), pairsOf(false)];
+      resultLine("O, the order of a key with nothing ended:", orderWord(inLine, left));
+      resultLine("O, its numbers:", { inLineWhenAccepted: inLine, leftToTheirOwnStep: left, acceptedInMs: { inLine: spread(tookMs[0]), left: spread(tookMs[1]) } });
+    } finally { await world.close(); }
+  });
+}
+
 // V2
 
 interface KillSetup { readonly parts: number; readonly entriesEach: number; readonly afterS: number }
@@ -307,4 +359,4 @@ async function smallKill(): Promise<void> {
   });
 }
 
-await runs({ seen, "small-stop": smallStop, stop, "small-kill": smallKill, kill }, mode, prepared);
+await runs({ seen, "small-stop": smallStop, stop, order, "small-kill": smallKill, kill }, mode, prepared);

@@ -45,7 +45,6 @@ test("the part, the key and the command begin as written, and another step is no
   await assert.rejects(replayHistory(history("runIntakePart", begun, [[comes], [signals("I", "intakeStored", [1])]]), "intake-part:P:1"), /Nondeterminism/u);
   await replayHistory(history("runIntakePart", { ...begun, owed: { words: [["I", [1]], ["J", [2, 3]]], passes: [] } }, [[], [signals("I", "intakeStored", [1]), signals("J", "intakeStored", [2, 3])]]), "intake-part:P:1");
   await replayHistory(history("runIntakeKey", { waiting: [] }, [[signaled("intakeWant", "C")], [signals("C", "intakeTurn")]]), "intake-key:P:k");
-  await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", key: "k", vars: [] }, turn: "k" }, [[], [schedules("1", "askForTurn")]]), "intake-command:P:c");
   await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", vars: [] }, turn: null }, [[], [schedules("1", "findReceivers")]]), "intake-command:P:d");
   await replayHistory(history("runIntakeRoom", { instance: "I", waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }, [[signaled("intakeEnter", { command: "C", waitedMs: 0 })], [schedules("1", "askSilent")]]), "intake-room:P:I");
   await replayHistory(history("runTrialSender", { to: "T", count: 2, awaits: false }, [[], [signals("T", "trialNumber", 0), signals("T", "trialNumber", 1)]]), "s");
@@ -54,6 +53,9 @@ test("the part, the key and the command begin as written, and another step is no
   await replayHistory(history("runTrialUntrue", { rounds: 10 }, [[], []]), "u");
   const starts = (timerId: string): Event => ({ eventType: "EVENT_TYPE_TIMER_STARTED", timerStartedEventAttributes: { timerId, startToFireTimeout: "1s" } });
   const fires = (timerId: string, startedEventId: string): Event => ({ eventType: "EVENT_TYPE_TIMER_FIRED", timerFiredEventAttributes: { timerId, startedEventId } });
+  // Its sender put it in the line of its key, so it asks by a step of its own only after a while.
+  const keyed = { population: "P", command: {}, look: { name: "n", key: "k", vars: [] }, turn: "k" };
+  await replayHistory(history("runIntakeCommand", keyed, [[], [starts("1")]], [[fires("1", "5")], [schedules("1", "askForTurn")]]), "intake-command:P:c");
   await replayHistory(history("runTrialFeeds", { part: "P", name: "n", listener: "L", first: 0, of: 2, perSecond: 1, beginsMs: 0, keeps: 1 }, [[], [starts("1")]], [[fires("1", "5")], [starts("2"), signals("P", "intakeEntries", {})]]), "f");
   await replayHistory(history("runTrialFills", { rounds: 10 }, [[signaled("trialNumber", 1), signaled("trialNumber", 1)], []], [[signaled("trialNumber", 1)], []]), "g");
 });

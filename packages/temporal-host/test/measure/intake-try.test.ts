@@ -19,7 +19,7 @@ const { kernelPort } = await load("kernel-port") as typeof import("../../src/ker
 const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
 const { Line, Places, createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
-const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
+const { acceptMessage, sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { bitOf, partId, partNumber } = await load("intake") as typeof import("../../src/intake.ts");
 
 const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
@@ -54,6 +54,12 @@ function world(population: string, program: JsonValue, scheduler: Scheduler = in
     start: (id: string) => sent(() => processes.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start: startOf(id) })),
     complete: (id: string, task: string) => sent(() => processes.command(id, completionOf(id, task, 1, []))),
     send: (command: Parameters<typeof sendMessage>[3]): { answer: CommandOutcome | null; error: unknown } => sent(() => sendMessage(client, population, "q", command, isCured)),
+    /** One sender, who sends each only after the one before it was accepted, and then hears all answers. */
+    inTurn: (...commands: readonly Parameters<typeof sendMessage>[3][]) => sent(async () => {
+      const accepted: string[] = [];
+      for (const command of commands) accepted.push(await acceptMessage(client, population, "q", command, isCured));
+      return await Promise.all(accepted.map(async (id) => (await client.workflow.getHandle(id).result() as CommandOutcome).kind));
+    }),
     until,
     quiet: () => until(undefined, false),
     waits: (id: string): readonly string[] => {
@@ -511,6 +517,63 @@ test("a stop of an hour does not count as time in which an instance had no room"
   run.signaled.length = 0;
   await all.until(() => message.answer !== null);
   assert.equal(message.answer?.kind, "committed");
+  all.fine();
+});
+
+/** What the command `held` asks for by a step of its own comes as late as it can, as where its Worker has much to do. */
+const late = (held: string, then: Scheduler): Scheduler => ({ ...then, pick: (open) => {
+  const others = open.filter(({ timer, label }) => !timer && !(label.includes("askForTurn") && label.includes(held)));
+  return others.length === 0 ? then.pick(open) : open.indexOf(others[then.pick(others)]!);
+} });
+for (const seed of [0, 1, 2, 3]) {
+  const order = (held: string): Scheduler => late(held, seed === 0 ? inOrder : shuffled(seed));
+  test(`Messages with one key take their turns as they were accepted, though the first one's own step comes last, order ${String(seed)}`, async () => {
+    const all = world(`turns-${String(seed)}`, await waiter(paid, "Crowd"), order("first"), true, true);
+    all.start("A");
+    await all.quiet();
+    const heard = all.inTurn(...["first", "second", "third"].map((id) => keyedPublicationOf(id, paid, keyOf("A"))));
+    assert.ok(await all.until(() => heard.answer !== null));
+    assert.deepEqual(heard.answer, ["committed", "noMatch", "noMatch"]);
+    all.fine();
+  });
+  test(`of two Messages with one key for two waits of one instance none is lost, order ${String(seed)}`, async () => {
+    const all = world(`two-waits-${String(seed)}`, await ordinary("message"), order("m-paid"), true, true);
+    all.start("A");
+    await all.quiet();
+    all.complete("A", "Approve");
+    await all.quiet();
+    const heard = all.inTurn(keyedPublicationOf("m-paid", paid, keyOf("A")), keyedPublicationOf("m-confirmed", confirmed, keyOf("A")));
+    assert.ok(await all.until(() => heard.answer !== null));
+    assert.deepEqual(heard.answer, ["committed", "committed"]);
+    all.fine();
+  });
+}
+
+test("a Message whose way into the line failed is not accepted, its repeat brings it there, and a repeat after the end opens nothing", async () => {
+  const population = "line-fails";
+  const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
+  all.start("A");
+  await all.quiet();
+  const client = all.temporal.client();
+  let fails = true;
+  const workflow = new Proxy(client.workflow, { get: (of, name) => name === "signalWithStart" && fails ? async () => { throw new Error("the server is away"); } : Reflect.get(of, name) as unknown });
+  const accept = (id: string) => all.sent(() => acceptMessage({ ...client, workflow } as never, population, "q", keyedPublicationOf(id, paid, keyOf("A")), true));
+  const [failed] = [accept("first"), await all.until(undefined, false)];
+  assert.match(String(failed.error), /the server is away/u);
+  fails = false;
+  const repeated = accept("first");
+  await all.until(() => repeated.answer !== null);
+  const second = accept("second");
+  await all.until(() => second.answer !== null);
+  await all.quiet();
+  const heard = all.sent(async () => await Promise.all(["first", "second"].map(async (id) => (await client.workflow.getHandle(`intake-command:${population}:${id}`).result() as CommandOutcome).kind)));
+  await all.until(() => heard.answer !== null);
+  assert.deepEqual(heard.answer, ["committed", "noMatch"]);
+  const keys = (): number | undefined => all.temporal.executions.get(`intake-key:${population}:${keyOf("A")}`)?.length;
+  const before = keys();
+  const late = accept("first");
+  await all.quiet();
+  assert.deepEqual([late.error, keys()], [null, before]);
   all.fine();
 });
 

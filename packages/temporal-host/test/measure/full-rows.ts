@@ -127,6 +127,12 @@ export function stopWord({ toTake, behind, instancesEnded, control, controlS, co
     [...over(refused, 0, "Messages refused"), ...over(open, 0, "Messages without an answer"), ...over(toTake.length - count(toTake, ({ kind }) => kind === "committed") - count(toTake, ({ kind }) => kind === "refused" || kind === null), 0, "Messages with another answer"),
       ...over(count(behind, ({ kind }) => kind !== "noMatch" && kind !== "refused" && kind !== null), 0, "second Messages with a key that did something"), ...over(toTake.length - instancesEnded, 0, "instances that did not go on")]);
 }
+/** Pairs of Messages with one key, the second sent once the first was accepted: how many took their turns so, and how many the other way round. */
+export interface Pairs { readonly pairs: number; readonly inOrder: number; readonly turned: number }
+/** Those who came into the line of their key as they were accepted, against those left to their own step, which must be turned round at least once. */
+export const orderWord = (inLine: Pairs, left: Pairs): Word =>
+  wordOf([...(Math.min(inLine.pairs, left.pairs) < 100 ? ["fewer than 100 pairs"] : []), ...(left.turned === 0 ? ["of those left to their own step none was turned round"] : [])],
+    [...over(inLine.turned, 0, "pairs turned round"), ...over(inLine.pairs - inLine.inOrder - inLine.turned, 0, "pairs with another end")]);
 export interface Killed { readonly held: number; /** Seconds from the death to each part's first answer, `null` for one that gave none. */ readonly answeredS: readonly (number | null)[]; readonly messages: readonly Ended[]; readonly lostTasks: number; readonly entriesMissing: number }
 /** V2: the parts that the dead Worker held. */
 export function killedWord({ held, answeredS, messages, lostTasks, entriesMissing }: Killed): Word {

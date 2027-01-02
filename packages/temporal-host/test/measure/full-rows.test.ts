@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
+import { fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, orderWord, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
 import { gapsOf, runOf } from "./task-rows.ts";
 
 const data = (value: unknown) => ({ payloads: [{ data: new TextEncoder().encode(JSON.stringify(value)) }] });
@@ -80,6 +80,13 @@ test("a stop is withstood if nothing was refused or lost, and says nothing where
   for (const more of [{ toTake: [...ended(59, "committed"), ...ended(1, "refused", "no-answer")] }, { toTake: [...ended(59, "committed"), ...ended(1, null)] }, { toTake: [...ended(59, "committed"), ...ended(1, "noMatch")] },
     { behind: ended(5, "refused") }, { behind: ended(5, "committed") }, { behind: ended(5, null) }, { instancesEnded: 59 }]) assert.equal(word(more), "REFUTED", JSON.stringify(more).slice(0, 200));
   for (const more of [{ control: { ...stop.control, kind: null, code: null } }, { controlS: 20 }, { controlS: 300 }, { controlS: null }, { stoodS: 100 }, { toTake: ended(49, "committed") }]) assert.equal(word(more), "SAYS NOTHING", JSON.stringify(more).slice(0, 200));
+});
+
+test("the order of a key is refuted by one pair turned round, and says nothing where the old way turned none round", () => {
+  const pairs = (turned: number, other = 0) => ({ pairs: 120, turned, inOrder: 120 - turned - other });
+  assert.equal(orderWord(pairs(0), pairs(1)).word, "NOT REFUTED");
+  for (const inLine of [pairs(1), pairs(0, 1)]) assert.equal(orderWord(inLine, pairs(9)).word, "REFUTED");
+  for (const [inLine, left] of [[pairs(0), pairs(0)], [{ ...pairs(0), pairs: 99 }, pairs(9)]] as const) assert.equal(orderWord(inLine, left).word, "SAYS NOTHING");
 });
 
 test("a dead Worker's parts answer in time, and nobody is refused meanwhile", () => {

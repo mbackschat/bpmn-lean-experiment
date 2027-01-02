@@ -4,10 +4,11 @@ import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowEx
 
 import { closedForGood } from "./closed-chain.js";
 import {
-  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, renewSignal, roomWorkflowId, sidesOf, wantSignal, wayQuery,
+  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, renewSignal, roomWorkflowId, sidesOf, wayQuery,
   type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
-import type { runIntakeKey, runIntakePart, runIntakeRoom } from "./intake-workflows.js";
+import { askForTurn } from "./intake-client.js";
+import type { runIntakePart, runIntakeRoom } from "./intake-workflows.js";
 import type { Wire } from "./port.js";
 import { populationPort } from "./population-port.js";
 import { wasGivenBack } from "./rebuild-gate.js";
@@ -507,10 +508,7 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       }
     },
     askForTurn: async (population, key, command) => {
-      await soonAgain(() => client().workflow.signalWithStart("runIntakeKey", {
-        workflowId: keyWorkflowId(population, key), taskQueue: Context.current().info.taskQueue, signal: wantSignal, signalArgs: [command],
-        args: [{ waiting: [] }] satisfies Parameters<typeof runIntakeKey>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
-      }));
+      await soonAgain(() => askForTurn(client(), Context.current().info.taskQueue, population, key, command));
     },
     enterRoom: async (population, instance, message) => {
       await soonAgain(() => client().workflow.signalWithStart("runIntakeRoom", {

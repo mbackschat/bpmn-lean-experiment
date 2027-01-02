@@ -506,6 +506,9 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
   function overdueFor(kind: Asked | null, silent: number, queued: number): boolean { return kind === Asked.Silent ? silent >= silenceMs : kind === Asked.Waits && queued >= waitsMs; }
 }
 
+/** So long a command waits for its turn before it asks for it itself. */
+const ownAskMs = 10_000;
+
 /** One Message from its acceptance to its outcome (rules 5 to 9, 11). */
 export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcome> {
   const { population, turn } = args;
@@ -529,8 +532,10 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
   };
 
   const isHanging = (): string | null => hangs;
+  // Whoever accepted it has put it in the line. It asks itself only where that one ended before, and where a word was lost.
+  await condition(() => hasTurn || hangs !== null, ownAskMs);
   while (!hasTurn) {
-    await activities.askForTurn(population, turn ?? "", workflowId);
+    if (isHanging() === null) await activities.askForTurn(population, turn ?? "", workflowId);
     await condition(() => hasTurn || hangs !== null, 3 * wordMs);
     const silent = isHanging();
     if (!hasTurn && silent !== null) return end("refused", "no-turn", noEffort, silent);
