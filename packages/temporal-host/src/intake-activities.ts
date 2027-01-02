@@ -4,7 +4,7 @@ import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowEx
 
 import { closedForGood } from "./closed-chain.js";
 import {
-  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, roomWorkflowId, sidesOf, wantSignal, wayQuery,
+  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, renewSignal, roomWorkflowId, sidesOf, wantSignal, wayQuery,
   type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
 import type { runIntakeKey, runIntakePart, runIntakeRoom } from "./intake-workflows.js";
@@ -33,6 +33,8 @@ const keyedLooks = new Map<string, number>();
 
 /** When this process last had an entry removed that stood behind its removal, by part, entry and revision. */
 const removedAt = new Map<string, number>();
+/** When it last told an instance that a part holds an entry of it that it never made. */
+const renewedAt = new Map<string, number>();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 const openOnly = new WeakMap<Client, WorkflowClient>();
@@ -360,6 +362,14 @@ class Search {
     }
     await Promise.all([...removals].map(([id, its]) => this.#client.workflow.getHandle(id).signal(entriesSignal, { from: "", puts: [], removals: its }).catch(() => undefined)));
   }
+  /** Rule 18: has an instance say all its entries anew, since a part holds one that is later than what it knows. Nobody waits for it. */
+  async renew(instance: string, { life, revision }: Moment): Promise<void> {
+    if (Date.now() - (renewedAt.get(instance) ?? -Infinity) < wayMs) return;
+    if (renewedAt.size > 10_000) renewedAt.clear();
+    renewedAt.set(instance, Date.now());
+    console.log(`INTAKE ${instance} does not know an entry of its own, so it was reset`);
+    await this.#client.workflow.getHandle(instance).signal(renewSignal, { life, revision }).catch(() => undefined);
+  }
   /** Before one looks again (rule 8). */
   async pause(ms: number): Promise<void> {
     if (this.#isCured && Date.now() + ms >= this.#endMs) throw new Later();
@@ -379,8 +389,8 @@ class Search {
   }
 }
 
-/** So often at most a command looks again only to see that nobody began to wait in one half while it asked the other (rule 8). */
-const mostLooksMore = 5;
+/** So often at most a command looks again only to see that nobody began to wait in one part while it asked the other (rule 8): with many parts some entry comes between any two looks. */
+const mostLooksMore = (parts: number): number => parts > 50 ? 1 : 5;
 
 /** Rules 7 to 9 up to the delivery. */
 async function found(search: Search, population: string, command: Wire, look: Look): Promise<Found> {
@@ -391,6 +401,8 @@ async function found(search: Search, population: string, command: Wire, look: Lo
   const stale = new Map<string, readonly [HeldEntry, Moment]>();
   /** What an ended instance had told as it was asked: a later entry is of another one under its name. */
   const endedAt = new Map<string, HeldEntry>();
+  /** How often the instance itself knew less than an entry of it that was the same each time. */
+  const unknown = new Map<string, { readonly revision: number; readonly life: number; readonly times: number }>();
   /** Whether the answer under way knows this entry in its present form, or that its wait is gone. */
   const isKnown = (entry: HeldEntry): boolean => {
     const answer = asked.get(entry.instance);
@@ -402,9 +414,11 @@ async function found(search: Search, population: string, command: Wire, look: Lo
     }
     if (answer.kind !== "waits") return true;
     const own = answer.waits.find(([named]) => named === entry.wait);
-    if (own !== undefined && entry.life === answer.life) return own[1] >= entry.revision;
-    // A wait that opened again would have a later entry.
-    if (isLater(entry, answer)) return false;
+    if (own !== undefined && entry.life === answer.life && own[1] >= entry.revision) return true;
+    // A wait that opened again would have a later entry. Where the instance knows less even when it is asked again, it was reset in Temporal: then
+    // its own answer decides, or the one entry would hold up everybody who looks for its name.
+    if (isLater(entry, answer)) return (unknown.get(entryKey(entry))?.times ?? 0) >= 2;
+    if (own !== undefined && entry.life === answer.life) return false;
     // Of an earlier life, though the instance of today has a wait of the same name: its own entry replaces this one.
     if (own === undefined || entry.life < answer.life) stale.set(entryKey(entry), [entry, own === undefined ? { life: answer.life, revision: answer.revision } : { life: entry.life, revision: entry.revision + 1 }]);
     return true;
@@ -420,15 +434,26 @@ async function found(search: Search, population: string, command: Wire, look: Lo
     const isOneMoment = seen.size < 2 || (seen.size === before.size && [...seen].every(([id, puts]) => before.get(id) === puts));
     before = seen;
     const isFirst = asked.size === 0;
+    /** Whether nothing is left to look for, as far as the instances said all. "Nobody" is said only of one moment. */
+    const isDone = (): boolean => isOneMoment || looksMore >= mostLooksMore(seen.size) || [...asked.values()].some((answer) => answer.kind === "waits" && answer.accepts.length > 0);
     const ask = [...new Set(entries.filter((entry) => !isKnown(entry)).map(({ instance }) => instance))];
     if (ask.length === 0) {
-      if (isOneMoment || looksMore === mostLooksMore || [...asked.values()].some((answer) => answer.kind === "waits" && answer.accepts.length > 0)) break;
+      if (isDone()) break;
       looksMore += 1;
       continue;
     }
     const answers = await each(ask, 16, async (instance) => [instance, await search.question(instance, look.name, publication)] as const);
     for (const [instance, answer] of answers) {
       asked.set(instance, answer);
+      if (answer.kind === "waits") {
+        for (const entry of entries) {
+          if (entry.instance !== instance || !isLater(entry, answer)) continue;
+          const before = unknown.get(entryKey(entry));
+          const times = before !== undefined && before.life === entry.life && before.revision === entry.revision ? before.times + 1 : 1;
+          unknown.set(entryKey(entry), { life: entry.life, revision: entry.revision, times });
+          if (times === 2) await search.renew(instance, entry);
+        }
+      }
       if (answer.kind === "ended") endedAt.set(instance, entries.filter((entry) => entry.instance === instance).reduce((last, entry) => isLater(entry, last) ? entry : last));
     }
     const refused = answers.flatMap(([, answer]) => answer.kind === "refused" ? [answer.code] : [])[0];
@@ -442,7 +467,7 @@ async function found(search: Search, population: string, command: Wire, look: Lo
       const same = (wait: string): boolean => own.has(wait) && shown.get(entryKey({ instance, wait, name: look.name })) === own.get(wait);
       return entries.every((entry) => entry.instance !== instance || same(entry.wait)) && answer.accepts.every(([wait]) => same(wait));
     });
-    if (isFirst && stands) break;
+    if (isFirst && stands) { if (isDone()) break; looksMore += 1; }
   }
   if (stale.size > 0) await search.remove(root, stale);
   const accepting = [...asked].flatMap(([instance, answer]) => answer.kind === "waits" ? answer.accepts.map((accept) => [instance, accept] as const) : []);

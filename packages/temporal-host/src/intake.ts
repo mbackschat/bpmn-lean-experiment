@@ -227,6 +227,8 @@ export const stuckSignal = defineSignal<[command: string, silent: string]>("inta
 export const enterSignal = defineSignal<[RoomMessage]>("intakeEnter");
 export const roomSignal = defineSignal<[RoomWord]>("intakeRoom");
 export const doneSignal = defineSignal<[command: string]>("intakeDone");
+/** To an instance of which a part holds an entry that is later than what it knows itself: its Run was reset in Temporal (rule 18). */
+export const renewSignal = defineSignal<[Moment]>("intakeRenew");
 export const deliverSignal = defineSignal<[DeliverMessage]>("intakeDeliver");
 export const answerSignal = defineSignal<[DeliveryAnswer]>("intakeAnswer");
 export const lookQuery = defineQuery<LookAnswer, [Look]>("intakeLook");

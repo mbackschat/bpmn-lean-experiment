@@ -683,6 +683,51 @@ for (const seed of [0, 1, 2, 3]) {
   });
 }
 
+test("a Message finds an instance whose part holds a later entry than it knows, before it has said its entries anew", async () => {
+  const population = "reset-unsaid";
+  const all = world(population, await waiter(paid, "Reset"), inOrder, true, true);
+  all.start("A");
+  await all.quiet();
+  const part = partId(population, paid);
+  const [told] = all.temporal.run(part)!.signaled.flatMap(({ name, args }) => name === "intakeEntries" ? (args[0] as EntriesMessage).puts : []);
+  all.temporal.signal(all.temporal.run(part)!, "intakeEntries", [{ from: "nobody", puts: [{ id: 90, entry: { ...told!.entry, revision: 90 } }], removals: [] }]);
+  await all.quiet();
+  const mine = all.send(keyedPublicationOf("mine", paid, keyOf("A")));
+  assert.ok(await all.until(() => mine.answer !== null));
+  assert.equal(mine.answer?.kind, "committed");
+  assert.equal(all.temporal.run("A")!.signaled.filter(({ name }) => name === "intakeRenew").length, 1);
+  all.fine();
+});
+
+for (const seed of [0, 1, 2, 3]) {
+  test(`an instance whose part holds a later entry than it knows says all its entries anew and is found, order ${String(seed)}`, async () => {
+    const population = `reset-${String(seed)}`;
+    const all = world(population, await waiter(paid, "Reset"), seed === 0 ? inOrder : shuffled(seed), true, true);
+    const begun = all.start("A");
+    await all.quiet();
+    assert.equal(begun.answer?.outcome, "committed");
+    const part = partId(population, paid);
+    const [told] = all.temporal.run(part)!.signaled.flatMap(({ name, args }) => name === "intakeEntries" ? (args[0] as EntriesMessage).puts : []);
+    // As a reset in Temporal leaves it: of its later steps only the part still knows, here of this wait and of one that it does not have any more.
+    const later = [told!.entry, { ...told!.entry, wait: "Gone 1 " }].map((entry, at) => ({ id: 90 + at, entry: { ...entry, revision: 90 } }));
+    all.temporal.signal(all.temporal.run(part)!, "intakeEntries", [{ from: "nobody", puts: later, removals: [] }]);
+    await all.quiet();
+    assert.equal(all.standing(part).entries, 2);
+    // A command that met one of them twice says so; a second word for the same changes nothing.
+    for (let time = 0; time < 2; time += 1) { all.temporal.signal(all.temporal.run("A")!, "intakeRenew", [{ life: told!.entry.life, revision: 90 }]); await all.quiet(); }
+    const entries = (all.temporal.peek(part, "intakeLook", { name: paid, vars: [] }) as { readonly entries: readonly HeldEntry[] }).entries;
+    assert.deepEqual(entries.map(({ wait, life }) => [wait, life > told!.entry.life]), [["Gone 1 ", false], [told!.entry.wait, true]]);
+    assert.equal(all.temporal.run(part)!.signaled.length, 3, "it says them once");
+    const mine = all.send(keyedPublicationOf("mine", paid, keyOf("A")));
+    assert.ok(await all.until(() => mine.answer !== null));
+    assert.deepEqual([mine.answer?.kind, mine.answer?.effort.questions], ["committed", 1]);
+    assert.ok(await all.until(() => all.temporal.run("A")?.status === "COMPLETED"));
+    await all.quiet();
+    assert.equal(all.standing(part).entries, 0, "nothing of the time before the reset is left");
+    all.fine();
+  });
+}
+
 test("a part whose entries no bit tells apart does not divide, and is asked about all the same", async () => {
   const part = partAlone("alike", inOrder, { limits: { most: 6, rest: 4, perSecond: 1_000, runEvents: 30, carries: true } });
   await part.begin();

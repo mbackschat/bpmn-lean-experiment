@@ -121,7 +121,7 @@ import {
 } from "./host-machine.js";
 import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
-import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, inPieces, storedSignal, type AskAnswer, type EntriesMessage, type PutId, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
+import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, inPieces, isLater, renewSignal, storedSignal, type AskAnswer, type EntriesMessage, type PutId, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
 import { toldAtLast, wordMs } from "./intake-workflows.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -395,7 +395,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   type Stored = { readonly text: string; readonly entry: WaitEntryView; readonly revision: number };
   // SDK 1.27.0 calls `startTime` the chain's, but gives the Run's (sdk-core `protos/mod.rs`, `start_time` of `InitializeWorkflow`), so the chain carries its own.
   const lived = (carried?.registeredAddresses ?? null) as unknown as { readonly life: number; readonly stored: (readonly [string, Stored])[] } | null;
-  const life = lived?.life ?? Date.now();
+  let life = lived?.life ?? Date.now();
   const stored = new Map<string, Stored>(lived?.stored ?? []);
   /** What a population start is answered: what the chain holds, or why this Run's committed nothing. */
   let startOutcome: ReachOutcome | null = held.startOutcome;
@@ -696,6 +696,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** PROBE: the entries whose part said that it holds them, by the number each was sent under. */
   const acknowledged = new Set<PutId>();
   setHandler(storedSignal, (ids) => { for (const id of ids) acknowledged.add(id); });
+  // PROBE: after a reset in Temporal the parts hold what this Run never said; a later life replaces all of it (rule 18).
+  setHandler(renewSignal, (held) => {
+    if (!isLater(held, { life, revision: log.cursor.revision })) return;
+    life = Math.max(Date.now(), held.life + 1);
+    stored.clear();
+  });
   // PROBE: a Message of a command Workflow (rules 1, 15 and 16); the ledger answers a repeated one, refusals too.
   setHandler(deliverSignal, async ({ command, deliveryId, delivery }) => {
     taken += 1;
@@ -858,14 +864,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (scope === null || instance === null) return;
     untold = null;
     while (populationOwed()) {
-      const { revision } = log.cursor;
+      const [{ revision }, said] = [log.cursor, life];
       const due = [...entriesDue()].filter(([id, { text }]) => stored.get(id)?.text !== text);
       // Only a commit makes an entry due and moves the revision, so no late word for another entry, of an earlier Run either, bears this number.
-      const puts = due.map(([, { entry }], at) => ({ id: `${life.toString(36)} ${String(revision)} ${String(at)}`, entry: { ...entry, instance: chain, life, revision } }));
+      const puts = due.map(([, { entry }], at) => ({ id: `${said.toString(36)} ${String(revision)} ${String(at)}`, entry: { ...entry, instance: chain, life: said, revision } }));
       do await sendEntries(scope.population, puts, []);
       while (!await condition(() => puts.every(({ id }) => acknowledged.has(id)), wordMs));
       for (const { id } of puts) acknowledged.delete(id);
-      for (const [id, { entry, text }] of due) stored.set(id, { entry, text, revision });
+      if (life === said) for (const [id, { entry, text }] of due) stored.set(id, { entry, text, revision });
     }
     for (const emit of dueOffers(held.emits, offers)) {
       // A wake or the chain's Timer may have an earlier one offered again meanwhile, which goes first: the main loop comes back.
@@ -1138,7 +1144,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     const ready = (): TimerArrival | null => instance === null ? null : madeUp.ready(instance.view, holds, held.emits.length > 0);
     noteEnd();
-    await condition(() => arrivals.length > 0 || ready() !== null || commits !== reconciled || halt !== null || offerDue() ||
+    await condition(() => arrivals.length > 0 || ready() !== null || commits !== reconciled || halt !== null || offerDue() || populationOwed() ||
       (draining ? effects.size === 0 : mustEnd));
     const waited = arrivals.length === 0 ? ready() : null;
     if (waited !== null) {
