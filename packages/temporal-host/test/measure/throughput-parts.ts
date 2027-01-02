@@ -101,7 +101,9 @@ export class Workers {
     for (const name of this.names) {
       for (const line of (await docker("logs", name).catch((error: unknown) => String(error))).split("\n")) {
         if (!/INTAKE|WARN|ERROR|rror:/u.test(line)) continue;
-        const kind = kindOf(line.slice(0, 260));
+        // Why a Worker fails a Task stands far behind in its line.
+        const why = line.includes("Failing workflow task") ? ` ${/message: \\?"([^"]{0,200})/u.exec(line)?.[1] ?? line.slice(260, 460)}` : "";
+        const kind = kindOf(line.replaceAll(/\u001b\[[0-9;]*m/gu, "").slice(0, 260)) + why.replaceAll(/\d+/gu, "#");
         told.set(kind, (told.get(kind) ?? 0) + 1);
       }
     }

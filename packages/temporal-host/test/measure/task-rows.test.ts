@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { End, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, type Change } from "./task-rows.ts";
+import { End, carryWord, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, tasksIn, type Change } from "./task-rows.ts";
 
 /** Events from short words, each `after` seconds behind the one before. */
 function history(...steps: readonly (readonly [after: number, kind: string, attempt?: number])[]) {
@@ -82,4 +82,34 @@ test("the words follow the limits", () => {
   assert.deepEqual(cureWord([...many(39, short), change({ ...short, refused: 1, standstillMs: 2_000 })], 0), { word: "NOT REFUTED", why: "" });
   for (const bad of [{ lost: 1 }, { standstillMs: 10_000 }, { events: 2_001 }]) assert.equal(cureWord([...many(39, short), change({ ...short, ...bad })], 0).word, "REFUTED");
   assert.equal(cureWord(many(40, short), 1).word, "REFUTED");
+});
+
+test("what a Run passes on as it ends is read from its last Event", () => {
+  const ends = (input: unknown) => [...history([0, "begin"], [0, "task"], [0, "start"], [0, "done"]), { eventId: 5, eventTime: { seconds: 1_001, nanos: 0 },
+    workflowExecutionContinuedAsNewEventAttributes: { newExecutionRunId: "two", input: { payloads: [{ data: new TextEncoder().encode(JSON.stringify(input)) }] } } }] as unknown as Parameters<typeof runOf>[1];
+  assert.deepEqual(runOf("one", ends({ owed: { words: [["order-1", [4, 5]], ["order-2", [6]]], passes: [] } })).carried, { receivers: 2, words: 3 });
+  assert.deepEqual(runOf("one", ends({ entries: [] })).carried, { receivers: 0, words: 0 }, "the arms that carry nothing");
+  assert.equal(runOf("one", first).carried, null, "it has not ended");
+});
+
+test("the Tasks of a standstill are told one by one, of many the first and the last", () => {
+  const runs = [runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [0, "done"], ...Array.from({ length: 12 }, () => [[1, "signal"], [0, "task"], [0, "start"], [10, "late"]] as const).flat(), [0, "signal"], [0, "task"], [0, "start"], [3, "done"], [1, "task"], [0, "start"], [0, "done"]))];
+  const [gap] = gapsOf(runs, readAt(200));
+  const rows = tasksIn(runs, gap!);
+  assert.deepEqual([rows.length, rows[0], rows.at(-1)], [9, { run: 1, event: 6, attempt: 1, end: "late", seconds: 10, why: "" }, { run: 1, event: 54, attempt: 1, end: "completed", seconds: 3, why: "" }]);
+});
+
+test("the arm that carries words is judged by the limits of the cure, and by what the part holds", () => {
+  const change: Change = { run: 0, events: 1_020, standstillMs: 300, refused: 0, lost: 0, hidden: 0, inARow: 0 };
+  const many = (count: number, more: Partial<Change> = {}) => Array.from({ length: count }, () => ({ ...change, ...more }));
+  const told = { wordless: 0, carried: 7, holds: 100, shouldHold: 100 };
+  assert.deepEqual(carryWord(many(20), told), { word: "NOT REFUTED", why: "" });
+  assert.equal(carryWord(many(19), told).word, "SAYS NOTHING");
+  assert.match(carryWord(many(20), { ...told, carried: 0 }).why, /never tried/u);
+  assert.equal(carryWord([...many(19), { ...change, standstillMs: 10_000 }], told).word, "REFUTED");
+  assert.equal(carryWord(many(3, { lost: 1 }), told).word, "REFUTED", "a fault needs no twenty changes");
+  assert.equal(carryWord(many(20), { ...told, wordless: 1 }).word, "REFUTED");
+  for (const holds of [99, 101]) assert.match(carryWord(many(20), { ...told, holds }).why, /holds/u);
+  assert.match(carryWord(many(20), { ...told, holds: null }).why, /does not say/u);
+  assert.equal(carryWord(many(20), { ...told, shouldHold: null }).word, "NOT REFUTED", "a Signal that was sent again may come behind its removal, so the number says nothing");
 });

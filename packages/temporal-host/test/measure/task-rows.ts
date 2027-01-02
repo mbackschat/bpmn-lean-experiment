@@ -17,31 +17,42 @@ export interface Task {
   /** Whether Temporal suggested a new Run to it. */
   readonly isSuggested: boolean;
   readonly identity: string;
+  /** What the Worker said as it failed the Task. */
+  readonly why: string;
 }
-export interface Run { readonly runId: string; readonly events: number; readonly taskS: number; readonly beganMs: number; readonly tasks: readonly Task[] }
+/** `carried`: the words that a part left to its next Run (rule 3, second wording), `null` while it has none. */
+export interface Run { readonly runId: string; readonly events: number; readonly taskS: number; readonly beganMs: number; readonly tasks: readonly Task[]; readonly carried: { readonly receivers: number; readonly words: number } | null }
 
 /** `temporal.api.enums.v1`: WORKFLOW_TASK_FAILED_CAUSE_UNHANDLED_COMMAND and TIMEOUT_TYPE_SCHEDULE_TO_START. */
 const [unhandledCommand, scheduleToStart] = [1, 2];
 const msOf = ({ eventTime }: Event): number => Number(eventTime?.seconds ?? 0) * 1_000 + (eventTime?.nanos ?? 0) / 1e6;
 
+function carriedOf(event: Event | undefined): Run["carried"] {
+  const ended = event?.workflowExecutionContinuedAsNewEventAttributes;
+  if (ended == null) return null;
+  const data = ended.input?.payloads?.[0]?.data;
+  const words = data == null ? [] : (JSON.parse(new TextDecoder().decode(data)) as { readonly owed?: { readonly words: readonly (readonly [string, readonly number[]])[] } }).owed?.words ?? [];
+  return { receivers: words.length, words: words.reduce((sum, [, ids]) => sum + ids.length, 0) };
+}
+
 export function runOf(runId: string, events: readonly Event[]): Run {
   const tasks: Task[] = [];
   let open: Task | null = null;
-  const ends = (end: End, event: Event): void => {
-    if (open !== null) tasks.push({ ...open, end, endMs: msOf(event) });
+  const ends = (end: End, event: Event, why = ""): void => {
+    if (open !== null) tasks.push({ ...open, end, endMs: msOf(event), why });
     open = null;
   };
   for (const event of events) {
     const { workflowTaskScheduledEventAttributes: scheduled, workflowTaskStartedEventAttributes: started, workflowTaskFailedEventAttributes: failed, workflowTaskTimedOutEventAttributes: late } = event;
-    if (scheduled != null) open = { event: Number(event.eventId ?? 0), attempt: scheduled.attempt ?? 1, startedMs: null, endMs: null, end: End.Open, isSuggested: false, identity: "" };
+    if (scheduled != null) open = { event: Number(event.eventId ?? 0), attempt: scheduled.attempt ?? 1, startedMs: null, endMs: null, end: End.Open, isSuggested: false, identity: "", why: "" };
     else if (started != null && open !== null) open = { ...open as Task, startedMs: msOf(event), isSuggested: started.suggestContinueAsNew === true, identity: started.identity ?? "" };
     else if (event.workflowTaskCompletedEventAttributes != null) ends(End.Completed, event);
     else if (late != null) ends(late.timeoutType === scheduleToStart ? End.NotFetched : End.Late, event);
-    else if (failed != null) ends(failed.cause === unhandledCommand ? End.Refused : End.Failed, event);
+    else if (failed != null) ends(failed.cause === unhandledCommand ? End.Refused : End.Failed, event, failed.failure?.message ?? "");
   }
   if (open !== null) tasks.push(open);
   const [first] = events;
-  return { runId, events: Number(events.at(-1)?.eventId ?? 0), taskS: Number(first?.workflowExecutionStartedEventAttributes?.workflowTaskTimeout?.seconds ?? 0), beganMs: first === undefined ? 0 : msOf(first), tasks };
+  return { runId, events: Number(events.at(-1)?.eventId ?? 0), taskS: Number(first?.workflowExecutionStartedEventAttributes?.workflowTaskTimeout?.seconds ?? 0), beganMs: first === undefined ? 0 : msOf(first), tasks, carried: carriedOf(events.at(-1)) };
 }
 
 /** The time from one completed Task to the next one, in the same Run or the one behind it, and what came to nothing between them. */
@@ -92,6 +103,13 @@ export function gapsOf(runs: readonly Run[], read: Read): readonly Gap[] {
   return gaps;
 }
 
+/** The Tasks between the two completed ones, and the one that ended it: the first six and the last three, in seconds from their start to their end. */
+export function tasksIn(runs: readonly Run[], { fromMs, ms }: Gap) {
+  const rows = runs.flatMap(({ tasks }, run) => tasks.filter(({ startedMs, endMs }) => (endMs ?? Infinity) > fromMs && (startedMs ?? 0) <= fromMs + ms)
+    .map(({ event, attempt, startedMs, endMs, end, why }) => ({ run: run + 1, event, attempt, end, seconds: startedMs === null || endMs === null ? null : Math.round((endMs - startedMs) / 100) / 10, why: why.slice(0, 200) })));
+  return rows.length <= 9 ? rows : [...rows.slice(0, 6), ...rows.slice(-3)];
+}
+
 export const standstillMs = 10_000;
 
 /** One change of Run: everything from the Task to which the end of the Run was due up to the first completed Task of the next Run. */
@@ -127,7 +145,7 @@ export const elsewhere = (gaps: readonly Gap[], changes: readonly Change[], runs
 
 export interface Word { readonly word: string; readonly why: string }
 
-/** The hypothesis on the arm as it was (`INTAKE-3-CAUSES.md`, A). */
+/** The cause of the fault, on the arm as it was (run 53223749669). */
 export function hypothesisWord(changes: readonly Change[]): Word {
   const long = changes.filter(({ standstillMs: ms }) => ms >= standstillMs);
   const refused = changes.filter((change) => change.refused > 0);
@@ -146,4 +164,16 @@ export function cureWord(changes: readonly Change[], wordless: number): Word {
   if (why.length > 0) return { word: "REFUTED", why: why.slice(0, 6).join("; ") };
   if (changes.length < 20) return { word: "SAYS NOTHING", why: `${String(changes.length)} changes` };
   return changes.some(({ refused }) => refused > 0) ? { word: "NOT REFUTED", why: "" } : { word: "NOT REFUTED", why: "but never tried: no change was refused" };
+}
+
+/** What the arm that carries its words showed beside its changes; `null` where the part did not answer, or where nobody can say how many entries it should hold. */
+export interface Carried { readonly wordless: number; readonly carried: number; readonly holds: number | null; readonly shouldHold: number | null }
+
+/** The arm that carries its words (`INTAKE-4-CARRIES.md`, A). */
+export function carryWord(changes: readonly Change[], { wordless, carried, holds, shouldHold }: Carried): Word {
+  const { word, why } = cureWord(changes, wordless);
+  const wrong = [...(word === "REFUTED" ? [why] : []), ...(holds === null ? ["the part does not say what it holds"] : shouldHold !== null && holds !== shouldHold ? [`it holds ${String(holds)} entries instead of ${String(shouldHold)}`] : [])];
+  if (wrong.length > 0) return { word: "REFUTED", why: wrong.join("; ") };
+  if (word === "SAYS NOTHING") return { word, why };
+  return { word: "NOT REFUTED", why: carried === 0 ? "but never tried: no Run ended while it owed a word" : "" };
 }
