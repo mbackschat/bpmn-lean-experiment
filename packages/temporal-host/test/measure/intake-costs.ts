@@ -18,7 +18,7 @@ import { each, fact, proves, resultLine, runs, until } from "./intake-entries.ts
 import { World, mode, reading, rounded, setting, within } from "./intake-world.ts";
 import { kindOf, paced, sleep, type Deployed } from "./throughput-load.ts";
 import { came, completionOf, documents, keyOf, keyedPublicationOf, modelsOfCosts, paid, publicationOf } from "./throughput-model.ts";
-import { busiest, groupOf, grown, namespace, prepared, requests, threadsOf, useOf } from "./throughput-parts.ts";
+import { busiest, groupOf, grown, namespace, prepared, requests, requestsDuring, threadsOf, useOf } from "./throughput-parts.ts";
 import { spread, windowOf } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -106,20 +106,18 @@ class Bench {
   }
   async cost(what: string, count: number, work: (at: number) => Promise<unknown>): Promise<void> {
     await within(`K, ${what}`, Math.ceil(count * 1.2) + 20, async () => {
-      const before = await requests();
-      const tried = await this.#tries(count, work);
-      this.#tells(what, { ...costOf(tried, this.#idle), forOne: doneOf(before, await requests(), count) });
+      const { value: tried, before, after } = await requestsDuring(() => this.#tries(count, work));
+      this.#tells(what, { ...costOf(tried, this.#idle), forOne: doneOf(before, after, count) });
     });
   }
   #tells(what: string, row: Cost): void { this.rows.set(what, row); resultLine(`K, ${what}:`, row); }
   /** Spans that `read` chooses itself. */
   async spans(what: string, count: number, read: (meter: Meter, at: number) => Promise<readonly Span[]>): Promise<void> {
     await within(`K, ${what}`, count * 6 + 20, async () => {
-      const before = await requests();
       const during: Span[] = [];
-      for (let at = 0; at < count; at += 1) during.push(...await read(this.#meter, at));
+      const { before, after } = await requestsDuring(async () => { for (let at = 0; at < count; at += 1) during.push(...await read(this.#meter, at)); });
       if (during.length === 0) throw new Error("no span held one of them alone");
-      this.#tells(what, { ...costOf(during.map((span) => ({ tookMs: span.ms, during: span, after: { ms: 0, used: Object.fromEntries(Object.keys(span.used).map((name) => [name, 0])) } })), this.#idle), forOne: doneOf(before, await requests(), during.length) });
+      this.#tells(what, { ...costOf(during.map((span) => ({ tookMs: span.ms, during: span, after: { ms: 0, used: Object.fromEntries(Object.keys(span.used).map((name) => [name, 0])) } })), this.#idle), forOne: doneOf(before, after, during.length) });
     });
   }
   /** One Worker ends and begins again, so that each Workflow that it touches next is rebuilt from its history. Temporal asks the one that is gone no more after ten seconds. */

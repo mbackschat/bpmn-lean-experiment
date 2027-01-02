@@ -44,3 +44,21 @@ The long courses are not in the first run: at which use they have to be is said 
 **The model may be used for a decision** if at both uses it says the same as the server about whether the open Messages fall in each whole minute, or stand within five of their number before the stop, and if its number of open Messages is at no minute both more than twice or less than half of the server's and more than 20 away from it. Otherwise it may not, and the server's courses stand alone. A course says nothing if the Worker's use before the stop is more than ten points from the wanted one, or the machine is more than 85 % busy.
 
 A missing RESULT line is NOT MEASURED. No limit is changed after the run.
+
+## Read afterwards: the first run
+
+2 January 2027, commit `7dd43eb782`. The limits above are as they were.
+
+**K did not run.** Its small round measured all 35 rows, but one first fact was wrong: 4.75 questions for one that was asked. The four rows' own questions were counted together with fifteen asked right before them, since Temporal 1.31.2 publishes its counts once a second (`common/metrics/config.go`, the interval of `tally.NewRootScope`) and a row read them at once. Only the counts of requests were wrong; the processor time is read from the control groups and does not pass through the server. The second run waits two seconds before each reading, and `costs-rows.test.ts` holds that against a server that publishes as late. The line "FEWER TESTS THAN EXPECTED" had nothing to do with it: 171 tests were there and the workflow named 230, which nobody had counted.
+
+**U, one Worker with a whole processor.** The price is the Worker's processor time for one finished instance.
+
+| Course | 75 | 150 | 225 | 300 | 450 | Price that counts | Use at 300 and 600, calculated |
+|---|---|---|---|---|---|---|---|
+| U 1, short | held | held | held | **not held**: 221 finished, Worker 43 %, machine 52 % | | 118 ms (116 to 120) | 59 %, 118 % |
+| U 2, short | held | held | held | held, Worker 52 % | 446 finished, machine 91 %, does not count | 104 ms, the highest rate, since the prices differ by 23 % | 52 %, 104 % |
+| U 3, ordinary | held | held | held | held, Worker 66 % | 380 finished, machine 94 %, does not count | 140 ms (132 to 151) | 70 %, 140 % |
+
+**300 a minute was held in two of three courses.** In U 1 half of the machine and more than half of the Worker were free when the instances fell behind, so processor time was not what was missing. Its calls were slower from the first rate on (95 % of the starts 310 ms against 96 ms in U 2, the same model). What was slow was not recorded; the store's disk is a guess. A later course has to record how long the machine waits for its disk and for its host.
+
+**T** ran its small round alone, at 120 Messages a minute and with a stop of 10 s. It shows that every step of the three ways works and says nothing about a jam.

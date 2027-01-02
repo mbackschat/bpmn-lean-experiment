@@ -229,6 +229,19 @@ export async function requests(): Promise<ReadonlyMap<string, number>> {
   if (sums.size === 0) console.log(`READING the server counts no requests under the name expected; it has ${[...new Set(told.match(/^[a-z_]*(?:request|matching|poll)[a-z_]*/gmu) ?? [])].slice(0, 40).reduce((all, name) => `${all} ${name}`, "")}`);
   return sums;
 }
+/** So long a reading of the server's counts waits. */
+const publishedMs = 2_000;
+/**
+ * What the server counted in `work` alone. It publishes its counts once a second (Temporal 1.31.2, common/metrics/config.go, the interval of
+ * `tally.NewRootScope`), so without a wait at both ends the last second before `work` is counted in it and its own last second is not.
+ */
+export async function requestsDuring<T>(work: () => Promise<T>): Promise<{ readonly value: T; readonly before: ReadonlyMap<string, number>; readonly after: ReadonlyMap<string, number> }> {
+  await sleep(publishedMs);
+  const before = await requests();
+  const value = await work();
+  await sleep(publishedMs);
+  return { value, before, after: await requests() };
+}
 
 /**
  * What Temporal refused for one of its limits, what it dropped for that, the Tasks that ran out of time and the locks it did not get, by its own

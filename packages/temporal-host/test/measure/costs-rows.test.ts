@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { costOf, falls, idleOf, pricesOf, whyNoRate, type Span, type Tried } from "./costs-rows.ts";
+import { grown, requestsDuring } from "./throughput-parts.ts";
 
 const span = (ms: number, worker: number, server: number): Span => ({ ms, used: { worker, server } });
 test("what a container uses for nothing is taken off by the time, and a cost that comes late is told", () => {
@@ -31,4 +32,17 @@ test("the program deploys no model of its own", () => {
   assert.ok(taken.includes("modelsOfCosts"));
   for (const maker of ["waiter", "ordinary", "standing", "person", "growing", "shortOne", "largeOne"]) assert.ok(!taken.includes(maker), maker);
   assert.ok(!text.includes("wireProgram") && !/\bnames:/u.test(text));
+});
+test("a row counts its own requests alone, though the server publishes its counts once a second", async (context) => {
+  let [asked, published] = [0, 0];
+  const publishing = setInterval(() => { published = asked; }, 1_000);
+  context.after(() => { clearInterval(publishing); });
+  context.mock.method(globalThis, "fetch", async () => new Response(`service_requests{operation="RespondQueryTaskCompleted",service_name="frontend"} ${String(published)}\n`));
+  const rows: (number | undefined)[] = [];
+  asked += 15;
+  for (const own of [4, 3, 0]) {
+    const { before, after } = await requestsDuring(async () => { asked += own; });
+    rows.push(grown(before, after)["frontend RespondQueryTaskCompleted"] ?? 0);
+  }
+  assert.deepEqual(rows, [4, 3, 0]);
 });
