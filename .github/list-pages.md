@@ -80,6 +80,6 @@ Only what would make their numbers worthless, in the small job: a part that was 
 
 ## What runs beside it
 
-The suites, the platform tests, the types and the test of the near look at a real Temporal wait for nothing and check out `19160116d41ea8a0a0a38b62088d73d97705d777`, which is the branch of the lists (`d8bd0361b6`) joined with the bundle that goes before it (`97ea9c6ec9`: the shorter numbering of the actions and the cure of the deadlock between two recovery Workers among others). The measured programs are the same version. So PostgreSQL's tests of this branch run in the version that is to go live.
+The suites, the platform tests, the types and the test of the near look at a real Temporal wait for nothing and check out `0ff7953d3b88ab988dfcf7ea6f2d467e9966bd99`, which is the branch of the lists (`767fbe8a40`) joined with the bundle that goes before it (`97ea9c6ec9`: the shorter numbering of the actions and the cure of the deadlock between two recovery Workers among others). The measured programs are the same version. So PostgreSQL's tests of this branch run in the version that is to go live.
 
 PostgreSQL is the image that the product ships, 18.7.
