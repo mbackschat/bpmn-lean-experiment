@@ -710,7 +710,7 @@ test("Must 1: an entry that stands behind its removal costs one question and is 
     return [{ kind: "waits", life: 1, revision: 9, waits: [["Waits 2 ", 9]], accepts: [["Waits 2 ", {}, {}]] }];
   });
   const handle = client.workflow.getHandle.bind(client.workflow);
-  Object.assign(client.workflow, { getHandle: (id: string) => Object.assign(handle(id), { signal: async (_signal: unknown, message: unknown) => { told.push([id, message]); } }) });
+  Object.assign(client.workflow, { getHandle: (id: string) => Object.assign(handle(id), { describe: async () => ({ raw: { pendingWorkflowTask: null } }), signal: async (_signal: unknown, message: unknown) => { told.push([id, message]); } }) });
   const activities = createIntakeActivities(client, true);
   const found = await activities.findReceivers({ population: "stale", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look: { name: paid, vars: [] }, turn: null, search: "s" });
   assert.equal(found.kind, "one", JSON.stringify(found));

@@ -1,4 +1,8 @@
 /** The Processes of the throughput measurement and the inputs that its people and senders send. */
+import { readFile } from "node:fs/promises";
+
+import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+
 import type { JsonValue } from "../../src/port.ts";
 import { wireProgram } from "../fixtures/boundary-sequence.ts";
 import { flows, service, timer, user } from "../fixtures/service-tasks.ts";
@@ -59,6 +63,34 @@ export const modelsOfIntake = {
   ordinaryPlain: () => ordinary("plain"),
   waits: () => waiter(paid, "Waits"),
 } as const;
+
+/** What an ordinary business Process does, in four steps: Start, the User Task `Approve`, the Message `paid`, a Service Task and the end. */
+export const shortOne = (): Promise<JsonValue> => wireProgram("message", [paid], [user("Approve"), catching("Paid", paid), service("Reserve"),
+  flows(["Start", "Approve"], ["Approve", "Paid"], ["Paid", "Reserve"], ["Reserve", "End"])].join(""), null, { key: "Short" });
+
+/** The name of the Message that would begin a Process of the short model. */
+export const came = "order-came";
+/** The name of the Message that the large model awaits. */
+export const documents = "documents";
+/**
+ * The largest model of our collection that waits for a Message and that one deployment holds, with two changes: the prototype's index refuses an instance
+ * with a called Process, so a User Task stands in the place of the call, under the same Timers; and the Timers are hours here, so that none of them fires
+ * in a trial.
+ */
+export const largeOne = async (): Promise<JsonValue> => {
+  const from = (path: string): URL => new URL(`../../../../${path}`, import.meta.url);
+  const text = (await readFile(from("scenarios/open-rows/timer-boundary-hosts/boundary-hosts.bpmn"), "utf8")).replaceAll(/\bPT(\d+)S\b/gu, "PT$1H")
+    .replace(/<bpmn:callActivity (id="Host_Call" name="[^"]*") calledElement="[^"]*" \/>/u, "<bpmn:userTask $1 />").replace(/<bpmn:process id="Process_Child"[^]*?<\/bpmn:process>/u, "");
+  if (/callActivity|Process_Child|PT\d+S/u.test(text)) throw new Error("the large model still has its call or its seconds");
+  const profile = "cibseven-2.2.0";
+  const { bpmn } = JSON.parse(await readFile(from(`profiles/${profile}/profile.json`), "utf8")) as { readonly bpmn: { readonly relationships: Parameters<typeof kernelProfileOptions>[0] } };
+  const read = await readKernelProgram({ bytes: new TextEncoder().encode(text), overlay: null, profile, limits: { maxBytes: 1_048_576 } }, kernelProfileOptions(bpmn.relationships));
+  if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
+  return JSON.parse(JSON.stringify(read.program)) as JsonValue;
+};
+
+/** Every model that the program of the trial intake-costs-1 deploys beside those of `modelsOfIntake`. */
+export const modelsOfCosts = { short: shortOne, large: largeOne, person: () => person(), waits: (name: string) => waiter(name, "Waits") } as const;
 
 /** Waits for one person alone. */
 export const person = (): Promise<JsonValue> => wireProgram("message", [], [user("Waits"), flows(["Start", "Waits"], ["Waits", "End"])].join(""), null, { key: "Person" });

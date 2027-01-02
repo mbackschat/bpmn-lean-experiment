@@ -121,8 +121,8 @@ import {
 } from "./host-machine.js";
 import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
-import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, inPieces, isLater, renewSignal, storedSignal, type AskAnswer, type EntriesMessage, type PutId, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
-import { toldAtLast, wordMs } from "./intake-workflows.js";
+import { answerSignal, askQuery, asksQuery, canAnswerSignal, deliverSignal, entriesSignal, inPieces, isLater, renewSignal, storedSignal, summonSignal, wordAnswerSignal, wordSignal, type AskAnswer, type DeliverMessage, type DeliveryAnswer, type EntriesMessage, type PutId, type IntakeActivities, type IntakeLocalActivities, type WordAnswer } from "./intake.js";
+import { told as said, toldAtLast, wordMs } from "./intake-workflows.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
   CapacityBound,
@@ -705,10 +705,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     noteEnd();
   });
-  // PROBE: a Message of a command Workflow (rules 1, 15 and 16); the ledger answers a repeated one, refusals too.
-  setHandler(deliverSignal, async ({ command, deliveryId, delivery }) => {
-    taken += 1;
-    if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
+  /** What becomes of one Message; the ledger answers a repeated one, refusals too. */
+  const takesMessage = ({ deliveryId, delivery }: Omit<DeliverMessage, "command">): DeliveryAnswer => {
     let outcome = delivered(deliveryId);
     if (outcome === undefined && instance !== null && !over()) {
       const step = stepOf({ reach: "", deliveryId, delivery, performing: null }, instance);
@@ -716,12 +714,39 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       outcome = named(step.kind === "skipped" ? step : reached(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId }));
       if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     }
-    noteEnd();
-    const answer = outcome === undefined ? { kind: "skipped" }
+    return outcome === undefined ? { kind: "skipped" }
       : { kind: outcome.kind, ...(outcome.kind === "failed" ? { code: populationPort.failureCode(outcome.failure) } : {}) };
+  };
+  // PROBE: a Message of a command Workflow (rules 1, 15 and 16).
+  setHandler(deliverSignal, async ({ command, ...message }) => {
+    taken += 1;
+    if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
+    const answer = takesMessage(message);
+    noteEnd();
     await answeredOnce(populationOwed, () => undefined);
     await toldAtLast(null, command, answerSignal, answer);
   });
+  // PROBE: a question or the Message itself as a stored word. One command leaves one after the other at most, so its name is that of the delivery.
+  setHandler(wordSignal, async ({ from, id, name, publication, take }) => {
+    taken += 1;
+    if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
+    await answeredOnce(populationOwed, () => undefined);
+    const word = (): WordAnswer => {
+      if (take !== undefined && delivered(from) !== undefined) return { kind: "taken", answer: takesMessage({ deliveryId: from, delivery: null }) };
+      if (take !== undefined && Date.now() > take.untilMs) return { kind: "late" };
+      const now = asked(name, populationPort.publication(publication));
+      if (take === undefined || now.kind !== "waits") return now;
+      const [only, second] = now.accepts;
+      if (only === undefined || second !== undefined || now.waits.length !== take.waits.length ||
+        !take.waits.every(([wait, revision]) => now.waits.some(([own, at]) => own === wait && at === revision))) return now;
+      return { kind: "taken", answer: takesMessage({ deliveryId: from, delivery: populationPort.messageDelivery(publication, only[1], only[2]) }) };
+    };
+    const answer = word();
+    noteEnd();
+    await answeredOnce(populationOwed, () => undefined);
+    await toldAtLast(null, from, wordAnswerSignal, id, answer);
+  });
+  setHandler(summonSignal, async (room) => { taken += 1; noteEnd(); await said(room, canAnswerSignal); });
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (_reach: string) => {
     startAsked = true;
