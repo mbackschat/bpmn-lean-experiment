@@ -598,6 +598,25 @@ export async function recordHistory(
   });
 }
 
+/**
+ * Ends the waiting for the rest of a history of which nothing more will come: of a released instance, or one whose missing steps were given up. Nobody
+ * would be asked about it any more, but it would be offered for ever, and its reading stay for ever. The next whole look deletes that.
+ */
+export async function endHistory(session: Pick<PostgresqlSession, "query">, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: `UPDATE ${readingsTable} SET history_again_at_epoch_ms = NULL WHERE process_instance_id = $1 AND history_again_at_epoch_ms IS NOT NULL`,
+    values: [Buffer.from(processInstanceId, "utf8")],
+  });
+}
+
+/**
+ * Whether all that `reading` still waits for is the rest of a history, of an instance that the engine's list names no more. That may never come, as of
+ * one that was ended outside the engine and can be read no more, which is asked for again for ever.
+ */
+export function waitsForHistoryAloneSql(reading: string): string {
+  return `(${reading}.history_again_at_epoch_ms IS NOT NULL AND ${reading}.listed_mark = '${Listed.Missing}')`;
+}
+
 /** Whether the rest of the history of the instance of `reading` has to be read now, as a condition over its row. */
 export function isHistoryDueSql(reading: string, now: string = nowSql): string {
   return `(${between(`${reading}.history_again_at_epoch_ms`, "0", now)} OR ${between(`${reading}.history_again_at_epoch_ms`, `${now} + ${String(longestPauseMs + 1)}`, latest)})`;

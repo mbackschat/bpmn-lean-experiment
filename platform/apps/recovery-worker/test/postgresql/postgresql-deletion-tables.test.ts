@@ -120,6 +120,8 @@ if (baseUrl === undefined) {
       WHERE relnamespace = 'bpmn_platform'::regnamespace AND relname = ANY($1::text[]) AND NOT COALESCE('autovacuum_vacuum_scale_factor=0.01' = ANY (reloptions), false) ORDER BY relname
     `, [...clearedTables, "confirmed_process_instances"]);
     assert.deepEqual(late, []);
+    const sinks = await ask("SELECT relname::text AS table FROM pg_class WHERE relnamespace = 'bpmn_platform'::regnamespace AND 'autovacuum_vacuum_insert_scale_factor=0.01' = ANY (reloptions) ORDER BY relname");
+    assert.deepEqual(sinks.map(({ table }) => table), ["audit_incident_events", "audit_work_events"], "PostgreSQL looks at new entries soon, so that their indexes alone can answer");
   });
 
   /** Of what the values of a row depend on. Every other value names its instance and its column, or is the number of the instance. */

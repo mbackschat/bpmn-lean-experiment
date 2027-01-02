@@ -30,30 +30,42 @@ const picks = /FOR UPDATE SKIP LOCKED\s*\) AS due/u;
 
 test("nothing is looked for while the deletion is off, and nothing is written while none is due", async () => {
   const off = answering();
-  assert.deepEqual(await decideDeletions(off.session), { deleted: 0, heldBack: 0 });
+  assert.deepEqual(await decideDeletions(off.session), { deleted: 0, heldBack: 0, disagreeing: [] });
   assert.equal(off.sent.length, 1);
   const idle = answering(isOn);
-  assert.deepEqual(await decideDeletions(idle.session), { deleted: 0, heldBack: 0 });
+  assert.deepEqual(await decideDeletions(idle.session), { deleted: 0, heldBack: 0, disagreeing: [] });
   assert.equal(idle.sent.length, 3);
 });
 
 test("the instances are told before anything is written, and one that is tried alone is picked by its name", async () => {
   const { session, sent } = answering(isOn, [/FOR UPDATE OF process SKIP LOCKED/u, [{ key: key("alone"), days: 1 }]]);
   const told: [keys: readonly string[], sent: number][] = [];
-  assert.deepEqual(await decideDeletions(session, { only: key("alone"), onPicked: (keys) => { told.push([keys, sent.length]); } }), { deleted: 0, heldBack: 1 });
+  assert.deepEqual(await decideDeletions(session, { only: key("alone"), onPicked: (keys) => { told.push([keys, sent.length]); } }), { deleted: 0, heldBack: 1, disagreeing: [] });
   assert.deepEqual(told, [[[key("alone")], 3]]);
   assert.deepEqual(sent[2]!.values, [30, Buffer.from("alone")]);
 });
 
 test("nothing is picked and nobody is held back while an entry waits that does not name its instance", async () => {
   const { session, sent } = answering(isOn, [/hosting_process_instance_id IS NULL/u, [{ waits: true }]], [picks, [{ key: key("any"), days: 1 }]]);
-  assert.deepEqual(await decideDeletions(session), { deleted: 0, heldBack: 0 });
+  assert.deepEqual(await decideDeletions(session), { deleted: 0, heldBack: 0, disagreeing: [] });
   assert.equal(sent.length, 2);
+});
+
+test("an instance whose entries disagree is to be named when that is found, and again only once a day lies between two looks", async () => {
+  const keys = ["found", "waiting", "lasting", "read"].map(key);
+  const { session } = answering(isOn,
+    [picks, keys.map((one) => ({ key: one, days: 1 }))],
+    [/AS is_released/u, keys.map((one) => ({ key: one, is_released: false, obstacle: one === key("read") ? "historyBeingRead" : null }))],
+    [/FROM bpmn_platform\.work_processes WHERE/u, keys.map((one) => ({ key: one }))],
+    [/work_completions AS completion/u, keys.map((one) => ({ key: one, obstacle: null }))],
+    [/copy\.hosting_process_instance_id <> given/u, keys.slice(0, 3).map((one) => ({ key: one }))],
+    [/INSERT INTO bpmn_platform\.operate_history_deletion_held_back/u, keys.map((one, index) => ({ key: one, tries: [3, 8, 9, 9][index], is_new: index === 0 || index === 3 }))]);
+  assert.deepEqual(await decideDeletions(session), { deleted: 0, heldBack: 4, disagreeing: [key("found"), key("lasting")] });
 });
 
 test("no row that a start locks is written for instances that are all held back", async () => {
   const { session, sent } = answering(isOn, [picks, [{ key: key("read"), days: 1 }]], [/AS is_released/u, [{ key: key("read"), is_released: false, obstacle: "historyBeingRead" }]]);
-  assert.deepEqual(await decideDeletions(session), { deleted: 0, heldBack: 1 });
+  assert.deepEqual(await decideDeletions(session), { deleted: 0, heldBack: 1, disagreeing: [] });
   assert.ok(sent.every(({ text }) => !text.includes("snapshot_control") && !text.includes("confirmed_process_instances")));
 });
 
@@ -66,7 +78,7 @@ test("an instance is marked in all three records or in none, one that cannot go 
     [/work_completions AS completion/u, ["goes", "claimed", "unconfirmed", "released", "mixed"].map((name) => ({ key: key(name), obstacle: name === "claimed" ? "actionUndecided" : null }))],
     [/copy\.hosting_process_instance_id <> given/u, [{ key: key("mixed") }]],
     [/RETURNING encode\(start/u, ["goes", "released"].map((name) => ({ key: key(name) }))]);
-  assert.deepEqual(await decideDeletions(session), { deleted: 2, heldBack: 5 });
+  assert.deepEqual(await decideDeletions(session), { deleted: 2, heldBack: 5, disagreeing: [] });
   assert.equal(one(picks)[0], 30);
   assert.deepEqual(one(/work_completions AS completion/u).map(names), [["goes", "claimed", "unconfirmed", "released", "mixed"], ["released"]]);
   assert.deepEqual(names(one(/copy\.hosting_process_instance_id <> given/u)[0]), ["goes", "unconfirmed", "released", "mixed"]);

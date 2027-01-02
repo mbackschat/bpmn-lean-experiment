@@ -6,6 +6,7 @@ import { askHeldBackAgain, PostgresqlHistoryDeletionRepository, PostgresqlHistor
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { endIncompletely } from "../support/deleted-instances-contract.ts";
 import { databaseNow as now, dayMs as day, deletionStore, letItBeTurnedOn } from "../support/deletion-store.ts";
 import { copyInstance, explain, planSettings, rowsSeen } from "../support/statement-plans.ts";
 import type { PlanNode } from "../support/statement-plans.ts";
@@ -21,7 +22,7 @@ if (baseUrl === undefined) {
 } else {
   const database = migratedDatabase(baseUrl, "deletion-decision");
   const { runtime } = database;
-  const { ask, unchecked, empty, set, keep, endedFor, ended, states, again } = deletionStore(runtime);
+  const { ask, unchecked, empty, set, keep, started, endedFor, ended, states, again } = deletionStore(runtime);
   before(async () => {
     await database.createMigrated();
     await ask(letItBeTurnedOn);
@@ -31,8 +32,12 @@ if (baseUrl === undefined) {
 
   const decide = async () => await runtime.transaction(async (session) => {
     await askHeldBackAgain(session, 500);
-    return await decideDeletions(session);
+    const { disagreeing, ...decided } = await decideDeletions(session);
+    named.push(...disagreeing.map((key) => Buffer.from(key, "hex").toString()));
+    return decided;
   });
+  /** Those of which the log was to say that their entries disagree. */
+  const named: string[] = [];
   const [stays, gone] = ["closed closed confirmed", "deleted deleted deleted"];
   const held = async (waitMs: number) => (await ask(`SELECT tries::integer AS tries, asks_at_epoch_ms > ${now} + $1::bigint AS waits FROM bpmn_platform.operate_history_deletion_held_back`, waitMs))[0];
 
@@ -136,6 +141,7 @@ if (baseUrl === undefined) {
       await keep("days", 1);
       await set(true);
       await arrange();
+      named.length = 0;
       const [earlier] = await states("held");
       assert.deepEqual(await decide(), { deleted: 1, heldBack: 1 });
       assert.deepEqual(await states("held", "other"), [`${String(earlier)} ${reason}`, gone]);
@@ -144,6 +150,7 @@ if (baseUrl === undefined) {
       await again();
       assert.deepEqual(await decide(), { deleted: 0, heldBack: 1 });
       assert.deepEqual(await held(1_190_000), { tries: 2, waits: true }, "the next time takes longer to come");
+      assert.deepEqual(named, reason === "entriesDisagree" ? ["held"] : [], "the log names it when it is found");
       await cure();
       await again();
       assert.deepEqual(await decide(), { deleted: 1, heldBack: 0 });
@@ -181,6 +188,16 @@ if (baseUrl === undefined) {
     assert.deepEqual(await decide(), { deleted: 1, heldBack: 0 });
   });
 
+  test("an instance goes after its days also where its history will never be whole, as of one that was released, ended outside the engine or lost its last steps", async () => {
+    const { ids } = await endIncompletely(runtime);
+    await started(...ids);
+    await endedFor(2, ...ids);
+    await keep("days", 1);
+    await set(true);
+    assert.deepEqual(await decide(), { deleted: ids.length, heldBack: 0 });
+    assert.deepEqual(await states(...ids), ids.map(() => gone));
+  });
+
   test("an instance that another transaction holds is left alone, and what that stored is seen the next time", async () => {
     await ended(2, "held");
     await keep("days", 1);
@@ -209,6 +226,51 @@ if (baseUrl === undefined) {
     assert.deepEqual(await ask("SELECT work_records::integer AS work, operate_records::integer AS operate FROM bpmn_platform.lost_instance_records"), [{ work: 0, operate: 0 }]);
   });
 
+  test("one that is to be passed over stays due, and the others go", async () => {
+    await ended(2, "stuck", "other");
+    await keep("days", 1);
+    await set(true);
+    const decided = await runtime.transaction(async (session) => await decideDeletions(session, { only: null, except: [Buffer.from("stuck").toString("hex")], onPicked: () => undefined }));
+    assert.deepEqual([decided.deleted, await states("stuck", "other")], [1, [stays, gone]]);
+    assert.deepEqual(await decide(), { deleted: 1, heldBack: 0 });
+  });
+
+  test("an instance with 50,000 entries is decided on without looking up each of them, and one wrong copy among them is found", async (context) => {
+    await ended(2, "held");
+    await keep("days", 1);
+    await set(true);
+    // Every second entry is about another instance, as those of many people who act at the same time.
+    const host = "CASE WHEN number % 2 = 0 THEN 'held'::bytea ELSE convert_to('other-' || number, 'UTF8') END";
+    const event = "convert_to('event-' || number, 'UTF8')";
+    await unchecked(`
+      INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+      SELECT number, ${event}, ${event}, 'reserved', jsonb_build_object('of', repeat('x', 500))::text, true, ${host} FROM generate_series(1, 100000) AS number
+    `);
+    await unchecked(`
+      INSERT INTO bpmn_platform.audit_work_events (ordinal, event_id, actor_id, hosting_process_instance_id, action_id, action_kind, action_outcome, event_json, task_process_instance_id, task_element_id, task_activation)
+      SELECT number, ${event}, 'anna'::bytea, ${host}, ${event}, 'completion', 'reserved', jsonb_build_object('of', repeat('x', 500))::text, ${host}, 'Review'::bytea, 1 FROM generate_series(1, 100000) AS number
+    `);
+    for (const table of ["work_audit_outbox", "audit_work_events"]) await ask(`VACUUM (ANALYZE) bpmn_platform.${table}`);
+    const sent: PostgresqlQuery[] = [];
+    await assert.rejects(runtime.transaction(async (session) => {
+      const noting = { query: async (query: PostgresqlQuery) => { sent.push(query); return await session.query(query); } } as typeof session;
+      assert.deepEqual(await decideDeletions(noting), { deleted: 1, heldBack: 0, disagreeing: [] });
+      throw new Error("only looked at");
+    }), /only looked at/u);
+    let pages = 0;
+    for (const query of sent) {
+      const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, "SELECT 1");
+      const ofThis = (plan["Shared Hit Blocks"] ?? 0) + (plan["Shared Read Blocks"] ?? 0);
+      if (ofThis > 100) context.diagnostic(`${String(ofThis)} pages, ${String(ms)} ms: ${query.text.trim().slice(0, 80)}`);
+      pages += ofThis;
+    }
+    assert.ok(pages <= 5_000, `${String(pages)} pages`);
+    await unchecked("UPDATE bpmn_platform.audit_work_events SET hosting_process_instance_id = 'other'::bytea WHERE ordinal = 77776");
+    assert.deepEqual(await decide(), { deleted: 0, heldBack: 1 });
+    assert.deepEqual(await states("held"), [`${stays} entriesDisagree`]);
+    for (const table of ["work_audit_outbox", "audit_work_events"]) await unchecked(`DELETE FROM bpmn_platform.${table}`);
+  });
+
   /** The rows that the steps of a plan looked at in the instances of both lists. */
   const rowsOf = (node: PlanNode): number => (/^(?:operate_process_instances|work_processes)/u.test(node["Relation Name"] ?? node["Index Name"] ?? "") ? rowsSeen(node) : 0) + (node.Plans ?? []).reduce((all, plan) => all + rowsOf(plan), 0);
 
@@ -226,7 +288,7 @@ if (baseUrl === undefined) {
     const sent: PostgresqlQuery[] = [];
     await assert.rejects(runtime.transaction(async (session) => {
       const noting = { query: async (query: PostgresqlQuery) => { sent.push(query); return await session.query(query); } } as typeof session;
-      assert.deepEqual(await decideDeletions(noting), { deleted: 50, heldBack: 0 });
+      assert.deepEqual(await decideDeletions(noting), { deleted: 50, heldBack: 0, disagreeing: [] });
       throw new Error("only looked at");
     }), /only looked at/u);
     for (const [index, query] of sent.entries()) for (const [setting, statement] of Object.entries(planSettings(both))) {

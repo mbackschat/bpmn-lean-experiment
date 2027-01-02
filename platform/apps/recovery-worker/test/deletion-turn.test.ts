@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 import { LeaseMutationResult, RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
 
-import { InstanceDeletion, InstanceDeletionFailedError } from "../dist/deletion-turn.js";
+import { InstanceDeletion, InstanceDeletionFailedError, InstanceEntriesDisagreeError } from "../dist/deletion-turn.js";
 import type { InstanceDeletionOptions } from "../dist/deletion-turn.js";
 import { createRecoveryFailureReporter } from "../dist/recovery-failure-reporter.js";
 import { RecoveryWorkerFamily } from "../dist/family-loops.js";
@@ -16,10 +16,11 @@ const keys = (count: number, prefix = "i"): string[] => Array.from({ length: cou
 
 /**
  * Two stores of instances, those to clear and those to decide on, over a clock that only the statements and the pauses move. A transaction that
- * has an instance of `failing` fails, as `tookMs` says how long each takes. Nothing more is written once the attempt is over.
+ * has an instance of `failing` fails, as `tookMs` says how long each takes, and one that sets an instance of `stuck` aside does too. The entries of those
+ * of `disagreeing` are told with each decision. Nothing more is written once the attempt is over.
  */
-function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = new Set() }: Readonly<{
-  toClear?: string[]; toDecide?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>;
+function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = new Set(), stuck = new Set(), disagreeing = [] }: Readonly<{
+  toClear?: string[]; toDecide?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>; stuck?: Set<string>; disagreeing?: readonly string[];
 }> = {}) {
   const began = 1_000_000;
   let nowMs = began;
@@ -30,6 +31,7 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
   const query = async ({ text, values }: PostgresqlQuery) => {
     if (/INSERT INTO bpmn_platform\.operate_history_deletion_held_back/u.test(text)) {
       const held = (values![0] as readonly Uint8Array[]).map((bytes) => Buffer.from(bytes).toString("hex"));
+      if (held.some((key) => stuck.has(key))) throw new Error("the registration cannot be changed");
       log.push([`holds back ${held.map((key) => Buffer.from(key, "hex").toString()).toString()} ${String(values![1])}`, nowMs - began]);
       for (const key of held) {
         tries.set(key, (tries.get(key) ?? 0) + 1);
@@ -40,9 +42,9 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
     if (/operate_history_deletion_rest/u.test(text)) rests.push(Number(values![0]));
     return { rows: [], rowCount: 0 };
   };
-  const work = async (what: string, list: string[], session: { query: typeof query }, { only, onPicked }: Parameters<Steps["decide"]>[1] & object) => {
+  const work = async (what: string, list: string[], session: { query: typeof query }, { only, except = [], onPicked }: Parameters<Steps["decide"]>[1] & object) => {
     log.push([only === null ? what : `${what} ${Buffer.from(only, "hex").toString()}`, nowMs - began]);
-    const picked = only === null ? list.slice(0, 50) : list.filter((key) => key === only);
+    const picked = only === null ? list.filter((key) => !except.includes(key)).slice(0, 50) : list.filter((key) => key === only);
     onPicked(picked);
     nowMs += tookMs(nowMs - began, picked);
     await session.query({ text: "SELECT" });
@@ -55,12 +57,12 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
     clear: async (session, pick) => {
       const { picked, done } = await work("clears", toClear, session as never, pick);
       pending.push(done);
-      return { cleared: picked.length, cameBack: 0, heldBack: 0, rows: picked.length, hasMore: picked.length === 50, keepsUp: toClear.length <= 1_000 };
+      return { cleared: picked.length, cameBack: 0, heldBack: 0, disagreeing: [], rows: picked.length, hasMore: picked.length === 50, keepsUp: toClear.length <= 1_000 };
     },
     decide: async (session, pick) => {
       const { picked, done } = await work("decides", toDecide, session as never, pick!);
       pending.push(done);
-      return { deleted: picked.length, heldBack: 0 };
+      return { deleted: picked.length, heldBack: 0, disagreeing: picked.filter((key) => disagreeing.includes(key)) };
     },
   } as Steps;
   const engine = { asked: 0 };
@@ -176,6 +178,40 @@ for (const [step, list] of [["clears", "toClear"], ["decides", "toDecide"]] as c
   });
 }
 
+for (const [step, list] of [["clears", "toClear"], ["decides", "toDecide"]] as const) {
+  test(`one that fails while a Worker ${step} and cannot be set aside either is left out for ten minutes, named, and holds up no other`, async () => {
+    const all = keys(120);
+    const stuck = all[3]!;
+    const p = platform({ [list]: [...all], failing: new Set([stuck]), stuck: new Set([stuck]) });
+    const tried = () => p.log.filter(([what]) => what === `${step} i-3`).length;
+    await p.turn();
+    assert.deepEqual([p[list], tried()], [[stuck], 1]);
+    assert.deepEqual(p.reported.map(({ key, tries, cause }) => [key, tries, (cause as Error).message]), [[stuck, null, "the registration cannot be changed"]]);
+    p[list].push(keyOf("later"));
+    await p.turn(60_000);
+    assert.deepEqual([p[list], tried(), p.reported.length], [[stuck], 1, 1]);
+    await p.turn(600_000);
+    assert.deepEqual([tried(), p.reported.length], [2, 2]);
+  });
+}
+
+test("where no instance can be set aside the turn itself fails, as that is about none of them", async () => {
+  const all = keys(50);
+  const p = platform({ toClear: [...all], failing: new Set(all), stuck: new Set(all) });
+  await assert.rejects(p.turn(), /the registration cannot be changed/u);
+  assert.equal(p.reported.length, 10);
+});
+
+test("an instance whose entries disagree is named once its decision is stored, and not where that was taken back", async () => {
+  const all = keys(3);
+  const p = platform({ toDecide: [...all], disagreeing: [all[1]!] });
+  await p.turn();
+  assert.deepEqual(p.reported.map((error) => [error.constructor, error.key]), [[InstanceEntriesDisagreeError, all[1]]]);
+  const failed = platform({ toDecide: [...all], disagreeing: [all[1]!], failing: new Set([all[1]!]) });
+  await failed.turn();
+  assert.deepEqual(failed.reported.map((error) => [error.constructor, error.key]), [[InstanceDeletionFailedError, all[1]]]);
+});
+
 test("a turn whose lease is lost, or whose Worker stops, sets nobody aside and writes nothing more", async () => {
   const lost = platform({ toClear: keys(50), failing: new Set(keys(50)) });
   lost.loseLease();
@@ -199,6 +235,13 @@ test("the log names the instance, the step and how often it failed, and quotes n
   for (const name of ["order-1", "order-2"]) {
     report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf(name), "clearing", 3, Object.assign(new Error("the key anna is still referenced"), { code: "23503" })));
   }
+  report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceEntriesDisagreeError(keyOf("order-3"), "deciding"));
+  const disagrees = JSON.parse(lines.pop()!);
+  assert.deepEqual([disagrees.step, disagrees.processInstanceId, disagrees.tries], ["deciding", "order-3", undefined]);
+  assert.match(JSON.stringify(disagrees.error), /action history/u);
+  report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf("order-4"), "deciding", null, new Error("refused")));
+  const leftOut = JSON.parse(lines.pop()!);
+  assert.deepEqual([leftOut.processInstanceId, "tries" in leftOut], ["order-4", false]);
   const told = lines.map((line) => JSON.parse(line));
   assert.deepEqual(told.map(({ family, step, tries, processInstanceId, error }) => [family, step, tries, processInstanceId, error.cause.code]), [
     ["operate.instance-deletion", "clearing", 3, "order-1", "23503"], ["operate.instance-deletion", "clearing", 3, "order-2", "23503"],

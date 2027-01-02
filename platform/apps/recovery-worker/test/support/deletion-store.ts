@@ -1,4 +1,6 @@
 /** Ended instances over the real database, and the setting that lets them be deleted. */
+import assert from "node:assert/strict";
+
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { endAll } from "./deleted-instances-contract.ts";
@@ -48,12 +50,16 @@ export function deletionStore(runtime: PostgresqlRuntime) {
     await p.start(...ids);
     await p.turn();
     await endAll(p, ...ids);
+    assert.deepEqual(await ask("SELECT encode(process_instance_id, 'escape') AS id FROM bpmn_platform.instance_readings"), [], "the looks themselves delete the readings of what ended");
+    await started(...ids);
+    await endedFor(days, ...ids);
+    return p;
+  };
+  /** Stores that the starts of these instances were confirmed, which these tests do not go through. */
+  const started = async (...ids: readonly string[]) => {
     for (const id of ids) {
       await ask("INSERT INTO bpmn_platform.confirmed_process_instances (process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending) VALUES ($1, '{}', $1, 'confirmed', false, false)", Buffer.from(id));
     }
-    await ask("DELETE FROM bpmn_platform.instance_readings");
-    await endedFor(days, ...ids);
-    return p;
   };
   /** What the three records and the reason say of each. */
   const states = async (...ids: readonly string[]) => await Promise.all(ids.map(async (id) => {
@@ -67,5 +73,5 @@ export function deletionStore(runtime: PostgresqlRuntime) {
   }));
   const again = async () => { await ask("UPDATE bpmn_platform.operate_history_deletion_held_back SET asks_at_epoch_ms = 0 WHERE asks_at_epoch_ms IS NOT NULL"); };
 
-  return { ask, unchecked, empty, set, keep, endedFor, ended, states, again };
+  return { ask, unchecked, empty, set, keep, started, endedFor, ended, states, again };
 }

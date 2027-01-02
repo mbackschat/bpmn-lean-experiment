@@ -88,16 +88,18 @@ What to know before changing the setting or the days of a version:
 - **An instance whose data began to go stays deleted,** also when the days become longer. While the deletion is off the rest of its data waits.
 - **The note of the start stays for good.** It is the one thing that stops a repeated start under the same ID from running a second time. Nothing removes it in this release. A million notes take about 0.7 GB with their index (calculated for a process with one start event and an ID of 53 characters).
 
-One line in the log with the `family` `operate.instance-deletion` names an instance that could not be deleted:
+One line in the log with the `family` `operate.instance-deletion` and a `step` names an instance that could not be deleted:
 
 | Member | Says |
 |---|---|
 | `processInstanceId` | which one; `itemKeySha256` where its name cannot be read |
 | `step` | `deciding`: everybody still sees it. `clearing`: nobody sees it any more, and its data is still there or went in part |
-| `tries` | how often it failed since it was due |
+| `tries` | how often it failed since it was due. It is missing where the database refused to hold the instance back as well: then this Worker alone leaves it out for ten minutes |
 | `error` | in `cause` the answer of the database, with its code, or the `name` `DeletionTurnOverError` where the time of a whole turn was over: then something holds up the statements about this instance, such as a lock or a damaged index |
 
 It is tried again after 10 minutes, then after twice as long each time, and at least once a day, with a line each time. All others go on. Where a whole turn fails, as with a damaged table of the registrations, the log has the ordinary line of a family instead.
+
+An instance that stays because the two records of the action history disagree about it has a line with the same `family` and `step`, without `tries`, and its `error` says so in `message`. It is written when that is found, and then about once a day, since it does not end by itself.
 
 ### What the Worker writes
 

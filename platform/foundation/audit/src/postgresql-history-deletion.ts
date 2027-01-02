@@ -11,20 +11,21 @@ export const marksTable = "bpmn_platform.action_history_marks";
 /**
  * Removes the entries of ended instances from both records of a history, the earliest of each instance first, and leaves the mark of each in the same
  * statement, so that no number is ever without its entry and its mark. `share` is how many rows and bytes may go of each instance, and the first
- * entry goes whatever its size is. `keys` have the bytes of the identities in hexadecimal. An entry that names another instance stays.
+ * entry goes whatever its size is. `keys` have the bytes of the identities in hexadecimal. An entry that names another instance stays. One that is not
+ * copied yet keeps its instance unfinished until it is: the copy goes by the numbers, and would stand still for everybody at one that is missing.
  */
 function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
   const entriesOf = (table: string) => `(
-    SELECT entry.ordinal, pg_column_size(entry.event_json)::bigint AS size FROM ${table} AS entry
+    SELECT entry.ordinal, pg_column_size(entry.event_json)::bigint AS size, ${table === source ? "entry.delivered" : "true"} AS is_copied FROM ${table} AS entry
     WHERE entry.hosting_process_instance_id = given.process_instance_id ORDER BY entry.hosting_process_instance_id, entry.ordinal LIMIT $2::bigint + 1
   )`;
   const isTheirs = "(hosting_process_instance_id IS NULL OR hosting_process_instance_id = ANY ($1::bytea[]))";
   const text = `
     WITH found AS MATERIALIZED (
       SELECT given.process_instance_id, own.ordinal, own.size,
-        row_number() OVER own_entries <= $2::bigint AND sum(own.size) OVER own_entries - own.size < $3::bigint AS goes
+        own.is_copied AND row_number() OVER own_entries <= $2::bigint AND sum(own.size) OVER own_entries - own.size < $3::bigint AS goes
       FROM unnest($1::bytea[]) AS given (process_instance_id) CROSS JOIN LATERAL (
-        SELECT recorded.ordinal, sum(recorded.size)::bigint AS size FROM (${entriesOf(source)} UNION ALL ${entriesOf(sink)}) AS recorded GROUP BY recorded.ordinal
+        SELECT recorded.ordinal, sum(recorded.size)::bigint AS size, bool_and(recorded.is_copied) AS is_copied FROM (${entriesOf(source)} UNION ALL ${entriesOf(sink)}) AS recorded GROUP BY recorded.ordinal
       ) AS own
       WINDOW own_entries AS (PARTITION BY given.process_instance_id ORDER BY own.ordinal)
     ), gone_from_source AS (
@@ -68,13 +69,18 @@ export async function isUnnamedEntryWaiting(session: Pick<PostgresqlSession, "qu
 
 /**
  * Those of `keys` of which one record has an entry under whose number the other names another instance, as after damage or a restore of a part. An
- * entry goes by its number from both records, so nobody can say which of the two is right, and neither may go. Each entry is looked up once.
+ * entry goes by its number from both records, so nobody can say which of the two is right, and neither may go.
+ *
+ * The numbers that the instance has in only one of the records are found from the indexes alone, and only those are looked up, of which there are none mostly. To look up
+ * the copy of each entry would read a page of the disk for each: of an instance with 50,000 entries more than a statement has time for.
  */
 export async function instancesWithForeignEntries(session: Pick<PostgresqlSession, "query">, keys: readonly string[]): Promise<ReadonlySet<string>> {
   if (keys.length === 0) return new Set();
+  const numbersIn = (table: string) => `SELECT entry.ordinal FROM ${table} AS entry WHERE entry.hosting_process_instance_id = given.process_instance_id`;
   const isForeign = (own: string, other: string) => `EXISTS (
-    SELECT 1 FROM ${own} AS entry CROSS JOIN LATERAL (SELECT copy.hosting_process_instance_id FROM ${other} AS copy WHERE copy.ordinal = entry.ordinal OFFSET 0) AS copy
-    WHERE entry.hosting_process_instance_id = given.process_instance_id AND copy.hosting_process_instance_id <> given.process_instance_id
+    SELECT 1 FROM (${numbersIn(own)} EXCEPT ${numbersIn(other)} OFFSET 0) AS alone
+    CROSS JOIN LATERAL (SELECT copy.hosting_process_instance_id FROM ${other} AS copy WHERE copy.ordinal = alone.ordinal OFFSET 0) AS copy
+    WHERE copy.hosting_process_instance_id <> given.process_instance_id
   )`;
   const { rows } = await session.query({
     text: `

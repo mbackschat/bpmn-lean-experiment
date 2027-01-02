@@ -1,6 +1,6 @@
 import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { rowsOfInstances } from "@bpmn-lean/platform-recovery-runtime";
+import { lastEntryWaitsSql, rowsOfInstances } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { holdsItsClaimSql } from "./postgresql-work-recovery-candidates.js";
@@ -22,7 +22,8 @@ const bytes = (keys: readonly string[]): readonly Buffer[] => keys.map((key) => 
  * A completion that lost its claim before it was sent is never sent and stays `reserved` for good, so it holds nothing up. One of a released instance
  * may stay undecided for good, since the engine is not asked for it, and the answer about the instance itself decides instead.
  *
- * With `decided` the instances are marked as deleted already, and what came while the decision was made is asked for.
+ * With `decided` the instances are marked as deleted already, and only an entry is asked for that came while the decision was made and is not copied.
+ * An undecided completion gets no answer stored any more, so it holds nothing up, and where the instance comes back it is sent again.
  */
 export async function workObstacles(session: Session, instances: readonly InstanceToDelete[], decided = false): Promise<ReadonlyMap<string, DeletionObstacle | null>> {
   const keys = bytes(instances.map(({ key }) => key));
@@ -35,13 +36,12 @@ export async function workObstacles(session: Session, instances: readonly Instan
     text: `
       SELECT encode(process.process_instance_id, 'hex') AS key, CASE
         WHEN process.observation <> '${decided ? "deleted" : "closed"}' THEN '${DeletionObstacle.StateUncertain}'
-        WHEN NOT process.process_instance_id = ANY($2::bytea[]) AND EXISTS (
+        WHEN ${String(!decided)} AND NOT process.process_instance_id = ANY($2::bytea[]) AND EXISTS (
           SELECT 1 FROM bpmn_platform.work_completions AS completion
           WHERE completion.hosting_process_instance_id = process.process_instance_id
             AND (completion.state IN ('submitting', 'indeterminate') OR (completion.state = 'reserved' AND ${holdsItsClaimSql}))
         ) THEN '${DeletionObstacle.ActionUndecided}'
-        WHEN EXISTS (SELECT 1 FROM ${outbox} AS entry WHERE entry.hosting_process_instance_id = process.process_instance_id AND NOT entry.delivered)
-          THEN '${DeletionObstacle.EntryNotCopied}'
+        WHEN ${lastEntryWaitsSql(outbox, "process.process_instance_id")} THEN '${DeletionObstacle.EntryNotCopied}'
       END AS obstacle
       FROM ${processes} AS process WHERE process.process_instance_id = ANY($1::bytea[])
     `,

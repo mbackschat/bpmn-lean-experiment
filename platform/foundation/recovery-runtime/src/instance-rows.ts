@@ -63,6 +63,16 @@ export function rowsOfInstances({ name, instance, long = [], leases, only }: Ins
   };
 }
 
+/**
+ * Whether an entry of the action history about `instance` waits to be copied from its first record, `outbox`. They are copied in the order of their numbers, so the last one
+ * tells it for all, and no other of an instance with very many is read.
+ */
+export function lastEntryWaitsSql(outbox: string, instance: string): string {
+  return `COALESCE((
+    SELECT NOT entry.delivered FROM ${outbox} AS entry WHERE entry.hosting_process_instance_id = ${instance} ORDER BY entry.hosting_process_instance_id DESC, entry.ordinal DESC LIMIT 1
+  ), false)`;
+}
+
 /** Removes what leases say of items that go, under the keys that their families have. */
 export async function dropLeases(session: Pick<PostgresqlSession, "query">, items: readonly Readonly<{ family: string; itemKey: Uint8Array }>[]): Promise<void> {
   if (items.length === 0) return;

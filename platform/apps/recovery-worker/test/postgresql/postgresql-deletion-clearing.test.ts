@@ -20,7 +20,7 @@ const { decideDeletions } = await import(new URL("../../dist/deletion-decision.j
 const { InstanceDeletion } = await import(new URL("../../dist/deletion-turn.js", import.meta.url).href) as typeof import("../../src/deletion-turn.ts");
 
 type Options = ConstructorParameters<typeof InstanceDeletion>[0];
-type Failed = Readonly<{ key: string; step: string; tries: number; cause: Readonly<{ code?: string }> }>;
+type Failed = Readonly<{ key: string; step: string; tries: number | null; cause: Readonly<{ code?: string }> }>;
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const hourMs = 3_600_000;
@@ -163,6 +163,27 @@ if (baseUrl === undefined) {
     });
   }
 
+  test("one of a hundred whose registration cannot be changed, and so cannot be set aside either, holds up none of the others", async () => {
+    await many(100);
+    await ask("CREATE FUNCTION bpmn_platform.refuses_change() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''damaged'' USING ERRCODE = ''XX001''; END'");
+    try {
+      await ask("CREATE TRIGGER refuses_change BEFORE UPDATE OR DELETE ON bpmn_platform.operate_process_instances FOR EACH ROW WHEN (OLD.process_instance_id = 'order-19'::bytea) EXECUTE FUNCTION bpmn_platform.refuses_change()");
+      const { turn, reported, failures } = worker({ pause: async () => undefined });
+      await turn();
+      await hourLater();
+      await turn();
+      assert.deepEqual([await left(), await states("order-19"), failures], [["order-19"], [stays], []]);
+      assert.deepEqual(reported.map(({ key, step, tries, cause }) => [Buffer.from(key, "hex").toString(), step, tries, cause.code]), [["order-19", "deciding", null, "XX001"]]);
+    } finally {
+      await ask("DROP FUNCTION bpmn_platform.refuses_change() CASCADE");
+    }
+    for (let turns = 0; turns < 2; turns += 1) {
+      await worker().turn();
+      await hourLater();
+    }
+    assert.deepEqual(await left(), []);
+  });
+
   test("a connection that is cut in the middle sets nobody aside, and the next turn goes on", async () => {
     await many(20);
     await decide();
@@ -215,7 +236,7 @@ if (baseUrl === undefined) {
     await copyInstance(runtime, "order-0", 1, 10, 0, storedOfOne);
     for (const control of ["operate_incident_snapshot_control", "work_snapshot_control"]) await ask(`UPDATE bpmn_platform.${control} SET population_head = 12`);
     await unchecked("INSERT INTO bpmn_platform.operate_flow_node_occurrences (hosting_process_instance_id, start_revision, start_index, occurrence_json) SELECT 'big'::bytea, 1000000 + number, 1, '{\"step\":' || number || '}' FROM generate_series(1, 12000) AS number");
-    assert.deepEqual(await decide(), { deleted: 12, heldBack: 0 });
+    assert.deepEqual(await decide(), { deleted: 12, heldBack: 0, disagreeing: [] });
     await hourLater();
     const first = await clear();
     assert.deepEqual([first.cleared, first.hasMore, first.rows <= 5_000, await left()], [11, true, true, ["big"]]);
@@ -298,6 +319,23 @@ if (baseUrl === undefined) {
     await runtime.transaction(async (session) => { await askHeldBackAgain(session, 500); });
     assert.equal((await clear()).cleared, 1);
     assert.deepEqual(await ask("SELECT history, bit_count(deleted)::integer AS deleted FROM bpmn_platform.action_history_marks"), [{ history: "work", deleted: 1 }]);
+  });
+
+  test("an entry that is not copied yet stays with its instance, also where the clearing of that began", async () => {
+    await ended(2, "late");
+    await keep("days", 1);
+    await set(true);
+    await decide();
+    await hourLater();
+    for (const ordinal of [1, 2]) {
+      await unchecked("INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id) VALUES ($1::bigint, $2, $2, 'reserved', '{}', $1::bigint = 1, 'late'::bytea)", ordinal, Buffer.from(`event-${String(ordinal)}`));
+    }
+    await ask("UPDATE bpmn_platform.operate_process_instances SET clearing_began = true");
+    const entries = async () => (await ask("SELECT ordinal::integer AS ordinal FROM bpmn_platform.work_audit_outbox ORDER BY ordinal")).map(({ ordinal }) => ordinal);
+    for (let rounds = 0; rounds < 2; rounds += 1) assert.deepEqual([(await clear()).cleared, await entries(), await left()], [0, [2], ["late"]], "the copy, which goes by the numbers, still finds it");
+    await unchecked("UPDATE bpmn_platform.work_audit_outbox SET delivered = true");
+    assert.deepEqual([(await clear()).cleared, await entries(), await left()], [1, [], []]);
+    assert.deepEqual(await ask("SELECT history, bit_count(deleted)::integer AS deleted FROM bpmn_platform.action_history_marks"), [{ history: "work", deleted: 2 }]);
   });
 
   test("the Workers have something to do only while the deletion is in force or something is to come back, and a rest from before the clock was put back is none", async () => {

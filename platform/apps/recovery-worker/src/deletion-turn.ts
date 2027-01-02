@@ -29,14 +29,27 @@ const endsEarlierMs = 1_000;
 const [leastLeftMs, mostLeftMs] = [1_000, 5_000] as const;
 /** How many of those that were held back may be picked again after one turn, which is more than are decided on in it. */
 const askedAgainAtOnce = 500;
+/** How long one that could not even be set aside is left out, as long as one that could waits at first, and how many of them at most. */
+const [leftOutForMs, leftOutAtMost] = [600_000, 10] as const;
 /** How long the time is kept for which Temporal keeps an ended Run. */
 const retentionKnownForMs = 600_000;
 
-/** An ended instance that could not be decided on or cleared. It is held back, so that it holds up no other, and tried again later. */
+/**
+ * An ended instance that could not be decided on or cleared. It is held back, so that it holds up no other, and tried again later. Without `tries` the database
+ * refused that as well, `cause` is why, and only this Worker leaves the instance out for a while.
+ */
 export class InstanceDeletionFailedError extends Error {
-  constructor(readonly key: string, readonly step: DeletionStep, readonly tries: number, cause: unknown) {
+  constructor(readonly key: string, readonly step: DeletionStep, readonly tries: number | null, cause: unknown) {
     super("an ended instance could not be deleted", { cause });
     this.name = "InstanceDeletionFailedError";
+  }
+}
+
+/** An ended instance stays since one of its entries has the number of an entry of another instance in the other record. That never ends by itself, so somebody has to hear of it. */
+export class InstanceEntriesDisagreeError extends Error {
+  constructor(readonly key: string, readonly step: DeletionStep) {
+    super("the two records of the action history disagree about an ended instance");
+    this.name = "InstanceEntriesDisagreeError";
   }
 }
 
@@ -63,6 +76,8 @@ export class InstanceDeletion {
   readonly #suspects: Record<DeletionStep, string[]> = { clearing: [], deciding: [] };
   /** What failed alone and is not set aside yet, as its attempt was over by then. It is set aside before anything else is tried, and not tried a second time. */
   #failed: Readonly<{ key: string; error: unknown }> | null = null;
+  /** Those that could not be set aside either, with the time until which they are left out. */
+  readonly #leftOut = new Map<string, number>();
   readonly #options: Required<InstanceDeletionOptions>;
   #retention: Readonly<{ ms: number | null; askedAtMs: number }> | null = null;
 
@@ -109,20 +124,22 @@ export class InstanceDeletion {
       return { hasMore: true, everyMs: aloneEveryMs };
     }
     const { clear, decide } = this.#options.steps;
-    const cleared = await this.#together(context, endsAtMs, DeletionStep.Clearing, async (session, onPicked) => await clear(session, { only: null, onPicked, retentionMs }));
+    const cleared = await this.#together(context, endsAtMs, DeletionStep.Clearing, async (session, onPicked) => await clear(session, { only: null, except: this.#except(), onPicked, retentionMs }));
     if (cleared === null) return { hasMore: true, everyMs };
     if (!cleared.keepsUp) return { hasMore: true, everyMs };
-    const decided = await this.#together(context, endsAtMs, DeletionStep.Deciding, async (session, onPicked) => await decide(session, { only: null, onPicked }));
+    const decided = await this.#together(context, endsAtMs, DeletionStep.Deciding, async (session, onPicked) => await decide(session, { only: null, except: this.#except(), onPicked }));
     return { hasMore: cleared.hasMore || decided === null || decided.deleted + decided.heldBack >= decidedAtOnce, everyMs };
   }
 
   /** `null` where the transaction failed and its instances are to be tried one by one. */
-  async #together<Result>(
+  async #together<Result extends Readonly<{ disagreeing: readonly string[] }>>(
     context: Context, endsAtMs: number, step: DeletionStep, run: (session: Session, onPicked: (keys: readonly string[]) => void) => Promise<Result>,
   ): Promise<Result | null> {
     let picked: readonly string[] = [];
     try {
-      return await this.#owned(context, endsAtMs, async (session) => await run(session, (keys) => { picked = keys; }));
+      const result = await this.#owned(context, endsAtMs, async (session) => await run(session, (keys) => { picked = keys; }));
+      this.#tell(step, result);
+      return result;
     } catch (error: unknown) {
       // Nothing was picked yet, so the failure is about none of them.
       if (endsTheTurn(error) || picked.length === 0) throw error;
@@ -137,10 +154,7 @@ export class InstanceDeletion {
     if (this.#failed?.key !== key) {
       this.#failed = null;
       try {
-        await this.#owned(context, endsAtMs, async (session) => {
-          if (step === DeletionStep.Clearing) await clear(session, { ...pick, retentionMs });
-          else await decide(session, pick);
-        });
+        this.#tell(step, await this.#owned(context, endsAtMs, async (session) => step === DeletionStep.Clearing ? await clear(session, { ...pick, retentionMs }) : await decide(session, pick)));
         return;
       } catch (error: unknown) {
         if (endsTheTurn(error) || (error instanceof DeletionTurnOverError && !isFirst)) throw error;
@@ -151,11 +165,34 @@ export class InstanceDeletion {
     this.#failed = null;
   }
 
-  /** The transaction that failed is taken back whole, so a second one under the same lease says so of its instance. */
+  /** Once the transaction is stored, and not where it was taken back. */
+  #tell(step: DeletionStep, { disagreeing }: Readonly<{ disagreeing: readonly string[] }>): void {
+    for (const key of disagreeing) this.#options.reportFailure(new InstanceEntriesDisagreeError(key, step));
+  }
+
+  /**
+   * The transaction that failed is taken back whole, so a second one under the same lease says so of its instance. Where that fails too, as where the registration can
+   * be read and not changed, the instance is left out for a while, or nothing else would ever come. Where it fails for many, it is about none of them, and the turn fails.
+   */
   async #setAside(context: Context, step: DeletionStep, { key, error }: Readonly<{ key: string; error: unknown }>): Promise<void> {
-    const tries = (await this.#owned(context, null, async (session) => await holdBack(session, [{ key, obstacle: DeletionObstacle.Failed }]))).get(key);
+    let held;
+    try {
+      held = (await this.#owned(context, null, async (session) => await holdBack(session, [{ key, obstacle: DeletionObstacle.Failed }]))).get(key);
+    } catch (refusal: unknown) {
+      if (endsTheTurn(refusal) || context.signal.aborted || this.#except().length >= leftOutAtMost) throw refusal;
+      this.#leftOut.set(key, this.#options.now() + leftOutForMs);
+      this.#options.reportFailure(new InstanceDeletionFailedError(key, step, null, refusal));
+      return;
+    }
     // Another Worker may have cleared it since.
-    if (tries !== undefined) this.#options.reportFailure(new InstanceDeletionFailedError(key, step, tries, error));
+    if (held !== undefined) this.#options.reportFailure(new InstanceDeletionFailedError(key, step, held.tries, error));
+  }
+
+  /** Those that are left out now. A time further ahead is from before the clock was put back. */
+  #except(): readonly string[] {
+    const nowMs = this.#options.now();
+    for (const [key, untilMs] of this.#leftOut) if (untilMs <= nowMs || untilMs > nowMs + leftOutForMs) this.#leftOut.delete(key);
+    return [...this.#leftOut.keys()];
   }
 
   /** Runs a transaction that proves the lease first. No statement of it begins after `endsAtMs`, or one on a slow database could go on long after its attempt. */

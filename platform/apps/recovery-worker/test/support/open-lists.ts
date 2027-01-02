@@ -77,7 +77,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     /** Whether a due step of each instance `waits…` waits for a call, as a stand-in: no engine host lets one wait yet. */
     lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false,
     /** How far from now the time is that the engine names to read again, `null` where it names none. */
-    lookAgainInMs: null as number | null, answersIn: async (_id: string): Promise<void> => undefined,
+    lookAgainInMs: null as number | null, /** What a look for the engine finds, `null` where nothing may ask for one. */ found: null as EnginePopulationFinding | null, answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
@@ -124,7 +124,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
         return historyOf(processInstanceId, { afterRevision, limit: limit ?? 100 }).execution;
       },
     },
-    population: { look: async (): Promise<EnginePopulationFinding> => assert.fail("no steps of an ended instance are gone") },
+    population: { look: async (): Promise<EnginePopulationFinding> => engine.found ?? assert.fail("no steps of an ended instance are gone") },
     reportFailure: (error) => { reported.push(error); },
   });
   const reading = new InstanceReading({

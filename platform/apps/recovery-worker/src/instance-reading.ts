@@ -4,7 +4,7 @@ import { askedAfter, decodeOperateRecoveryCandidateKey, historyBatchesAtOnce, is
 import type { PostgresqlInstanceHistory, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import {
-  answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
+  answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endHistory, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, unsettledReadingsSql,
   withActivitiesSql, withoutAttemptSql,
 } from "@bpmn-lean/platform-recovery-runtime";
@@ -181,7 +181,7 @@ export class InstanceReading {
     const asked = openIncidents ?? openTasks ?? (stored === null || isHistorySettled(stored) || operate === null || "damage" in operate ? null : operate);
     if (asked === null) {
       return damage === null
-        ? { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }
+        ? { kind: RecoveryHandlerOutcomeKind.Complete, apply: async (session) => { if (stored !== null) await endHistory(session, processInstanceId); }, cause: null }
         : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: damage };
     }
 

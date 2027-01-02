@@ -72,15 +72,16 @@ export type PickedToClear = Readonly<{ begun: readonly InstanceToClear[]; whole:
 /**
  * Picks up to `limit` instances of which some data went, and as many whose data is whole, those decided on first at the front. While the deletion is
  * on, the latter are those whose hour is over, and one decided on in a time to come is from before the clock was put back. While it is off
- * they are all those that are to come back, and none of the former. `only` is the one instance to look at, where there is one.
+ * they are all those that are to come back, and none of the former. `only` is the one instance to look at, where there is one, and else those of `except`
+ * are passed over.
  */
 export async function pickInstancesToClear(
-  session: Session, { inForce, limit, only }: Readonly<{ inForce: Readonly<{ defaultDays: number | null }> | null; limit: number; only: string | null }>,
+  session: Session, { inForce, limit, only, except = [] }: Readonly<{ inForce: Readonly<{ defaultDays: number | null }> | null; limit: number; only: string | null; except?: readonly string[] | undefined }>,
 ): Promise<PickedToClear> {
   const some = (isBegun: boolean, when: string) => `(
     SELECT process.process_instance_id, process.process_id, process.definition_version, process.ended_at_epoch_ms, process.deleted_at_epoch_ms, process.clearing_began
     FROM ${processes} AS process
-    WHERE process.observation = 'deleted' AND NOT process.deletion_held AND process.clearing_began = ${String(isBegun)} ${when} ${only === null ? "" : "AND process.process_instance_id = $3"}
+    WHERE process.observation = 'deleted' AND NOT process.deletion_held AND process.clearing_began = ${String(isBegun)} ${when} ${only !== null ? "AND process.process_instance_id = $3" : except.length === 0 ? "" : "AND process.process_instance_id <> ALL($3::bytea[])"}
     ORDER BY process.clearing_began, process.deleted_at_epoch_ms LIMIT $2
   )`;
   const picked = inForce === null ? some(false, "") : [
@@ -95,7 +96,7 @@ export async function pickInstancesToClear(
       FROM (${picked}) AS picked
       LEFT JOIN bpmn_platform.version_history_days AS kept ON kept.process_id = picked.process_id AND kept.version = picked.definition_version
     `,
-    values: [inForce?.defaultDays ?? null, limit, ...only === null ? [] : [Buffer.from(only, "hex")]],
+    values: [inForce?.defaultDays ?? null, limit, ...only !== null ? [Buffer.from(only, "hex")] : except.length === 0 ? [] : [keyBytes(except)]],
   });
   const found = rows.map(({ key, is_begun: isBegun, is_due: isDue, behind_ms: behindMs }) => ({ key: key as string, isBegun: isBegun === true, isDue: isDue === true, behindMs: Number(behindMs) }));
   const whole = found.filter(({ isBegun }) => !isBegun).slice(0, limit);

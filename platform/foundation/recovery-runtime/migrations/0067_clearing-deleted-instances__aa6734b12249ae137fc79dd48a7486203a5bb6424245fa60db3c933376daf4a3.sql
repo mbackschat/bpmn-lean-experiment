@@ -66,6 +66,9 @@ CREATE INDEX operate_sent_commands_named_idx
 -- The actions of one instance are looked up when it is deleted.
 CREATE INDEX work_actions_host_idx ON bpmn_platform.work_actions (hosting_process_instance_id);
 CREATE INDEX work_completions_host_idx ON bpmn_platform.work_completions (hosting_process_instance_id);
+-- And those without an answer among them, without reading the others of an instance that has very many.
+CREATE INDEX operate_incident_actions_open_host_idx
+  ON bpmn_platform.operate_incident_actions (hosting_process_instance_id) WHERE state IN ('reserved', 'submitting', 'indeterminate');
 
 -- Fifty instances may go each second. PostgreSQL clears up a table by itself only after a part of ALL its rows changed, 20 % unless it is told,
 -- and until then the old rows lie between those that are read.
@@ -86,6 +89,11 @@ BEGIN
   END LOOP;
 END
 $migration$;
+
+-- The second record of an entry is never changed, so PostgreSQL would look at the table only after a fifth of it is new, and until then no index alone
+-- answers for an entry. Whether the two records agree about an instance is asked of the indexes alone.
+ALTER TABLE bpmn_platform.audit_work_events SET (autovacuum_vacuum_insert_scale_factor = 0.01);
+ALTER TABLE bpmn_platform.audit_incident_events SET (autovacuum_vacuum_insert_scale_factor = 0.01);
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;

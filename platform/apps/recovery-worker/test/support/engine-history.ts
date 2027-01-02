@@ -6,10 +6,11 @@ import { processPublication } from "../../../../modules/operate/test/support/pro
 
 /**
  * What the engine tells of a history: `complete`; `late`, of which it has only what follows the step after the first; `paused` while it does not
- * read an earlier part; `broken` for one that contradicts itself, and `brokenSteps` for one whose steps alone do; `openAfterEnd` for one that
+ * read an earlier part, and `unreadSteps` while it does not read the steps alone; `endedOutside` for one that somebody ended in
+ * Temporal and that can be read no more; `broken` for one that contradicts itself, and `brokenSteps` for one whose steps alone do; `openAfterEnd` for one that
  * begins one more step as the instance ends, and never ends it.
  */
-export type EngineHistory = "complete" | "late" | "paused" | "broken" | "brokenSteps" | "openAfterEnd";
+export type EngineHistory = "complete" | "late" | "paused" | "unreadSteps" | "endedOutside" | "broken" | "brokenSteps" | "openAfterEnd";
 
 export type HistoryAnswer = Readonly<{ revision: number | null; execution: ExecutionPublicationResult; occurrences: FlowNodeOccurrencePublicationResult }>;
 
@@ -19,6 +20,8 @@ export function historyAnswer(
 ): HistoryAnswer {
   const revision = steps + (hasEnded ? 1 : 0);
   const paused = { kind: "unavailable", paused: true } as const;
+  const endedOutside = { kind: "unavailable", stopped: "endedOutsideEngine" } as const;
+  if (history === "endedOutside") return { revision, execution: endedOutside, occurrences: endedOutside };
   if (history === "paused") return { revision, execution: paused, occurrences: paused };
   if (history === "late" && afterRevision < 2) {
     const gap = { kind: "gap", retainedAfterRevision: 2, early: true } as const;
@@ -45,7 +48,7 @@ export function historyAnswer(
           : { revision, state: { kind: "state", instanceId: processInstanceId, status, logicalTimeMs: 0, variables: [], scopes: [], openWaits: [] } },
       },
     },
-    occurrences: history === "broken" || history === "brokenSteps" ? broken : {
+    occurrences: history === "unreadSteps" ? paused : history === "broken" || history === "brokenSteps" ? broken : {
       kind: "available",
       page: {
         ...page,

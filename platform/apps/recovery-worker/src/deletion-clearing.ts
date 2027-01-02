@@ -12,7 +12,7 @@ import { dropLeases, readingRows } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceRows } from "@bpmn-lean/platform-recovery-runtime";
 import { bringWorkBack, removeWorkRegistrations, settleWorkRecords, workRegistrationTables, workRows } from "@bpmn-lean/platform-work";
 
-import { obstaclesOf } from "./deletion-decision.js";
+import { holdBackFor, obstaclesOf } from "./deletion-decision.js";
 import type { PickOfInstances } from "./deletion-decision.js";
 import { RecoveryWorkerFamily } from "./family-loops.js";
 
@@ -41,6 +41,8 @@ export const clearedTables: readonly string[] = [...rowsInOrder(null).flatMap(({
 export type Cleared = Readonly<{
   /** How many instances are gone whole, came back, and were held back. */
   cleared: number; cameBack: number; heldBack: number;
+  /** Those of which the log is to say that their entries disagree. */
+  disagreeing: readonly string[];
   rows: number;
   /** Whether more may be found at once. */
   hasMore: boolean;
@@ -84,9 +86,9 @@ class Budget {
  * than its share is left begun and goes on the next time, while the others beside it go whole. Where the deletion is off, or the version of an instance keeps
  * it longer by now, one that was not begun comes back as it was. `retentionMs` is for how long Temporal keeps an ended Run, `null` where nobody knows.
  */
-export async function clearDeletions(session: Session, { only, onPicked, retentionMs }: PickOfInstances & Readonly<{ retentionMs: number | null }>): Promise<Cleared> {
+export async function clearDeletions(session: Session, { only, except, onPicked, retentionMs }: PickOfInstances & Readonly<{ retentionMs: number | null }>): Promise<Cleared> {
   const inForce = await readDeletionInForce(session);
-  const { begun, whole, behindMs } = await pickInstancesToClear(session, { inForce, limit: clearedAtOnce.instances, only });
+  const { begun, whole, behindMs } = await pickInstancesToClear(session, { inForce, limit: clearedAtOnce.instances, only, except });
   onPicked([...begun, ...whole].map(({ key }) => key));
   const budget = new Budget();
   let [cleared, heldBack] = [0, 0];
@@ -107,10 +109,14 @@ export async function clearDeletions(session: Session, { only, onPicked, retenti
   const back = whole.filter(({ isDue }) => inForce === null || !isDue);
   if (back.length > 0) await bringBack(session, back);
   const due = whole.filter((instance) => !back.includes(instance));
+  let disagreeing: readonly string[] = [];
   const isForOthers = begun.length < begunAtMost || budget.rows >= leastForOthers;
   if (due.length > 0 && isForOthers) {
-    const ready = await withoutObstacles(session, due);
-    heldBack += due.length - ready.length;
+    const held = await obstaclesOf(session, due.map(({ key }) => key), true);
+    // On these somebody acted while it was decided on them. They stay deleted for everybody.
+    disagreeing = await holdBackFor(session, held);
+    const ready = due.flatMap(({ key }) => held.has(key) ? [] : [key]);
+    heldBack += held.size;
     if (ready.length > 0) {
       await emptyNotes(session, ready);
       const finished = await clearRows(session, ready, budget, retentionMs);
@@ -127,7 +133,7 @@ export async function clearDeletions(session: Session, { only, onPicked, retenti
     await settleWorkRecords(session, -back.length);
   }
   return {
-    cleared, cameBack: back.length, heldBack, rows: clearedAtOnce.rows - budget.rows,
+    cleared, cameBack: back.length, heldBack, disagreeing, rows: clearedAtOnce.rows - budget.rows,
     hasMore: left > 0 || whole.length === clearedAtOnce.instances || begun.length === clearedAtOnce.instances || (due.length > 0 && !isForOthers),
     keepsUp: behindMs <= behindAtMostMs && left < begunAtMost,
   };
@@ -167,13 +173,4 @@ async function bringBack(session: Session, instances: readonly InstanceToClear[]
   await withdrawNotes(session, keys);
   await bringOperateBack(session, keys);
   await bringWorkBack(session, keys);
-}
-
-/** The instances on which nobody acted while it was decided on them. The others are held back, and stay deleted for everybody. */
-async function withoutObstacles(session: Session, instances: readonly InstanceToClear[]): Promise<readonly string[]> {
-  const keys = instances.map(({ key }) => key);
-  const held = await obstaclesOf(session, keys, true);
-  if (held.size === 0) return keys;
-  await holdBack(session, [...held].map(([key, obstacle]) => ({ key, obstacle })));
-  return keys.filter((key) => !held.has(key));
 }

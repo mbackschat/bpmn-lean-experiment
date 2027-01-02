@@ -40,7 +40,12 @@ const earlier = `
   );
   CREATE TABLE bpmn_platform.operate_incident_action_audit_source_head (singleton PRIMARY KEY, head);
   CREATE TABLE bpmn_platform.operate_incident_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
-  CREATE TABLE bpmn_platform.operate_engine_population (older_since_epoch_ms);
+  CREATE TABLE bpmn_platform.operate_engine_population (
+    revision, looked_at_epoch_ms, first_run_id, recorded_at_epoch_ms, same_since_epoch_ms, seen_run_started_at_epoch_ms, seen_history_length, seen_at_epoch_ms, older_since_epoch_ms
+  );
+  CREATE TABLE bpmn_platform.operate_instance_releases (release_id PRIMARY KEY, actor_id, recorded_at_epoch_ms, first_run_id, temporal_put_back, instances);
+  CREATE TABLE bpmn_platform.operate_released_instances (process_instance_id BLOB PRIMARY KEY, release_id, cause, unknown_since_epoch_ms, last_read_at_epoch_ms);
+  CREATE TABLE bpmn_platform.operate_released_instance_watch (process_instance_id BLOB PRIMARY KEY, asks_at_epoch_ms, running_since_epoch_ms, answered_at_epoch_ms);
   CREATE TABLE bpmn_platform.operate_execution_publications (
     process_instance_id BLOB PRIMARY KEY, identity_json, status, head_revision, producer_head_revision, current_json, current_process_status, current_stopped, stop_noticed_at_epoch_ms
   );
@@ -71,7 +76,7 @@ const earlier = `
 
 const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
-  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "is_released", "has_stored_end", "lies_around", "has_part", "reading_owed",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
@@ -125,7 +130,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
       for (const row of arrays[0]!.keys()) {
         database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
-      statement = statement.replace(/unnest\([^)]*\)/u, "temp.given").replace(/= ANY \(\$\d+[^)]*\)/u, "IN (SELECT c0 FROM temp.given)");
+      statement = statement.replace(/unnest\(\$\d+\) AS (\w+)$/u, "(SELECT c0 AS $1 FROM temp.given)").replace(/unnest\([^)]*\)/u, "temp.given").replace(/= ANY ?\(\$\d+[^)]*\)/u, "IN (SELECT c0 FROM temp.given)");
     }
     const prepared = database.prepare(statement);
     if (!/^\s*(?:SELECT|WITH)|RETURNING/u.test(statement) || /^\s*WITH[\s\S]*\bUPDATE bpmn/u.test(statement)) return { rows: [], rowCount: Number(prepared.run(parameters).changes) };
@@ -168,6 +173,7 @@ function asSqlite(value: unknown): SQLInputValue {
 function inSqlite(text: string): string {
   return text
     // PostgreSQL gives 64 bits as text, and a cast column keeps its name.
+    .replaceAll("::bigint::text", "::bigint")
     .replaceAll(/^(\s*(?:[a-z_]+\.)?([a-z_]+)::text)(?=,?$)/gmu, "$1 AS $2")
     .replaceAll(/\b((?:[a-z_]+\.)?[a-z_]+)::text\b/gu, "CAST($1 AS TEXT)")
     // SQLite takes no NULL as a limit, and reads a negative one as none.
@@ -180,6 +186,8 @@ function inSqlite(text: string): string {
     .replaceAll(" OFFSET 0)", ")")
     .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
     .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
+    // A list of a row, which only a release has that is asked for twice, as its first value alone.
+    .replaceAll(/\bARRAY\(\s*SELECT\b/gu, "(SELECT")
     .replaceAll(/= ANY \(\(SELECT ARRAY\[('[^']*')\]\)\)/gu, "= $1")
     .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(").replaceAll("jsonb_build_array(", "json_array(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
