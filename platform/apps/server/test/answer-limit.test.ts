@@ -39,6 +39,23 @@ test("a request whose work gets no answer is answered in time, and its work goes
   assert.equal(failures.reports.length, 1);
 });
 
+test("a request that has words of its own for it is told after four fifths of the limit, and every other one has all of it", async () => {
+  const failures = recordingInternalFailures();
+  const limitMs = 500;
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example", reportInternalFailure: failures.reporter, answerLimitMs: limitMs,
+    unanswered: (request) => request.method === "PUT" ? new Response("open", { status: 503 }) : null,
+    routes: [async () => {
+      await new Promise((resolve) => setTimeout(resolve, limitMs * 0.9));
+      return new Response("done");
+    }],
+  });
+  await withListeningServer(server, async (port) => {
+    const told = await Promise.all([send(port, "PUT", ["x"]), send(port, "GET")]);
+    assert.deepEqual(told.map(({ status, body }) => [status, body]), [[503, "open"], [200, "done"]]);
+  });
+});
+
 test("a failure that comes after the answer is reported", async () => {
   const failures = recordingInternalFailures();
   const late = new Error("late");

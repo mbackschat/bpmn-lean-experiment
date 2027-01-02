@@ -556,7 +556,7 @@ export class BpmnEngineGatewayRuntime {
     });
     if (this.#runtime.host.taskQueue !== options.temporalTaskQueue) throw new TypeError("engineHostRuntime must serve temporalTaskQueue");
     const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };
-    // What begins an instance keeps the whole time of its request, at the end of which it has an answer of its own, and the same request again is safe.
+    // What begins an instance is ended by nobody here: its request has an answer of its own for that, and goes on, since the same request again is safe.
     const context = gatewayContext(options, host, options.profileRelations);
     const asked = askedForPerson(host, options.inPersonsTime ?? withoutPerson);
     this.gateway = new BpmnEngineGateway({ ...options, host });

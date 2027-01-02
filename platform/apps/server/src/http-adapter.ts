@@ -35,7 +35,10 @@ export type PlatformHttpRoute = (
  */
 export const defaultAnswerLimitMs = 30_000;
 
-/** What a request is told that got no answer in time, `null` for one of an entry that has no words of its own for that. */
+/**
+ * What a request is told that got no answer in time, `null` for one of an entry that has no words of its own for that. One that has is
+ * told after `engineShare` of its limit, as whoever waits for anything else of the engine.
+ */
 export type UnansweredReply = (request: Request) => Response | null;
 
 /** Told of each request that was refused before any route saw it, by the kind of fault alone, since its address is the sender's choice. */
@@ -177,7 +180,7 @@ async function serveIncomingRequest(
       error,
     });
   };
-  let request: Request | undefined;
+  let unansweredResponse: Response | null = null;
   let body: RequestBody | null = null;
   try {
     const url = requestUrl(publicOrigin, incoming.url ?? "/");
@@ -188,8 +191,8 @@ async function serveIncomingRequest(
     }
     body = isRead(incoming.method) ? null : requestBody(incoming);
     const asked = createFetchRequest(url, incoming, body, signal, personal?.signIn.ownHeaders ?? noHeaders);
-    request = asked;
-    const response = await answerWithin(answerLimitMs, requestTime, incoming, () => answerOf(openRoutes, personal, asked, incoming, outgoing), report)
+    unansweredResponse = unansweredReply(asked);
+    const response = await answerWithin(answerLimitMs, unansweredResponse === null ? 1 : engineShare, requestTime, incoming, () => answerOf(openRoutes, personal, asked, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     body?.discard();
     await writeFetchResponse(incoming, response, outgoing, over);
@@ -202,8 +205,7 @@ async function serveIncomingRequest(
       }
       return;
     }
-    const unansweredResponse = isUnanswered(error) && request !== undefined ? unansweredReply(request) : null;
-    const response = unansweredResponse ?? errorResponse(
+    const response = isUnanswered(error) && unansweredResponse !== null ? unansweredResponse : errorResponse(
       500,
       PublicApiErrorCode.InternalFailure,
       isUnanswered(error) ? "The request got no answer in time. It may still take effect." : "Internal server error.",
@@ -236,12 +238,13 @@ async function answerOf(
 }
 
 /**
- * What `work` answers, or a failure once the server took nothing more of the request for `limitMs` and waits for none of it.
+ * What `work` answers, or a failure once the server took nothing more of the request for `share` of `limitMs` and waits for none of it.
  * Nothing is taken back then: the work goes on and records what comes of it, as the services do for an answer that is late, and
  * a failure of it is reported.
  */
 async function answerWithin(
   limitMs: number,
+  share: number,
   requestTime: RequestTime,
   incoming: IncomingMessage,
   answer: () => Promise<Response | null>,
@@ -259,7 +262,7 @@ async function answerWithin(
       // (`Server.requestTimeout`). One that no route reads at the moment does not flow, and has this limit.
       if (incoming.readableFlowing === true && !incoming.readableEnded && !incoming.destroyed) begin();
       else expire();
-    }, limitMs);
+    }, limitMs * share);
   };
   begin();
   incoming.on("data", begin).on("end", begin);
