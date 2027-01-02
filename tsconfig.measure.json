@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.platform-postgresql-harness.json",
+  "include": ["platform/foundation/bpmn-definition-projection/src/bpmn-moddle-types.d.ts", "platform/apps/recovery-worker/measure-deletion-decision.ts"],
+  "exclude": []
+}
