@@ -43,7 +43,7 @@ for (const [name, wrong, sentence] of [
   ["checked as a whole", { PLATFORM_PUBLIC_ORIGIN: `http://runtime:${marker}@host` }, "PLATFORM_PUBLIC_ORIGIN must be an absolute HTTP or HTTPS origin without credentials, path, query, or fragment"],
   ["holding a list", { PLATFORM_FAKE_ACTOR_GROUPS_JSON: `["${marker}"` }, "PLATFORM_FAKE_ACTOR_GROUPS_JSON must be a strict JSON array"],
   ["holding the missing engine deployment", { PLATFORM_ENGINE_DEPLOYMENT_JSON: undefined }, "PLATFORM_ENGINE_DEPLOYMENT_JSON is required"],
-  ["holding a wrong engine deployment", { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, profiles: marker }) }, "engine deployment.profiles must be a JSON object"],
+  ["holding a wrong engine deployment", { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, profiles: marker }) }, "PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles must be a JSON object"],
 ] as const) {
   test(`a setting ${name} is told in its own sentence`, async () => {
     assert.equal(await toldBy(runPlatformServer({ ...environment, ...wrong })), `${sentence}\n`);
@@ -72,7 +72,7 @@ test("no setting's sentence quotes its value or takes a second line, whatever th
   ];
   for (const settings of wrong) {
     const line = await toldBy(runPlatformServer({ ...environment, ...settings }));
-    assert.match(line, /^(?:PLATFORM_[A-Z_]+|engine deployment|profile 1 of engine deployment\.profiles):? [^\n]+\n$/u, JSON.stringify(settings));
+    assert.match(line, /^(?:profile 1 of )?PLATFORM_[A-Z_]+(?:\.profiles)?:? [^\n]+\n$/u, JSON.stringify(settings));
     assert.equal(line.includes(marker), false, line);
   }
 });

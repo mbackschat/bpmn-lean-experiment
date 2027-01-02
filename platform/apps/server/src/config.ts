@@ -1,3 +1,5 @@
+import { isIPv6 } from "node:net";
+
 import {
   decodeEngineDeployment,
   EngineDeploymentError,
@@ -110,7 +112,7 @@ export function readPlatformServerConfig(
     publicOrigin: readNonemptyString(
       environment,
       "PLATFORM_PUBLIC_ORIGIN",
-      `http://${host}:${port}`,
+      `http://${isIPv6(host) ? `[${host}]` : host}:${port}`,
     ),
     dataDirectory: readNonemptyString(
       environment,
