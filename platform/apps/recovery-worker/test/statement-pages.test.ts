@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { literalOf } from "./support/general-plan.ts";
 import { grownPages, itemsGiven, withItemsOf } from "./support/statement-pages.ts";
 
 const asked = (...values: readonly unknown[]) => ({ text: "SELECT", values });
@@ -24,4 +25,10 @@ test("a statement is held to what it read for as many items, or for the nearest 
   assert.deepEqual(grownPages(before, new Map([[0, 620]])), { items: 0, pages: 620, earlier: [0, 104] });
   assert.deepEqual(grownPages(before, new Map([[2, 500]])), { items: 2, pages: 500, earlier: [3, 9] });
   assert.deepEqual([grownPages(new Map(), new Map([[0, 20]])), grownPages(new Map(), new Map([[0, 21]]))], [null, { items: 0, pages: 21, earlier: null }]);
+});
+
+test("a value is written into a statement as PostgreSQL reads it", () => {
+  assert.deepEqual([null, undefined, 7, true, "it's", "a\\b", Buffer.from("key"), [], ["a", null, "b\"c", "d\\e"], [Buffer.from("k")]].map(literalOf), [
+    "NULL", "NULL", "'7'", "'true'", "'it''s'", " E'a\\\\b'", " E'\\\\x6b6579'", "'{}'", " E'{\"a\",NULL,\"b\\\\\"c\",\"d\\\\\\\\e\"}'", " E'{\"\\\\\\\\x6b\"}'",
+  ]);
 });

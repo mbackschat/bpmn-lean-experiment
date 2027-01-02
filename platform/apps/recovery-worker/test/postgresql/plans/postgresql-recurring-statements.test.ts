@@ -1,5 +1,6 @@
 /**
- * What a recovery Worker asks the database again and again reads no more when more instances are open. The Worker itself runs here with all its
+ * What a recovery Worker asks the database again and again reads no more when more instances are open, neither with a plan for its values nor with the one for
+ * all values, which PostgreSQL may take for it as the Worker's connections keep their plans. The Worker itself runs here with all its
  * families, so a statement that is added later is held to this as soon as a family sends it.
  */
 import assert from "node:assert/strict";
@@ -12,6 +13,7 @@ import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesS
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { explainGenerally } from "../../support/general-plan.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
 import { grownPages, itemsGiven, withItemsOf } from "../../support/statement-pages.ts";
 import type { PagesRead } from "../../support/statement-pages.ts";
@@ -34,6 +36,11 @@ const [few, many] = [6_000, 24_000];
  * much more as there would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
  */
 const planned = 450_000;
+/** For which values PostgreSQL plans a statement: each time for its own, or once for all there may be. */
+const plannedFor = { ownValues: "a plan for its values", allValues: "the one plan for all values" } as const;
+type PlannedFor = typeof plannedFor[keyof typeof plannedFor];
+const waysToPlan = [plannedFor.ownValues, plannedFor.allValues] as const;
+type PagesByStatement = ReadonlyMap<string, PagesRead>;
 const p = "bpmn_platform";
 const tables = [...tablesOfOne, "operate_execution_publications", "operate_flow_node_occurrence_publications", "operate_step_contributions"];
 
@@ -57,11 +64,12 @@ if (baseUrl === undefined) {
   });
   after(drop);
 
-  const pagesOf = async (session: PostgresqlSession, query: PostgresqlQuery, open: number): Promise<number> => {
+  const pagesOf = async (session: PostgresqlSession, query: PostgresqlQuery, open: number, way: PlannedFor): Promise<number> => {
     await session.query({ text: `SAVEPOINT explained; SET LOCAL seq_page_cost = ${String(planned / open)}; SET LOCAL effective_cache_size = 1; SET LOCAL jit = off` });
-    const { rows: [row] } = await session.query({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });
+    const explained = way === plannedFor.allValues ? await explainGenerally(session, "ANALYZE, BUFFERS", query)
+      : ((await session.query({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` })).rows[0]!["QUERY PLAN"] as [unknown])[0];
     await session.query({ text: "ROLLBACK TO SAVEPOINT explained" });
-    const [{ Plan: plan }] = row!["QUERY PLAN"] as [{ Plan: Readonly<Record<string, number>> }];
+    const { Plan: plan } = explained as { Plan: Readonly<Record<string, number>> };
     return ["Shared Hit Blocks", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks"].reduce((pages, kind) => pages + plan[kind]!, 0);
   };
 
@@ -72,9 +80,9 @@ if (baseUrl === undefined) {
 
   /**
    * Runs the Worker until each family has asked twice and each statement of `earlier` has come again, and returns the most pages that each of its
-   * statements read, by how many items it was given, which are as many as `earlier` where it can be. One that did not come again would be held to nothing.
+   * statements read with each kind of plan, by how many items it was given, which are as many as `earlier` where it can be. One that did not come again would be held to nothing.
    */
-  const pagesRead = async (action: number, open: number, earlier: ReadonlyMap<string, PagesRead> = new Map()): Promise<ReadonlyMap<string, PagesRead>> => {
+  const pagesRead = async (action: number, open: number, earlier: PagesByStatement = new Map()): Promise<Readonly<Record<PlannedFor, PagesByStatement>>> => {
     await moveSource(3_600_000);
     await runtime.transaction(async (session) => {
       for (const text of [
@@ -104,7 +112,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: `UPDATE pg_class SET reltuples = reltuples * ${String(planned / open)} WHERE relnamespace = '${p}'::regnamespace AND relkind IN ('r', 'i') AND reltuples >= ${String(open / 2)}` });
     assert.equal((await lists.candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 1_000)).length, 0, "the steps of the copies are not counted");
 
-    const most = new Map<string, Map<number, number>>();
+    const most = { [plannedFor.ownValues]: new Map<string, Map<number, number>>(), [plannedFor.allValues]: new Map<string, Map<number, number>>() };
     const asked = new Map<string, number>();
     const watched = (session: PostgresqlSession): PostgresqlSession => ({
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
@@ -115,8 +123,12 @@ if (baseUrl === undefined) {
         // Explaining takes as long as the statement, and the turn would never rest if each of its readings took so much longer.
         if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) {
           const comparable = withItemsOf(query, earlier.get(query.text));
-          const [items, pages, read] = [itemsGiven(comparable), await pagesOf(session, comparable, open), most.get(query.text) ?? new Map<number, number>()];
-          most.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
+          const items = itemsGiven(comparable);
+          for (const way of waysToPlan) {
+            if (way === plannedFor.allValues && (times > 2 || query.plannedAnew === true)) continue;
+            const [pages, read] = [await pagesOf(session, comparable, open, way), most[way].get(query.text) ?? new Map<number, number>()];
+            most[way].set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
+          }
         }
         return await session.query<Row>(query);
       },
@@ -143,7 +155,7 @@ if (baseUrl === undefined) {
       report: ({ family }) => { batches.set(family, (batches.get(family) ?? 0) + 1); },
     });
     let ended: unknown = null;
-    const missing = (): readonly string[] => [...earlier.keys()].filter((text) => !most.has(text));
+    const missing = (): readonly string[] => [...earlier.keys()].filter((text) => !most[plannedFor.ownValues].has(text));
     worker.run().catch((error: unknown) => { ended = error; });
     // A Worker left running keeps the process of a failed test alive until somebody stops it.
     try {
@@ -162,24 +174,33 @@ if (baseUrl === undefined) {
     await seedInPortions({ first: 1, last: few - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
     const before = await pagesRead(1, few);
     await seedInPortions({ first: few, last: many - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
-    const after = await pagesRead(2, many, before);
+    const after = await pagesRead(2, many, before[plannedFor.ownValues]);
     for (const [what, part] of [
       ["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"], ["the news", withoutAttemptSql(dueReadingsSql("news"), readingFamily)],
       ["what is to be read again", withoutAttemptSql(dueReadingsSql("again"), readingFamily)], ["what had no answer", unsettledReadingsSql(readingFamily)], ["the histories", historyBacklogSql()],
       ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`],
     ] as const) {
-      for (const pages of [before, after]) assert.ok([...pages.keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
+      for (const pages of [before, after]) assert.ok([...pages[plannedFor.ownValues].keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
     }
-    const grown = [...after].flatMap(([text, pages]) => {
-      const more = grownPages(before.get(text) ?? new Map(), pages);
-      return more === null ? [] : [[text, more] as const];
-    });
     const short = (text: string): string => text.replaceAll(/\s+/gu, " ").trim().slice(0, 300);
-    context.diagnostic(`${String(after.size)} statements; those that read more: ${JSON.stringify(grown.map(([text, more]) => [more, short(text)]))}`);
-    context.diagnostic(`pages by items given, before and after: ${JSON.stringify([...after].filter(([, pages]) => [...pages.keys()].some((items) => items > 0)).map(([text, pages]) => [short(text).slice(0, 60), [...before.get(text) ?? []], [...pages]]))}`);
     const reasons = Object.keys(mayReadMore);
-    assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, { items, pages, earlier }]) =>
-      `${earlier === null ? "not sent" : `${String(earlier[1])} pages for ${String(earlier[0])} items`} beside ${String(few)} open instances and ${String(pages)} for ${String(items)} beside ${String(many)}: ${text}`), []);
-    assert.deepEqual(reasons.filter((part) => !grown.some(([text]) => text.includes(part))), [], "a statement that does not read more needs no reason");
+    for (const way of waysToPlan) {
+      const grown = [...after[way]].flatMap(([text, pages]) => {
+        const more = grownPages(before[way].get(text) ?? new Map(), pages);
+        return more === null ? [] : [[text, more] as const];
+      });
+      context.diagnostic(`${way}: ${String(after[way].size)} statements; those that read more: ${JSON.stringify(grown.map(([text, more]) => [more, short(text)]))}`);
+      context.diagnostic(`${way}: pages by items given, before and after: ${JSON.stringify([...after[way]].filter(([, pages]) => [...pages.keys()].some((items) => items > 0)).map(([text, pages]) => [short(text).slice(0, 60), [...before[way].get(text) ?? []], [...pages]]))}`);
+      assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, { items, pages, earlier }]) =>
+        `${earlier === null ? "not sent" : `${String(earlier[1])} pages for ${String(earlier[0])} items`} beside ${String(few)} open instances and ${String(pages)} for ${String(items)} beside ${String(many)}, with ${way}: ${text}`), []);
+      assert.deepEqual(reasons.filter((part) => !grown.some(([text]) => text.includes(part))), [], "a statement that does not read more needs no reason");
+    }
+    // One that goes through a table beside few instances, too, has not grown and still reads too much.
+    const [own, general] = waysToPlan.map((way) => after[way]) as [PagesByStatement, PagesByStatement];
+    assert.ok(general.size > 100, "hardly any statement was asked with the one plan for all values");
+    assert.deepEqual([...general].flatMap(([text, pages]) => {
+      const more = grownPages(own.get(text) ?? new Map(), pages);
+      return more === null ? [] : [`${String(more.pages)} pages for ${String(more.items)} items with ${plannedFor.allValues}, and ${String(more.earlier?.[1])} with ${plannedFor.ownValues}: ${text}`];
+    }), []);
   });
 }
