@@ -53,7 +53,7 @@ function broadcastText(result: Broadcast): SendResultText {
   const facts = [
     ...isReached ? [`${reached}. Counted with them are those whom they reached with Signals of their own.`] : [],
     ...started > 0 ? ["The lists show what began about half a minute later."] : [],
-    ...noLongerWaiting > 0 ? [`${number(noLongerWaiting)} more went on or ended before it came there.`] : [],
+    ...noLongerWaiting > 0 ? [`${number(noLongerWaiting)}${isReached ? " more" : ""} went on or ended before it came there.`] : [],
   ];
   const left = leftOut(result);
   if (left.length > 0) return { title: "Sent, but not everybody took it", tone: "open", text: sentences([...facts, ...left, reachesAgain]) };

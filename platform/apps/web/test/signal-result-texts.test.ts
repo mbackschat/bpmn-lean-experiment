@@ -43,7 +43,7 @@ test("the numbers of a Signal are told one by one, each with its own word for on
 test("a Signal that nobody received is finished, kept for nobody, and proves not that nobody waited", () => {
   const { title, tone, text } = signalResultText(broadcast({ noLongerWaiting: 2 }));
   assert.deepEqual([title, tone], ["Nobody received it", "nothingChanged"]);
-  for (const words of ["2 more went on or ended before it came there.", "no proof that nobody waited", "is not kept for whoever comes to wait later", "the profile bpmn-2.0.2 takes no Signal by its name", "Compare the name with the process model"]) assert.ok(text.includes(words), words);
+  for (const words of [" 2 went on or ended before it came there.", "no proof that nobody waited", "is not kept for whoever comes to wait later", "the profile bpmn-2.0.2 takes no Signal by its name", "Compare the name with the process model"]) assert.ok(text.includes(words), words);
 });
 
 test("a Signal that somebody did not take is no plain success, and nobody is advised to send it again for them alone", () => {
