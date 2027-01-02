@@ -2,9 +2,10 @@
 import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandle, isCancellation, log, proxyActivities, setHandler, sleep, workflowInfo, type SignalDefinition } from "@temporalio/workflow";
 
 import { transportRetry } from "./activity-retry.js";
+import { canonicalBytes } from "./capacity.js";
 import {
-  answerSignal, bitOf, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, standingQuery,
-  storedSignal, turnSignal, wantSignal, wayQuery, keyWorkflowId,
+  answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, inPieces, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, partBytes, standingQuery,
+  storedSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyWorkflowId,
   type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs,
 } from "./intake.js";
 
@@ -57,15 +58,18 @@ interface Lines<Item> {
   /** Sends what waits and may go. */
   readonly go: () => void;
   readonly busy: () => boolean;
-  /** How many Signals are sent and not known to be stored. */
-  readonly underWay: () => number;
+  /** What waits for a receiver that has ended, which hears nothing of it. */
+  readonly drop: (to: string) => void;
   /** What is not known to be stored, by receiver and in order, that under way first. */
   readonly owed: () => readonly (readonly [to: string, items: readonly Item[]])[];
 }
 /** What a line's Signal left unsaid: it goes first again, after a pause where the receiver had no room. */
 interface Left<Item> { readonly rest: readonly Item[]; readonly pauses: boolean }
 
-/** One line to each receiver, whose next Signal leaves only after the one before is stored (rule 1); what waits goes together. Nothing leaves while it `holds`. */
+/**
+ * One line to each receiver, whose next Signal leaves only after the one before is stored (rule 1); what waits goes together, up to `partBytes.signal`.
+ * Nothing leaves while it `holds`.
+ */
 function lines<Item>(send: (to: string, items: readonly Item[]) => Promise<Left<Item>>, holds: () => boolean): Lines<Item> {
   const [waiting, sent, pauses, paused] = [new Map<string, Item[]>(), new Map<string, readonly Item[]>(), new Map<string, number>(), new Set<string>()];
   const run = async (to: string, items: readonly Item[]): Promise<void> => {
@@ -86,7 +90,7 @@ function lines<Item>(send: (to: string, items: readonly Item[]) => Promise<Left<
       if (sent.has(to) || paused.has(to)) continue;
       // Behind the others, so that no receiver with much to hear goes before all.
       waiting.delete(to);
-      const now = items.splice(0, inOneSignal);
+      const now = items.splice(0, within(items, inOneSignal, partBytes.signal));
       if (items.length > 0) waiting.set(to, items);
       sent.set(to, now);
       void run(to, now);
@@ -102,30 +106,73 @@ function lines<Item>(send: (to: string, items: readonly Item[]) => Promise<Left<
     },
     go,
     busy: () => waiting.size + sent.size > 0,
-    underWay: () => sent.size,
+    drop: (to) => { waiting.delete(to); },
     owed: () => [...new Set([...sent.keys(), ...waiting.keys()])].map((to) => [to, [...new Set([...sent.get(to) ?? [], ...waiting.get(to) ?? []])]] as const),
   };
 }
 
+/** How many of `items` are at most `most` and `bytes` together, at least one. */
+function within(items: readonly unknown[], most: number, bytes: number): number {
+  let [count, sum] = [0, 2];
+  for (const item of items) {
+    sum += canonicalBytes(item) + 1;
+    if (count > 0 && (count >= most || sum > bytes)) break;
+    count += 1;
+  }
+  return count;
+}
+/** The first of what a Run owes, by receiver, that are at most `most` and `bytes` together (rule 3): the rest is dropped, and who misses it asks again. */
+function handedOn<Item>(owed: readonly (readonly [to: string, items: readonly Item[]])[], most: number, bytes: number): readonly (readonly [to: string, items: readonly Item[]])[] {
+  const taken: (readonly [string, readonly Item[]])[] = [];
+  let [count, left] = [most, bytes - 2];
+  for (const [to, items] of owed) {
+    left -= canonicalBytes(to) + 5;
+    const fits = items.slice(0, within(items, count, left));
+    const size = canonicalBytes(fits);
+    if (count <= 0 || size > left) break;
+    taken.push([to, fits]);
+    [count, left] = [count - fits.length, left - size];
+  }
+  return taken;
+}
+
 type Put = EntriesMessage["puts"][number];
 
-/** The entries and removals that a signpost may still owe its children as its Run ends. */
-const passedAtMost = 500;
+/** The entries of a part and their bytes, by which it divides and ends its Run (rules 19 and 30). */
+class Entries {
+  readonly #held = new Map<string, HeldEntry>();
+  bytes = 2;
+  constructor(entries: readonly HeldEntry[]) { for (const entry of entries) this.set(entry); }
+  get size(): number { return this.#held.size; }
+  get(key: string): HeldEntry | undefined { return this.#held.get(key); }
+  all(): readonly HeldEntry[] { return [...this.#held.values()]; }
+  set(entry: HeldEntry): void { this.delete(entryKey(entry)); this.#held.set(entryKey(entry), entry); this.bytes += canonicalBytes(entry) + 1; }
+  delete(key: string): void { const held = this.#held.get(key); if (held !== undefined) { this.#held.delete(key); this.bytes -= canonicalBytes(held) + 1; } }
+  /** Only what is later replaces or removes an entry (rule 18). */
+  take({ puts, removals }: EntriesMessage): void {
+    for (const { entry } of puts) if ((this.get(entryKey(entry))?.revision ?? -1) < entry.revision) this.set(entry);
+    for (const removal of removals) if ((this.get(entryKey(removal))?.revision ?? Infinity) < removal.revision) this.delete(entryKey(removal));
+  }
+}
 
 export async function runIntakePart(args: PartArgs): Promise<void> {
   const { limits } = args;
   const id = workflowInfo().workflowId;
-  const entries = new Map<string, HeldEntry>(args.entries.map((entry) => [entryKey(entry), entry]));
+  const entries = new Entries(args.entries);
   let { children, nextId, cleared } = args;
-  /** What stands in the way of the next Run: the hand-over of a division. */
-  let dividing: { readonly children: NonNullable<PartArgs["children"]>; readonly owed: Map<number, readonly [string, HeldEntry]>; readonly opened: Set<string> } | null = null;
+  /** A division: what the children have not confirmed, each number with the entry it is for, and which of them are open. */
+  interface Dividing { children: NonNullable<PartArgs["children"]>; readonly owed: Map<number, string>; readonly opened: Set<string>; readonly closed: Set<string> }
+  let dividing = ((was): Dividing | null => was === undefined ? null : { children: was.children, owed: new Map(was.owed), opened: new Set(was.opened), closed: new Set() })(args.dividing);
 
-  /** The rate of entries and of looks with a key, over a minute (rule 19). */
+  /** The rate of entries and of looks with a key, over a minute (rule 19), and of whom the last entries were: a busy part may hold few. */
   let [since, count, isBusy] = [args.counted?.since ?? Date.now(), args.counted?.count ?? 0, false];
+  const recent: Pick<HeldEntry, "key" | "instance">[] = [];
+  /** From where on it is too full; more after a division that no bit would have helped. */
+  let [most, mostBytes] = [limits.most, partBytes.most as number];
   /** What the server suggested as the last Signal came: no condition may read that (`workflow-host.ts`, `mustEnd`). */
   let mustEnd = false;
-  /** The words that the last Run left count twice each, as they are sent and as they are stored: they bring the end of this one no nearer. */
-  const line = (limits.runEvents ?? 0) + 2 * ((args.owed?.words.length ?? 0) + (args.owed?.passes.length ?? 0));
+  /** What the last Run left counts twice for each Signal, as it is sent and as it is stored: it brings the end of this one no nearer. */
+  const line = (limits.runEvents ?? 0) + 2 * ((args.owed?.words.length ?? 0) + (args.owed?.passes.length ?? 0) + (args.dividing === undefined ? 0 : 6));
   let taken = 0;
   const counts = (more: number): void => {
     const { continueAsNewSuggested, historyLength } = workflowInfo();
@@ -138,10 +185,8 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
     count += more;
   };
 
-  /** What a signpost may still have to pass on and end its Run: beyond that it would carry too much, and goes on sending. */
-  const isHeavy = (): boolean => passes.owed().reduce((sum, [, messages]) => sum + messages.reduce((all, { puts, removals }) => all + puts.length + removals.length, 0), 0) > passedAtMost;
-  /** Rule 3, second wording: a Run that must end says nothing more; a division must be over before, so its words go on. */
-  const holds = (): boolean => limits.carries === true && mustEnd && dividing === null && !isHeavy();
+  /** Rule 3: a Run that must end says nothing more, whatever is under way. One that holds too much for the next one divides before. */
+  const holds = (): boolean => limits.carries === true && mustEnd && entries.bytes <= partBytes.held;
   let braked: Promise<unknown> = Promise.resolve();
   const acks = lines<number>(async (to, ids) => {
     if (limits.brakeMs !== undefined && limits.brakeMs > 0) await (braked = braked.then(() => sleep(limits.brakeMs ?? 0)));
@@ -158,34 +203,63 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
       if (holds()) return { rest, pauses: false };
       const [message] = rest as [EntriesMessage];
       if (dividing !== null && !dividing.opened.has(to)) {
-        await activities.openPart(to, dividing.children.bit, message);
-        dividing.opened.add(to);
+        // What a closed child would have heard the parent holds, and hands to the next one.
+        if (await activities.openPart(to, dividing.children.bit, message)) dividing?.opened.add(to);
+        else { dividing?.closed.add(to); return { rest: [], pauses: false }; }
         continue;
       }
       const what = await told(to, entriesSignal, message);
       if (what === Told.Later) return { rest, pauses: true };
-      if (what === Told.Gone) log.error("A child of a signpost is gone", { to });
+      if (what === Told.Gone) {
+        // Who sent it says it again after a minute, and the watch opens a signpost's child again (rule 22).
+        if (dividing === null) log.error("A child of a signpost is gone", { to }); else dividing.closed.add(to);
+        return { rest: [], pauses: false };
+      }
     }
     return { rest: [], pauses: false };
   }, holds);
   const pass = ({ bit, ids }: NonNullable<PartArgs["children"]>, { from, puts, removals }: EntriesMessage): void => {
     for (const side of [0, 1] as const) {
-      const [its, gone] = [puts.filter(({ entry }) => bitOf(entry, bit) === side), removals.filter((removal) => bitOf(removal, bit) === side)];
-      if (its.length + gone.length > 0) passes.add(ids[side], [{ from, puts: its, removals: gone }]);
+      const its = { from, puts: puts.filter(({ entry }) => bitOf(entry, bit) === side), removals: removals.filter((removal) => bitOf(removal, bit) === side) };
+      if (its.puts.length + its.removals.length > 0) passes.add(ids[side], inPieces(its));
     }
   };
-  const handOver = (given: readonly HeldEntry[]): void => {
-    if (dividing === null) return;
-    const puts: Put[] = given.map((entry) => ({ id: nextId += 1, entry }));
-    for (const { id: put, entry } of puts) dividing.owed.set(put, [entryKey(entry), entry]);
-    for (let at = 0; at < puts.length; at += 200) pass(dividing.children, { from: id, puts: puts.slice(at, at + 200), removals: [] });
+  /** Says each entry that a child has not confirmed, as it is now; one that is gone meanwhile nobody misses. */
+  const handOver = (to: Dividing, side?: 0 | 1): void => {
+    const puts: Put[] = [];
+    for (const [put, key] of to.owed) {
+      const entry = entries.get(key);
+      if (entry === undefined) to.owed.delete(put); else if (side === undefined || bitOf(entry, to.children.bit) === side) puts.push({ id: put, entry });
+    }
+    pass(to.children, { from: id, puts, removals: [] });
+    // A child that no entry went to opens as well, so that looks find it.
+    for (const child of to.children.ids) if (!to.opened.has(child)) passes.add(child, [{ from: id, puts: [], removals: [] }]);
+  };
+  const owe = (to: Dividing, its: readonly HeldEntry[]): void => { for (const entry of its) to.owed.set(nextId += 1, entryKey(entry)); };
+  /** Gives each half whose child was ended from outside to another one; nobody else knows the lost one yet (rule 19). */
+  const replace = (to: Dividing, lost: readonly string[]): void => {
+    for (const side of [0, 1] as const) {
+      const old = to.children.ids[side];
+      if (!lost.includes(old)) continue;
+      const fresh = childAfter(old);
+      to.children = { bit: to.children.bit, ids: side === 0 ? [fresh, to.children.ids[1]] : [to.children.ids[0], fresh] };
+      to.opened.delete(old);
+      passes.drop(old);
+      const its = entries.all().filter((entry) => bitOf(entry, to.children.bit) === side);
+      const keys = new Set(its.map(entryKey));
+      for (const [put, key] of to.owed) if (keys.has(key)) to.owed.delete(put);
+      owe(to, its);
+      handOver(to, side);
+    }
+    to.closed.clear();
   };
 
   for (const [to, ids] of args.owed?.words ?? []) acks.add(to, ids);
+  if (dividing !== null) handOver(dividing);
   for (const [to, messages] of args.owed?.passes ?? []) passes.add(to, messages);
 
-  setHandler(lookQuery, (look) => children !== null ? { children } : { entries: [...entries.values()].filter((entry) => mayMatch(entry, look)) });
-  setHandler(looksQuery, (looks) => children !== null ? { children } : { entries: looks.map((look) => [...entries.values()].filter((entry) => mayMatch(entry, look))) });
+  setHandler(lookQuery, (look) => children !== null ? { children } : { entries: entries.all().filter((entry) => mayMatch(entry, look)) });
+  setHandler(looksQuery, (looks) => children !== null ? { children } : { entries: looks.map((look) => entries.all().filter((entry) => mayMatch(entry, look))) });
   setHandler(wayQuery, () => children);
   setHandler(standingQuery, () => ({ entries: entries.size, children, cleared, taken, isBusy: acks.busy() }));
   setHandler(storedSignal, (ids) => { for (const put of ids) dividing?.owed.delete(put); });
@@ -194,60 +268,70 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
     counts(message.puts.length);
     taken += message.puts.length;
     if (children !== null) { pass(children, message); return; }
-    if (dividing !== null && limits.carries === true) {
-      // The child says that it holds these, or the division would wait for words that come without end. Looks still come here.
-      for (const { entry } of message.puts) if ((entries.get(entryKey(entry))?.revision ?? -1) < entry.revision) entries.set(entryKey(entry), entry);
-      for (const removal of message.removals) if ((entries.get(entryKey(removal))?.revision ?? removal.revision) < removal.revision) entries.delete(entryKey(removal));
-      pass(dividing.children, message);
-      return;
-    }
-    if (dividing !== null && message.removals.length > 0) pass(dividing.children, { from: message.from, puts: [], removals: message.removals });
-    const fresh: HeldEntry[] = [];
-    for (const { id: put, entry } of message.puts) {
-      const held = entries.get(entryKey(entry));
-      if (held === undefined || held.revision < entry.revision) { entries.set(entryKey(entry), entry); fresh.push(entry); }
-      acks.add(message.from, [put]);
-    }
-    handOver(fresh);
-    for (const removal of message.removals) {
-      const held = entries.get(entryKey(removal));
-      if (held !== undefined && held.revision < removal.revision) entries.delete(entryKey(removal));
-    }
+    entries.take(message);
+    recent.push(...message.puts.slice(-50).map(({ entry: { key, instance } }) => ({ key, instance })));
+    recent.splice(0, recent.length - 50);
+    // The child says that it holds these, or the division would wait for words that come without end. Looks still come here.
+    if (dividing !== null) pass(dividing.children, message);
+    else if (message.puts.length > 0) acks.add(message.from, message.puts.map(({ id: put }) => put));
   });
 
-  const tooMany = (): boolean => children === null && (entries.size > limits.most || isBusy);
+  const tooMany = (): boolean => children === null && (entries.size > most || entries.bytes > mostBytes || isBusy);
   for (;;) {
-    await condition(() => tooMany() || mustEnd);
-    if (tooMany()) {
+    await condition(() => tooMany() || (mustEnd && (limits.carries !== true || holds())) || dividing !== null);
+    if (dividing === null && !holds() && tooMany()) {
       // Rule 19: first drop what Temporal calls ended, then divide where that did not help.
-      const asked = [...entries.values()];
-      const ended = new Set(await activities.endedOf([...new Set(asked.map(({ instance }) => instance))]));
-      for (const entry of asked) if (ended.has(entry.instance) && entries.get(entryKey(entry))?.revision === entry.revision) entries.delete(entryKey(entry));
+      const asked = entries.all();
+      const instances = [...new Set(asked.map(({ instance }) => instance))];
+      for (let at = 0; at < instances.length; at += 200) {
+        const ended = new Set(await activities.endedOf(instances.slice(at, at + 200)));
+        for (const entry of asked) if (ended.has(entry.instance) && entries.get(entryKey(entry))?.revision === entry.revision) entries.delete(entryKey(entry));
+      }
       cleared += 1;
-      const bit = entries.size > limits.rest || isBusy ? dividingBit([...entries.values()], args.bit) : null;
+      if (entries.size > limits.rest || entries.bytes > partBytes.rest || isBusy) {
+        const bit = dividingBit([...entries.all(), ...isBusy ? recent : []], args.bit);
+        if (bit !== null) {
+          dividing = { children: { bit, ids: childIds(id, bit) }, owed: new Map(), opened: new Set(), closed: new Set() };
+          owe(dividing, entries.all());
+          handOver(dividing);
+        } else {
+          // One instance with very many waits for one name: its entries ask to be asked, and only more of them try again.
+          for (const entry of entries.all()) if (entry.vars !== null) entries.set({ ...entry, vars: null });
+          [most, mostBytes] = [Math.max(most, 1.5 * entries.size), Math.max(mostBytes, 1.5 * entries.bytes)];
+          log.warn("A part can not divide", { part: id, entries: entries.size });
+        }
+      }
       isBusy = false;
-      if (bit !== null) {
-        const made = { bit, ids: childIds(id, bit) };
-        dividing = { children: made, owed: new Map(), opened: new Set() };
-        handOver([...entries.values()]);
-        // What was held back since the Run must end.
-        acks.go();
-        // A child that no entry went to opens as well, so that looks find it.
-        for (const side of made.ids) passes.add(side, [{ from: id, puts: [], removals: [] }]);
-        await condition(() => dividing?.owed.size === 0 && (limits.carries === true ? dividing.opened.size === 2 : !passes.busy()));
-        children = made;
-        entries.clear();
+      // What was held back since the Run must end.
+      acks.go();
+    }
+    while (dividing !== null && !holds()) {
+      const its: Dividing = dividing;
+      const isOver = (): boolean => its.owed.size === 0 && its.opened.size === 2;
+      const heard = await condition(() => isOver() || its.closed.size > 0 || holds(), wordMs);
+      if (isOver()) {
+        children = its.children;
+        for (const entry of entries.all()) entries.delete(entryKey(entry));
         dividing = null;
+      } else if (its.closed.size > 0) replace(its, [...its.closed]);
+      else if (!heard) {
+        replace(its, await activities.endedOf([...its.opened]));
+        // Whatever is still on its way is not said twice.
+        if (!passes.busy()) handOver(its);
       }
     }
-    if (mustEnd && limits.carries === true) {
-      // A word that an entry is stored may be lost with this Run or come twice; what a signpost passes on may not.
-      await condition(() => passes.underWay() === 0 && holds());
-      await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: [...entries.values()], children, nextId, cleared, counted: { since, count }, owed: { words: acks.owed(), passes: passes.owed() } });
-    } else if (mustEnd) {
+    if (holds()) {
+      const under = dividing === null ? {} : { dividing: { children: dividing.children, opened: [...dividing.opened], owed: [...dividing.owed] } };
+      const begins = { limits, bit: args.bit, entries: entries.all(), children, nextId, cleared, counted: { since, count }, ...under };
+      const words = handedOn(acks.owed(), wordsHandedOn, Math.min(partBytes.words, partBytes.run - canonicalBytes(begins)));
+      // The next Run says what it hands over itself.
+      const others = passes.owed().map(([to, messages]) => [to, messages.filter(({ from }) => from !== id)] as const).filter(([, messages]) => messages.length > 0);
+      const left = Math.min(partBytes.passes, partBytes.run - canonicalBytes(begins) - canonicalBytes(words));
+      await continueAsNew<typeof runIntakePart>({ ...begins, owed: { words, passes: left > 0 ? handedOn(others, Infinity, left) : [] } });
+    } else if (mustEnd && limits.carries !== true) {
       await condition(() => !acks.busy() && !passes.busy());
       // Nothing may have come since that waits for an answer: the SDK takes a Signal before the code behind this.
-      if (!acks.busy() && !passes.busy()) await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: [...entries.values()], children, nextId, cleared, counted: { since, count } });
+      if (!acks.busy() && !passes.busy()) await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: entries.all(), children, nextId, cleared, counted: { since, count } });
     }
   }
 }

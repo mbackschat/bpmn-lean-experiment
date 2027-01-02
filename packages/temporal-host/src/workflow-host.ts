@@ -121,7 +121,7 @@ import {
 } from "./host-machine.js";
 import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
-import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, storedSignal, type AskAnswer, type EntriesMessage, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
+import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, inPieces, storedSignal, type AskAnswer, type EntriesMessage, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
 import { toldAtLast, wordMs } from "./intake-workflows.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -490,7 +490,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (over()) return { kind: "ended" };
     const scan = populationPort.messageReceivers(program, instance.state, publication);
     if (scan.kind === "refused") return { kind: "refused", code: "criteria-refused" };
-    return { kind: "waits", waits: [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []),
+    return { kind: "waits", revision: log.cursor.revision, waits: [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []),
       accepts: scan.receivers.map(([target, channel]) => [populationPort.waitOf(target), target, channel] as const) };
   };
   setHandler(askQuery, asked);
@@ -845,8 +845,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const sendEntries = async (population: string, puts: EntriesMessage["puts"], removals: EntriesMessage["removals"]): Promise<void> => {
     const ways = await wayTo(population, [...puts.map(({ entry }) => entry), ...removals].map(({ name, key, instance: of }) => ({ name, key, instance: of })));
     await Promise.all([...new Set(ways)].map(async (to) => {
-      const message: EntriesMessage = { from: chain, puts: puts.filter((_, at) => ways[at] === to), removals: removals.filter((_, at) => ways[puts.length + at] === to) };
-      if (await toldAtLast(null, to, entriesSignal, message) !== true && message.puts.length > 0) await openPart(to, -1, message);
+      for (const message of inPieces({ from: chain, puts: puts.filter((_, at) => ways[at] === to), removals: removals.filter((_, at) => ways[puts.length + at] === to) })) {
+        if (await toldAtLast(null, to, entriesSignal, message) !== true && message.puts.length > 0) await openPart(to, -1, message);
+      }
     }));
   };
   /** Has the parts hold what is due, new entries first, and offers the ingress every emit that it has not answered, one at a time in commit order. */
@@ -857,7 +858,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const { revision } = log.cursor;
       const due = [...entriesDue()].filter(([id, { text }]) => stored.get(id)?.text !== text);
       // Only a commit makes an entry due and moves the revision, so no late word for another entry, of an earlier Run either, bears this number.
-      const puts = due.map(([, { entry }], at) => ({ id: revision * 1_000 + at, entry: { ...entry, instance: chain, revision } }));
+      const puts = due.map(([, { entry }], at) => ({ id: revision * 100_000 + at, entry: { ...entry, instance: chain, revision } }));
       do await sendEntries(scope.population, puts, []);
       while (!await condition(() => puts.every(({ id }) => acknowledged.has(id)), wordMs));
       for (const { id } of puts) acknowledged.delete(id);

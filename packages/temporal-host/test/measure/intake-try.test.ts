@@ -304,7 +304,7 @@ test("a Run that begins with more words than its line allows Events comes to its
 });
 
 for (const seed of [1, 2, 3, 4, 5, 6]) {
-  test(`a signpost passes each entry on once and in order over its changes of Run, order ${String(seed)}`, async () => {
+  test(`a signpost passes each entry on over its changes of Run, and says it again only in the same order, order ${String(seed)}`, async () => {
     const part = partAlone("signpost", shuffled(seed), { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 30, carries: true }, children: { bit: 32, ids: ["left", "right"] } });
     await part.begin();
     const told: EntriesMessage[] = Array.from({ length: 60 }, (_, at) => at % 2 === 0 ? putOf(at) : { from: `I${String((at - 1) % 5)}`, puts: [], removals: [{ ...held(at - 1), revision: 1_000 + at }] });
@@ -313,7 +313,9 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
     assert.ok(part.runs().length >= 2, `it changed its Run: ${JSON.stringify(part.runs())}`);
     for (let at = 0; at < 60; at += 2) {
       const its = part.passed.flatMap(({ message }) => [...message.puts.filter(({ entry }) => entry.wait === held(at).wait).map(() => "put"), ...message.removals.filter(({ wait }) => wait === held(at).wait).map(() => "removal")]);
-      assert.deepEqual([...its].sort(), ["put", "removal"], `entry ${String(at)}: ${JSON.stringify(its)}`);
+      assert.deepEqual([...new Set(its)].sort(), ["put", "removal"], `entry ${String(at)}: ${JSON.stringify(its)}`);
+      // Said again with what came behind it, so that the removal has the last word where it came last.
+      if (seed % 2 === 0) assert.equal(its.at(-1), "removal", `entry ${String(at)}: ${JSON.stringify(its)}`);
     }
     if (seed % 2 === 0) for (let at = 0; at < 60; at += 2) {
       const order = part.passed.findIndex(({ message }) => message.puts.some(({ entry }) => entry.wait === held(at).wait));
@@ -441,7 +443,7 @@ test("Must 2: one child that takes nothing does not keep a signpost from passing
   /** What both had heard when nothing else could happen but that the stuck one takes its Signal. */
   let before: readonly number[] | null = null;
   const scheduler: Scheduler = { ...inOrder, pick: (open) => {
-    const rank = (move: (typeof open)[number]): number => isStuck && move.actor.startsWith("Signals of ") && move.label.endsWith("to left") ? 9 : move.timer ? 7 : move.actor === "a client" ? 5 : 1;
+    const rank = (move: (typeof open)[number]): number => isStuck && move.actor.startsWith("Signals of ") && / to left( #\d+)?$/u.test(move.label) ? 9 : move.timer ? 7 : move.actor === "a client" ? 5 : 1;
     const least = Math.min(...open.map(rank));
     if (least === 9) { isStuck = false; before = [heard("left"), heard("right")]; return 0; }
     return open.findIndex((move) => rank(move) === least);
@@ -471,7 +473,7 @@ test("Must 3: a part divides although a child is ended from outside meanwhile, a
   const part = partAlone("big", scheduler, { limits: { most: 20, rest: 10, perSecond: 100_000, runEvents: 30, carries: true }, entries: Array.from({ length: 24 }, (_, at) => ({ ...held(at), key: String(at) })) });
   await part.begin();
   for (let at = 100; at < 130; at += 1) part.tell({ ...putOf(at), puts: [{ id: at, entry: { ...held(at), key: String(at) } }] });
-  const children = () => (part.temporal.peek("big", "intakeStanding") as { readonly children: { readonly ids: readonly string[] } | null }).children;
+  const children = () => (part.temporal.peek("big", "intakeStanding") as { readonly children: { readonly ids: readonly string[] } | null } | undefined)?.children ?? null;
   await part.temporal.settle(() => children() !== null, { patient: true, limit: 3_000 }).catch(() => undefined);
   assert.notEqual(ended, null);
   assert.notEqual(children(), null, "it divided");
@@ -513,9 +515,74 @@ test("Must 5: a Run hands on at most 1,000 words, and who misses one hears it af
   assert.ok(Math.max(...carried.map(sizeOf)) <= 100_000);
   const heard = (): Set<number> => new Set(part.heard.flatMap(({ ids }) => ids));
   for (let round = 0; round < 12 && heard().size < 10_000; round += 1) {
-    for (let to = 0; to < 5; to += 1) { const { puts, ...rest } = many(to); part.tell({ ...rest, puts: puts.filter(({ id }) => !heard().has(id)) }); }
+    const known = heard();
+    for (let to = 0; to < 5; to += 1) { const { puts, ...rest } = many(to); part.tell({ ...rest, puts: puts.filter(({ id }) => !known.has(id)) }); }
     await part.settled();
   }
   assert.equal(heard().size, 10_000);
+  part.fine();
+});
+
+for (const seed of [0, 1, 2, 3]) {
+  test(`Must 1 over the whole protocol: an entry that a signpost passed on late stops no Message and is removed, order ${String(seed)}`, async () => {
+    const population = `late-${String(seed)}`;
+    const all = world(population, await ordinary("message"), seed === 0 ? inOrder : shuffled(seed), true, true);
+    const begun = all.start("A");
+    await all.quiet();
+    assert.equal(begun.answer?.outcome, "committed");
+    all.complete("A", "Approve");
+    await all.quiet();
+    const part = partId(population, paid);
+    const told = all.temporal.run(part)!.signaled.flatMap(({ name, args }) => name === "intakeEntries" ? (args[0] as EntriesMessage).puts : []);
+    assert.equal(told.length, 1);
+    const first = all.send(keyedPublicationOf("first", paid, keyOf("A")));
+    assert.ok(await all.until(() => first.answer !== null));
+    assert.equal(first.answer?.kind, "committed");
+    await all.quiet();
+    assert.equal(all.standing(part).entries, 0, "the instance had it removed");
+    // The instance is still open, and its old entry comes once more, behind the removal.
+    all.temporal.signal(all.temporal.run(part)!, "intakeEntries", [{ from: "A", puts: told, removals: [] }]);
+    await all.quiet();
+    assert.equal(all.standing(part).entries, 1);
+    const second = all.send(keyedPublicationOf("second", paid, keyOf("A")));
+    assert.ok(await all.until(() => second.answer !== null));
+    assert.deepEqual([second.answer?.kind, second.answer?.effort.questions], ["noMatch", 1]);
+    await all.quiet();
+    assert.equal(all.standing(part).entries, 0, "and the command had it removed");
+    all.fine();
+  });
+}
+
+test("a part whose entries no bit tells apart does not divide, and is asked about all the same", async () => {
+  const part = partAlone("alike", inOrder, { limits: { most: 6, rest: 4, perSecond: 1_000, runEvents: 30, carries: true } });
+  await part.begin();
+  // The cold reading met 129 parts here: each bit without a difference opened two more.
+  for (let at = 0; at < 30; at += 1) part.tell({ from: "I0", puts: [{ id: at, entry: { ...held(at), instance: "I0", key: "one" } }], removals: [] });
+  await part.settled();
+  assert.deepEqual([...part.temporal.executions.keys()].filter((id) => id.startsWith("alike")), ["alike"]);
+  assert.equal(part.standing().entries, 30);
+  part.fine();
+});
+
+test("a part that must end its Run in the middle of a division goes on with it in the next one", async () => {
+  // What the children say comes last, so that the division is never over before the Run must end.
+  const scheduler: Scheduler = { ...inOrder, pick: (open) => {
+    const rank = ({ actor, timer }: (typeof open)[number]): number => actor.startsWith("Signals of long.") ? 5 : timer ? 7 : 1;
+    const least = Math.min(...open.map(rank));
+    return open.findIndex((move) => rank(move) === least);
+  } };
+  const part = partAlone("long", scheduler, { limits: { most: 20, rest: 10, perSecond: 100_000, runEvents: 20, carries: true } });
+  await part.begin();
+  const put = (at: number): EntriesMessage => ({ ...putOf(at), puts: [{ id: at, entry: { ...held(at), key: String(at) } }] });
+  for (let at = 0; at < 30; at += 1) part.tell(put(at));
+  await part.temporal.settle(() => [...part.temporal.executions.keys()].some((id) => id.startsWith("long.")), { patient: false, limit: 5_000 });
+  for (let at = 30; at < 150; at += 1) part.tell(put(at));
+  // The first ten go again while it divides, so that nothing old may come back.
+  for (let at = 0; at < 10; at += 1) part.tell({ from: `I${String(at % 5)}`, puts: [], removals: [{ instance: `I${String(at % 5)}`, revision: 1_000, wait: held(at).wait, name: paid, key: String(at) }] });
+  await part.settled();
+  const between = (part.temporal.executions.get("long") ?? []).filter(({ args }) => (args as PartArgs).dividing !== undefined).length;
+  assert.ok(between >= 1, `a Run ended during the division: ${JSON.stringify(part.runs())}`);
+  assert.equal(below(part.temporal, "long"), 140);
+  for (let at = 0; at < 150; at += 1) assert.ok(part.heard.some(({ ids }) => ids.includes(at)), `the word for ${String(at)}`);
   part.fine();
 });

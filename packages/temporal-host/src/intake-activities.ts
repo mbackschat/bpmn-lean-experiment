@@ -1,10 +1,10 @@
 /** PROBE, never merged: the Activities of the scalable intake (version 5), and what a Worker process remembers of the way to the parts. */
 import { Context } from "@temporalio/activity";
-import { QueryRejectedError, WorkflowClient, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { QueryRejectedError, WorkflowClient, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
 import {
   askQuery, asksQuery, bitOf, entriesSignal, entryKey, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, sidesOf, wantSignal, wayQuery,
-  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type PartLimits,
+  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type PartLimits, type Removal,
 } from "./intake.js";
 import type { runIntakeKey, runIntakePart } from "./intake-workflows.js";
 import type { Wire } from "./port.js";
@@ -23,6 +23,9 @@ const wayMs = 60_000;
 /** A part hears of the looks with a key from each Worker, this many at a time, since a Query leaves no trace in it (rule 19). */
 const looksTold = 50;
 const keyedLooks = new Map<string, number>();
+
+/** When this process last had an entry removed that stood behind its removal, by part, entry and revision. */
+const removedAt = new Map<string, number>();
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 const openOnly = new WeakMap<Client, WorkflowClient>();
@@ -291,6 +294,26 @@ class Search {
     if (count === looksTold) await this.#client.workflow.getHandle(id).signal(looksSignal, looksTold).catch(() => undefined);
   }
 
+  /** Rule 21: has each of `stale` removed where it stands, as of the revision at which its instance did not know it any more. Nobody waits for it. */
+  async remove(root: string, stale: ReadonlyMap<string, readonly [HeldEntry, number]>): Promise<void> {
+    const removals = new Map<string, Removal[]>();
+    for (const [named, [{ vars: _, ...entry }, revision]] of stale) {
+      const told = `${root} ${named} ${String(revision)}`;
+      if (Date.now() - (removedAt.get(told) ?? -Infinity) < wayMs) continue;
+      if (removedAt.size > 10_000) removedAt.clear();
+      removedAt.set(told, Date.now());
+      let id = root;
+      for (let children = signposts.get(id); children !== undefined; children = signposts.get(id)) id = children.ids[bitOf(entry, children.bit)];
+      removals.set(id, [...removals.get(id) ?? [], { ...entry, revision }]);
+    }
+    await Promise.all([...removals].map(([id, its]) => this.#client.workflow.getHandle(id).signal(entriesSignal, { from: "", puts: [], removals: its }).catch(() => undefined)));
+  }
+  /** Before one looks again (rule 8). */
+  async pause(ms: number): Promise<void> {
+    if (this.#isCured && Date.now() + ms >= this.#endMs) throw new Later();
+    await sleep(ms);
+  }
+
   async question(instance: string, name: string, publication: Wire): Promise<AskAnswer> {
     for (let pauseMs = 20; ; pauseMs = Math.min(1_000, pauseMs * 2)) {
       this.add({ questions: 1 });
@@ -309,16 +332,24 @@ async function found(search: Search, population: string, command: Wire, look: Lo
   const publication = populationPort.publication(command);
   const root = partId(population, look.name);
   const asked = new Map<string, AskAnswer>();
-  /** Whether the answer under way knows this entry in its present form. */
-  const isKnown = ({ instance, wait, revision }: HeldEntry): boolean => {
-    const answer = asked.get(instance);
+  /** Entries whose wait is gone, each with the revision from which on it is. */
+  const stale = new Map<string, readonly [HeldEntry, number]>();
+  /** Whether the answer under way knows this entry in its present form, or that its wait is gone. */
+  const isKnown = (entry: HeldEntry): boolean => {
+    const answer = asked.get(entry.instance);
     if (answer === undefined) return false;
+    if (answer.kind === "ended") stale.set(entryKey(entry), [entry, entry.revision + 1]);
     if (answer.kind !== "waits") return true;
-    const own = answer.waits.find(([named]) => named === wait);
-    return own !== undefined && own[1] >= revision;
+    const own = answer.waits.find(([named]) => named === entry.wait);
+    if (own !== undefined) return own[1] >= entry.revision;
+    // A wait that opened again would have a later entry.
+    if (answer.revision < entry.revision) return false;
+    stale.set(entryKey(entry), [entry, answer.revision]);
+    return true;
   };
   // Rule 8.
-  for (;;) {
+  for (let pauseMs = 0; ; pauseMs = Math.min(1_000, Math.max(20, 2 * pauseMs))) {
+    if (pauseMs > 0) await search.pause(pauseMs);
     search.add({ looks: 1, rounds: 1 });
     const entries = await search.look(root, look);
     const isFirst = asked.size === 0;
@@ -339,6 +370,7 @@ async function found(search: Search, population: string, command: Wire, look: Lo
     });
     if (isFirst && stands) break;
   }
+  if (stale.size > 0) await search.remove(root, stale);
   const accepting = [...asked].flatMap(([instance, answer]) => answer.kind === "waits" ? answer.accepts.map((accept) => [instance, accept] as const) : []);
   const [only, second] = accepting;
   if (only === undefined) return { kind: "none", effort: search.effort };
@@ -352,11 +384,17 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
   const client = (): Client => Context.current().client;
   return {
     openPart: async (id, bit, message) => {
-      await client().workflow.signalWithStart("runIntakePart", {
-        workflowId: id, taskQueue: Context.current().info.taskQueue, signal: entriesSignal, signalArgs: [message],
-        args: [{ limits: ofParts, bit, entries: [], children: null, nextId: 0, cleared: 0 }] satisfies Parameters<typeof runIntakePart>,
-        workflowIdReusePolicy: "REJECT_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
-      });
+      try {
+        await client().workflow.signalWithStart("runIntakePart", {
+          workflowId: id, taskQueue: Context.current().info.taskQueue, signal: entriesSignal, signalArgs: [message],
+          args: [{ limits: ofParts, bit, entries: [], children: null, nextId: 0, cleared: 0 }] satisfies Parameters<typeof runIntakePart>,
+          workflowIdReusePolicy: "REJECT_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof WorkflowExecutionAlreadyStartedError) return false;
+        throw error;
+      }
     },
     askForTurn: async (population, key, command) => {
       await client().workflow.signalWithStart("runIntakeKey", {

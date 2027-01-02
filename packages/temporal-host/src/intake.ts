@@ -4,6 +4,7 @@
  */
 import { defineQuery, defineSignal } from "@temporalio/workflow";
 
+import { canonicalBytes } from "./capacity.js";
 import type { JsonValue, WaitEntryView, Wire } from "./port.js";
 import { shardOf } from "./shard-spread.js";
 
@@ -47,7 +48,7 @@ export interface PartLimits {
 export interface Owed {
   /** Words that an entry is stored, those included that were under way: each says the same however often it comes. */
   readonly words: readonly (readonly [to: string, ids: readonly number[]])[];
-  /** What a signpost has not passed on yet. None of it was ever sent, since an entry that came again behind its removal would stay. */
+  /** What a signpost or a dividing part does not know to be passed on, that under way included: an entry that comes again behind its removal costs one question (rule 21). */
   readonly passes: readonly (readonly [to: string, messages: readonly EntriesMessage[]])[];
 }
 
@@ -66,6 +67,27 @@ export interface PartArgs {
   /** What the Run before had counted for rule 19, or a busy part that changes its Run more than once a minute would never divide. */
   readonly counted?: { readonly since: number; readonly count: number };
   readonly owed?: Owed;
+  /** A division under way as the Run before ended: the next one goes on with it. */
+  readonly dividing?: { readonly children: Children; readonly opened: readonly string[]; readonly owed: readonly (readonly [id: number, entry: string])[] };
+}
+
+/** Rules 3, 19 and 30, in bytes: Temporal ends a Workflow that sends a Signal or begins a Run with more than 2 MiB. */
+export const partBytes = { signal: 200_000, most: 300_000, rest: 200_000, held: 350_000, words: 100_000, passes: 200_000, run: 448 * 1_024 - 4_000 } as const;
+/** The words that one Run hands on to the next (rule 3); who misses another one asks again. */
+export const wordsHandedOn = 1_000;
+
+/** `message` in Signals of at most `partBytes.signal`. */
+export function inPieces({ from, puts, removals }: EntriesMessage): readonly EntriesMessage[] {
+  const pieces: { from: string; puts: EntriesMessage["puts"][number][]; removals: Removal[] }[] = [];
+  let bytes = Infinity;
+  const room = (more: number): { puts: EntriesMessage["puts"][number][]; removals: Removal[] } => {
+    if (bytes + more > partBytes.signal) { pieces.push({ from, puts: [], removals: [] }); bytes = canonicalBytes({ from, puts: [], removals: [] }) + 2; }
+    bytes += more;
+    return pieces.at(-1)!;
+  };
+  for (const put of puts) room(canonicalBytes(put) + 1).puts.push(put);
+  for (const removal of removals) room(canonicalBytes(removal) + 1).removals.push(removal);
+  return pieces.length === 0 ? [{ from, puts, removals }] : pieces;
 }
 
 /** What excludes an entry. `key` is absent where the command names none. */
@@ -91,13 +113,16 @@ export const bitOf = ({ key, instance }: Pick<HeldEntry, "key" | "instance">, bi
 export const sidesOf = ({ bit, ids }: Children, key: string | undefined): readonly string[] =>
   key === undefined || bit >= 32 ? ids : [ids[bitOf({ key, instance: "" }, bit)]];
 
-/** The first bit behind `after` in which two of `entries` differ, the next one where none do, `null` where no bit is left. */
-export function dividingBit(entries: readonly HeldEntry[], after: number): number | null {
+/** The name of a child in the place of one that was ended from outside before its parent became a signpost. */
+export const childAfter = (id: string): string => { const [, name, count] = /^(.*?)(?:r(\d+))?$/u.exec(id)!; return `${name ?? id}r${String(Number(count ?? 0) + 1)}`; };
+
+/** The first bit behind `after` in which two of `entries` differ, `null` where none do: then a division would not help. */
+export function dividingBit(entries: readonly Pick<HeldEntry, "key" | "instance">[], after: number): number | null {
   for (let bit = after + 1; bit < 64; bit += 1) {
     const [first] = entries;
     if (first !== undefined && entries.some((entry) => bitOf(entry, bit) !== bitOf(first, bit))) return bit;
   }
-  return after + 1 < 64 ? after + 1 : null;
+  return null;
 }
 
 export const entryKey = ({ instance, wait, name }: Pick<HeldEntry, "instance" | "wait" | "name">): string => `${instance} ${wait} ${name}`;
@@ -114,7 +139,8 @@ export type AskAnswer =
   | { readonly kind: "again" }
   | { readonly kind: "ended" }
   | { readonly kind: "refused"; readonly code: string }
-  | { readonly kind: "waits"; readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly accepts: readonly (readonly [wait: string, target: Wire, channel: Wire])[] };
+  /** `revision` is that of the instance as it answered: an entry of this or an earlier one that `waits` does not name is gone for good (rule 8). */
+  | { readonly kind: "waits"; readonly revision: number; readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly accepts: readonly (readonly [wait: string, target: Wire, channel: Wire])[] };
 
 export interface CommandArgs {
   readonly population: string;
@@ -165,8 +191,8 @@ export const trialGoSignal = defineSignal<[]>("trialGo");
 export const trialSeenQuery = defineQuery<readonly number[]>("trialSeen");
 
 export interface IntakeActivities {
-  /** Opens a part with its first entries in one request, which refuses the name of a closed one (rule 17). */
-  readonly openPart: (id: string, bit: number, message: EntriesMessage) => Promise<void>;
+  /** Opens a part with its first entries in one request, `false` where the name is that of a closed one (rule 17). */
+  readonly openPart: (id: string, bit: number, message: EntriesMessage) => Promise<boolean>;
   /** Opens the key's Workflow and asks it for the turn in one request (rule 13). */
   readonly askForTurn: (population: string, key: string, command: string) => Promise<void>;
   readonly findReceivers: (args: CommandArgs) => Promise<Found>;
