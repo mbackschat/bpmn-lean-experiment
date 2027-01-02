@@ -40,7 +40,7 @@ import {
 
 export type WorkCompletionServiceResult =
   | Readonly<{ kind: "result"; result: WorkCompletionResult }>
-  | Readonly<{ kind: "conflict" | "notFound" | "formValueIncompatible" }>
+  | Readonly<{ kind: "completionUnderway" | "conflict" | "notFound" | "formValueIncompatible" }>
   | Readonly<{
       kind: "formValidationFailed";
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
@@ -166,6 +166,8 @@ export class WorkCompletionService {
       }),
     });
     switch (reservation.kind) {
+      case "completionUnderway":
+        return { kind: "completionUnderway" };
       case "conflict":
       case "notFound":
         return { kind: "conflict" };

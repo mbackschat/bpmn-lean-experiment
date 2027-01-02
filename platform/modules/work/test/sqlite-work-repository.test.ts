@@ -294,7 +294,7 @@ test("serializes completion actions and retains distinct logical outcomes", asyn
     assert.equal((await repository.reserveCompletion({
       binding: { ...binding, actionId: "completion-2" },
       audit: completionAudit("reserved", "completion-2"),
-    })).kind, "conflict");
+    })).kind, "completionUnderway");
     assert.equal((await repository.reserveCompletion({
       binding: completionBinding("completion-1", false),
       audit: completionAudit("reserved", "completion-1"),

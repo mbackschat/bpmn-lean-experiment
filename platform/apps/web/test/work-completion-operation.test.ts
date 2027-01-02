@@ -38,8 +38,7 @@ const answers = {
   notFound: { status: 404, firstSubmission: "notAccepted" },
   instanceDeleted: { status: 410, firstSubmission: "notAccepted" },
   conflict: { status: 409, firstSubmission: "notAccepted" },
-  // It answers a release alone, so no completion counts on it.
-  completionUnderway: { status: 409, firstSubmission: "transportFailed" },
+  completionUnderway: { status: 409, firstSubmission: "notAccepted" },
   formValueIncompatible: { status: 422, firstSubmission: "notAccepted" },
   formValidationFailed: { status: 422, firstSubmission: "validationFailed" },
   workSnapshotUnavailable: { status: 503, firstSubmission: "notAccepted" },
@@ -57,6 +56,17 @@ test("whoever no longer holds the task is told why that can be, and that their e
     assert.deepEqual(view, { kind: "notAccepted", submitAgain: false,
       message: "Completion was not accepted because the task claim is no longer current. The task may be done, or an operator may have freed it. What you entered is still on this page." });
   }
+});
+
+test("whoever completes a task again while an earlier completion is on its way is told of that one, and not that they lost the task", () => {
+  const entered = createRetainedCompletionOperation(detail, { kind: "boolean", value: true }, () => "completion-2");
+  const underway = new WorkApiError(409, "completionUnderway", "private");
+  const { operation, view } = resolveCompletionError(entered, underway);
+  assert.ok(operation === null && view.kind === "notAccepted" && view.submitAgain, "the form stays usable with its entries");
+  assert.match(view.message, /^An earlier completion of this task is on its way, .*Nothing of this one was sent, and what you entered is still on this page\. .*leaves the list.*Action history/u);
+  assert.doesNotMatch(view.message, /no longer current|private/u);
+  const repeated = resolveCompletionError({ ...entered, submittedBefore: true }, underway);
+  assert.deepEqual([repeated.operation?.actionId, repeated.view.kind], ["completion-2", "transportFailed"], "a repeat may itself be the earlier one");
 });
 
 test("each refusal of the engine tells the person what became of the task and what to do, and never the engine's word for it", () => {
@@ -101,7 +111,7 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(outdatesTaskDetail(resolution), firstSubmission !== "transportFailed");
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
-      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "payloadTooLarge");
+      assert.equal(view.submitAgain, ["workSnapshotUnavailable", "payloadTooLarge", "completionUnderway"].includes(code));
       assert.equal(view.message.includes("shorten your longest texts"), code === "payloadTooLarge");
       assert.equal(view.message.includes("Once it can be read again, complete it again."), code === "workSnapshotUnavailable");
     }

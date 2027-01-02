@@ -473,6 +473,13 @@ test("the freeing of a task tells each of its ends, and why a claim stays while 
   assert.equal(asked.length, before);
 });
 
+test("a completion beside one that is on its way is told so, and how to learn the end of that one", async () => {
+  const answer = await createRoutes({ completeTask: async () => ({ kind: "completionUnderway" }) }).handle(structuredCompletionRequest('{"riskFlags":[]}'));
+  const { error } = await answer?.json() as { error: { code: string; message: string } };
+  assert.deepEqual([answer?.status, error.code], [409, "completionUnderway"]);
+  assert.match(error.message, /^An earlier completion of this task is on its way.* This one was not stored, and nothing of it was sent\. .*under its own action ID/u);
+});
+
 test("maps structured validation issues to the closed 422 Work error", async () => {
   const routes = createRoutes({
     completeTask: async () => ({
