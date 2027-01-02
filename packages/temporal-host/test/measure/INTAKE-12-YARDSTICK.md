@@ -55,7 +55,7 @@ Each Message is taken at most once in every course.
 | 600 on 2, all stand; one stands | held, 36 s; held | held, 35 s; held |
 | 600 on 2, one hangs (145 % for the other) | **22 a minute finished, 1,706 open at the end** | 324 a minute, 170 open: lines 1 and 3 missed, as was said before |
 | 600 on 3, all stand; one hangs | held, 28 s; held, 95 % in 75 ms from second 110 on | held, 27 s; held, 60 ms |
-| 600 on 4, all stand; one stands; one hangs | held; held; held | held; held; **one hangs not run** |
+| 600 on 4, all stand; one stands; one hangs | held; held; held | held; held; held |
 
 My expectation that version 9 would miss line 1 at 73 % was wrong. In INTAKE-9 and INTAKE-10 the Worker did nothing but Messages, so their surcharge in a jam weighed fully; here two thirds of its work are an instance's own steps.
 
@@ -97,3 +97,26 @@ The same cases and the same lines: 300 on one Worker, all stand; 300 on two, one
 What I say before the run: nothing changes its side, except perhaps the rivals, since the steps that a stored question adds are now cheap beside the instance's own ones. **If version 9 finishes at least two thirds of the Worker's capacity at 110 and at 140 %, its collapse was an effect of the equal prices, and the reason to change to D with D 7 falls.** If D with D 7 finishes less than that there, it is no cure for it.
 
 **Added before its courses ran: B3, the nearest rival of D.** It asks one question for ten seconds, then stores the question, and never leaves a Message with an instance before that one has accepted it; the looks go by D 7 as well. So it would avoid most of what a stored Message brings with it. The same is asked of it at 110 %, at 140 % (600 on two, one hangs), at 90 % and with two rivals for each Message at 90 %. It is the better choice if it finishes two thirds of the capacity at 110 and 140 % and misses no line that D with D 7 holds.
+
+### Read afterwards
+
+2 January 2027, in the stand-in with the prices of K. Open Messages at seconds 29 / 50 / 110 / 170 / 230.
+
+| Case | Version 9's places | D with D 7 | B3, the stored question alone |
+|---|---|---|---|
+| 300 on 1, stop of 20 s | 1 / 101 / 1 / 1 / 1, slowest 34 s: held | the same: held | not run |
+| 300 on 2, one hangs | held, slowest 61 s | held, 61 s | not run |
+| 600 on 2, stop of 20 s | held, 38 s | held, 36 s | not run |
+| 600 on 3, one hangs | held, 66 s | held, 61 s | not run |
+| 300 on 1, one silent instance | held | held | not run |
+| 90 %, one Worker alone | 1 / 101 / 115 / 77 / 37, 382 a minute: line 1 missed | 1 / 101 / 74 / 28 / 1, 361 a minute: held | 1 / 101 / 97 / 52 / 14, 365 a minute: held |
+| 110 %, one Worker alone | 22 / 123 / 357 / 625 / 925, **16 a minute finished** | 20 / 120 / 176 / 205 / 232, 260 a minute | 22 / 123 / 244 / 281 / 336, 227 a minute |
+| 110 %, a second one joins at 110 s | as before 128 s later | 47 s later | not run |
+| 140 % (600 on 2, one hangs) | 1 / 106 / 426 / 1,021 / 1,621, **22 a minute** | 1 / 100 / 369 / 602 / 851, 318 a minute | 1 / 104 / 390 / 768 / 1,150, 212 a minute |
+| two rivals for each Message, 73 % | held | held | not run |
+| two rivals for each Message, 90 % | 1 / 101 / 387 / 636 / 888, **47 a minute**: all lines missed | 1 / 101 / 173 / 121 / 59: **line 1 missed**, 2 and 3 held | the same as D with D 7 |
+
+- **The collapse was no effect of the equal prices.** One Worker can finish about 273 a minute in the 110 % case and about 415 in the 140 % case [C]. Version 9 finishes 6 and 5 % of that, D with D 7 95 and 77 %, B3 83 and 51 %. By the lines above, D with D 7 stays and **B3 is not the better choice:** above capacity it pays for a question that nobody hears and then for a stored one.
+- **The dear steps of D in a jam are still dear.** At 140 % D with D 7 loses a fifth of the capacity, and 359 Messages were still open at the end.
+- **The rivals' use had to be read twice.** The first reading ran on a busy Worker (200 ms, the ceiling of the clock) and the second with the prices scaled down but not the instances' own steps taken into the sum; 279 ms for each pair makes the 73 % course show 73 % in its own count. The five courses with the two wrong needs are kept in the results file, marked with the need they used, and count for nothing.
+- **The one sender told "nobody waits" heard the truth.** Its Message was sent at 219.6 s. Its instance, held up by the same overload, reached its wait only at 233.5 s. So at the moment of sending nobody waited. The answer came at 284.4 s (traced in a throwaway copy of the course).
