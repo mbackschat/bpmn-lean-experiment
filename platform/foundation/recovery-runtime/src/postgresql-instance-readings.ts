@@ -73,7 +73,7 @@ const lackingSinceSql = (shown: string, reading: string): string => `CASE WHEN $
 END`;
 
 /** Whether the instance of `column` is open, as a value and no join, so that PostgreSQL looks it up by its key for each row that it is asked for. */
-const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
+export const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
 
 /** Finds a row while a look at the list is due. One that began at a time to come counts as none, or a clock put back would stop the looks. */
 export const instanceLookDueSql = `
@@ -662,7 +662,7 @@ export function longestUnreadSql(family: string, now: string = nowSql): string {
   return `
     SELECT reading.process_instance_id AS candidate_key
     FROM ${readingsTable} AS reading
-    WHERE EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = reading.process_instance_id)
+    WHERE ${isOpenSql("reading.process_instance_id")}
       AND NOT EXISTS (
         SELECT 1 FROM bpmn_platform.recovery_leases AS lease
         WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id
