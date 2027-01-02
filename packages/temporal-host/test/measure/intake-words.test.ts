@@ -123,3 +123,24 @@ test("a Message that breaks behind its matching, before the instance takes it, i
   assert.equal((await all.send(publicationOf("m", paid, "A"))).kind, "committed");
   all.fine();
 });
+
+test("a Message left at a silent instance has its end also where its history cannot be read or a step seems under way for ever", async () => {
+  const effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, givenUp: 0 };
+  const never = new Error("the history cannot be read");
+  for (const [name, hasRead, kind] of [["unreadable", async () => { throw never; }, "unknown"], ["under way", async () => null, "unknown"], ["unread", async () => false, "refused"]] as const) {
+    const ends: (CommandOutcome & { readonly atMs: number })[] = [];
+    const temporal = new TemporalStandIn({ scheduler: inOrder,
+      workflows: { ...Object.fromEntries(Object.entries(workflows).filter(([type]) => type.startsWith("runIntake"))), silent: async () => { await condition(() => false); },
+        runIntakeCommand: async (args: Parameters<typeof workflows.runIntakeCommand>[0]) => { const outcome = await workflows.runIntakeCommand(args); ends.push({ ...outcome, atMs: Date.now() }); return outcome; } } as never,
+      activities: { ...createIntakeActivities(), ...createIntakeLocalActivities(), ...createRoomLocalActivities(), hasRead, seeSilent: async () => "silent", endedOf: async () => [],
+        findReceivers: async () => ({ kind: "only", target: { instance: "S", isTroubled: false }, waits: [["W", 1]], heard: [], effort }) } as never });
+    const begunMs = temporal.now;
+    void temporal.as("a client", async () => {
+      await temporal.client().workflow.start("silent", { workflowId: "S", taskQueue: "q", args: [] });
+      await temporal.client().workflow.start("runIntakeCommand", { workflowId: "C", taskQueue: "q", args: [{ population: "words-end", command: {}, look: { name: paid, vars: [] }, turn: null, asks: "word" }] as never });
+    });
+    await temporal.settle(() => ends.length > 0 || temporal.now > begunMs + 3_600_000, { patient: true, limit: 20_000 });
+    assert.equal(ends[0]?.kind, kind, name);
+    assert.ok(ends[0]!.atMs - begunMs < 25 * 60_000, `${name}: ${String((ends[0]!.atMs - begunMs) / 1_000)} s`);
+  }
+});

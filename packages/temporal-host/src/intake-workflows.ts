@@ -13,6 +13,8 @@ const together = (one: Effort, other: Effort): Effort =>
   Object.fromEntries(Object.entries(one).map(([name, value]) => [name, value + other[name as keyof Effort]])) as unknown as Effort;
 
 const activities = proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry });
+/** The last look at a silent instance may fail for good, as where its history is gone. Then nobody knows whether it took the Message, and that is an end too. */
+const lastLook = proxyActivities<Pick<IntakeActivities, "hasRead">>({ startToCloseTimeout: "1m", scheduleToCloseTimeout: patience.silenceMs, retry: transportRetry });
 const { mayTell } = proxyLocalActivities<RoomLocalActivities>({ startToCloseTimeout: "10s" });
 
 /** After so long without a word from another Workflow one asks Temporal whether it is still there (rule 2). */
@@ -636,8 +638,9 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
           if (take === undefined) return "over";
           // Where the clocks of two servers differ, a step that began before this moment may still have read that the time is not over.
           const byMs = Date.now();
-          let isRead = await activities.hasRead(target.instance, id, byMs);
-          while (isRead === null && !await condition(isHeard, 5_000)) isRead = await activities.hasRead(target.instance, id, byMs);
+          const look = async (): Promise<boolean | null> => await lastLook.hasRead(target.instance, id, byMs).catch((error: unknown) => { if (isCancellation(error)) throw error; return true; });
+          let isRead = await look();
+          while (isRead === null && Date.now() < byMs + silenceMs && !await condition(isHeard, 5_000)) isRead = await look();
           if (isHeard()) break;
           return isRead === false ? "over" : "unknown";
         }

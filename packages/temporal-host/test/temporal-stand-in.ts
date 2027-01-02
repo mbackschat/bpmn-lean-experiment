@@ -580,7 +580,8 @@ export class TemporalStandIn {
      * the first, and one behind every Signal that one of them took.
      */
     const eventsOf = ({ workflowId, runId }: HistoryRequest["execution"]): readonly object[] => {
-      const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
+      // The server takes an empty Run ID for the current Run (Temporal 1.31.2, service/history/api/get_workflow_util.go).
+      const run = runId === null || runId === "" ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
       if (run === undefined) throw notFound();
       const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]), continuedExecutionRunId: run.continues } };
       const signaled = (heard: boolean) => run.signaled.filter((signal) => signal.heard === heard).map(({ name: signalName, args }) =>
