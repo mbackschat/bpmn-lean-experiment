@@ -32,19 +32,21 @@ const marks = async (runtime: PostgresqlRuntime, id: string) => await Promise.al
 export const deletedInstancesContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
   "a deleted instance is in no list and is not asked for again, and a lost record beside it is still told": async (runtime) => {
     const p = openLists(runtime);
-    await p.start("gone", "runs", "lost");
+    await p.start("gone", "runs");
     await p.turn();
     await endAll(p, "gone");
     assert.deepEqual([(await p.operate.getRegistration("gone"))?.observation, (await p.work.getProcessRegistration("gone"))?.observation], ["closed", "closed"]);
     assert.equal((await p.pages.page("gone", { afterRevision: 0 })).kind, "available");
     await mark(runtime, "gone");
-    for (const list of p.lists()) assert.deepEqual([(await list.read()).told.toSorted(), (await list.read()).lost], [["lost", "runs"], 0], list.name);
+    for (const list of p.lists()) assert.deepEqual([(await list.read()).told.toSorted(), (await list.read()).lost], [["runs"], 0], list.name);
     assert.deepEqual([await p.operate.getRegistration("gone"), await p.work.getProcessRegistration("gone")], [null, null]);
     assert.equal((await p.pages.page("gone", { afterRevision: 0 })).kind, "notFound");
     p.engine.asked.length = 0;
     const again = await p.prepare(Buffer.from("gone"));
     assert.deepEqual([again.kind, again.cause], ["complete", null]);
     assert.deepEqual([p.engine.asked, await p.readOn(), p.reported], [[], [], []]);
+    // One that nobody has read yet, as nothing else refers to its records then.
+    await p.start("lost");
     for (const table of registrations) await runtime.query({ text: `DELETE FROM bpmn_platform.${table} WHERE process_instance_id = $1`, values: [Buffer.from("lost")] });
     for (const list of p.lists()) assert.equal((await list.read()).lost, 1, list.name);
   },

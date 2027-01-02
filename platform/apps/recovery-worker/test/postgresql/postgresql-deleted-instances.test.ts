@@ -28,8 +28,8 @@ if (baseUrl === undefined) {
       p.engine.stepsMade(id, 4);
     }
     await p.turn();
-    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET stop_noticed_at_epoch_ms = 1" });
-    await runtime.query({ text: "INSERT INTO bpmn_platform.operate_history_faults (process_instance_id, part, code, evidence) SELECT process_instance_id, 'steps', 'test', 'test' FROM bpmn_platform.operate_process_instances" });
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET current_stopped = 'stoppedByEngine', stop_noticed_at_epoch_ms = 1" });
+    await runtime.query({ text: "INSERT INTO bpmn_platform.operate_history_faults (process_instance_id, part, code, evidence) SELECT process_instance_id, 'steps', 'test', 'test'::bytea FROM bpmn_platform.operate_process_instances" });
     const releases = new PostgresqlInstanceReleaseRepository(runtime);
     const numbers = async () => {
       const { withGap, recovery } = await readPostgresqlHistoryLosses(runtime, 60_000);

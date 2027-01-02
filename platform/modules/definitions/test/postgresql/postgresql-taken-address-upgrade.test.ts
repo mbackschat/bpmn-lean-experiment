@@ -99,7 +99,7 @@ if (baseUrl === undefined) {
 
     const stored = async () => (await runtime.query({
       text: `
-        SELECT 'direct' AS kind, state, to_jsonb(one)::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
+        SELECT 'direct' AS kind, state, (to_jsonb(one) - 'deleted_at_epoch_ms' - 'deleted_after_days')::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
         UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored')::text FROM bpmn_platform.message_start_publications AS one
         ORDER BY kind, stored
       `,
@@ -118,6 +118,8 @@ if (baseUrl === undefined) {
     assert.deepEqual(await stored(), earlier);
     assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT business_key FROM bpmn_platform.message_start_publications" })).rows, [{ business_key: null }],
       "no start from before migration 0050 has a key");
+    assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT deleted_at_epoch_ms, deleted_after_days FROM bpmn_platform.confirmed_process_instances" })).rows,
+      [{ deleted_at_epoch_ms: null, deleted_after_days: null }], "no start from before migration 0065 is noted as deleted");
     assert.deepEqual((await runtime.query({
       text: "SELECT convert_from(publication_id, 'UTF8') AS id FROM bpmn_platform.message_start_publications WHERE confirmation_stored",
     })).rows, [{ id: "message confirmed" }], "migration 0044 marks only an accepted start whose instance is confirmed");

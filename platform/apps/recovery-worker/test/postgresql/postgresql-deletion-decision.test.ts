@@ -6,11 +6,12 @@ import { PostgresqlHistoryDeletionRepository, PostgresqlHistoryDeletionStep } fr
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { decideDeletions } from "../../dist/deletion-decision.js";
 import { endAll } from "../support/deleted-instances-contract.ts";
 import { emptyTables, openLists } from "../support/open-lists.ts";
 import { copyInstance, explain, planSettings, rowsSeen } from "../support/statement-plans.ts";
 import type { PlanNode } from "../support/statement-plans.ts";
+
+const { decideDeletions } = await import(new URL("../../dist/deletion-decision.js", import.meta.url).href) as typeof import("../../src/deletion-decision.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const day = 86_400_000;
@@ -258,7 +259,7 @@ if (baseUrl === undefined) {
     await keep("days", 1);
     await set(true);
     await endedFor(0, "young-0");
-    await copyInstance(runtime, "due-0", 1, 60, 0, [...both, "confirmed_process_instances"]);
+    await copyInstance(runtime, "due-0", 1, 60, 10, [...both, "confirmed_process_instances"]);
     await copyInstance(runtime, "young-0", 1, 10_000, 100, both);
     await ask("UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted' WHERE process_instance_id = 'gone-0'::bytea");
     await copyInstance(runtime, "gone-0", 1, 10_000, 20_000, both);

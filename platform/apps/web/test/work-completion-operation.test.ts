@@ -36,6 +36,7 @@ const answers = {
   payloadTooLarge: { status: 413, firstSubmission: "notAccepted" },
   forbidden: { status: 403, firstSubmission: "notAccepted" },
   notFound: { status: 404, firstSubmission: "notAccepted" },
+  instanceDeleted: { status: 410, firstSubmission: "notAccepted" },
   conflict: { status: 409, firstSubmission: "notAccepted" },
   // It answers a release alone, so no completion counts on it.
   completionUnderway: { status: 409, firstSubmission: "transportFailed" },

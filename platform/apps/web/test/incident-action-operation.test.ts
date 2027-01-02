@@ -129,6 +129,7 @@ const answers = {
   conflict: { status: 409, firstSubmission: "refused" },
   forbidden: { status: 403, firstSubmission: "refused" },
   notFound: { status: 404, firstSubmission: "refused" },
+  instanceDeleted: { status: 410, firstSubmission: "refused" },
   incidentSnapshotUnavailable: { status: 503, firstSubmission: "refused" },
   internalFailure: { status: 500, firstSubmission: "uncertain" },
 } as const satisfies Record<

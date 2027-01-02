@@ -611,7 +611,7 @@ function publicationService(
   return new MessageStartPublicationService({
     reportFailure: () => undefined,
     ...readerDependencies(started, sent), publications, identities: publicationIdentities,
-    confirmedInstances: { publishConfirmed: async () => undefined, isConfirmed: async () => true } as never,
+    confirmedInstances: { publishConfirmed: async () => undefined, isConfirmed: async () => true, find: async () => null } as never,
     locators: { canonicalLocator: (id) => `locator:${id}` },
   });
 }
