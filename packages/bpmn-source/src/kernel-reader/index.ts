@@ -33,6 +33,7 @@ import {
   optionalId,
   requireId,
   requireInertRoot,
+  shortened,
   targetNamespaceOf,
   text,
 } from "./model.js";
@@ -47,12 +48,13 @@ import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } 
 import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
 import { calledQName, readActivity } from "./work.js";
 import { readDecisionResources } from "./decision.js";
-import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
+import { historyTimeToLive, type HistoryTimeToLive } from "./history-time-to-live.js";
 import { readScriptResources } from "./script-resource.js";
 
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
+export type { HistoryTimeToLive } from "./history-time-to-live.js";
 export type { ReaderNotice } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
@@ -62,6 +64,8 @@ export type KernelRead =
       kind: "read";
       program: KernelJson;
       notices: readonly ReaderNotice[];
+      /** Of the Process that the program runs; the program itself does not carry it, since no instance depends on it. */
+      historyTimeToLive: HistoryTimeToLive;
       /**
        * By its file, the decision and the value of each `camunda:historyTimeToLive` CIB refuses. The program holds one fact
        * without an element for them all, which admission judges, since a decision may have the id of a Process.
@@ -154,12 +158,23 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
 const stringAttribute = (element: ElementRecord, key: string): string | null =>
   typeof element[key] === "string" ? element[key] : null;
 
-/** A Process CIB deploys whose `camunda:historyTimeToLive` its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). */
-function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): void {
-  for (const process of processes) {
-    const ttl = process.isExecutable === true ? ctx.peekAttribute(process, "historyTimeToLive") : null;
-    if (ttl !== null && !historyTimeToLiveAccepted(ttl)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
-  }
+/**
+ * A notice, and the fact that the CIB profiles refuse, for each Process that CIB deploys whose `camunda:historyTimeToLive` its parse
+ * refuses (`HistoryTimeToLiveParser.java:75-78,104-117`).
+ */
+function historyDaysNotices(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): ReaderNotice[] {
+  return processes.flatMap((process) => {
+    const kept = processHistoryTimeToLive(ctx, process);
+    if (process.isExecutable !== true || kept.kind !== "notUnderstood") return [];
+    ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
+    return [{ code: "reader.historyDaysNotUnderstood" as const, element: requireId(process), detail: JSON.stringify(kept.text) }];
+  });
+}
+
+/** With its text as the author is told it: shortened, and without half a letter, which a character reference can leave and no store can keep. */
+function processHistoryTimeToLive(ctx: ReadContext, process: ElementRecord): HistoryTimeToLive {
+  const kept = historyTimeToLive(ctx.peekAttribute(process, "historyTimeToLive"));
+  return kept.kind === "notUnderstood" ? { ...kept, text: shortened(kept.text).toWellFormed() } : kept;
 }
 
 /**
@@ -360,7 +375,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
       options.relations.includes(EmptyCodeReading), scriptResourceNames, drawn);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
-    processDeploymentFacts(ctx, processes);
+    const daysNotices = historyDaysNotices(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
@@ -406,7 +421,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       jobPriorityOverrides: [],
     };
     return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed), ...retryCycleNotices(ctx),
-      ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options)],
+      ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options), ...daysNotices],
+      historyTimeToLive: processHistoryTimeToLive(ctx, ctx.rootProcess),
       refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };

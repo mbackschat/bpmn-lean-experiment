@@ -212,3 +212,39 @@ test("deployment facts: a Process's historyTimeToLive CIB's parse refuses under 
     assert.deepEqual(await factsOf(ttl(value)), [], value);
   }
 });
+
+/** What the reader says of the days of `xml`'s own Process, and its notices about days. */
+async function daysOf(xml: string): Promise<unknown> {
+  const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile: "history-days", limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([]));
+  assert.ok(read.kind === "read", JSON.stringify(read));
+  return [read.historyTimeToLive, read.notices.map(({ code, element, detail }) => [code, element, detail])];
+}
+
+const withDays = (value: string): string => model(plain).replace(`<bpmn:process id="P"`, `<bpmn:process id="P" camunda:historyTimeToLive="${value}"`);
+
+test("a Process's days of history are a number, none or not understood, and no other answer passes for none", async () => {
+  for (const [value, days] of [["P180D", 180], ["5", 5], ["+5", 5], ["007", 7], ["0", 0], ["-0", 0], ["P0D", 0], ["2147483647", 2147483647]] as const) {
+    const answer = await daysOf(withDays(value));
+    assert.deepEqual(answer, [{ kind: "days", days }, []], value);
+    assert.ok(Object.is((answer as [{ days: number }])[0].days, days), `${value} is no negative zero`);
+  }
+  assert.deepEqual(await daysOf(model(plain)), [{ kind: "none" }, []], "only an attribute that is not there is none");
+  for (const text of ["P1Y", "", " 5", "-1", "P5d", "2147483648", "${days}"]) {
+    assert.deepEqual(await daysOf(withDays(text)), [{ kind: "notUnderstood", text }, [["reader.historyDaysNotUnderstood", "P", JSON.stringify(text)]]], JSON.stringify(text));
+  }
+});
+
+test("a text in place of the days is told in at most 80 letters, and a line end in it breaks no line of the notice", async () => {
+  const [state, notices] = await daysOf(withDays("x".repeat(5_000))) as [{ text: string }, [string, string, string][]];
+  assert.equal(state.text.length, 80);
+  assert.equal(notices[0]?.[2], JSON.stringify(state.text));
+  assert.deepEqual(await daysOf(withDays("P5D&#10;")), [{ kind: "notUnderstood", text: "P5D\n" }, [["reader.historyDaysNotUnderstood", "P", `"P5D\\n"`]]]);
+  assert.deepEqual((await daysOf(withDays("5&#xD800;")) as [unknown])[0], { kind: "notUnderstood", text: "5\uFFFD" }, "half a letter, which no store can keep");
+});
+
+test("the days are those of the Process that the version stands for, and a notice names any other whose value is not understood", async () => {
+  const second = (value: string): string => withDays("P5D").replace("</bpmn:definitions>",
+    `<bpmn:process id="Q" isExecutable="true" camunda:historyTimeToLive="${value}"><bpmn:startEvent id="QS"/><bpmn:endEvent id="QE"/>${flow("qf", "QS", "QE")}</bpmn:process></bpmn:definitions>`);
+  assert.deepEqual(await daysOf(second("P30D")), [{ kind: "days", days: 5 }, []]);
+  assert.deepEqual(await daysOf(second("P5d")), [{ kind: "days", days: 5 }, [["reader.historyDaysNotUnderstood", "Q", `"P5d"`]]]);
+});
