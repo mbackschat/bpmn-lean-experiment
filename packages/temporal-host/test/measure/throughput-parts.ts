@@ -16,8 +16,9 @@ import { kindOf, sleep } from "./throughput-load.ts";
 
 const run = promisify(execFile);
 /** What a container has written since `sinceMs`, to both of its outputs. */
-export const logsOf = async (name: string, sinceMs: number): Promise<string> => {
-  const { stdout, stderr } = await run("docker", ["logs", "--since", new Date(sinceMs).toISOString(), name], { timeout: 60_000, maxBuffer: 536_870_912 });
+/** `isTimed` puts the time of the machine before each line. */
+export const logsOf = async (name: string, sinceMs: number, isTimed = false): Promise<string> => {
+  const { stdout, stderr } = await run("docker", ["logs", ...isTimed ? ["--timestamps"] : [], "--since", new Date(sinceMs).toISOString(), name], { timeout: 60_000, maxBuffer: 536_870_912 });
   return `${stdout}\n${stderr}`;
 };
 export const docker = async (...args: readonly string[]): Promise<string> => (await run("docker", args, { timeout: 60_000, maxBuffer: 16_777_216 })).stdout.trim();
@@ -71,12 +72,12 @@ export class Workers {
   constructor(image: string) { this.#image = image; }
 
   /** Starts `count` further ones without a limit, so that it takes no longer than it must, or each with `bornWith` of a processor from its first moment. */
-  async start(queue: string, count: number, more: (index: number) => Readonly<Record<string, string>> = () => ({}), bornWith?: number): Promise<void> {
+  async start(queue: string, count: number, more: (index: number) => Readonly<Record<string, string>> = () => ({}), bornWith?: number, flags: readonly string[] = []): Promise<void> {
     const first = this.names.length + 1;
     for (let index = first; index < first + count; index += 1) {
       const name = `worker-${String(index)}`;
       await docker("run", "--detach", "--init", "--name", name, "--network", "host", ...bornWith === undefined ? [] : ["--cpu-period", String(period.fine), "--cpu-quota", String(Math.round(bornWith * period.fine))], "--volume", `${process.cwd()}:${process.cwd()}`, "--workdir", process.cwd(),
-        ...Object.entries({ ...workerEnvironment(queue, index), ...more(index) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", workerProgram);
+        ...Object.entries({ ...workerEnvironment(queue, index), ...more(index) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", ...flags, workerProgram);
       this.names.push(name);
     }
     for (let index = first; index < first + count; index += 1) await this.#ready(`worker-${String(index)}`, Date.now() + (bornWith === undefined ? 90_000 : 240_000));

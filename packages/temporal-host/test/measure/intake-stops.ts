@@ -179,6 +179,7 @@ async function stopOf(name: string, { what, how, instances, stoodS, patienceS, w
     const [toTake, after] = [await endsOf(world, first), await endsOf(world, second)];
     // Which one stood in the line of its key first, by that line's own history: a pair that came turned is the trial's fault, and one turned later the engine's.
     const lines = await each(behind, 5, async (at) => ({ key: keyOf(ids[at]!), cameTurned: (await lineOf(world, keyOf(ids[at]!)))[0] !== commandWorkflowId(world.name, messageOf(at)) }));
+    for (const at of behind) if (toTake[at]?.kind !== "committed") await tellTurned(world, keyOf(ids[at]!), [messageOf(at), `second-${String(at)}`]);
     const wentOn = (await each(ids, 16, async (id) => (await world.client.workflow.getHandle(world.workflowIdOf(id)).describe()).status.name)).filter((status) => status === "COMPLETED").length;
     const longest = silenceMs / 1_000 + 140;
     if (withControl) await until(longest + 60, async () => (await endsOf(world, ["control"])).every(({ kind }) => kind !== null), 3_000);
@@ -225,6 +226,21 @@ async function lineOf(world: World, key: string): Promise<readonly string[]> {
   const wants = events.map((event) => event.workflowExecutionSignaledEventAttributes).filter((signal) => signal?.signalName === "intakeWant");
   return [...new Set(wants.map((signal) => JSON.parse(Buffer.from(signal?.input?.payloads?.[0]?.data as Uint8Array).toString("utf8")) as string))];
 }
+/** What the history of each Run of a chain says, short enough to be read in the log: who of a turned pair did what, and when. */
+async function storyOf(world: World, workflowId: string): Promise<readonly string[]> {
+  const { runs: all } = await readNow(world, workflowId);
+  return (await each(all, 1, async ({ runId }) => await eventsOf(world, workflowId, runId))).flat().flatMap((event) => {
+    const [kind, told] = Object.entries(event).find(([name, value]) => name.endsWith("EventAttributes") && value != null) ?? [];
+    if (kind === undefined || kind.startsWith("workflowTask")) return [];
+    const { signalName, activityType, workflowExecution } = told as { readonly signalName?: string | null; readonly activityType?: { readonly name?: string | null } | null; readonly workflowExecution?: { readonly workflowId?: string | null } | null };
+    const atMs = Number(event.eventTime?.seconds ?? 0) * 1_000 + Math.round((event.eventTime?.nanos ?? 0) / 1e6);
+    return [[new Date(atMs).toISOString().slice(11, 23), kind.replace("EventAttributes", ""), signalName, activityType?.name, workflowExecution?.workflowId?.split(":").at(-1)].filter((word) => word != null && word !== "").join(" ")];
+  });
+}
+/** Every turned pair keeps its histories, or nobody can say afterwards who turned it. */
+async function tellTurned(world: World, key: string, ids: readonly string[]): Promise<void> {
+  for (const workflowId of [keyWorkflowId(world.name, key), ...ids.map((id) => commandWorkflowId(world.name, id))]) reading(`A TURNED PAIR, the history of ${workflowId}:`, await storyOf(world, workflowId).catch((error: unknown) => kindOf(error)));
+}
 async function order(): Promise<void> {
   await within("O", 720, async () => {
     const world = await World.open("order", "plain", 2, 1, cured);
@@ -237,18 +253,31 @@ async function order(): Promise<void> {
       if (!await until(60, async () => await standing() >= ids.length)) throw new Error("not every instance stands in its part");
       const isInLine = (at: number): boolean => Math.floor(at / atOnce) % 2 === 0;
       const tookMs: [inLine: number[], left: number[]] = [[], []];
+      const ways = ["once", "twice at once", "again behind the second"] as const;
+      const others: Promise<unknown>[] = [];
+      /** Every third burst of those in the line. */
+      const isStanding = (burst: number): boolean => burst % 6 === 2;
       for (let burst = 0; burst < bursts; burst += 1) {
+        // While the lines stand still the requests gather at the server, whose order alone counts then.
+        const stands = isStanding(burst);
+        if (stands) await world.workers.pauseOne("worker-2", true);
         // Twenty pairs at once, as in the stop after which two of five were turned round.
         await each(ids.slice(burst * atOnce, (burst + 1) * atOnce), atOnce, async (id, each) => {
           const at = burst * atOnce + each;
-          for (const which of ["first", "second"]) {
+          const send = async (which: "first" | "second"): Promise<unknown> => await (isInLine(at) ? acceptMessage : startCommand)(world.client, world.name, world.name, keyedPublicationOf(`${which}-${String(at)}`, paid, keyOf(id)), true);
+          const way = isInLine(at) ? ways[at % ways.length]! : "once";
+          for (const which of ["first", "second"] as const) {
             const fromMs = performance.now();
-            await (isInLine(at) ? acceptMessage : startCommand)(world.client, world.name, world.name, keyedPublicationOf(`${which}-${String(at)}`, paid, keyOf(id)), true);
+            // Two senders with one identifier: the second Message goes as soon as one of them has heard, and the other may still be on its way into the line.
+            if (way === "twice at once" && which === "first") { const sent = [send(which), send(which)]; others.push(Promise.allSettled(sent)); await Promise.any(sent); } else await send(which);
             tookMs[isInLine(at) ? 0 : 1].push(performance.now() - fromMs);
           }
+          if (way === "again behind the second") await send("first");
         });
+        if (stands) { await sleep(3_000); await world.workers.pauseOne("worker-2", false); }
         await sleep(5_000);
       }
+      await Promise.all(others);
       const [first, second] = ["first", "second"].map((which) => ids.map((_, at) => `${which}-${String(at)}`)) as [string[], string[]];
       await until(120, async () => (await endsOf(world, [...first, ...second])).every(({ kind }) => kind !== null), 3_000);
       const [firsts, seconds] = [await endsOf(world, first), await endsOf(world, second)];
@@ -260,6 +289,7 @@ async function order(): Promise<void> {
         return { pairs: those.length, turned: those.filter(isTurned).length, inOrder: those.filter((at) => firsts[at]?.kind === "committed" && seconds[at]?.kind === "noMatch").length,
           secondCameFirst: those.filter(cameTurned).length, turnedAsTheyCame: those.filter((at) => isTurned(at) && cameTurned(at)).length };
       };
+      for (const at of ids.keys()) if (isInLine(at) && firsts[at]?.kind !== "committed") await tellTurned(world, keyOf(ids[at]!), [first[at]!, second[at]!]);
       const [inLine, left] = [pairsOf(true), pairsOf(false)];
       resultLine("O, the order of a key with nothing ended:", orderWord(inLine, left));
       resultLine("O, its numbers:", { inLineWhenAccepted: inLine, leftToTheirOwnStep: left, acceptedInMs: { inLine: spread(tookMs[0]), left: spread(tookMs[1]) } });

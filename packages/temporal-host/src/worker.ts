@@ -225,7 +225,7 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   const role = process.env["INTAKE_ROLE"] ?? "all";
   const quick = process.env["INTAKE_CURE"] === "1" && role !== "instances"
     ? new Client({ connection: await Connection.connect({ address: process.env["BPMN_TEMPORAL_ADDRESS"] ?? "", interceptors: [] }), ...(options.namespace === undefined ? {} : { namespace: options.namespace }) }) : undefined;
-  const ownBundle = role === "instances" ? workflowBundle : await loadIntakeBundle();
+  const ownBundle = role === "instances" || process.env["INTAKE_BUNDLE"] === "whole" ? workflowBundle : await loadIntakeBundle();
   const intake = [
     // With the gate of the instances: a Worker holds hundreds of parts, which all have to be rebuilt when it dies.
     () => openEngineWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle: ownBundle, activities: { ...createIntakeActivities(quick), ...createRoomLocalActivities() }, ...workflowPolls }),

@@ -2,12 +2,15 @@
  * Whether the waiting room keeps one silent instance, or ten, from slowing the others; the limits and what each phase holds were written before, in `INTAKE-7-CURES.md`.
  *   small   a short round with two silent instances, with which the long ones are held back or let go.
  *   arm     SILENT instances whose step throws on the instances' own Worker get 150 Messages a minute together beside healthy ones, read apart while they only wait,
- *           while they are released, and after that; then the control, whose Workers are as busy with healthy ones alone. Never merged.
+ *           while they are released, and after that; then the control, whose Workers are as busy with healthy ones alone.
+ *   both    the calm and the silence alone, with the kernel in the intake's bundle and without it, one after the other on one machine, each with its control;
+ *           FIRST says which comes first. Each Worker tells the clean-ups of its memory. Never merged.
  */
+import { causeWord, cleanUpsIn, metOne, type Half } from "./clean-ups.ts";
 import { mostWithin, unansweredOf } from "./full-rows.ts";
 import { each, eventsOf, fact, orderOfSilent, proves, readNow, resultLine, runs, silentId, silentOnes } from "./intake-entries.ts";
 import { foundNobody } from "./intake-service.ts";
-import { leastMessages, messageTimes } from "./intake-judgement.ts";
+import { answeredFrom, leastMessages, messageTimes } from "./intake-judgement.ts";
 import { World, effortOf, mode, reading, rounded, setting, within } from "./intake-world.ts";
 import { foreignTo, nextRate, phaseWord, planned, releaseOf, spanOf, usedIn, type Phase, type Span } from "./silent-phases.ts";
 import { askedOf, questionsAllowed, silentWord } from "./silent-rows.ts";
@@ -40,8 +43,28 @@ const readOf = (current: Load, samples: Samples, span: Span): Phase => {
 };
 const shortly = (current: Load, span: Span, { timesMs, use, finishedAMinute, lost }: Phase) => ({ seconds: rounded((span.toMs - span.fromMs) / 1_000, 0), messages: spread(timesMs), finishedAMinute, lost, use, effort: effortOf(current, span.fromMs, span.toMs)["key"] });
 
+/** Messages to the silent ones in turn, until it is over. */
+function askingOf(world: World, silent: number, perMinute: number, isOver: () => boolean) {
+  let [sent, unsent] = [0, 0];
+  const beganMs = Date.now();
+  const over = (async () => {
+    const under = new Set<Promise<unknown>>();
+    while (!isOver()) {
+      const at = sent;
+      sent += 1;
+      const one: Promise<unknown> = acceptMessage(world.client, world.name, world.name, publicationOf(`asks-${String(at)}`, paid, orderOfSilent(at % silent)), true).catch(() => { unsent += 1; }).finally(() => { under.delete(one); });
+      under.add(one);
+      await sleep(Math.max(0, beganMs + sent * 60_000 / perMinute - Date.now()));
+    }
+    await Promise.all(under);
+  })();
+  return { beganMs, over, counts: () => ({ sent, unsent }) };
+}
+
 interface Long { readonly silent: number; readonly isSmall: boolean; readonly calmS: number; readonly fillS: number; readonly perMinute: number }
-const open = async () => await World.open("silent", "key", 2, 0.25, { people: "patient", isCured: true, sharesAsks: true });
+type Bundle = "whole" | "own";
+/** `bundle` is said where the trial compares the two; such Workers also tell each clean-up of their memory. */
+const open = async (bundle?: Bundle) => await World.open("silent", "key", 2, 0.25, { people: "patient", isCured: true, sharesAsks: true, ...bundle === undefined ? {} : { adds: { INTAKE_BUNDLE: bundle }, tellsCleanUps: true } });
 async function armOf({ silent, isSmall, calmS, fillS, perMinute }: Long) {
   const name = `${isSmall ? "SMALL ROUND, NOT A RESULT: " : ""}${String(silent)} silent`;
   const world = await open();
@@ -55,23 +78,13 @@ async function armOf({ silent, isSmall, calmS, fillS, perMinute }: Long) {
     await sleep(calmS * 1_000);
 
     await silentOnes(world, silent, () => isOver, "throws");
-    let [sent, unsent] = [0, 0];
-    const beganMs = Date.now();
-    const sending = (async () => {
-      const under = new Set<Promise<unknown>>();
-      while (isSending) {
-        const at = sent;
-        sent += 1;
-        const one: Promise<unknown> = acceptMessage(world.client, world.name, world.name, publicationOf(`asks-${String(at)}`, paid, orderOfSilent(at % silent)), true).catch(() => { unsent += 1; }).finally(() => { under.delete(one); });
-        under.add(one);
-        await sleep(Math.max(0, beganMs + sent * 60_000 / perMinute - Date.now()));
-      }
-      await Promise.all(under);
-    })();
+    const asks = askingOf(world, silent, perMinute, () => !isSending);
+    const { beganMs } = asks;
     const stillOpen: number[] = [];
     while (Date.now() < beganMs + fillS * 1_000) { await sleep(Math.min(60_000, Math.max(1, beganMs + fillS * 1_000 - Date.now()))); stillOpen.push(await openOnes(world)); }
     isSending = false;
-    await sending;
+    await asks.over;
+    const { sent, unsent } = asks.counts();
 
     // The instances are ended, as an operator would: each command hears so as it comes back.
     const endedMs = Date.now();
@@ -116,8 +129,8 @@ async function armOf({ silent, isSmall, calmS, fillS, perMinute }: Long) {
 
 const targets = ["silence", "release", "after"] as const;
 /** The same Workers, nobody silent, and so many healthy instances more that they use as much as in each phase of the arm. */
-async function controlOf(phases: Readonly<Partial<Record<"calm" | (typeof targets)[number], Phase>>>, seconds: Readonly<Record<(typeof targets)[number], number>>, [settleS, readS]: readonly [number, number]) {
-  const world = await open();
+async function controlOf(phases: Readonly<Partial<Record<"calm" | (typeof targets)[number], Phase>>>, seconds: Readonly<Record<(typeof targets)[number], number>>, [settleS, readS]: readonly [number, number], bundle?: Bundle) {
+  const world = await open(bundle);
   let isOver = false;
   try {
     const [current, more] = [world.load("q"), world.load("more")];
@@ -170,6 +183,78 @@ async function arm(): Promise<void> {
   });
 }
 
+/** One bundle: the calm, then the silence alone, and the same Workers as busy without anybody silent. */
+async function halfOf(bundle: Bundle, silent: number, [calmS, silence, controlS]: readonly [calmS: number, silence: readonly [number, number], controlS: number]) {
+  const world = await open(bundle);
+  let isOver = false;
+  let phases: Readonly<Record<"calm" | "silence", Phase>>;
+  let half: Half;
+  let numbers: Readonly<Record<string, unknown>>;
+  try {
+    const current = world.load("q");
+    void steadily(current, usual, () => isOver);
+    const samples = watched(world, () => isOver);
+    await sleep(30_000);
+    const calm = { fromMs: Date.now(), toMs: Date.now() + calmS * 1_000 };
+    await sleep(calmS * 1_000);
+    await silentOnes(world, silent, () => isOver, "throws");
+    const asks = askingOf(world, silent, 150, () => isOver);
+    const span = spanOf(asks.beganMs, silence);
+    await sleep(span.toMs - Date.now() + 500);
+    const openNow = await openOnes(world);
+    isOver = true;
+    samples.push(await world.sample());
+    await asks.over;
+    phases = { calm: readOf(current, samples, calm), silence: readOf(current, samples, span) };
+    const cleanUps = (await each(world.workers.names, 2, async (worker) => cleanUpsIn(await logsOf(worker, calm.fromMs, true)).map((one) => ({ ...one, thread: `${worker} ${one.thread}` })))).flat();
+    const within = ({ fromMs, toMs }: Span) => cleanUps.filter((one) => one.toMs >= fromMs && one.fromMs < toMs);
+    const tell = (time: Span) => [...new Set(within(time).map(({ thread }) => thread))].map((thread) => {
+      const its = within(time).filter((one) => one.thread === thread);
+      const took = its.map(({ fromMs, toMs }) => Math.round(toMs - fromMs));
+      return { thread: thread.slice(0, 8), count: its.length, longestMs: Math.max(...took), togetherMs: took.reduce((sum, ms) => sum + ms, 0), heapMiB: Math.round(its.at(-1)!.heapMiB) };
+    }).sort((one, other) => other.heapMiB - one.heapMiB);
+    const sent = answeredFrom(current.book, span.fromMs, span.toMs);
+    const calmP95Ms = spread(phases.calm.timesMs).p95Ms;
+    const slow = sent.filter(({ tookMs }) => tookMs > 2 * (calmP95Ms ?? Infinity));
+    const threads = tell(span);
+    half = { calmP95Ms, p95Ms: spread(phases.silence.timesMs).p95Ms, longestMs: Math.max(0, ...threads.map(({ longestMs }) => longestMs)), heapMiB: Math.max(0, ...threads.map(({ heapMiB }) => heapMiB)), slow: slow.length, slowMetOne: metOne(slow, cleanUps, 200) };
+    const used = (at: number) => [...samples.reduce((best, one) => Math.abs(one.atMs - at) < Math.abs(best.atMs - at) ? one : best).used].filter(([name]) => name.startsWith("worker-")).map(([, { heldBackS, memoryMiB }]) => ({ heldBackS: rounded(heldBackS, 1), memoryMiB }));
+    numbers = { ...asks.counts(), openNow, calm: shortly(current, calm, phases.calm), silence: shortly(current, span, phases.silence), foundNobody: foundNobody(current), cleanUps: { calm: tell(calm), silence: threads }, ofTheFastMetOne: metOne(sent.filter(({ tookMs }) => tookMs <= (calmP95Ms ?? 0)), cleanUps, 200),
+      workers: { calmBegins: used(calm.fromMs), calmEnds: used(calm.toMs), silenceBegins: used(span.fromMs), silenceEnds: used(span.toMs) } };
+  } finally {
+    isOver = true;
+    await world.close();
+  }
+  const control = await controlOf(phases, { silence: controlS, release: 0, after: 0 }, [25, 20], bundle);
+  const facts = { foundNobody: 0, silentAnswered: 0, partLostTasks: 0 };
+  return { half, numbers, control: control.rates, word: phaseWord(phases.calm, phases.silence, control.found.silence ?? null, facts) };
+}
+async function both(): Promise<void> {
+  const silent = Number(setting("SILENT", "1"));
+  const order: readonly Bundle[] = setting("FIRST", "whole") === "whole" ? ["whole", "own"] : ["own", "whole"];
+  await within(`${String(silent)} silent, both bundles`, 2_200, async () => {
+    const halves = new Map<Bundle, Awaited<ReturnType<typeof halfOf>>>();
+    for (const bundle of order) {
+      const one = await halfOf(bundle, silent, [leastMessages + 10, planned.silence, 150]);
+      halves.set(bundle, one);
+      resultLine(`${String(silent)} silent, the ${bundle} bundle, silence alone:`, one.word);
+      resultLine(`${String(silent)} silent, the ${bundle} bundle, its numbers:`, { ...one.half, ...one.numbers });
+      resultLine(`${String(silent)} silent, the ${bundle} bundle, the control at the same use:`, one.control);
+    }
+    resultLine(`${String(silent)} silent, the cause:`, causeWord(halves.get("whole")!.half, halves.get("own")!.half));
+  });
+}
+async function smallBoth(): Promise<void> {
+  await proves("both", "SMALL ROUND OF BOTH BUNDLES", async () => {
+    for (const bundle of ["whole", "own"] as const) {
+      const { half, numbers } = await halfOf(bundle, 2, [30, [20, 90], 30]);
+      reading(`SMALL ROUND, NOT A RESULT, the ${bundle} bundle:`, { ...half, ...numbers });
+      fact(`${bundle}: Messages of the healthy ones in the silence`, (numbers as { readonly silence: { readonly messages: { readonly n: number } } }).silence.messages.n);
+      fact(`${bundle}: MiB in the fullest thread after a clean-up, so the Workers tell them`, half.heapMiB);
+    }
+  });
+}
+
 async function small(): Promise<void> {
   await proves("room", "SMALL ROUND OF THE ROOM", async () => {
     const { row, phases, metSilent, roomsAsked, answeredEarly } = await armOf({ silent: 2, isSmall: true, calmS: 30, fillS: 45, perMinute: 300 });
@@ -191,4 +276,4 @@ async function small(): Promise<void> {
   });
 }
 
-await runs({ small, arm }, mode, prepared);
+await runs({ small, arm, both, "small-both": smallBoth }, mode, prepared);

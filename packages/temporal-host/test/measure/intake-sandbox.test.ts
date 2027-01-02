@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { payload, type Event } from "../fixtures/written-history.ts";
 
-const { loadIntakeBundle, loadWorkflowBundle, replayHistory } = await import(new URL("../../dist/worker.js", import.meta.url).href) as typeof import("../../src/worker.ts");
+const { loadIntakeBundle, replayHistory } = await import(new URL("../../dist/worker.js", import.meta.url).href) as typeof import("../../src/worker.ts");
 
 const signaled = (signalName: string, ...args: readonly unknown[]): Event =>
   ({ eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED", workflowExecutionSignaledEventAttributes: { signalName, input: { payloads: args.map(payload) } } });
@@ -60,9 +60,11 @@ test("the part, the key and the command begin as written, and another step is no
   await replayHistory(history("runTrialFills", { rounds: 10 }, [[signaled("trialNumber", 1), signaled("trialNumber", 1)], []], [[signaled("trialNumber", 1)], []]), "g");
 });
 
-test("the intake's own bundle holds no kernel, since the SDK loads a bundle's modules anew for each open Workflow", async () => {
-  const [own, engine] = [(await loadIntakeBundle()).code, (await loadWorkflowBundle()).code];
-  // Names of the kernel's port and of the process Workflow: the second bundle shows that the words still find them.
-  for (const word of ["messageReceivers", "runProcess(", "decodeProgram"]) { assert.ok(engine.includes(word), word); assert.ok(!own.includes(word), word); }
-  for (const type of ["runIntakeCommand", "runIntakeKey", "runIntakePart", "runIntakeRoom"]) assert.ok(own.includes(type), type);
+test("the intake's own bundle holds these modules of the host and none of the kernel, since the SDK loads a bundle's modules anew for each open Workflow", async () => {
+  const { code } = await loadIntakeBundle();
+  const map = JSON.parse(Buffer.from(code.slice(code.lastIndexOf("base64,") + "base64,".length), "base64").toString("utf8")) as { readonly sources: readonly string[] };
+  const own = map.sources.flatMap((source) => /packages\/([^/]+\/src\/.*)$/u.exec(source)?.[1] ?? []).sort();
+  // Whoever adds one here measures first what an open Message takes then: 57 KiB with these, 630 KiB with the kernel (2 January 2027).
+  assert.deepEqual(own, ["activity-retry", "canonical-json", "capacity", "change-mark", "handler-contract", "intake", "intake-bundle", "intake-trial-workflows", "intake-workflows", "port", "retry-pauses", "shard-spread"]
+    .map((name) => `temporal-host/src/${name}.ts`).sort());
 });

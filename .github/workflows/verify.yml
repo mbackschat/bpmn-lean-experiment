@@ -1,16 +1,16 @@
 name: Verify
-# A branch that is never merged: whether the cures of what run 53251191758 refuted hold: a Message with a key stands in the line of its key once it is accepted,
-# also without any stop; healthy Messages beside 150 instances and 150 parts that hang; and silent instances, read apart while Messages only wait for them, while
-# these are released, and after that, each against the same Workers as busy with healthy instances alone. What refutes and what does not, and what begins and ends
-# in each measured time, was written before anything ran, in packages/temporal-host/test/measure/INTAKE-7-CURES.md. Nothing that is found turns a job red: read
-# the lines that begin with RESULT, then those that begin with READING. `first` tries a small round of each; a long job measures only if the round it needs is whole,
-# and a part without a whole result says NOT MEASURED. A limit counts from the start of a job on its machine.
+# A branch that is never merged, the next trial after run 53258948420: whether the kernel in the intake's bundle is what slows healthy Messages while others only
+# wait, asked with both bundles on one machine; whether everybody gets through who is slow and healthy; the order of one key, each turned pair with its histories;
+# the release of those who waited; and healthy Messages beside 150 that hang. What refutes and what does not, what is expected, and what begins and ends in each
+# measured time was written before anything ran, in packages/temporal-host/test/measure/INTAKE-8-BUNDLE.md. Nothing that is found turns a job red: read the lines
+# that begin with RESULT, then those that begin with READING. `first` tries a small round of each; a long job measures only if the round it needs is whole, and a
+# part without a whole result says NOT MEASURED. A limit counts from the start of a job on its machine.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-cures-1-${{ github.ref }}
+  group: measure-intake-cures-2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -22,6 +22,8 @@ jobs:
       stops: ${{ steps.measure.outputs.whole_stops }}
       room: ${{ steps.measure.outputs.whole_room }}
       crowd: ${{ steps.measure.outputs.whole_crowd }}
+      both: ${{ steps.measure.outputs.whole_both }}
+      slow: ${{ steps.measure.outputs.whole_slow }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +31,8 @@ jobs:
           - { part: 'first, small round of V1', program: intake-stops, mode: small-stop, minutes: 26 }
           - { part: 'first, small round of R', program: intake-silent, mode: small, minutes: 20 }
           - { part: 'first, small round of C', program: intake-crowd, mode: small-crowd, minutes: 20 }
+          - { part: 'first, small round of both bundles', program: intake-silent, mode: small-both, minutes: 28 }
+          - { part: 'first, small round of S', program: intake-slow, mode: small, minutes: 22 }
     env:
       CI: "true"
       KIND: key
@@ -92,7 +96,7 @@ jobs:
       - name: the measurement's own rules
         if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small-stop' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 510 150 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/silent-phases.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/intake-hanging.test.ts packages/temporal-host/test/measure/intake-places.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts packages/temporal-host/test/failing-chains.test.ts packages/temporal-host/test/refused-input.test.ts"
+        run: node .github/trial-part.mjs part "rules" 510 150 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/silent-phases.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/intake-hanging.test.ts packages/temporal-host/test/measure/intake-places.test.ts packages/temporal-host/test/measure/intake-slow.test.ts packages/temporal-host/test/measure/clean-ups.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts packages/temporal-host/test/failing-chains.test.ts packages/temporal-host/test/refused-input.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -134,12 +138,16 @@ jobs:
           - { part: 'V1 4, everything, stop', program: intake-stops, mode: stop, needs: 'stops', minutes: 30, what: everything, how: stop, silence: '150000', waits: '300000' }
           - { part: 'O 1, the order of a key', program: intake-stops, mode: order, needs: 'stops', minutes: 24 }
           - { part: 'O 2, the order of a key', program: intake-stops, mode: order, needs: 'stops', minutes: 24 }
-          - { part: 'R 1, one silent', program: intake-silent, mode: arm, needs: 'room', minutes: 44, silent: '1' }
-          - { part: 'R 2, one silent', program: intake-silent, mode: arm, needs: 'room', minutes: 44, silent: '1' }
-          - { part: 'R 3, ten silent', program: intake-silent, mode: arm, needs: 'room', minutes: 44, silent: '10' }
-          - { part: 'R 4, ten silent', program: intake-silent, mode: arm, needs: 'room', minutes: 44, silent: '10' }
+          - { part: 'R 1, one silent, both bundles', program: intake-silent, mode: both, needs: 'both', minutes: 45, silent: '1', order: whole }
+          - { part: 'R 2, one silent, both bundles', program: intake-silent, mode: both, needs: 'both', minutes: 45, silent: '1', order: own }
+          - { part: 'R 3, ten silent, both bundles', program: intake-silent, mode: both, needs: 'both', minutes: 45, silent: '10', order: whole }
+          - { part: 'R 4, ten silent, both bundles', program: intake-silent, mode: both, needs: 'both', minutes: 45, silent: '10', order: own }
+          - { part: 'R 5, ten silent, the release', program: intake-silent, mode: arm, needs: 'room', minutes: 44, silent: '10' }
+          - { part: 'R 6, ten silent, the release', program: intake-silent, mode: arm, needs: 'room', minutes: 44, silent: '10' }
           - { part: 'C 1, 150 that hang', program: intake-crowd, mode: crowd, needs: 'crowd', minutes: 28 }
-          - { part: 'C 2, 150 that hang', program: intake-crowd, mode: crowd, needs: 'crowd', minutes: 28 }
+          - { part: 'S 1, the instances Worker stands still', program: intake-slow, mode: stands, needs: 'slow', minutes: 28 }
+          - { part: 'S 2, the instances Worker stands still', program: intake-slow, mode: stands, needs: 'slow', minutes: 28 }
+          - { part: 'S 3, parts that answer after 3 s', program: intake-slow, mode: parts, needs: 'slow', minutes: 22 }
     env:
       CI: "true"
       KIND: key
@@ -226,6 +234,7 @@ jobs:
           PROGRAM: ${{ matrix.program }}
           EXPECTS_RESULT: '1'
           SILENT: ${{ matrix.silent }}
+          FIRST: ${{ matrix.order }}
           WHAT: ${{ matrix.what }}
           HOW: ${{ matrix.how }}
           PATIENCE: ${{ matrix.silence }} ${{ matrix.waits }}

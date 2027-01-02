@@ -271,6 +271,9 @@ export class Line extends Turns<Look, LooksAnswer, Shared> {
     super(question, (answer, at) => answer === null || "children" in answer ? answer : { entries: answer.entries[at] ?? [], puts: answer.puts });
   }
 }
+/** The trial's own: so long every part takes to answer, as the places for the questions see it. */
+const slowPartMs = Number(process.env["INTAKE_SLOW_PART_MS"] ?? 0);
+const slowPart = async (left: AbortSignal): Promise<void> => { if (slowPartMs > 0) await Promise.race([sleep(slowPartMs), new Promise((resolve) => { left.addEventListener("abort", resolve); })]); };
 const linesTo = new Map<string, Line>();
 
 type Ask = readonly [name: string, publication: Wire];
@@ -287,7 +290,7 @@ const silenceKeptMs = 600_000;
 const shortMs = 1_000;
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
-async function asked<T>(places: Kind, client: Client, to: string, counts: Counts, what: (chains: WorkflowClient) => Promise<T>, sent: () => void = () => undefined, wholeMs = quietMs): Promise<T | null> {
+async function asked<T>(places: Kind, client: Client, to: string, counts: Counts, what: (chains: WorkflowClient, left: AbortSignal) => Promise<T>, sent: () => void = () => undefined, wholeMs = quietMs): Promise<T | null> {
   const placeUntilMs = Date.now() + placeMs;
   /** Its time begins as it is sent and not as it comes into the line. */
   let untilMs: number | null = null;
@@ -299,7 +302,7 @@ async function asked<T>(places: Kind, client: Client, to: string, counts: Counts
         const endMs = untilMs ??= fromMs + wholeMs;
         sent();
         const chains = openChains(client);
-        return chains.withAbortSignal(left, () => chains.withDeadline(endMs, () => what(chains)));
+        return chains.withAbortSignal(left, () => chains.withDeadline(endMs, () => what(chains, left)));
       });
       if (Date.now() - fromMs < leastAskedMs.usual) slowOnes.delete(to);
       return answer;
@@ -347,7 +350,7 @@ class Search {
 
   /** One look into a part together with others of this process. */
   async #together(id: string, look: Look): Promise<Shared> {
-    const line = linesTo.get(id) ?? new Line((looks, counts, sent) => asked(partPlaces, this.#client, id, counts, (chains) => chains.getHandle(id).query(looksQuery, looks), sent)
+    const line = linesTo.get(id) ?? new Line((looks, counts, sent) => asked(partPlaces, this.#client, id, counts, async (chains, left) => { await slowPart(left); return await chains.getHandle(id).query(looksQuery, looks); }, sent)
       // Half a second says nothing of a part: it may have changed its Run.
       .catch((error: unknown) => { throw error instanceof GaveWay ? new Later(undefined, true, id) : error; }));
     linesTo.set(id, line);

@@ -12,9 +12,12 @@ export const machineLimit = { step: 70, overload: 85 };
 
 const messages: readonly Step[] = ["message by key", "message by variable"];
 
+/** When each of the Messages was sent that had their answer in this time, and how long it took. */
+export const answeredFrom = (book: Book, fromMs: number, toMs: number): readonly { readonly sentMs: number; readonly tookMs: number }[] =>
+  book.answers.filter(({ step, fromMs: sent, tookMs }) => messages.includes(step) && sent + tookMs >= fromMs && sent + tookMs < toMs).map(({ fromMs: sentMs, tookMs }) => ({ sentMs, tookMs }));
 /** The Messages that had their answer from `fromMs` to `toMs`, and those without one that already wait longer than the limit. */
 export function messageTimes(book: Book, fromMs: number, toMs: number): readonly number[] {
-  const done = book.answers.filter(({ step, fromMs: sent, tookMs }) => messages.includes(step) && sent + tookMs >= fromMs && sent + tookMs < toMs).map(({ tookMs }) => tookMs);
+  const done = answeredFrom(book, fromMs, toMs).map(({ tookMs }) => tookMs);
   const late = [...book.open.values()].filter(({ step, fromMs: sent }) => messages.includes(step) && toMs - sent > limitMs).map(({ fromMs: sent }) => toMs - sent);
   return [...done, ...late];
 }

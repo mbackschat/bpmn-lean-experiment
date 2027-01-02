@@ -48,6 +48,10 @@ export interface Setup {
   /** Instances under way for each Worker throughout, instead of as many as fill it. */
   readonly crowd?: number;
   readonly every?: number;
+  /** What the trial itself adds to the environment of each Worker. */
+  readonly adds?: Readonly<Record<string, string>>;
+  /** Each Worker writes every clean-up of its memory into its log. */
+  readonly tellsCleanUps?: boolean;
 }
 const usual: Setup = { isCured: setting("CURE", "") === "1", names: Number(setting("NAMES", "1")), ...setting("CROWD", "") === "" ? {} : { crowd: Number(setting("CROWD", "")) } };
 
@@ -74,8 +78,8 @@ export class World {
     const world = new World(`${what}-${randomUUID().slice(0, 8)}`, of, await Connection.connect({ address }), { ...usual, ...more });
     try {
       await setUpEnginePopulation(world.client, world.name);
-      const { names = 1, ownWorkers = 0, every } = world.setup;
-      await world.workers.start(world.name, workers, (index) => world.#as(ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances"));
+      const { names = 1, ownWorkers = 0, every, tellsCleanUps = false } = world.setup;
+      await world.workers.start(world.name, workers, (index) => world.#as(ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances"), undefined, tellsCleanUps ? ["--trace-gc"] : []);
       const suffixes = names === 1 ? [""] : suffixesOf(of === "plain" ? 1 : names, partNumber);
       // One after the other: the population takes a few at a time and refuses the rest.
       const deployed: Deployed[] = [];
@@ -90,8 +94,8 @@ export class World {
   }
 
   #as(role: "all" | "parts" | "instances"): Readonly<Record<string, string>> {
-    const { isCured = false, sharesAsks = false } = this.setup;
-    return { INTAKE_CURE: isCured ? "1" : "", INTAKE_ASKS: sharesAsks ? "1" : "", INTAKE_ROLE: role };
+    const { isCured = false, sharesAsks = false, adds = {} } = this.setup;
+    return { ...adds, INTAKE_CURE: isCured ? "1" : "", INTAKE_ASKS: sharesAsks ? "1" : "", INTAKE_ROLE: role };
   }
   /** One more Worker, and its name; all have `part` of a processor afterwards. */
   async joined(role: "parts" | "instances", part: Shares): Promise<string> {
