@@ -8,12 +8,13 @@ import { test } from "node:test";
 
 import { SqliteSentMessageRepository } from "@bpmn-lean/platform-operate";
 
-import { exerciseBounds, exerciseDamage, exerciseNewest, exerciseOneAnswerEach, exerciseTurns } from "./support/sent-message-repository-contract.ts";
+import { exerciseBounds, exerciseDamage, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, exerciseTurnsBesideBadOnes } from "./support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "./support/sent-message-repository-contract.ts";
 
 for (const [name, exercise] of [
   ["one identifier has one Message and one answer, the first", exerciseOneAnswerEach],
   ["the recovery gets what has no answer when its turn has come", exerciseTurns],
+  ["every Message is asked for within three steps, however the engine treats ten others", exerciseTurnsBesideBadOnes],
   ["a damaged row fails whoever asks for it alone", exerciseDamage],
   ["the Messages sent last come first, page by page", exerciseNewest],
   ["a text is stored up to what a request can carry, and none beyond", exerciseBounds],

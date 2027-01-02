@@ -206,21 +206,29 @@ export class SentMessageRecovery {
 
   /**
    * Asks for those whose turn has come until half of the time to `deadlineEpochMs` is over, or so many questions in a row fail that the engine
-   * seems silent. Whoever was not asked for then waits for its next turn. `failure` is the first one, and `again` where others may be waiting.
+   * seems silent. Each is taken only when it is asked for: one that nobody came to keeps its turn and so comes before every one that had its own,
+   * or questions that always fail or hang would be the first of their batch each time and hold back the rest for good. `failure` is the first one,
+   * and `again` where others may be waiting.
    */
   async step(deadlineEpochMs: number): Promise<Readonly<{ again: boolean; failure: Readonly<{ error: unknown }> | null }>> {
     const { repository, sender, retention } = this.options;
     const lastQuestionEpochMs = (Date.now() + deadlineEpochMs) / 2;
-    const open = [...await repository.takeDue(openAskedAtOnce)];
-    const again = open.length === openAskedAtOnce;
+    let asked = 0;
+    let noneIsLeft = false;
     let failure: Readonly<{ error: unknown }> | null = null;
     let failedInARow = 0;
     let read: ReturnType<EngineRetention["read"]> | undefined;
     const readOnce = { read: () => read ??= retention.read() };
     const ask = async (): Promise<void> => {
-      for (let next = open.shift(); next !== undefined && failedInARow < questionsAtOnce && Date.now() < lastQuestionEpochMs; next = open.shift()) {
-        const { ageMs } = next;
+      while (!noneIsLeft && asked < openAskedAtOnce && failedInARow < questionsAtOnce && Date.now() < lastQuestionEpochMs) {
+        asked += 1;
         try {
+          const [next] = await repository.takeDue(1);
+          if (next === undefined) {
+            noneIsLeft = true;
+            return;
+          }
+          const { ageMs } = next;
           await settleOpen({ repository, sender }, next, async () => {
             const { kept, failure: unread } = await answerIsKept(readOnce, ageMs);
             failure ??= unread;
@@ -234,7 +242,7 @@ export class SentMessageRecovery {
       }
     };
     await Promise.all(Array.from({ length: questionsAtOnce }, ask));
-    return { again: again && failedInARow < questionsAtOnce, failure };
+    return { again: !noneIsLeft && failedInARow < questionsAtOnce, failure };
   }
 }
 

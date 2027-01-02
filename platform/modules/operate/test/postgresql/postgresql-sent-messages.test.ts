@@ -6,7 +6,7 @@ import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSour
 import type { PostgresqlQuery, PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { exerciseBounds, exerciseDamage, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, message } from "../support/sent-message-repository-contract.ts";
+import { exerciseBounds, exerciseDamage, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, exerciseTurnsBesideBadOnes, message } from "../support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "../support/sent-message-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 
@@ -36,6 +36,7 @@ if (baseUrl === undefined) {
 
   test("one identifier has one Message and one answer, the first", async () => { await exerciseOneAnswerEach(store); });
   test("the recovery gets what has no answer when its turn has come", async () => { await exerciseTurns(store); });
+  test("every Message is asked for within three steps, however the engine treats ten others", async () => { await exerciseTurnsBesideBadOnes(store); });
   test("a damaged row fails whoever asks for it alone", async () => { await exerciseDamage(store); });
   test("the Messages sent last come first, page by page", async () => { await exerciseNewest(store); });
   test("a text is stored up to what a request can carry, and none beyond", async () => { await exerciseBounds(store); });

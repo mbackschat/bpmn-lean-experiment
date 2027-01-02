@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { SentMessageRecovery, openAskedAtOnce } from "@bpmn-lean/platform-operate";
 import type { SentMessageRepository, SentMessageToStore } from "@bpmn-lean/platform-operate";
 
 export const second = 1_000;
@@ -73,6 +74,42 @@ export async function exerciseTurns({ repository, age, turnIn }: SentMessageStor
   assert.deepEqual((await repository.takeDue(10)).map(({ commandId }) => commandId), ["old"]);
   near(await turnIn("old"), hour);
   near(await turnIn("new"), 30 * second);
+}
+
+/**
+ * Each Message is asked for within three steps although the engine never answers for five of them and fails for five others, wherever in the order
+ * those ten stand. All are so old that they have their turns an hour apart, at which a turn that was taken and not used would meet the same ten
+ * before it again. A step ends early only once it has met five of the ten, so there are two such steps at most.
+ */
+export async function exerciseTurnsBesideBadOnes({ repository, age }: SentMessageStore): Promise<void> {
+  const silent = Array.from({ length: 5 }, (_, number) => `silent ${String(number)}`);
+  const failing = Array.from({ length: 5 }, (_, number) => `failing ${String(number)}`);
+  for (const before of [0, 20]) {
+    const good = Array.from({ length: openAskedAtOnce - 10 }, (_, number) => `good ${String(before)} ${String(number)}`);
+    const ids = [...good.slice(0, before), ...silent, ...failing, ...good.slice(before)];
+    for (const id of ids) await repository.take(message(id));
+    for (const id of ids) await age(id, 2 * hour);
+    const unasked = new Set(ids);
+    let steps = 0;
+    while (unasked.size > 0 && steps < 24) {
+      const halfMs = 1_500;
+      const begun = Date.now();
+      await new SentMessageRecovery({
+        repository,
+        sender: { settled: async (id) => {
+          unasked.delete(id);
+          await new Promise((resolve) => { setTimeout(resolve, silent.includes(id) ? Math.max(0, begun + halfMs + 50 - Date.now()) : 0); });
+          if (failing.includes(id)) throw new Error("the answer cannot be read");
+          return silent.includes(id) ? null : { kind: "answered", result: nobody };
+        } },
+        retention: { read: async () => ({ retentionMs: 72 * hour, failure: null }) },
+      }).step(begun + 2 * halfMs);
+      steps += 1;
+      for (const id of ids) await age(id, hour);
+    }
+    assert.deepEqual([[...unasked], steps <= 3], [[], true], `after ${String(steps)} steps, with ${String(before)} before the ten`);
+    for (const id of ids) await repository.withdraw(id, "ab".repeat(32));
+  }
 }
 
 /** The Messages sent last come first, in pages that neither repeat nor miss one while others are sent, and a row that cannot be read hides no other. */
