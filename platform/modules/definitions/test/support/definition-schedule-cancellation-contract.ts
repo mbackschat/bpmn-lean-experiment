@@ -14,7 +14,7 @@ import {
   DefinitionRegistrationStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime, firingWorkflowId } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
@@ -595,7 +595,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
       reportFailure: (error) => { failures.push(error); },
       artifacts,
       definitions: store.definitions,
-      schedules: store.schedules,
+      schedules: store.schedules, inPersonsTime: withoutPerson,
       host: {
         validateDefinition: (request) => gateway.validateDefinition(request),
         occurrences: (request) => gateway.occurrences(request),

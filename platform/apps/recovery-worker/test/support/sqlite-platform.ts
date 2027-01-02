@@ -151,6 +151,14 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
           return `IN (SELECT ${column} FROM temp.given WHERE ${column} IS NOT NULL)`;
         });
     }
+    // SQLite changes no table inside WITH, so the number is taken first and given to the statement that wants it.
+    const numbered = /^\s*WITH (\w+) AS \((\s*UPDATE [^$]*?RETURNING (\w+)\s*)\)\s*(INSERT [\s\S]*)$/u.exec(statement);
+    if (numbered !== null) {
+      const [, name, update, column, insert] = numbered as unknown as readonly [string, string, string, string, string];
+      const taken = database.prepare(update).get();
+      if (taken === undefined) return { rows: [], rowCount: 0 };
+      statement = insert.replace(`FROM ${name}`, `FROM (SELECT ${String(taken[column])} AS ${column}) AS ${name}`);
+    }
     const prepared = database.prepare(statement);
     if (!/^\s*(?:SELECT|WITH)|RETURNING/u.test(statement) || /^\s*WITH[\s\S]*\bUPDATE bpmn/u.test(statement)) return { rows: [], rowCount: Number(prepared.run(parameters).changes) };
     const rows = prepared.all(parameters).map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) => [name, asPostgresql(name, value)])));

@@ -28,6 +28,7 @@ export type PostTimerStartDoneRequest = Pick<TimerStartNotMade, "reason" | "refu
 /** Of a request for one version's timer, and of a mark on it. */
 export type TimerStartResponse = DeepReadonly<{ timerStart: PublicTimerStart }>;
 
+/** `engineUnanswered` (503): of a timer that had ended, the engine, which alone knows whether it runs again, did not answer. */
 export const TimerStartApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
   PublicApiErrorCode.MethodNotAllowed,
@@ -36,6 +37,7 @@ export const TimerStartApiErrorCodes = [
   PublicApiErrorCode.NotFound,
   PublicApiErrorCode.Conflict,
   PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.EngineUnanswered,
   PublicApiErrorCode.InternalFailure,
 ] as const;
 

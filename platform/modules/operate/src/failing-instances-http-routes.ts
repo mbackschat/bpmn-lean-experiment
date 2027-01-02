@@ -1,5 +1,7 @@
 import {
+  DiagnosedFailure,
   EngineStandCause,
+  FailureDiagnosis,
   PublicApiErrorCode,
   compareFailingInstances,
   compareStandingEngineParts,
@@ -7,13 +9,14 @@ import {
   matchFailingInstancesPath,
   reportInternalFailure,
   unansweredMessagesShown,
+  unansweredRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type {
   EnginePart,
   FailingInstanceReason,
+  FailingInstancesApiErrorCodes,
   InstanceAsk,
   InternalFailureReporter,
-  PublicApiErrorResponse,
   PublicEngineIngress,
   PublicEngineStand,
   PublicFailedSignal,
@@ -67,6 +70,7 @@ type FailingInstancesHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
   engine: Readonly<{
+    /** Throws `EngineQuestionUnanswered` where Temporal does not tell them. */
     failingInstances(): Promise<FailingInstancesReading>;
     /** The version that the engine registered under a number, `null` where nobody can tell it. */
     deployedVersion(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; version: number }> | null>;
@@ -114,15 +118,25 @@ export class FailingInstancesHttpRoutes {
     } catch {
       return invalidRequest();
     }
+    let reading: FailingInstancesReading;
     try {
-      return jsonResponse(200, await this.#list(request));
+      reading = await this.#read();
+    } catch (error: unknown) {
+      if (!(error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.EngineQuestionUnanswered)) return this.#internalFailure(request, error);
+      this.#report(request, error);
+      const response = errorResponse(503, PublicApiErrorCode.EngineUnanswered,
+        "The engine does not tell at the moment which steps it fails to carry out, so nobody can say whether there are any. Nothing was changed. Try again in a moment.");
+      response.headers.set("retry-after", String(unansweredRetrySeconds));
+      return response;
+    }
+    try {
+      return jsonResponse(200, await this.#list(request, reading));
     } catch (error: unknown) {
       return this.#internalFailure(request, error);
     }
   }
 
-  async #list(request: Request): Promise<PublicFailingInstances> {
-    const { instances: told, more, engine } = await this.#read();
+  async #list(request: Request, { instances: told, more, engine }: FailingInstancesReading): Promise<PublicFailingInstances> {
     const instances: PublicFailingInstance[] = [];
     let unnamed = 0;
     for (const { processInstanceId, reason, sinceEpochMs } of told) {
@@ -239,7 +253,7 @@ function methodNotAllowed(): Response {
 
 function errorResponse(
   status: number,
-  code: PublicApiErrorResponse["error"]["code"] | typeof PublicApiErrorCode.Forbidden,
+  code: typeof FailingInstancesApiErrorCodes[number],
   message: string,
 ): Response {
   return jsonResponse(status, { error: { code, message } });

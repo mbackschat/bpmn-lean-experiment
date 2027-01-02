@@ -164,6 +164,12 @@ test("sends a release under its ID and takes only the answer to that one", async
   }
 });
 
+test("failing instances that the engine does not tell are a failure of their own, with the answer's words", async () => {
+  const body = { error: { code: "engineUnanswered", message: "The engine does not tell." } };
+  await assert.rejects(clientReturning(503, body).listFailingInstances(), { name: "IncidentOperationsApiError", status: 503, code: "engineUnanswered", message: "The engine does not tell." });
+  await assert.rejects(clientReturning(500, body).listFailingInstances(), IncidentOperationsProtocolError);
+});
+
 test("a list comes with its age where the server tells it, and not with half of one", async () => {
   const told = { "Bpmn-Projection-Observed-After-Epoch-Ms": "1000", "Bpmn-Projection-Now-Epoch-Ms": "6000", "Bpmn-Projection-Max-Age-Ms": "30000" };
   const listed = async (headers: object) => await new IncidentOperationsApiClient("https://platform.example", async () => Response.json({ incidents: [] }, { headers: { ...headers } })).listIncidents();

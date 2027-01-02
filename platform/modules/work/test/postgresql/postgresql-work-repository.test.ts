@@ -213,6 +213,29 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("two repeats of one release that both find no entry yet record it once", { timeout: 20_000 }, async () => {
+    await runtime.query({ text: emptyWork });
+    const repository = new PostgresqlWorkRepository(runtime);
+    await repository.recordConfirmedProcessInstance(publication);
+    assert.equal((await repository.claimTask(claimInput("claim", "actor", 0, "claim"))).kind, "claimed");
+    const release = releaseInput("release", "actor", 1, "release");
+    assert.equal((await repository.releaseTask(release)).kind, "released");
+    // Repeats of a claim wait for each other at the claim's row. Those of a release hold no row until they record it.
+    const meeting = missingReadBarrier(runtime, "work_audit_outbox");
+    assert.deepEqual(
+      (await Promise.all([
+        new PostgresqlWorkRepository(meeting).releaseTask(release),
+        new PostgresqlWorkRepository(meeting).releaseTask(release),
+      ])).map(({ kind }) => kind),
+      ["idempotent", "idempotent"],
+    );
+    assert.deepEqual(
+      (await repository.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.action.outcome]),
+      [[1, "claimed"], [2, "released"], [3, "idempotent"]],
+    );
+    assert.equal(await readAuditSourceHead(runtime), 3);
+  });
+
   test("identical claims that meet on the claim and its action do not deadlock", { timeout: 20_000 }, async () => {
     await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
@@ -454,7 +477,7 @@ async function someoneWaitsForALock(runtime: PostgresqlRuntime): Promise<void> {
 
 function missingReadBarrier(
   runtime: PostgresqlRuntime,
-  relation: "work_actions" | "work_completions",
+  relation: "work_actions" | "work_audit_outbox" | "work_completions",
 ): PostgresqlRuntime {
   let arrivals = 0;
   let release: (() => void) | undefined;

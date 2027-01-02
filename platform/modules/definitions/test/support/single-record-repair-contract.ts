@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { DiagnosedFailure, TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, TimerStartSetter, TimerStartState, TimerStartWish, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { DamagedEntry } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService, DefinitionDeploymentService, DefinitionScheduleService, DefinitionTimerStartService, DefinitionVersionPendingError,
@@ -119,11 +119,11 @@ function platform(store: RepairedStore) {
   const place = scheduleHost.createOrCompare.bind(scheduleHost);
   scheduleHost.createOrCompare = async (request) => at.isAwayForPlannedStarts ? await Promise.reject(new Error("engine unavailable")) : await place(request);
   const timers = new DefinitionTimerStartService({
-    repository: store.timers, definitions: store.definitions, host: timerHost, now, defaultWish: TimerStartWish.Active, reportFailure,
+    repository: store.timers, definitions: store.definitions, host: timerHost, now, defaultWish: TimerStartWish.Active, reportFailure, inPersonsTime: withoutPerson,
   });
   const deployment = new DefinitionDeploymentService(engine, store.artifacts, store.definitions, null, async () => undefined, timers, reportFailure);
   const schedules = new DefinitionScheduleService({
-    artifacts: store.artifacts, definitions: store.definitions, schedules: store.schedules, now, reportFailure,
+    artifacts: store.artifacts, definitions: store.definitions, schedules: store.schedules, now, reportFailure, inPersonsTime: withoutPerson,
     host: scheduleHost,
     identities: { hostScheduleId: definitionScheduleHostId }, locators: { canonicalLocator: () => assert.fail("a planned start mints no locator") },
     confirmedInstances: new ConfirmedProcessInstancePublicationService({

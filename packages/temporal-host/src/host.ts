@@ -76,6 +76,7 @@ export {
 } from "./failing-step.js";
 export { scriptFailureReason, type ScriptFailureReason } from "./script-ends.js";
 export { sendLimitEpochMs, sendingBefore, sendingOnce } from "./send-limit.js";
+export { gaveNoAnswer } from "./no-answer.js";
 export {
   TimerDriverState, TimerNotMadeReason,
   type TimerDriverView, type TimerName, type TimerNotMade, type TimerOrder, type TimerOrderState, type TimerStarted,

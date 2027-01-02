@@ -144,6 +144,7 @@ const answers = {
   unsupportedMediaType: { status: 415, firstSubmission: "refused" },
   payloadTooLarge: { status: 413, firstSubmission: "refused" },
   conflict: { status: 409, firstSubmission: "refused" },
+  cancelUnderway: { status: 409, firstSubmission: "refused" },
   forbidden: { status: 403, firstSubmission: "refused" },
   notFound: { status: 404, firstSubmission: "refused" },
   instanceDeleted: { status: 410, firstSubmission: "refused" },
@@ -288,6 +289,10 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
     "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The incident may have changed: check its current details before you choose an action again.",
   );
   assert.equal(
+    message("cancelUnderway"),
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The Audit tab shows how the cancellation stands. Give the action again in a moment if the instance still runs.",
+  );
+  assert.equal(
     message("forbidden"),
     "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Ask someone who may operate this incident.",
   );
@@ -338,7 +343,7 @@ function answering(...script: readonly Answer[]) {
 }
 
 test("whoever waits for an undecided action learns that the platform sends it, what may go first, and that a cancellation does not wait for it", () => {
-  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start.";
+  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start at which the engine answers.";
   const beside = "Other Retries and permissions for this Process instance may go first. Cancel Process on the page of the instance does not wait for it.";
   assert.equal(openIncidentActionMessage("retryIncident"), `Retry outcome is indeterminate. ${sent} ${beside} Submit the exact action again to ask how it stands.`);
   assert.equal(openIncidentActionMessage("cancelIncidentProcess"), `Cancel Process outcome is indeterminate. ${sent} Submit the exact action again to ask how it stands.`);

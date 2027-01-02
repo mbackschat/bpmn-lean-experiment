@@ -161,6 +161,7 @@ export {
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleNotInForceError,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,

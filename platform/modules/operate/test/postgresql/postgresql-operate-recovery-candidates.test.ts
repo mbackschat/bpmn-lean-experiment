@@ -11,9 +11,14 @@ import {
   ExecutionPublicationProjectionStatus,
   FlowNodeOccurrenceProjectionStatus,
   OperatePostgresqlRecoveryFamily,
+  PostgresqlIncidentActionRepository,
   PostgresqlOperateRecoveryCandidateSource,
+  PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { IncidentActionBinding } from "@bpmn-lean/platform-operate";
 
+import { cancellationBinding, incidentAudit, incidentBinding } from "../support/incident-action-repository-contract.ts";
+import { processPublication } from "../support/process-instance-repository-contract.ts";
 import {
   createOperateTestRuntime,
   migrateOperateDatabase,
@@ -87,6 +92,20 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_actions SET state = 'committed' WHERE action_id = $1", values: [Buffer.from(given[1]!)] });
     await insertLease(runtime, "cancel-instance", { state: "leased", seconds: 30 });
     assert.deepEqual(await untried(), ["cancel-incident", "elsewhere", given[3]!, given[4]!].toSorted());
+  });
+
+  test("a cancellation that was given up for good holds no Retry back, and one that is tried again does", async () => {
+    await resetOperateDatabase(runtime);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const actions = new PostgresqlIncidentActionRepository(runtime);
+    const reserve = async (binding: IncidentActionBinding) => await actions.reserve(binding, incidentAudit(binding, "reserved"));
+    for (const actionId of ["a-given-up", "b-open"]) assert.equal((await reserve(cancellationBinding(actionId))).kind, "reserved");
+    await insertLease(runtime, "a-given-up", { state: "failed", seconds: 0 });
+    await insertLease(runtime, "b-open", { state: "ready", seconds: 60 });
+    assert.deepEqual(await reserve(incidentBinding("retry")), { kind: "cancelUnderway", cancellations: ["b-open"] });
+    await insertLease(runtime, "b-open", { state: "failed", seconds: 0 });
+    assert.equal((await reserve(incidentBinding("retry"))).kind, "reserved");
   });
 
   test("an action whose request is not in the action history is offered after the others of its instance and never lost", async () => {

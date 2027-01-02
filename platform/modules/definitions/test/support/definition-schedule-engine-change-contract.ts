@@ -15,6 +15,7 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleService,
@@ -182,7 +183,7 @@ async function scheduleFixture(
     reportFailure: () => undefined,
     artifacts: store.artifacts,
     definitions: store.definitions,
-    schedules: store.schedules,
+    schedules: store.schedules, inPersonsTime: withoutPerson,
     host,
     identities: { hostScheduleId: () => "host-schedule" },
     now: () => 1_000,

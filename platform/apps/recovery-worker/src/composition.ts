@@ -72,7 +72,7 @@ import {
   PostgresqlProcessInstanceRepository,
   readPostgresqlBusinessKeys,
 } from "@bpmn-lean/platform-operate";
-import { DiagnosedFailure, FailureDiagnosis, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, TimerStartWish, withoutPerson } from "@bpmn-lean/platform-contracts";
 import { writeFactLine } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
@@ -399,6 +399,7 @@ function createDomainRecoveryBindings(
     // The setting decides for a version when it is stored, which a Worker never does.
     defaultWish: TimerStartWish.Held,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
+    inPersonsTime: withoutPerson,
   }));
   const historyDays = new PostgresqlHistoryDaysRecoveryStep({ runtime: database, artifacts, compiler: engine.gateway });
   const missingHistoryDays = new MissingHistoryDays({

@@ -10,6 +10,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
+import { NotAdmittedError } from "../src/page-person.ts";
 import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import { createRetainedCompletionOperation, resolveCompletionError, resolveCompletionResult, WorkCompletionViewKind } from "../src/work-completion-operation.ts";
 import type { WorkCompletionView } from "../src/work-completion-operation.ts";
@@ -138,12 +139,8 @@ test("a repeat of a lost completion without entries is released where what it ta
 test("a task that nobody can complete here is not claimed, and any other is", async () => {
   const claims: unknown[] = [];
   const told = new Set<string>();
-  const unread = new Error("no detail now");
-  const claiming = async (emptyCompletion: PublicTaskDetail["emptyCompletion"] | Error, task: object = {}) => await claimUnlessHopeless({
-    getTask: async () => {
-      if (emptyCompletion instanceof Error) throw emptyCompletion;
-      return { ...unclaimed, ...(emptyCompletion === undefined ? {} : { emptyCompletion }) } as PublicTaskDetail;
-    },
+  const claiming = async (emptyCompletion: PublicTaskDetail["emptyCompletion"], task: object = {}) => await claimUnlessHopeless({
+    getTask: async () => ({ ...unclaimed, ...(emptyCompletion === undefined ? {} : { emptyCompletion }) }) as PublicTaskDetail,
     claim: async (id, request) => { claims.push(request); return { taskId: id, claim: { actorId: "demo-user", generation: 1 } }; },
   }, { ...unclaimed.workTask, hostingInstance: { processInstanceId: "process-1" }, claimGeneration: 0, ...task } as PublicWorkTask, "claim-1", told);
   await assert.rejects(claiming({ kind: "refused" }), /^Error: Review was not claimed\. The process model expects a value from this task and names no form for it/u);
@@ -154,9 +151,8 @@ test("a task that nobody can complete here is not claimed, and any other is", as
   await claiming(waiting);
   await claiming(undefined);
   await claiming({ kind: "notKnown" });
-  await claiming(unread);
   await claiming({ kind: "refused" }, { catalogPresentation: { worklistPriority: 50 } });
-  assert.deepEqual(claims, Array.from({ length: 5 }, () => ({ actionId: "claim-1", expectedGeneration: 0 })));
+  assert.deepEqual(claims, Array.from({ length: 4 }, () => ({ actionId: "claim-1", expectedGeneration: 0 })));
 });
 
 test("whoever claims a task that cannot be read is told so after one question, and the next press claims without that question", async () => {
@@ -170,6 +166,20 @@ test("whoever claims a task that cannot be read is told so after one question, a
   assert.deepEqual(asked, ["read"]);
   await claiming();
   assert.deepEqual(asked, ["read", "claim"]);
+  await assert.rejects(claiming(), /choose Claim again\.$/u, "given back, the task is looked at again before the next claim");
+  assert.deepEqual(asked, ["read", "claim", "read"]);
+});
+
+test("a second press is offered only where it can help, and not for a task that is gone or a person who is signed out", async () => {
+  const claiming = async (error: Error, told: Set<string>) => await claimUnlessHopeless({
+    getTask: async () => { throw error; }, claim: async () => assert.fail("no claim without having said so"),
+  }, { ...unclaimed.workTask, hostingInstance: { processInstanceId: "process-1" }, claimGeneration: 0 } as PublicWorkTask, "claim-1", told);
+  for (const error of [new WorkApiError(404, "notFound", "The Work task was not found."), new NotAdmittedError("You are signed out.")]) {
+    const told = new Set<string>();
+    for (let press = 0; press < 2; press += 1) await assert.rejects(claiming(error, told), (thrown) => thrown instanceof Error && thrown.message === `Review is not claimed yet. ${error.message}`);
+    assert.equal(told.size, 0);
+  }
+  await assert.rejects(claiming(new TypeError("Failed to fetch"), new Set()), /choose Claim again\.$/u);
 });
 
 test("its completion sends an empty list, and only for a task without a form", () => {

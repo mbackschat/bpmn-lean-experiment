@@ -264,7 +264,8 @@ export function registerIncidentActionRepositoryContract(
       await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
       const cancelled = cancellationBinding("a cancellation");
       const waits = incidentBinding("b waits", "operator-b", 2);
-      for (const binding of [cancelled, waits]) await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      // The Retry first: none is taken while a cancellation has no final result.
+      for (const binding of [waits, cancelled]) await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
       const [shownTo] = await printedStatements("Who acted on an instance");
       const [openTo, openInFile] = await printedBlocks(new URL("../../../../apps/postgresql-migrate/README.md", import.meta.url), "If you go on all the same", "sql");
       assert.equal(openInFile, inLocalMode(openTo!));
@@ -279,8 +280,8 @@ export function registerIncidentActionRepositoryContract(
       await fixture.ask("UPDATE bpmn_platform.operate_incident_actions SET actor_id = decode('\\377', 'escape') WHERE action_id = convert_to('b waits', 'UTF8')");
       const shown = await fixture.ask(shownTo!.replace("the ID of the instance", "incident-instance"));
       const first = ["a cancellation", "operator-a", "cancelInstance", "committed"];
-      assert.deepEqual(shown.map(({ action, actor, action_kind, state }) => [action, actor, action_kind, state]), [first, ["b waits", "\\377", "retryIncident", "reserved"], first]);
-      assert.deepEqual([shown[0]!.event_json, JSON.parse(String(shown[2]!.event_json))], ["{", committed]);
+      assert.deepEqual(shown.map(({ action, actor, action_kind, state }) => [action, actor, action_kind, state]), [["b waits", "\\377", "retryIncident", "reserved"], first, first]);
+      assert.deepEqual([shown[1]!.event_json, JSON.parse(String(shown[2]!.event_json))], ["{", committed]);
       await fixture.ask("UPDATE bpmn_platform.operate_incident_actions SET actor_id = convert_to('operator-b', 'UTF8') WHERE action_id = convert_to('b waits', 'UTF8')");
       assert.deepEqual(await fixture.ask(openTo!), [open("operator-b", "retryIncident")]);
     } finally {
@@ -377,6 +378,54 @@ export function registerIncidentActionRepositoryContract(
           (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => event).filter((event) => event.actionId === actionId),
           (["reserved", last.state] as const).map((state) => incidentAudit(binding, state)),
         );
+      }
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test(`${label} takes no new Retry or Release of an instance while a cancellation of it has no final result`, async () => {
+    const fixture = await create();
+    const reserve = (binding: IncidentActionBinding) => fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    const ofStep = (actionId: string): BoundIncidentAction => {
+      const { interaction, ...rest } = incidentBinding(actionId);
+      const { processInstanceId } = rest.hostingInstance;
+      return { ...rest, interaction: { kind: "cancelIncidentProcess", processInstanceId, incidentId: interaction.incidentId } };
+    };
+    const elsewhere = processPublication("other-instance", "Incident_Process");
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      await fixture.processes.recordConfirmed(elsewhere);
+      const earlier = incidentBinding("retry-before");
+      assert.equal((await reserve(earlier)).kind, "reserved");
+      const ends: readonly (readonly [string, IncidentActionBinding, IncidentActionResult["state"]])[] = [
+        ["instance", cancellationBinding("cancel-instance"), "rejected"],
+        ["step", ofStep("cancel-step"), "rejected"],
+        ["given up", cancellationBinding("cancel-given-up"), "outcomeUnknown"],
+      ];
+      for (const [name, cancel, end] of ends) {
+        assert.equal((await reserve(cancel)).kind, "reserved", name);
+        const declined = async (state: string) => {
+          for (const later of [incidentBinding(`retry-${name}`), heldStepBinding(`release-${name}`)]) {
+            assert.deepEqual(await reserve(later), { kind: "cancelUnderway", cancellations: [cancel.actionId] }, `${name} ${state}`);
+            assert.equal(await fixture.incidents.get(later.actionId), null, "nothing of it is stored");
+          }
+        };
+        await declined("reserved");
+        await fixture.incidents.beginSubmission(cancel.actionId, cancel);
+        await declined("submitting");
+        await fixture.incidents.recordOutcome(cancel, outcome(cancel, "indeterminate"), incidentAudit(cancel, "indeterminate"));
+        await declined("indeterminate");
+        assert.equal((await reserve(earlier)).kind, "retained", "an action from before is asked for as always");
+        assert.equal((await reserve(cancellationBinding(`second-${name}`))).kind, "reserved", "a cancellation is never declined");
+        const second = cancellationBinding(`second-${name}`);
+        await fixture.incidents.beginSubmission(second.actionId, second);
+        await fixture.incidents.recordOutcome(second, outcome(second, "rejected"), incidentAudit(second, "rejected"));
+        const other = { ...incidentBinding(`other-${name}`), hostingInstance: elsewhere.instance, locator: elsewhere.locator };
+        assert.equal((await reserve(other)).kind, "reserved", "another instance is not concerned");
+        await fixture.incidents.beginSubmission(cancel.actionId, cancel);
+        await fixture.incidents.recordOutcome(cancel, outcome(cancel, end), incidentAudit(cancel, end));
+        assert.equal((await reserve(incidentBinding(`retry-after-${name}`))).kind, "reserved", `after ${end} it is taken`);
       }
     } finally {
       await fixture.dispose();

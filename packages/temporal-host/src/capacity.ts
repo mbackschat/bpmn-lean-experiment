@@ -132,6 +132,14 @@ export const chainCapacity = {
  */
 export const instanceTaskTimeout = "30s";
 
+/**
+ * The same of a population's ingress, which every start and every Message passes through (owner's decision of 2 January 2027).
+ * On an eighth of a processor and with a hundred instances waiting, each of four Worker restarts lost the ingress's Tasks at
+ * Temporal's own 10 s, and no start and no Message was answered within three minutes; at 30 s none of four did. The price: a
+ * Worker that dies during a step of the ingress holds all starts and Messages up for as long.
+ */
+export const ingressTaskTimeout = "30s";
+
 /** The refused bounds; each value is its refusal code's last segment. */
 export enum CapacityBound {
   Program = "program",

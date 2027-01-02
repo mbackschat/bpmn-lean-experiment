@@ -34,7 +34,7 @@ import {
   type EngineWaitingStep,
   type EngineWaitingSteps,
 } from "@bpmn-lean/engine-api";
-import { WaitingCause, readAlone, unknownUntakenSteps, waitingStepsNotKnown } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, WaitingCause, readAlone, unknownUntakenSteps, waitingStepsNotKnown } from "@bpmn-lean/platform-contracts";
 import type {
   InstanceWaitingSteps,
   StepNoticeFailure,
@@ -50,6 +50,7 @@ import type {
   WaitingStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
+import { isUnanswered } from "./asked-for-a-person.js";
 import { calledProcessOf, unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
 import { occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
@@ -241,9 +242,16 @@ export class BpmnProcessOperationsGateway {
     }, sendBeforeEpochMs);
   }
 
-  /** The instances and the engine's own Workflows whose step the engine fails to carry out again and again; none of them is asked. */
-  failingInstances(): Promise<EngineFailing> {
-    return failingEngineInstances(this.#host);
+  /**
+   * The instances and the engine's own Workflows whose step the engine fails to carry out again and again; none of them is asked. That
+   * Temporal does not tell them is thrown as `EngineQuestionUnanswered`.
+   */
+  async failingInstances(): Promise<EngineFailing> {
+    try {
+      return await failingEngineInstances(this.#host);
+    } catch (error: unknown) {
+      throw isUnanswered(error) && !(error instanceof DiagnosedFailure) ? new DiagnosedFailure(FailureDiagnosis.EngineQuestionUnanswered, { cause: error }) : error;
+    }
   }
 
   /** Which engine Temporal shows at the configured address, told without an engine Worker. What gives no answer is thrown. */

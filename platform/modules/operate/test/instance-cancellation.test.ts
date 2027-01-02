@@ -206,7 +206,7 @@ test("an instance the platform does not know is told as unknown and not as over,
   });
 });
 
-test("a cancellation beside an open Retry or an open release, in both orders, leaves no answer that is not proven", async () => {
+test("a cancellation beside an open Retry or an open release, leaves no answer that is not proven, and none is taken after it", async () => {
   for (const [name, beside] of [["Retry", retry], ["release", release]] as const) {
     await withStores(async (stores) => {
       const mutations = service(stores, engine({ open: "before" }));
@@ -223,7 +223,7 @@ test("a cancellation beside an open Retry or an open release, in both orders, le
     await withStores(async (stores) => {
       const mutations = service(stores, engine({ cancel: "before" }));
       assert.equal(await told(mutations, "cancel", cancel), "indeterminate", name);
-      assert.equal(await told(mutations, "beside", beside), "committed", name);
+      assert.equal(await told(mutations, "beside", beside), "cancelUnderway", name);
       assert.equal(await told(mutations, "cancel", cancel), "committed", name);
     });
     await withStores(async (stores) => {

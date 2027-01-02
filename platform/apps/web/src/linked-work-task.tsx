@@ -1,5 +1,5 @@
 import type { PublicTaskDetail, PublicWorkTask } from "@bpmn-lean/platform-contracts";
-import { Button } from "@bpmn-lean/platform-ui-kit";
+import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import { workTaskRowId } from "./work-task-row.ts";
 import styles from "./work-inbox.module.css";
@@ -12,14 +12,17 @@ export type LinkedWorkTaskProps = Readonly<{
   error: Error | null;
   isClaiming: boolean;
   onClaim: (task: PublicWorkTask) => void;
+  /** Reads the task once more, where the last reading failed. */
+  onReadAgain: (() => void) | undefined;
 }>;
 
 /** What a link shows before its task can be edited: that it is being read, why it cannot be, or that nobody has claimed it. */
-export function LinkedWorkTask({ link, detail, isPending, error, isClaiming, onClaim }: LinkedWorkTaskProps) {
+export function LinkedWorkTask({ link, detail, isPending, error, isClaiming, onClaim, onReadAgain }: LinkedWorkTaskProps) {
   const task = detail !== undefined && workTaskRowId(detail.workTask) === link ? detail.workTask : null;
   return (
     <>
       {error === null ? null : <p role="alert" className={styles.error}>{error.message}</p>}
+      {onReadAgain === undefined || task !== null ? null : <div><Button everyPress variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>}
       {task !== null ? (
         <>
           <p role="status">{`Nobody has claimed ${task.task.name ?? task.task.id.elementId}. Claim it to open it.`}</p>

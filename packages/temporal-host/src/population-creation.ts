@@ -7,6 +7,7 @@
  */
 import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/client";
 
+import { ingressTaskTimeout } from "./capacity.js";
 import { engineConfig, type HostConfig } from "./host-contract.js";
 import { isAbsent } from "./not-found.js";
 import { populationIngressWorkflowId } from "./population-address.js";
@@ -49,6 +50,7 @@ export async function createPopulation(client: Client, taskQueue: string, popula
       workflowId: populationIngressWorkflowId(population),
       taskQueue,
       workflowIdReusePolicy: "REJECT_DUPLICATE",
+      workflowTaskTimeout: ingressTaskTimeout,
       args: [{ population, config, rolloverEvents: null, continuationBytes: null, historyBytes: null, ...limits, carried: null }],
     });
     return await open(firstExecutionRunId);

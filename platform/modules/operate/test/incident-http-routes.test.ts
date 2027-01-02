@@ -395,6 +395,13 @@ test("the cancellation of an instance the platform does not hold is answered as 
   await assertError(response, "notFound", "The platform knows no such Process instance.");
 });
 
+test("a Retry beside a cancellation without a final result says so, that nothing was done, and when to try again", async () => {
+  const response = await createRoutes({ calls: counters(), mutationResult: { kind: "cancelUnderway" } }).handle(actionRequest("retry-1", retry));
+  assert.equal(response?.status, 409);
+  await assertError(response, "cancelUnderway",
+    "A cancellation of this Process instance has no final result yet, so nothing was stored or sent. If it ends without having cancelled the instance, the action can be given again.");
+});
+
 test("maps incomplete list and detail aggregates to only the canonical 503 error", async () => {
   const calls = counters();
   const routes = createRoutes({

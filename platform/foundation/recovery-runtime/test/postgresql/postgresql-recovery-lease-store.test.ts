@@ -477,6 +477,37 @@ if (baseUrl === undefined) {
     return result.rows.map((row) => row.item_key[0]!);
   }
 
+  test("two Workers that find the same new items in opposite orders both enter them, and neither ends the other's", { timeout: 20_000 }, async () => {
+    await reset(firstRuntime);
+    const [first, middle, last] = ["a", "m", "z"].map((name) => Buffer.from(name)) as [Buffer, Buffer, Buffer];
+    const [entered, goesOn] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    // Whoever enters the middle item holds both Workers there, each with the items that it has entered before.
+    const holder = firstRuntime.transaction(async (session) => {
+      await session.query({
+        text: `
+          INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          VALUES ('same-new-items', $1, 'ready', clock_timestamp(), 0)
+        `,
+        values: [middle],
+      });
+      entered.resolve();
+      await goesOn.promise;
+    });
+    await Promise.race([entered.promise, holder]);
+    const enter = async (runtime: PostgresqlRuntime, candidateKeys: readonly Buffer[]): Promise<readonly string[]> =>
+      (await new PostgresqlRecoveryLeaseStore(runtime).enqueueCandidates({ family: "same-new-items", candidateKeys, sparesAbandoned: true, longestWaitMs: 1_000 }))
+        .map(({ itemKey }) => Buffer.from(itemKey).toString()).sort();
+    const both = Promise.all([enter(firstRuntime, [first, middle, last]), enter(secondRuntime, [last, middle, first])]);
+    both.catch(() => undefined);
+    try {
+      await waitUntilLocked(firstRuntime, 2);
+    } finally {
+      goesOn.resolve();
+    }
+    await holder;
+    assert.deepEqual(await both, [["a", "m", "z"], ["a", "m", "z"]]);
+  });
+
   test("a locked first candidate cannot block an unrelated candidate", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
@@ -577,6 +608,18 @@ async function reset(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.recovery_leases
     `,
   });
+}
+
+/** Ends once so many sessions of this database wait for a lock. */
+async function waitUntilLocked(runtime: PostgresqlRuntime, sessions: number): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const { rows } = await runtime.query<PostgresqlRow & Readonly<{ waiting: string }>>({
+      text: "SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    });
+    if (Number(rows[0]?.waiting) >= sessions) return;
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+  throw new Error(`no ${String(sessions)} sessions waited for a lock`);
 }
 
 async function insertWitness(
