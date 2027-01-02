@@ -137,7 +137,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   for (const script of ["test:restore:hosted:built", "test:backup-guide:hosted:built", "test:calls:hosted:built", "test:sign-in:hosted:built", "test:lists:hosted:built"]) {
     assert.equal(root[script], `pnpm --filter @bpmn-lean/showcase-m4-incident-operations run ${script}`);
   }
-  assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 12);
+  assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 13);
   assert.equal(matches(postgresqlRunner, /"test:postgresql:built"/gu), 1);
   assert.match(postgresqlRunner, /platformPostgresqlSuiteBudgetMs = 60_000/u);
   assert.equal(root["test:pre-push:showcase"], 'pnpm check:clean-head && node scripts/run-every.ts "pnpm test:feedback-policy" "pnpm check:all-types"');

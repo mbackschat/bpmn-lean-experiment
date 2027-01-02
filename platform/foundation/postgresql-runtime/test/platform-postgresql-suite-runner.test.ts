@@ -12,7 +12,7 @@ import {
   suiteBudgetWarning,
 } from "./run-platform-postgresql-suites.ts";
 
-test("isolates all twelve reuse-only PostgreSQL suites behind one bounded driver", () => {
+test("isolates all thirteen reuse-only PostgreSQL suites behind one bounded driver", () => {
   assert.deepEqual(
     platformPostgresqlSuites.map(({ packageName, script }) => script === undefined ? packageName : `${packageName} ${script}`),
     [
@@ -27,10 +27,11 @@ test("isolates all twelve reuse-only PostgreSQL suites behind one bounded driver
       "@bpmn-lean/platform-recovery-worker",
       "@bpmn-lean/platform-recovery-worker test:postgresql:readings:built",
       "@bpmn-lean/platform-recovery-worker test:postgresql:lists:built",
+      "@bpmn-lean/platform-recovery-worker test:postgresql:plans:built",
       "@bpmn-lean/platform-server",
     ],
   );
-  assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 12);
+  assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 13);
 });
 
 // The check that every test file is run by some script pairs each package with each script named in the runner, so it takes one that only another package enters for run.

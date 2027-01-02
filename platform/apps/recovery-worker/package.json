@@ -24,7 +24,8 @@
     "test:postgresql:built": "node --test --test-concurrency=1 test/postgresql/*.test.ts",
     "test:postgresql:readings:built": "node --test --test-concurrency=1 test/postgresql/readings/*.test.ts",
     "test:postgresql:lists:built": "node --test --test-concurrency=1 test/postgresql/lists/*.test.ts",
-    "test:postgresql": "pnpm run build && pnpm run test:postgresql:built && pnpm run test:postgresql:readings:built && pnpm run test:postgresql:lists:built"
+    "test:postgresql:plans:built": "node --test --test-concurrency=1 test/postgresql/plans/*.test.ts",
+    "test:postgresql": "pnpm run build && pnpm run test:postgresql:built && pnpm run test:postgresql:readings:built && pnpm run test:postgresql:lists:built && pnpm run test:postgresql:plans:built"
   },
   "dependencies": {
     "@bpmn-lean/platform-artifact-store": "workspace:*",
