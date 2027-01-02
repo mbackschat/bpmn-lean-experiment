@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { decodeDefinitionDeployResult, decodeDefinitionNoticesResponse, DefinitionDeployStatus, definitionNoticesPath, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { VersionHistoryDays } from "@bpmn-lean/platform-contracts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
-import { DefinitionDeploymentService, DefinitionHttpRoutes, DefinitionsRecoveryFamily, encodeDefinitionsRecoveryCandidateKey, MissingHistoryDays, PostgresqlDefinitionRepository, PostgresqlHistoryDaysRecoveryStep } from "@bpmn-lean/platform-definitions";
+import { DefinitionArtifactIntegrityError, DefinitionDeploymentService, DefinitionHttpRoutes, DefinitionsRecoveryFamily, encodeDefinitionsRecoveryCandidateKey, MissingHistoryDays, PostgresqlDefinitionRepository, PostgresqlHistoryDaysRecoveryStep } from "@bpmn-lean/platform-definitions";
 import type { DefinitionRepository } from "@bpmn-lean/platform-definitions";
 
 import { decisionPlatform, profile, sha256, standardReading, text } from "./support/decision-file-platform.ts";
@@ -77,6 +77,22 @@ test("a version whose file the engine cannot read says that nobody has read its 
   assert.deepEqual(await platform.told(), { processId: "Kept", version: 1, notices: null, historyDays: { kind: "notRead" } }, "and never that it names none");
   context.mock.method(platform.definitions, "historyDays", async () => ({ kind: "days", days: 5 }) as never);
   assert.deepEqual((await platform.told()).historyDays, { kind: "days", days: 5 });
+});
+
+test("a version whose stored file is missing still tells the days that the store has, and the operator learns of the damage", async (context) => {
+  const platform = server();
+  await platform.deploy(days("P5D"));
+  const reported: unknown[] = [];
+  const service = new DefinitionDeploymentService(platform.engine, platform.artifacts, platform.definitions, null, undefined, null, (error) => reported.push(error));
+  context.mock.method(platform.artifacts, "get", async () => null);
+  const told = async () => await service.getNotices({ processId: "Kept", version: 1 });
+  assert.deepEqual(await told(), { notices: null, historyDays: { kind: "notRead" } });
+  context.mock.method(platform.definitions, "historyDays", async () => ({ kind: "days", days: 5 }) as never);
+  assert.deepEqual(await told(), { notices: null, historyDays: { kind: "days", days: 5 } });
+  assert.deepEqual(reported.map((error) => error instanceof DefinitionArtifactIntegrityError), [true, true]);
+  const unreachable = new Error("the store does not answer");
+  context.mock.method(platform.artifacts, "get", async () => { throw unreachable; });
+  await assert.rejects(told(), unreachable, "what may pass is not told as damage");
 });
 
 test("damage in the stored days is told to the operator, passes for no value and keeps back no notice", async (context) => {

@@ -416,14 +416,20 @@ export class DefinitionDeploymentService {
    * was deployed; `null` for a version not stored. All of them come from reading the files, so whether the engine still accepts
    * the version is not asked. `isRegisteredOtherwise` says that the engine holds it with another program than the files give now, so
    * that its instances need not do what the notices say. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
-   * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
-   * `historyDays` is what the store has of the version, by which its ended instances are to go. Local mode keeps none and tells what the file says now.
+   * change of its reader, its profiles or its limits, and where a stored file is missing or damaged, which is reported: trying again does not
+   * change that, while a failure to answer is thrown. `historyDays` is told in each case. It is what the store has of the version, by
+   * which its ended instances are to go. Local mode keeps none and tells what the file says now.
    */
   async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; historyDays: VersionHistoryDays; isRegisteredOtherwise?: true; messageNames?: readonly PublicMessageName[] }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
-    const reading = await this.#readRetained(definition, definition.version);
-    const historyDays = await this.#storedHistoryDays(reference) ?? reading?.historyDays ?? { kind: "notRead" };
+    const stored = await this.#storedHistoryDays(reference);
+    const reading = await this.#readRetained(definition, definition.version).catch((error: unknown) => {
+      if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
+      this.#reportFailure(error);
+      return null;
+    });
+    const historyDays = stored ?? reading?.historyDays ?? { kind: "notRead" };
     if (reading === null) return { notices: null, historyDays };
     const { messageNames } = reading;
     return { notices: modelNotices(reading), historyDays, ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(messageNames.length === 0 ? {} : { messageNames }) };

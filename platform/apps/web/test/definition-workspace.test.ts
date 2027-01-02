@@ -384,7 +384,7 @@ test("the page tells the four states of a version's days apart, 0 in words, and 
     [shown({ kind: "notUnderstood", text: "" }), "Ended instances: they stay for good, since the model gives an empty value, which is no number of days."],
     [shown({ kind: "notUnderstood", text: " " }), "Ended instances: they stay for good, since the model gives an empty value, which is no number of days."],
     [shown({ kind: "notRead" }), "Ended instances: they stay for now, since nobody has read yet how many days the model keeps them."],
-    [shown({ kind: "notRead" }, null), "Ended instances: they stay for now, since the engine cannot read this version's files as it is set up now."],
+    [shown({ kind: "notRead" }, null), "Ended instances: they stay for now, since this version's files cannot be read."],
   ];
   for (const [text, expected] of states) assert.equal(text, expected);
   const waiting = renderToStaticMarkup(createElement(EndedInstances, { reading: null }));
@@ -399,7 +399,7 @@ test("a version opened later shows its notices, none where it has none, and says
     renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, historyDays: { kind: "none" } } })).replaceAll("<!-- -->", "");
   assert.match(shown([{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }]), /<strong>1 notice about this model<\/strong>[\s\S]*names the list <code>Results<\/code>/u);
   assert.equal(shown([]), "");
-  assert.match(shown(null), /cannot read this version(?:'|&#x27;)s files as it is set up now, so nobody can tell what of the model it ignores\. Asking again does not change that\. To read why, deploy the files again\./u);
+  assert.match(shown(null), /This version(?:'|&#x27;)s files cannot be read, so nobody can tell [^<]* or a stored file is missing or damaged\. Asking again does not change that\. Deploy the files again: the answer says why, or you get a version whose files can be read\./u);
 });
 
 test("the notices of the version just deployed stand once on the page, and those of another version are read", async () => {
