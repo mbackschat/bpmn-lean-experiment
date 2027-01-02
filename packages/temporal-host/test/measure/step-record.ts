@@ -9,7 +9,9 @@ export interface StepEvent {
   readonly eventTime?: { readonly seconds?: unknown; readonly nanos?: number | null } | null;
   readonly workflowExecutionStartedEventAttributes?: { readonly workflowId?: string | null } | null;
   readonly workflowTaskStartedEventAttributes?: object | null;
-  readonly workflowTaskCompletedEventAttributes?: object | null;
+  readonly workflowTaskCompletedEventAttributes?: { readonly identity?: string | null } | null;
+  readonly workflowTaskScheduledEventAttributes?: { readonly attempt?: number | null } | null;
+  readonly workflowExecutionSignaledEventAttributes?: object | null;
   readonly workflowTaskFailedEventAttributes?: { readonly cause?: number | null } | null;
   readonly workflowTaskTimedOutEventAttributes?: { readonly timeoutType?: number | null } | null;
   readonly workflowExecutionContinuedAsNewEventAttributes?: object | null;

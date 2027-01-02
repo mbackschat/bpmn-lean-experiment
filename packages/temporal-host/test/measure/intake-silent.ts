@@ -64,7 +64,7 @@ function askingOf(world: World, silent: number, perMinute: number, isOver: () =>
 interface Long { readonly silent: number; readonly isSmall: boolean; readonly calmS: number; readonly fillS: number; readonly perMinute: number }
 type Bundle = "whole" | "own";
 /** `bundle` is said where the trial compares the two; such Workers also tell each clean-up of their memory. */
-const open = async (bundle?: Bundle) => await World.open("silent", "key", 2, 0.25, { people: "patient", isCured: true, sharesAsks: true, ...bundle === undefined ? {} : { adds: { INTAKE_BUNDLE: bundle }, tellsCleanUps: true } });
+const open = async (bundle?: Bundle) => await World.open("silent", "key", 2, 0.25, { people: "patient", isCured: true, sharesAsks: true, ...bundle === undefined ? {} : { adds: () => ({ INTAKE_BUNDLE: bundle }), tellsCleanUps: true } });
 async function armOf({ silent, isSmall, calmS, fillS, perMinute }: Long) {
   const name = `${isSmall ? "SMALL ROUND, NOT A RESULT: " : ""}${String(silent)} silent`;
   const world = await open();

@@ -49,7 +49,7 @@ export interface Setup {
   readonly crowd?: number;
   readonly every?: number;
   /** What the trial itself adds to the environment of each Worker. */
-  readonly adds?: Readonly<Record<string, string>>;
+  readonly adds?: (index: number) => Readonly<Record<string, string>>;
   /** Each Worker writes every clean-up of its memory into its log. */
   readonly tellsCleanUps?: boolean;
 }
@@ -79,7 +79,7 @@ export class World {
     try {
       await setUpEnginePopulation(world.client, world.name);
       const { names = 1, ownWorkers = 0, every, tellsCleanUps = false } = world.setup;
-      await world.workers.start(world.name, workers, (index) => world.#as(ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances"), undefined, tellsCleanUps ? ["--trace-gc"] : []);
+      await world.workers.start(world.name, workers, (index) => world.#as(ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances", index), undefined, tellsCleanUps ? ["--trace-gc"] : []);
       const suffixes = names === 1 ? [""] : suffixesOf(of === "plain" ? 1 : names, partNumber);
       // One after the other: the population takes a few at a time and refuses the rest.
       const deployed: Deployed[] = [];
@@ -93,13 +93,13 @@ export class World {
     return world;
   }
 
-  #as(role: "all" | "parts" | "instances"): Readonly<Record<string, string>> {
-    const { isCured = false, sharesAsks = false, adds = {} } = this.setup;
-    return { ...adds, INTAKE_CURE: isCured ? "1" : "", INTAKE_ASKS: sharesAsks ? "1" : "", INTAKE_ROLE: role };
+  #as(role: "all" | "parts" | "instances", index: number): Readonly<Record<string, string>> {
+    const { isCured = false, sharesAsks = false, adds = () => ({}) } = this.setup;
+    return { ...adds(index), INTAKE_CURE: isCured ? "1" : "", INTAKE_ASKS: sharesAsks ? "1" : "", INTAKE_ROLE: role };
   }
   /** One more Worker, and its name; all have `part` of a processor afterwards. */
   async joined(role: "parts" | "instances", part: Shares): Promise<string> {
-    await this.workers.start(this.name, 1, () => this.#as(role));
+    await this.workers.start(this.name, 1, (index) => this.#as(role, index));
     await this.workers.limit(part, this.setup.every);
     return this.workers.names.at(-1)!;
   }

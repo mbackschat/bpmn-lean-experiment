@@ -1,6 +1,6 @@
 name: Verify
 # A branch that is never merged: why one Worker that is asked for more than it can do ends almost no Message any more (C), with a record of every step. Each long
-# job has two courses on one machine that differ in one thing. What counts was written before anything ran, in
+# job has two courses on one machine that differ in one thing; C 5 asks whether one of today's shards comes back after its Worker died. What counts was written before anything ran, in
 # packages/temporal-host/test/measure/INTAKE-13-COLLAPSE.md. Nothing that is found turns a job red: read the lines that begin with RESULT, then those that begin
 # with READING. `first` tries each step of the long parts once; a long job measures only if the small round is whole, and a part without a whole result says
 # NOT MEASURED.
@@ -86,7 +86,7 @@ jobs:
       - name: the measurement's own rules
         if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small-record' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 510 188 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/costs-rows.test.ts packages/temporal-host/test/measure/step-record.test.ts packages/temporal-host/test/measure/intake-words.test.ts packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/measure/silent-phases.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts"
+        run: node .github/trial-part.mjs part "rules" 510 199 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/costs-rows.test.ts packages/temporal-host/test/measure/step-record.test.ts packages/temporal-host/test/measure/step-verdicts.test.ts packages/temporal-host/test/measure/intake-words.test.ts packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/measure/silent-phases.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -122,9 +122,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: 'C 1, without beginning anew', courses: 'left:1.10:300:250:100,left:1.10:300:0:100', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
-          - { part: 'C 2, few places', courses: 'left:1.10:300:250:20,left:1.10:300:250:100', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
-          - { part: 'C 3, half a processor', courses: 'left:1.10:440:250:100,left:1.10:440:0:100', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
+          - { part: 'C 1, without beginning anew', courses: 'left:1.10:300:250:100:1,left:1.10:300:0:100:1', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
+          - { part: 'C 2, few places', courses: 'left:1.10:300:250:20:1,left:1.10:300:250:100:1', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
+          - { part: 'C 3, half a processor', courses: 'left:1.10:440:250:100:1,left:1.10:440:0:100:1', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
+          - { part: 'C 4, two Workers', courses: 'left:1.10:440:250:20:2,left:1.10:440:250:100:2', program: intake-costs, mode: record, needs: 'record', minutes: 39 }
+          - { part: 'C 5, the return of a shard', courses: '', program: shard-return, mode: '', needs: '', minutes: 36 }
     env:
       CI: "true"
       KIND: key

@@ -99,7 +99,7 @@ async function standOf({ perMinute, needS, standsS, goesOnS, patienceS, instance
 }
 
 async function partsOf(perMinute: number, seconds: number, patienceS: number) {
-  const world = await World.open("parts", "plain", 2, 1, { ...cured, adds: { INTAKE_SLOW_PART_MS: "3000" } });
+  const world = await World.open("parts", "plain", 2, 1, { ...cured, adds: () => ({ INTAKE_SLOW_PART_MS: "3000" }) });
   try {
     const sending = sendingOf(world, perMinute, (at) => publicationOf(idOf(at), `nobody-waits-${String(at % 64)}`, "nobody"));
     await sending.for(seconds);
