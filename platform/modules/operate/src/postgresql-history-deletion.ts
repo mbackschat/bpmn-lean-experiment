@@ -169,8 +169,9 @@ export const endedVersionSql = `ended_version AS (
 )`;
 
 /**
- * All numbers of a count, without the instances that were deleted or are held back. No number reads more entries than it can tell. The instances that are open, and those within their days, are not read. Each part asks for the
- * order of that index, or PostgreSQL could take another one, which holds the open instances too.
+ * All numbers of a count, without the instances that were deleted or are held back. No number reads more entries than it can tell. The instances
+ * that are open, and those within their days, are not read. Each part asks for the order of that index, or PostgreSQL could take another one,
+ * which holds the open instances too.
  *
  * A version without a record of its days is joined only to be told as one that was not read. Whatever deletes joins the record inward: taken
  * for a version without days it could lose its instances to the default.
