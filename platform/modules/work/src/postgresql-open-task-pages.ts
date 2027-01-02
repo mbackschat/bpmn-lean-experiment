@@ -187,6 +187,18 @@ const orderTypes = ["smallint", "boolean", "bigint", "bytea", "bytea", "bigint"]
 const inOrder = order.toString();
 const pageKeys = `holder_key, ${inOrder}`;
 
+const lastBytes = "decode(repeat('ff', 3000), 'hex')";
+
+/**
+ * True of every row, by the conditions of the table. Where PostgreSQL has analyzed the table it knows that they leave nothing out. Where it has
+ * not, as after a restore, it takes a range for one row in 200. Without them it expected so many rows that it collected all tasks of a group, or of
+ * all people, before it counted the first thousand (run 53267841188). Behind a place they have no lower end, since a scan begins at the
+ * first one that it is given, and that would be the beginning of the group in place of the place.
+ */
+const anyRankSql = (after: TaskPlace | null): string => after === null ? "rank BETWEEN 0 AND 100" : "rank <= 100";
+const anyHolderSql = (after: TaskPlace | null): string =>
+  `${after === null ? "holder_key >= ''::bytea AND " : ""}holder_key <= ${lastBytes} AND group_key BETWEEN ''::bytea AND ${lastBytes}`;
+
 /** That a row comes after the place whose values are the parameters from the number `first` on. Both indexes have the columns in this order. */
 const afterSql = (first: number): string => `AND (${inOrder}) > (${orderTypes.map((type, index) => `$${String(first + index)}::${type}`).toString()})`;
 
@@ -220,23 +232,22 @@ function ofTask(hosting: string, table: string): string {
 
 /**
  * First what the actor holds and then the free tasks of their groups. Of each group at most one page is read, in the order of the index, and these
- * are sorted together. The groups are one value, so the statement is the same for somebody in none and for somebody in very many.
+ * are sorted together. The count goes through them in the same way and stops once it has enough. The groups are one
+ * value, so the statement is the same for somebody in none and for somebody in very many.
  */
 function inboxQuery({ holder, groups }: TaskScopes, after: TaskPlace | null, rows: number, countTo: number): PostgresqlQuery {
   const afterPlace = after === null ? "" : afterSql(5);
-  const free = (isAfter: string) => `free AS MATERIALIZED (
-      SELECT of_group.* FROM unnest($4::bytea[]) AS mine (id)
-      CROSS JOIN LATERAL (SELECT ${pageKeys} FROM ${openTasks} WHERE holder_key IS NULL AND group_key = mine.id ${isAfter} ORDER BY ${inOrder} LIMIT $1) AS of_group
-      ORDER BY ${inOrder} LIMIT $1
-    )`;
-  const own = `own AS MATERIALIZED (SELECT ${pageKeys} FROM ${openTasks} WHERE ${ownSql} ${afterPlace} ORDER BY ${inOrder} LIMIT $1)`;
+  const ofGroups = (columns: string, limit: string, from: TaskPlace | null) => `SELECT of_group.* FROM unnest($4::bytea[]) AS mine (id)
+      CROSS JOIN LATERAL (SELECT ${columns} FROM ${openTasks} WHERE holder_key IS NULL AND group_key = mine.id AND ${anyRankSql(from)} ${from === null ? "" : afterPlace} ORDER BY ${inOrder} LIMIT ${limit}) AS of_group`;
+  const free = (from: TaskPlace | null) => `free AS MATERIALIZED (${ofGroups(pageKeys, "$1", from)} ORDER BY ${inOrder} LIMIT $1)`;
+  const own = `own AS MATERIALIZED (SELECT ${pageKeys} FROM ${openTasks} WHERE ${ownSql} AND ${anyRankSql(after)} ${afterPlace} ORDER BY ${inOrder} LIMIT $1)`;
   return {
     text: withPage(`
       counted AS MATERIALIZED (
-        SELECT LEAST($2::bigint, (SELECT count(*) FROM (SELECT 1 FROM ${openTasks} WHERE holder_key IS NULL AND group_key = ANY ($4::bytea[]) LIMIT $2) AS free_ones)
-          + (SELECT count(*) FROM (SELECT 1 FROM ${openTasks} WHERE ${ownSql} LIMIT $2) AS own_ones)) AS tasks_of_list
+        SELECT LEAST($2::bigint, (SELECT count(*) FROM (${ofGroups("rank", "$2", null)} LIMIT $2) AS free_ones)
+          + (SELECT count(*) FROM (SELECT rank FROM ${openTasks} WHERE ${ownSql} AND ${anyRankSql(null)} ORDER BY ${inOrder} LIMIT $2) AS own_ones)) AS tasks_of_list
       ),
-      ${after?.part === TaskPart.Free ? `${free(afterPlace)}, page AS MATERIALIZED (SELECT 1 AS section, free.* FROM free)` : `${own}, ${free("")},
+      ${after?.part === TaskPart.Free ? `${free(after)}, page AS MATERIALIZED (SELECT 1 AS section, free.* FROM free)` : `${own}, ${free(null)},
       page AS MATERIALIZED (SELECT 0 AS section, own.* FROM own UNION ALL SELECT 1 AS section, free.* FROM free ORDER BY section, ${inOrder} LIMIT $1)`}
     `),
     // The tasks that name no group are stored with an empty one.
@@ -246,11 +257,12 @@ function inboxQuery({ holder, groups }: TaskScopes, after: TaskPlace | null, row
 
 /** Every task that somebody holds, by who holds it. The bytes of names in UTF-8 are in the order of their characters, of which the first 200 count. */
 function claimedQuery(after: TaskPlace | null, rows: number, countTo: number): PostgresqlQuery {
+  const claimed = (from: TaskPlace | null) => `${openTasks} WHERE holder_key IS NOT NULL AND ${anyHolderSql(from)}`;
   const isAfter = after === null ? "" : `AND (holder_key, ${inOrder}) > ($3::bytea, ${orderTypes.map((type, index) => `$${String(4 + index)}::${type}`).toString()})`;
   return {
     text: withPage(`
-      counted AS MATERIALIZED (SELECT count(*) AS tasks_of_list FROM (SELECT 1 FROM ${openTasks} WHERE holder_key IS NOT NULL LIMIT $2) AS claimed_ones),
-      page AS MATERIALIZED (SELECT 2 AS section, ${pageKeys} FROM ${openTasks} WHERE holder_key IS NOT NULL ${isAfter} ORDER BY holder_key, ${inOrder} LIMIT $1)
+      counted AS MATERIALIZED (SELECT count(*) AS tasks_of_list FROM (SELECT rank FROM ${claimed(null)} ORDER BY holder_key, ${inOrder} LIMIT $2) AS claimed_ones),
+      page AS MATERIALIZED (SELECT 2 AS section, ${pageKeys} FROM ${claimed(after)} ${isAfter} ORDER BY holder_key, ${inOrder} LIMIT $1)
     `),
     values: [rows, countTo, ...(after?.part === TaskPart.Claimed ? [boundedKey(after.holder), ...orderValues(after.order)] : [])],
   };
