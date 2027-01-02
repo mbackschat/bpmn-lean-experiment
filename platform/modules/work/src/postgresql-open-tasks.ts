@@ -13,7 +13,7 @@ import { isSameOpenTaskRow, openTaskColumns, openTaskRows } from "./stored-open-
 import type { OpenTaskRow } from "./stored-open-task.js";
 import type { WorkProcessRegistration } from "./work-contracts.js";
 import { WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
-import { requirePositiveSafeInteger, sameJson } from "./work-repository-values.js";
+import { requirePositiveSafeInteger } from "./work-repository-values.js";
 import type { OpenWorkTask } from "./work-service.js";
 import { projectEngineOpenWorkTask } from "./work-task-projection.js";
 
@@ -107,10 +107,13 @@ export class PostgresqlOpenTasks {
             throw new RangeError("the instance has more open tasks than its ceiling allows");
           }
           const tasks: OpenTask[] = [];
+          const named = new Set<string>();
           let withoutForm: RecoveryCause = null;
           for (const value of answer.openUserTasks) {
             const task = projectEngineOpenWorkTask(value, instance);
-            if (tasks.some((other) => sameJson(other.task.id, task.id))) throw new TypeError("the engine names one open task twice");
+            const key = JSON.stringify(task.id);
+            if (named.has(key)) throw new TypeError("the engine names one open task twice");
+            named.add(key);
             // A form that cannot be read now keeps no task out of the list, but the instance is read again for it.
             const structuredTask = await readHumanTaskDefinition(this.#options.catalogs, instance, task).catch((error: unknown) => {
               withoutForm ??= { error };

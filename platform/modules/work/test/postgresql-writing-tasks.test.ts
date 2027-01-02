@@ -93,3 +93,9 @@ test("where somebody noted the end of the instance meanwhile, its tasks go, what
     assert.deepEqual([isStored, sent], [true, ["history", "lock", "delete"]]);
   }
 });
+
+test("an answer that names one task twice is unreadable as a whole, so none of its tasks is stored and the earlier ones go", async () => {
+  const { inserted: stored } = await read(open(1, 2));
+  const { deleted, inserted, isStored } = await read(open(1, 3, 1), { stored });
+  assert.deepEqual([isStored, deleted, inserted], [true, [1, 2], []]);
+});
