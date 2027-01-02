@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { sqlParts, textOrders } from "./sql-text-orders.ts";
 import { readWorktreeSource, readWorktreeSources } from "./worktree-source-read.ts";
 import test from "node:test";
 
@@ -38,13 +39,16 @@ test("the source-size ceiling matches the owner-approved limit", () => {
   assert.equal(hardCeiling, 1_200);
 });
 
-function worktreeSourceFiles(worktree = "."): string[] {
-  const paths = execFileSync(
+function worktreeFiles(worktree = "."): string[] {
+  return execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard"],
     { cwd: worktree, encoding: "utf8" },
   ).split("\n");
-  return presentSourceFiles(paths, worktree);
+}
+
+function worktreeSourceFiles(worktree = "."): string[] {
+  return presentSourceFiles(worktreeFiles(worktree), worktree);
 }
 
 function presentSourceFiles(
@@ -368,28 +372,27 @@ test("no shipped composite value is built with an unescaped separator", () => {
   );
 });
 
-/**
- * Where a statement may sort by the text of a number. In PostgreSQL a bare name after `ORDER BY` is first a column of the answer, and
- * `sent_at::text` is given out under the name `sent_at`: then no index serves the order, and "10" comes before "9".
- */
-function textOrders(path: string, source: string): string[] {
-  const texts = new Set(source.matchAll(/\b(\w+)::text\b(?:\s+AS\s+(\w+))?/giu).map(([, column, name]) => name ?? column));
-  return [...source.matchAll(/\bORDER BY\s+([^;`)]*)/gu)].flatMap(({ 1: order = "", index }) =>
-    order.split(/\bLIMIT\b/u)[0]!.split(",").some((part) => texts.has(/^\s*(\w+)(?![\w.(:])/u.exec(part)?.[1]))
-      ? [`${path}:${String(source.slice(0, index).split("\n").length)}`] : []);
-}
-
-test("the order policy sees a bare name that is given out as text, and lets one with its table pass", () => {
-  assert.deepEqual(textOrders("probe.ts", [
-    "SELECT sent_at::text FROM sent ORDER BY sent_at DESC LIMIT 1;",
-    "SELECT x.ordinal::text AS ordinal FROM x ORDER BY id, ordinal;",
-    "SELECT sent_at::text FROM sent ORDER BY sent.sent_at DESC;",
-    "SELECT head::text AS newest FROM x ORDER BY head;",
-  ].join("\n")), ["probe.ts:1", "probe.ts:2"]);
+test("the order policy meets each way to sort by the text of a number, and no right statement", () => {
+  const faults = [
+    "SELECT sent_at::text FROM sent ORDER BY sent_at DESC LIMIT 1", "select x.ordinal::text as ordinal from x order by id, ordinal", "SELECT count(*)::text AS n FROM x GROUP BY id ORDER BY n DESC",
+    "SELECT max(at)::text AS at FROM x ORDER BY at", "SELECT CAST(at AS text) AS at FROM x ORDER BY at", "SELECT CAST(at AS text) FROM x ORDER BY at", "SELECT at::varchar AS at FROM x ORDER BY at",
+    "SELECT at::character varying(20) AS at FROM x ORDER BY at NULLS LAST", "SELECT id, at::text AS at FROM x ORDER BY lower(id), at", "SELECT id, at::text FROM x ORDER BY 2", "SELECT ${columns}, id FROM x ORDER BY at",
+    "SELECT ${taken} FROM x ORDER BY at", "SELECT y.* FROM (SELECT at::text FROM x ORDER BY at LIMIT 1) AS y ORDER BY y.id",
+  ];
+  const right = [
+    "SELECT sent_at::text FROM sent ORDER BY sent.sent_at DESC", "SELECT head::text AS newest FROM x ORDER BY head", "SELECT at::text AS at FROM x ORDER BY at + 0", "SELECT at FROM x ORDER BY at; SELECT at::text FROM y",
+    "SELECT y.at::text FROM (SELECT at FROM x ORDER BY at LIMIT 1) AS y", "SELECT at::text, (SELECT at FROM x ORDER BY at LIMIT 1) AS first FROM y", "SELECT at::text, row_number() OVER (ORDER BY at) FROM x", "SELECT id, at::text FROM x ORDER BY 1",
+  ];
+  const found = (statement: string) => textOrders("probe.ts", ["const columns = `id,", "  at::text`;", `const sql = \`${statement}\`;`].join("\n"), new Map([["taken", "at::text"]]));
+  assert.deepEqual(faults.filter((each) => found(each).join() !== "probe.ts:3"), []);
+  assert.deepEqual(right.filter((each) => found(each).length > 0), []);
 });
 
 test("no shipped statement sorts a number by its text", () => {
-  assert.deepEqual(shippedTypeScriptFiles().flatMap((path) => textOrders(path, readFileSync(path, "utf8"))), [], "name the column with its table: ORDER BY sent.sent_at");
+  const sources = [...shippedTypeScriptFiles(), ...worktreeFiles().filter((path) => /\/migrations\/[^/]+\.sql$/u.test(path))].map((path) => ({ path, source: readFileSync(path, "utf8") }));
+  const parts = sources.flatMap(({ source }) => [...sqlParts(source)].filter(([name]) => source.includes(`export const ${name} `)));
+  assert.deepEqual(sources.flatMap(({ path, source }) => textOrders(path, source, new Map(parts.filter(([name]) => new RegExp(`import [^;]*\\b${name}\\b`, "u").test(source))))), [],
+    "name the column with its table: ORDER BY sent.sent_at");
 });
 
 test("hand-written source stays within the module-size ceiling", () => {

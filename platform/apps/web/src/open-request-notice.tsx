@@ -28,7 +28,7 @@ const told = {
   },
   [OpenRequestKind.SentMessage]: {
     one: "Message",
-    again: "Ask what became of it, or enter the same and send it again: neither delivers it twice. With other entries it is a new Message.",
+    again: "Ask what became of it. If that is still not decided, enter the same and send it again, since the platform does not do that by itself: neither delivers it twice. With other entries it is a new Message.",
     does: "delivers",
     forget: "Forget it: a further sending is a new Message",
   },

@@ -74,7 +74,11 @@ export function MessagesPanel({ api, requests, operator, isActive, sendTo, onSen
             <input ref={nameField} name="messageName" type="text" value={entries.name} disabled={isBusy} aria-describedby={`${help}name`} onChange={(event) => { change({ name: event.currentTarget.value }); }} />
           </label>
           <p id={`${help}name`}>The name as the process model has it, with capitals and spaces. Where the model computes the name, enter what it computes for the instance.</p>
-          <Receivers operator={operator} receivers={entries.receivers} isDisabled={isBusy} onChange={(receivers) => { change({ receivers }); }} />
+          <Receivers operator={operator} isForOperators={form.isForOperators} receivers={entries.receivers} isDisabled={isBusy} onBeginInstead={() => {
+            form.beginInstead();
+            // This button goes, and the focus is not to go with it.
+            nameField.current?.focus();
+          }} onChange={(receivers) => { change({ receivers }); }} />
           {entries.receivers !== "waiting" ? entries.processInstanceId === "" || entries.receivers === null || operator.isOperator !== true ? null
             : <p className={styles.unused} role="status">The instance ID {entries.processInstanceId} is not used with this choice. To reach only that instance, choose “Only an instance that waits for it”.</p> : (
             <>
@@ -98,7 +102,7 @@ export function MessagesPanel({ api, requests, operator, isActive, sendTo, onSen
           <MessageValues title="Values to hand over" help="Optional. Whoever receives the Message gets them as its own, and a value of the same name is replaced."
             add="Add a value to hand over" entries={entries.variables} isDisabled={isBusy} onChange={(variables) => { change({ variables }); }} />
           <div className={styles.actions}>
-            <Button ref={sendButton} type="submit" isPending={busy === "send"} isDisabled={busy === "ask"} {...(form.isSent ? { "aria-disabled": true } : {})}>{busy === "send" ? "Sending…" : "Send"}</Button>
+            <Button ref={sendButton} type="submit" isPending={busy === "send"} isDisabled={busy === "ask" || form.isWaitingForRight} {...(form.isSent ? { "aria-disabled": true } : {})}>{busy === "send" ? "Sending…" : "Send"}</Button>
             {form.isSent ? <Button variant={ButtonVariant.Secondary} onPress={() => {
               form.allowAgain();
               // This button goes, and the focus is not to go with it.
@@ -122,12 +126,18 @@ export function MessagesPanel({ api, requests, operator, isActive, sendTo, onSen
 }
 
 /** Everybody signed in may begin a process, and only an operator may reach an instance that waits, which can belong to anybody. */
-function Receivers({ operator: { isOperator }, receivers, isDisabled, onChange }: Readonly<{
-  operator: OperatorRight; receivers: MessageReceivers | null; isDisabled: boolean; onChange: (receivers: MessageReceivers) => void;
+function Receivers({ operator: { isOperator }, isForOperators, receivers, isDisabled, onBeginInstead, onChange }: Readonly<{
+  operator: OperatorRight; isForOperators: boolean; receivers: MessageReceivers | null; isDisabled: boolean; onBeginInstead: () => void; onChange: (receivers: MessageReceivers) => void;
 }>) {
   switch (isOperator) {
-    case null: return <p>The Message begins a process. Checking whether you can also send one to an instance that waits…</p>;
-    case false: return <p>The Message begins a process. Only members of the operations group can send one to an instance that waits. Ask one of them, or ask whoever runs the platform to add you to the group.</p>;
+    case null: return <p>Checking to whom you can send a Message…</p>;
+    case false: return isForOperators ? (
+      <>
+        <p>This Message is meant for an instance that waits for it. Only members of the operations group can send one there. Ask one of them, or ask whoever runs the platform to add you to the group.</p>
+        <p>You can only let it begin a process, without the instance ID and the values that the instance must have.</p>
+        <Button variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={onBeginInstead}>Let it begin a process instead</Button>
+      </>
+    ) : <p>The Message begins a process. Only members of the operations group can send one to an instance that waits. Ask one of them, or ask whoever runs the platform to add you to the group.</p>;
     case true: return <SingleChoice label="Who may receive it" name="messageReceivers" options={receiverOptions} value={receivers} isDisabled={isDisabled} onChange={(value) => { onChange(value as MessageReceivers); }} />;
   }
 }

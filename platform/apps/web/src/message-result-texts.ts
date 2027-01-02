@@ -46,7 +46,7 @@ export function messageResultText({ receivers, result }: Pick<SentMessage, "rece
     case "undecided":
       return {
         title: "Not decided yet", tone: "open",
-        text: "This is no failure: the platform has the Message and does not know yet what became of it. It goes on asking the engine by itself. Look again after a while. Whoever sends the same again under the same identifier gets the answer as soon as there is one, and delivers nothing twice.",
+        text: "This is no failure: nobody knows yet whether the Message was delivered. The platform asks the engine for the answer, but does not send the Message again by itself. So if this stays, whoever sent it has to send the same again: a person in the same tab of the browser, a program under the same identifier. Then it stays the same Message and is not delivered twice.",
       };
     case "notTaken":
       return { title: "Not taken yet", tone: "open", text: "This is no failure: the engine had no room for the Message at that moment, and nothing changed. Send the same again after a while. It stays the same Message and is not delivered twice." };
