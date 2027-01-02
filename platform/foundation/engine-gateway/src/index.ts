@@ -22,6 +22,7 @@ import {
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
   type EngineDefinitionNotice,
+  type EngineHistoryTimeToLive,
   type EngineDeploymentScope,
   type EngineDiagnostic,
   type EngineHost,
@@ -95,6 +96,9 @@ export type DefinitionStartIntent = EngineIntent;
 export type DefinitionDeploymentScope = EngineDeploymentScope;
 export type DefinitionDiagnostic = EngineDiagnostic;
 export type DefinitionNotice = EngineDefinitionNotice;
+
+/** What the Process of a source says of the days that the history of an ended instance is kept; a value that the engine cannot read is not "none". */
+export type DefinitionHistoryDays = EngineHistoryTimeToLive;
 export type {
   DefinitionIdentity, EngineHostRuntime, HeldDefinition, NumberedDefinition, ProfileRelations, RecordedDefinitionVersion, RegisteredDefinitionVersion, RegisteredDefinitionVersions,
 };
@@ -138,6 +142,7 @@ export type DefinitionCompilationResult =
       diagnostics: readonly [];
       /** What the engine accepted but does not execute; empty when there is nothing to tell the author. */
       notices: readonly DefinitionNotice[];
+      historyDays: DefinitionHistoryDays;
       definition: DefinitionIdentity;
       startCapabilities: DefinitionStartCapabilities;
       /** When its Timer start is due, `null` without one. */
@@ -158,8 +163,8 @@ export type DefinitionCompilationResult =
 /** How long the notices of a version wait for how the engine holds it. */
 const registrationAskedMs = 1_000;
 
-/** The notices of a source and its User Tasks, as an accepted compilation holds them. */
-export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks"> & Readonly<{
+/** The notices of a source, its User Tasks and its days of history, as an accepted compilation holds them. */
+export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks" | "historyDays"> & Readonly<{
   /** The processes of the source, its own first. */
   declared: readonly string[];
   /** Of the Messages that start a process of the source. */
@@ -366,7 +371,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
     if (!("notices" in read)) return null;
     const isOtherwise = version !== undefined && await this.#isRegisteredOtherwise(read.compiled, version);
-    return { notices: [...read.notices, ...contentNotices(read.compiled.compilation)], userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, messageNames: startMessageNames(read.compiled.compilation.capabilities), ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
+    return { notices: [...read.notices, ...contentNotices(read.compiled.compilation)], userTasks: read.userTasks.map(definitionUserTask), historyDays: read.compiled.compilation.historyTimeToLive, declared: read.declaredProcesses, messageNames: startMessageNames(read.compiled.compilation.capabilities), ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
   }
 
   /** `false` also where the engine does not say it in time: the notices are not kept back for it. */

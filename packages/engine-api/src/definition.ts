@@ -3,7 +3,7 @@
  * accepts or refuses it with a stable code, and the accepted definition publishes what a host needs before any instance
  * runs (`Kernel.Host.hostRequirements`, `definitionCapabilities`). The program itself stays inside Product 1.
  */
-import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram, shortened, type KernelRead } from "@bpmn-lean/bpmn-source";
+import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram, shortened, type HistoryTimeToLive, type KernelRead } from "@bpmn-lean/bpmn-source";
 import {
   capabilitiesJson,
   decodeProgram,
@@ -92,6 +92,8 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   startsNeedingPayload: readonly string[];
   /** Empty when the engine executes everything it accepted. */
   notices: readonly EngineDefinitionNotice[];
+  /** What the process says of the days that the history of an ended instance is kept. The engine keeps and deletes nothing by it: that is its caller's part. */
+  historyTimeToLive: HistoryTimeToLive;
   /** The keys of the processes that its deployment gives a version to: its own first, then the other ones of the document. */
   declaredProcesses: readonly string[];
   /** The keys of the processes that the document calls and does not contain. */
@@ -150,6 +152,7 @@ export type ReadDefinition = Readonly<{
   program: JsonValue;
   decoded: Program;
   notices: readonly EngineDefinitionNotice[];
+  historyTimeToLive: HistoryTimeToLive;
 }>;
 
 /** The answer for a source whose admission did not finish (`AdmissionUnfinished`): it accepts nothing and judges nothing. */
@@ -212,7 +215,7 @@ export async function readDefinition(
   if (!decoded.ok) return rejected(source, "kernel.decode", null, decoded.refusal);
   return { source, profile, overlay, resources: selected.map(({ name, sha256 }) => ({ name, sha256 })),
     refusedTimesToLive: read.refusedTimesToLive, program: programJson, decoded: decoded.value,
-    notices: [...read.notices, ...starterNotices(decoded.value)] };
+    notices: [...read.notices, ...starterNotices(decoded.value)], historyTimeToLive: read.historyTimeToLive };
 }
 
 /** What the author of a model can do about its Messages, where the code alone does not tell it. */
@@ -308,7 +311,7 @@ export function programCapabilities(program: Program): EngineDefinitionCapabilit
 }
 
 /** What a source compiles to, for a caller that knows it is admitted or lets its registration decide. */
-export function compiledDefinition({ source, profile, overlay, resources, program, decoded, notices }: ReadDefinition): CompiledDefinition {
+export function compiledDefinition({ source, profile, overlay, resources, program, decoded, notices, historyTimeToLive }: ReadDefinition): CompiledDefinition {
   return {
     program: { ofDocument: program },
     compilation: {
@@ -326,6 +329,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       userTasks: definitionUserTasks(decoded),
       startsNeedingPayload: startsNeedingPayload(decoded),
       notices,
+      historyTimeToLive,
       declaredProcesses: declaredProcesses(decoded),
       calledElsewhere: calledElsewhere(program),
     },
