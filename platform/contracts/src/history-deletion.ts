@@ -13,14 +13,25 @@ export const maximumHistoryDays = 2_147_483_647;
 /** How many changes of the setting an answer tells, the last one first. */
 export const maximumNamedDeletionChanges = 20;
 
-/** How many versions whose days were not understood an answer names. */
+/** How many versions whose days were not understood, and how many whose file was not read, an answer names. */
 export const maximumNamedDeletionVersions = 10;
+
+/** How far ahead `dueSoon` looks. */
+export const deletionSoonDays = 30;
 
 /** The longest body of a change. */
 export const historyDeletionBodyByteLimit = 1_024;
 
 /** What somebody wants the deletion of ended instances to be. `defaultDays` is for the instances of versions whose model names no days, `null` keeps these. */
 export type HistoryDeletionWish = Readonly<{ isOn: boolean; defaultDays: number | null }>;
+
+/** Whether `next` lets instances go that stay by `before`. Only then a person is asked first, and the platform waits before it deletes anything. */
+export function letsMoreGo(before: HistoryDeletionWish, next: HistoryDeletionWish): boolean {
+  return next.isOn && (!before.isOn || (next.defaultDays !== null && (before.defaultDays === null || next.defaultDays < before.defaultDays)));
+}
+
+/** Ended instances that stay for one reason, and the first versions with such. One whose name is damaged is not named. */
+export type PublicStayingInstances = DeepReadonly<{ instances: number; versions: { processId: string; version: number }[] }>;
 
 /** One change of the setting. The last one is the setting; without any it is off and has no default. */
 export type PublicHistoryDeletionChange = DeepReadonly<HistoryDeletionWish & {
@@ -38,13 +49,15 @@ export type PublicHistoryDeletionCount = DeepReadonly<{
   revision: number;
   /** Ended instances past the days of their version, or past the default where the model names none. */
   due: number;
-  /** Those that will be within 30 more days. */
+  /** Those that will be within `deletionSoonDays` more. */
   dueSoon: number;
-  /** Ended instances that stay because the days of their version were not understood, and the first versions with such. One whose name is damaged is not named. */
-  notUnderstood: { instances: number; versions: { processId: string; version: number }[] };
+  /** Ended instances that stay because their model names no days and there is no default. */
+  withoutDays: number;
+  /** Ended instances that stay because the days of their version were not understood. */
+  notUnderstood: PublicStayingInstances;
   /** Ended instances that stay because nobody has read the file of their version for its days, or can read it. */
-  notRead: number;
-  /** Ended instances that stay because their history is not read whole, so that nobody knows when they ended. */
+  notRead: PublicStayingInstances;
+  /** Ended instances that stay because the platform neither has their whole history nor gave up the rest of it, so that they have no time of their end. */
   notWhole: number;
 }>;
 
@@ -164,27 +177,30 @@ function decodeWish(value: object, label: string): HistoryDeletionWish {
 
 function decodeCounted(value: unknown, label: string): PublicHistoryDeletionCount {
   requireObject(value, label);
-  requireExactKeys(value, label, ["countedAt", "due", "dueSoon", "notRead", "notUnderstood", "notWhole", "revision"]);
+  requireExactKeys(value, label, ["countedAt", "due", "dueSoon", "notRead", "notUnderstood", "notWhole", "revision", "withoutDays"]);
   const count = (of: object, key: string): number => {
     const counted = requireNonnegativeSafeInteger(readOwn(of, key), `${label}.${key}`);
     if (counted > maximumCountedHistories) throw new TypeError(`${label}.${key} is higher than the platform counts`);
     return counted;
   };
-  const notUnderstood = readOwn(value, "notUnderstood");
-  requireObject(notUnderstood, `${label}.notUnderstood`);
-  requireExactKeys(notUnderstood, `${label}.notUnderstood`, ["instances", "versions"]);
-  const instances = count(notUnderstood, "instances");
-  const versions = requireArray(readOwn(notUnderstood, "versions"), `${label}.versions`).map((version, index) => {
-    const at = `${label}.versions[${index}]`;
-    requireObject(version, at);
-    requireExactKeys(version, at, ["processId", "version"]);
-    return { processId: requireNonemptyString(readOwn(version, "processId"), `${at}.processId`), version: requirePositiveSafeInteger(readOwn(version, "version"), `${at}.version`) };
-  });
-  if (versions.length > Math.min(instances, maximumNamedDeletionVersions)) throw new TypeError(`${label}.versions does not go with its instances`);
+  const staying = (key: string): PublicStayingInstances => {
+    const stay = readOwn(value, key);
+    requireObject(stay, `${label}.${key}`);
+    requireExactKeys(stay, `${label}.${key}`, ["instances", "versions"]);
+    const instances = count(stay, "instances");
+    const versions = requireArray(readOwn(stay, "versions"), `${label}.${key}.versions`).map((version, index) => {
+      const at = `${label}.${key}.versions[${index}]`;
+      requireObject(version, at);
+      requireExactKeys(version, at, ["processId", "version"]);
+      return { processId: requireNonemptyString(readOwn(version, "processId"), `${at}.processId`), version: requirePositiveSafeInteger(readOwn(version, "version"), `${at}.version`) };
+    });
+    if (versions.length > Math.min(instances, maximumNamedDeletionVersions)) throw new TypeError(`${label}.${key}.versions does not go with its instances`);
+    return { instances, versions };
+  };
   return {
     countedAt: decodeCanonicalUtcInstant(readOwn(value, "countedAt"), `${label}.countedAt`),
     revision: requireNonnegativeSafeInteger(readOwn(value, "revision"), `${label}.revision`),
-    due: count(value, "due"), dueSoon: count(value, "dueSoon"), notUnderstood: { instances, versions }, notRead: count(value, "notRead"), notWhole: count(value, "notWhole"),
+    due: count(value, "due"), dueSoon: count(value, "dueSoon"), withoutDays: count(value, "withoutDays"), notUnderstood: staying("notUnderstood"), notRead: staying("notRead"), notWhole: count(value, "notWhole"),
   };
 }
 

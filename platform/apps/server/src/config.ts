@@ -224,7 +224,7 @@ function toldAsSetting<T>(read: () => T): T {
   }
 }
 
-export const PlatformIdentity = Object.freeze({
+const PlatformIdentity = Object.freeze({
   SingleUser: "singleUser",
   Gateway: "gateway",
 } as const);
@@ -233,7 +233,7 @@ export const PlatformIdentity = Object.freeze({
 function readIdentity(environment: NodeJS.ProcessEnv, isShared: boolean): GatewaySettings | null {
   const identity = environment.PLATFORM_IDENTITY;
   if (identity === undefined && isShared) {
-    throw new PlatformConfigurationError("PLATFORM_IDENTITY is required in shared storage mode; with singleUser everybody who reaches the server acts as the same person");
+    throw new PlatformConfigurationError("PLATFORM_IDENTITY is required in shared storage mode: with gateway people work under their own names, with singleUser everybody who reaches the server acts as the same person");
   }
   switch (identity) {
     case undefined:
@@ -249,7 +249,7 @@ function readIdentity(environment: NodeJS.ProcessEnv, isShared: boolean): Gatewa
       }
       return readGatewaySettings(environment);
     default:
-      throw new PlatformConfigurationError("PLATFORM_IDENTITY must be singleUser");
+      throw new PlatformConfigurationError("PLATFORM_IDENTITY must be singleUser or gateway");
   }
 }
 

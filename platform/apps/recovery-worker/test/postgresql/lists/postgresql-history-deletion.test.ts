@@ -32,6 +32,7 @@ if (baseUrl === undefined) {
     numbered = 0;
   });
 
+  const none = { instances: 0, versions: [] };
   let numbered = 0;
   /** Stores `count` instances of a version, `age` days after their end, or `null` where nobody noted it; `wholeness` says what their history is. */
   const store = async (processId: string, version: number, count: number, age: number | null, wholeness: "ended" | "open" | "notWhole" = "ended") => {
@@ -79,7 +80,7 @@ if (baseUrl === undefined) {
       assert.deepEqual([await undated(), await numbers()], [left, null]);
     }
     await turn();
-    assert.deepEqual(await numbers(), { revision: 0, due: 2_501, dueSoon: 0, notUnderstood: { instances: 0, versions: [] }, notRead: 0, notWhole: 0 });
+    assert.deepEqual(await numbers(), { revision: 0, due: 2_501, dueSoon: 0, withoutDays: 0, notUnderstood: none, notRead: none, notWhole: 0 });
     assert.equal(await isDue(), false);
     const ages = await ask(`SELECT count(*)::int AS count, ended_at_epoch_ms >= $1 AS now FROM ${instances} GROUP BY 2 ORDER BY 1`, earlier);
     assert.deepEqual(ages, [{ count: 1, now: false }, { count: 2_500, now: true }], "a time that is there stays");
@@ -127,15 +128,15 @@ if (baseUrl === undefined) {
     await store("Order", 1, 7, 9_000, "notWhole");
     await store("Order", 1, 9, 9_000, "open");
     await turn();
-    const kept = { notUnderstood: { instances: 5, versions: [{ processId: "Bill", version: 7 }, { processId: "Order", version: 3 }] }, notRead: 11, notWhole: 7 };
-    assert.deepEqual(await numbers(), { revision: 0, due: 1, dueSoon: 6, ...kept });
+    const kept = { notUnderstood: { instances: 5, versions: [{ processId: "Bill", version: 7 }, { processId: "Order", version: 3 }] }, notRead: { instances: 11, versions: [{ processId: "Order", version: 4 }, { processId: "Order", version: 5 }] }, notWhole: 7 };
+    assert.deepEqual(await numbers(), { revision: 0, due: 1, dueSoon: 6, withoutDays: 15, ...kept });
     assert.equal(await isDue(), false);
 
     const switchOf = new HistoryDeletionService({ repository, canBeTurnedOn: false });
     assert.equal((await switchOf.change("anna", 1, { isOn: false, defaultDays: 60 })).kind, "changed");
     assert.equal(await isDue(), true, "the numbers were made for the setting before");
     await turn();
-    assert.deepEqual(await numbers(), { revision: 1, due: 8, dueSoon: 14, ...kept });
+    assert.deepEqual(await numbers(), { revision: 1, due: 8, dueSoon: 14, withoutDays: 0, ...kept });
   });
 
   test("a version without a record of its days lets no instance go, whatever the default is", async () => {
@@ -144,7 +145,7 @@ if (baseUrl === undefined) {
     await store("Order", 2, 1, 9_000);
     assert.equal((await new HistoryDeletionService({ repository, canBeTurnedOn: false }).change("anna", 1, { isOn: false, defaultDays: 0 })).kind, "changed");
     await turn();
-    assert.deepEqual(await numbers(), { revision: 1, due: 1, dueSoon: 0, notUnderstood: { instances: 0, versions: [] }, notRead: 3, notWhole: 0 });
+    assert.deepEqual(await numbers(), { revision: 1, due: 1, dueSoon: 0, withoutDays: 0, notUnderstood: none, notRead: { instances: 3, versions: [{ processId: "Order", version: 1 }] }, notWhole: 0 });
   });
 
   test("the numbers are made anew after ten minutes, and where the clock was set back", async () => {
@@ -183,7 +184,9 @@ if (baseUrl === undefined) {
   test("no number goes beyond ten thousand, and a damaged name takes no other number away", async () => {
     await keep("Order", 1, "days", 1);
     await keep("Bad", 1, "notUnderstood");
-    for (const [version, count] of [[1, 10_100], [2, 10_100]] as const) await store("Order", version, count, 2);
+    await keep("Order", 4, "none");
+    for (const [version, count] of [[1, 10_100], [2, 10_100], [4, 10_100]] as const) await store("Order", version, count, 2);
+    for (let version = 10; version <= 20; version += 1) await store("Order", version, 1, 2);
     await store("Order", 3, 10_100, 2, "notWhole");
     await store("Bad", 1, 1, 2);
     await runtime.transaction(async (session) => {
@@ -191,7 +194,7 @@ if (baseUrl === undefined) {
       for (const table of ["operate_process_instances", "definition_history_days"]) await session.query({ text: `UPDATE bpmn_platform.${table} SET process_id = '\\xff'::bytea WHERE process_id = 'Bad'::bytea` });
     });
     await turn();
-    assert.deepEqual(await numbers(), { revision: 0, due: 10_000, dueSoon: 0, notUnderstood: { instances: 1, versions: [] }, notRead: 10_000, notWhole: 10_000 });
+    assert.deepEqual(await numbers(), { revision: 0, due: 10_000, dueSoon: 0, withoutDays: 10_000, notUnderstood: { instances: 1, versions: [] }, notRead: { instances: 10_000, versions: [2, ...Array.from({ length: 9 }, (_, index) => index + 10)].map((version) => ({ processId: "Order", version })) }, notWhole: 10_000 });
   });
 
   /** The rows that the steps of a plan looked at in the instances, and the steps that did. */

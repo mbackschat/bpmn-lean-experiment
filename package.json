@@ -121,6 +121,7 @@
     "test:restore:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:restore:hosted:built",
     "test:backup-guide:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:backup-guide:hosted:built",
     "test:calls:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:calls:hosted:built",
+    "test:sign-in:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:sign-in:hosted:built",
     "test:lists:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:lists:hosted:built",
     "test:platform-postgresql:local": "./scripts/with-postgresql-18.sh ./scripts/pnpm.sh test:platform-postgresql",
     "test:platform-recovery-worker": "pnpm build:platform-recovery-worker && pnpm --filter @bpmn-lean/platform-recovery-worker run test:built",

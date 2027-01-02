@@ -570,11 +570,11 @@ test("evaluation workflow is manual or tagged and never routine", async () => {
   );
   assert.match(
     workflow,
-    /uses: docker\/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3/u,
+    /uses: docker\/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4\.4\.0/u,
   );
   assert.match(
     workflow,
-    /uses: docker\/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3/u,
+    /uses: docker\/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4\.4\.1/u,
   );
   assert.match(workflow, /--platform linux\/amd64,linux\/arm64/u);
   assert.match(workflow, /--tag "\$image:sha-\$GITHUB_SHA"/u);

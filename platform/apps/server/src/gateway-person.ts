@@ -69,9 +69,10 @@ function isName(name: string): boolean {
   return name.trim() !== "" && name !== "*" && name.isWellFormed() && !/\p{Cc}/u.test(name) && Buffer.byteLength(name, "utf8") <= nameBytes;
 }
 
-/** The groups that `list` names, not checked yet, or `null` where it is no list. An empty one is none: it does not say that the person has no group. */
+/** The groups that `list` names, not checked yet, or `null` where it is no list. An empty one names none, in every form: a gateway that sent the header has spoken of the groups. */
 function groupsOf(format: GatewayGroupsFormat, list: string | null): readonly string[] | null {
-  if (list === null || list === "") return null;
+  if (list === null) return null;
+  if (list === "") return [];
   if (format !== GatewayGroupsFormat.Json) return list.split(format).map((group) => group.replace(/^ +| +$/gu, "")).filter((group) => group !== "");
   let parsed: unknown;
   try {

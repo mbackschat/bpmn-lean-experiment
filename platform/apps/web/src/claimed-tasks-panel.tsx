@@ -26,6 +26,9 @@ export type ClaimedTasksPanelProps = Readonly<{
   onFind: (find: string | undefined) => void;
 }>;
 
+/** Of the list and of every search in it. */
+const claimedTasksKey = ["work", "claimed-tasks"] as const;
+
 /** Who holds which task, for the operators, who free one whose holder is ill or has left. Nobody else gets the list, nor keeps it from before. */
 export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypto.randomUUID(), find, onFind }: ClaimedTasksPanelProps) {
   const queryClient = useQueryClient();
@@ -34,7 +37,7 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   /** The action that frees each claim. A second try after a lost answer is the same one, or the platform would refuse what the first has done. */
   const actionIds = useRef(new Map<string, string>());
   const tasks = useQuery({
-    queryKey: ["work", "claimed-tasks", find ?? null],
+    queryKey: [...claimedTasksKey, find ?? null],
     queryFn: async () => await answerOf(() => api.listClaimedTasks(find)),
     refetchOnWindowFocus: false,
     retry: false,
@@ -45,8 +48,8 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: tasks.isFetching, isOn: true, readAtMs: list === undefined ? null : tasks.dataUpdatedAt,
     // The server orders every claimed task for each look, so an open page looks seldom unless more is to come soon.
-    afterMs: isRefused ? null
-      : tasks.isError || awaitsReadings(list?.unread) || list?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(list?.age, readAgainAfterMs.quiet),
+    afterMs: tasks.isError ? readAgainAfterMs.waiting : isRefused ? null
+      : awaitsReadings(list?.unread) || list?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(list?.age, readAgainAfterMs.quiet),
     read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
   });
   const isTold = list !== undefined && (isFailing || (isOld && tasks.isError));
@@ -64,12 +67,17 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   });
   // The button that asked goes with its row, so the focus comes to what is told.
   useEffect(() => { if (free.isSuccess || free.isError) told.current?.focus(); }, [free.isSuccess, free.isError]);
-  // Nobody is asked about a task that the page may no longer show.
-  useEffect(() => { if (isRefused) setAsked(null); }, [isRefused]);
+  // Nobody is asked about a task that the page may no longer show, and no earlier search brings its names back.
+  useEffect(() => {
+    if (!isRefused) return;
+    setAsked(null);
+    queryClient.removeQueries({ queryKey: claimedTasksKey, type: "inactive" });
+  }, [isRefused, queryClient]);
   const rows = list === undefined ? [] : claimedTasksOf(list);
   const result = find === undefined || list === undefined ? null : claimedSearchResult(find, list);
   const question = asked === null ? null : freeQuestion(asked);
   const failure = refusal ?? tasks.error;
+  const notFreed = free.isError ? notFreedText(free.variables, free.error) : null;
   const isWhole = list?.unread === undefined && list?.unrecordedInstances === undefined && list?.lostRecords === undefined;
   return (
     <section className={styles.panel} data-ui="claimed-tasks" aria-labelledby="claimed-tasks-heading">
@@ -92,8 +100,8 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
         </>
       )}
       {free.isSuccess ? <p ref={told} tabIndex={-1} role="status" className={styles.success}>{freedText(free.variables)}</p> : null}
-      {free.isError ? <p ref={told} tabIndex={-1} role="alert" className={styles.error}>{notFreedText(free.variables, free.error)}</p> : null}
-      {list === undefined && failure !== null ? <p role="alert" className={styles.error}>{failure.message}</p> : null}
+      {notFreed === null ? null : <p ref={told} tabIndex={-1} role="alert" className={styles.error}>{notFreed}</p>}
+      {list === undefined && failure !== null && failure.message !== notFreed ? <p role="alert" className={styles.error}>{failure.message}</p> : null}
       {isRefused ? null : find === undefined
         ? tasks.isPending ? <p role="status">Loading the claimed tasks…</p> : null
         : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}

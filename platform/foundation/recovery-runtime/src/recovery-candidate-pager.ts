@@ -65,6 +65,38 @@ export class RecoveryCandidatePager {
   }
 
   /**
+   * The wanted ones among the next `limit` members, for a population of which hardly one is wanted while no index tells which. To find none,
+   * `page` looks at all of them at every call; here a call looks at `limit` of them, and a wanted one is found as the turn comes to it.
+   * `wanted` is a condition over the row `member` of `text`, and an index has to have the members in the order of the key.
+   */
+  async walk(
+    session: Pick<PostgresqlSession, "query">,
+    population: RecoveryCandidatePopulation,
+    wanted: string,
+    limit: number,
+  ): Promise<RecoveryCandidatePage> {
+    validateBoundedInteger(limit, "candidateLimit", recoveryBounds.candidateCount);
+    const { family, text, key, itemKey = onlyColumn(key) } = population;
+    const place = this.#places.get(family);
+    const { rows } = await session.query<WalkedRow>({
+      text: `
+        SELECT * FROM (
+          SELECT member.*, (${wanted}) IS TRUE AS is_wanted, row_number() OVER (ORDER BY ${key.columns}) AS nth, count(*) OVER () AS members
+          FROM (
+            SELECT * FROM (${text}) AS population ${place === undefined ? "" : `WHERE (${key.columns}) > (${key.place})`} ORDER BY ${key.columns} LIMIT $1
+          ) AS member
+        ) AS looked_at
+        WHERE is_wanted OR nth = members ORDER BY nth
+      `,
+      values: [limit, ...(place ?? [])],
+    });
+    const last = rows.at(-1);
+    if (last !== undefined && Number(last.members) === limit) this.#places.set(family, key.of(last));
+    else this.#places.delete(family);
+    return asPage(rows.filter((row) => row.is_wanted).map((row) => leaseKey(row, key, itemKey)));
+  }
+
+  /**
    * The members that `text` selects, in its order and always from its beginning, for `listWished` and `listAtRest` of
    * `RecoveryLoopOptions`: the loop gives them a share of its claims only, so they keep no other member from its turn. `text`
    * has the limit `$1`.
@@ -95,6 +127,8 @@ export class RecoveryCandidatePager {
 export const noRecoveryCandidates: RecoveryCandidatePage = asPage([]);
 
 type CyclicRow = PostgresqlRow & Readonly<{ wrapped: boolean }>;
+/** The last member stands in the answer for its place, also where nobody wants it. `members` is how many were looked at. */
+type WalkedRow = PostgresqlRow & Readonly<{ is_wanted: boolean; members: unknown }>;
 
 /** Both halves stop at the limit by themselves, so an index on the key spares reading the population. */
 function pageStatement({ text, key: { columns, place } }: RecoveryCandidatePopulation, continued: boolean): string {

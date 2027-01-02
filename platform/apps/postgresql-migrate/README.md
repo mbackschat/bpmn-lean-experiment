@@ -580,9 +580,16 @@ The page of each version now says how long its model lets [ended instances](../.
 
 The page Incidents now tells the operations group [how many ended instances are past those days](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances) and which ones stay because their days were not understood or not read. Migration 0064 belongs to it. Nothing is deleted yet, and nobody can turn that on.
 
-- **The days count from the update for every instance that ended before it.** Nobody noted until now when an instance ended, so a recovery Worker gives each of them the time at which it finds it. None is kept shorter for that, and all are kept longer than their model says.
+- **The days count from the update for every instance that ended before it.** Nobody noted until now when an instance ended, so a recovery Worker gives each of them the time at which it finds it. None is kept shorter for that, and all are kept longer than their model says. The time is that of the database's clock.
+- **The migration holds up every start and every step while it looks at all instances,** which took 2 seconds beside 1,450,000 (measured on 2027-01-02).
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
+
+### People who sign in
+
+A shared server can now take from a web server in front of it who sends each request, so that people work under their own names. The [sign-in guide](../../../docs/SIGN-IN-GUIDE.md) says how to set that up, how to check it, and in which order an installation changes to it. No migration belongs to it.
+
+- **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
 
 ## Tests
 

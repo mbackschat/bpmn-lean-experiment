@@ -66,6 +66,26 @@ test("a key of several columns is walked in the order of the columns", async () 
   ]);
 });
 
+test("where hardly a member is wanted, each call sees so many of them alone, and the wanted ones come with the turn through all", async () => {
+  const { database, session } = open();
+  for (const id of ["a", "b", "c", "d", "e"]) insertItem(database, id);
+  const seen: string[] = [];
+  database.function("is_wanted", (id) => { seen.push(text(id)); return ["b", "e"].includes(text(id)) ? 1 : null; });
+  const pager = new RecoveryCandidatePager();
+  const call = async () => {
+    seen.length = 0;
+    return [texts(await pager.walk(session, items, "is_wanted(member.id)", 2)), seen.toSorted()];
+  };
+
+  const turn = [[["b"], ["a", "b"]], [[], ["c", "d"]], [["e"], ["e"]]];
+  for (const expected of [...turn, ...turn]) assert.deepEqual(await call(), expected);
+  insertItem(database, "aa");
+  assert.deepEqual(await call(), [[], ["a", "aa"]]);
+  database.exec("DELETE FROM items WHERE id > CAST('aa' AS BLOB)");
+  assert.deepEqual(await call(), [[], []], "nothing is left behind the last one");
+  assert.deepEqual(await call(), [[], ["a", "aa"]], "it begins again");
+});
+
 test("each family keeps its own place, and a singleton has none", async () => {
   const { database, session } = open();
   for (const id of ["a", "b"]) insertItem(database, id);
