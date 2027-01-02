@@ -574,6 +574,16 @@ A shared server can now take from a web server in front of it who sends each req
 
 - **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
 
+### How long ended instances are kept
+
+The page of each version now says how long its model lets [ended instances](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names) be kept. Nothing is deleted yet. Migration 0063 belongs to it. It adds one table about the stored versions and changes no other. Stop all servers and recovery Workers, as always.
+
+- **Ask everybody to reload the pages that are still open from before the update.** Such a page cannot read the answer to a deployment any more. It shows an error although the version is stored, and whoever tries again has two versions.
+- The recovery Workers read the file of every stored version once after the update. Until then the page says that nobody has read it yet. It goes on saying that the files cannot be read where the engine refuses them as it is set up now; those are tried again once a day.
+- **Look at the versions whose page says that their days were not understood.** They were accepted under the profile `bpmn-2.0.2` with a value such as `P1Y`. Write whole days into the file, such as `P365D`, and deploy it again, so that new instances have days. Those of the old version will stay.
+- **Look at the versions with days too,** above all at `0`, which means that an instance may go as soon as it has ended, and at 180, which many models carry only because CIB Seven demands a value. The days of a stored version cannot be changed later: another number needs a new version, and the instances of the old one keep theirs.
+- The answers to a deployment and of `GET /api/v1/definitions/{processId}/versions/{version}/notices` have the new field `historyDays`, and the notices `reader.historyDaysNotUnderstood`, `reader.historyDaysNameNotRead` and `reader.historyDaysOfOtherProcess` are new. A program that refuses what it does not know has to learn them first.
+
 ## Tests
 
 The ordinary package loop is database-free:

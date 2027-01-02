@@ -7,6 +7,7 @@ export {
   ReadRefusalCode,
 } from "./kernel-reader/index.js";
 export type {
+  HistoryTimeToLive,
   KernelJson,
   KernelProfileOptions,
   KernelRead,

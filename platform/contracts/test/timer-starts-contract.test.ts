@@ -52,10 +52,10 @@ test("a deployment's answer tells the version's timer, or that it has none", () 
     source: { kind: "bpmnSource", id: "s", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
   };
   for (const timerStart of [null, timer]) {
-    const deployed = { status: "deployed", definition, notices: [], timerStart };
+    const deployed = { status: "deployed", definition, notices: [], historyDays: { kind: "none" }, timerStart };
     assert.deepEqual(decodeDefinitionDeployResult(deployed), deployed);
   }
-  assert.throws(() => decodeDefinitionDeployResult({ status: "deployed", definition, notices: [] }), TypeError);
+  assert.throws(() => decodeDefinitionDeployResult({ status: "deployed", definition, notices: [], historyDays: { kind: "none" } }), TypeError);
 });
 
 test("the list and the answer to a change are decoded, as is a refusal of either", () => {

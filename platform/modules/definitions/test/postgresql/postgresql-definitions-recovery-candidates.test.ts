@@ -214,7 +214,7 @@ if (baseUrl === undefined) {
     for (let round = 0; round < 3; round += 1) {
       starts.push(await decoded(source, DefinitionsRecoveryFamily.DirectStart, 2));
       planned.push((await decoded(source, DefinitionsRecoveryFamily.Schedule, 2)).map((reference) =>
-        (reference as Readonly<{ scheduleId: string }>).scheduleId));
+        typeof reference === "object" && "scheduleId" in reference ? reference.scheduleId : assert.fail("no planned start")));
     }
     assert.deepEqual(starts, [["a", "b"], ["a", "c"], ["b", "c"]]);
     assert.deepEqual(planned, starts);
@@ -305,6 +305,8 @@ async function decoded(
         return candidate.reference;
       case DefinitionsRecoveryFamily.MessageStart:
         return candidate.publicationId;
+      case DefinitionsRecoveryFamily.HistoryDays:
+        return candidate.reference;
       default:
         return assertNever(candidate);
     }
@@ -444,6 +446,7 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.definition_engine_registrations,
         bpmn_platform.definition_engine_deployments,
         bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_history_days,
         bpmn_platform.definition_reached_processes,
         bpmn_platform.definition_newest_processes,
         bpmn_platform.definition_processes,

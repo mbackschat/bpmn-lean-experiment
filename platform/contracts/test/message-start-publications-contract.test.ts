@@ -129,7 +129,7 @@ test("a Message that its Start Event names without an Operation has a channel of
 });
 
 test("the notices of a version name the Messages that start it, each with its identifier", () => {
-  const notices = { processId: "P", version: 1, notices: [], messageNames: [{ messageId: "M", name: "Order received" }] };
+  const notices = { processId: "P", version: 1, notices: [], historyDays: { kind: "none" }, messageNames: [{ messageId: "M", name: "Order received" }] };
   assert.deepEqual(decodeDefinitionNoticesResponse(notices), notices);
   for (const messageNames of [undefined, null, {}, [{ messageId: "M" }], [{ messageId: "M", name: "" }], [{ messageId: "M", name: "N", channel: "C" }]]) {
     assert.throws(() => decodeDefinitionNoticesResponse({ ...notices, messageNames }), TypeError, JSON.stringify(messageNames));

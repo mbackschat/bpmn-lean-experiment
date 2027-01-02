@@ -225,7 +225,7 @@ async function fulfillPublicRequest(
   }
   const notices = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/notices$/u.exec(path);
   if (request.method() === "GET" && notices !== null) {
-    return json(route, { processId: decodeURIComponent(notices[1]!), version: Number(notices[2]), notices: [] });
+    return json(route, { processId: decodeURIComponent(notices[1]!), version: Number(notices[2]), notices: [], historyDays: { kind: "none" } });
   }
   const calls = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/calls$/u.exec(path);
   if (request.method() === "GET" && calls !== null) {

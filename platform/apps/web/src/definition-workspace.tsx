@@ -23,6 +23,7 @@ import { OpenRequests, tabStorage } from "./open-requests.ts";
 import { DefinitionStartPanel } from "./definition-start-panel";
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import type { DefinitionApiClient } from "./definitions-api";
+import { EndedInstances } from "./ended-instances.tsx";
 import { LostVersionsQuestion } from "./lost-versions.tsx";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
@@ -283,6 +284,7 @@ function DefinitionDetails({
       <DefinitionDiagram api={api} definition={definition} />
       {/* The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */}
       <NoticesReading key={`notices:${definition.processId}:${definition.version}`} reading={notices.reading} readAgain={notices.readAgain} />
+      {notices.isToldByDeployment ? null : <EndedInstances reading={notices.reading} />}
       <DefinitionCalls key={`calls:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
@@ -354,7 +356,7 @@ type VersionNoticesProps = Readonly<{
 }>;
 
 /** With the answer itself as `read`, for what no deployment tells: the names of the Messages that start the process. */
-export type VersionReading = VersionNoticesReading & Readonly<{ read: NoticesAnswer | null }>;
+export type VersionReading = VersionNoticesReading & Readonly<{ read: NoticesAnswer | null; isToldByDeployment: boolean }>;
 
 export function useVersionNotices({ api, definition, deployment }: VersionNoticesProps): VersionReading {
   const told = deployment?.status === DefinitionDeployStatus.Deployed && deployment.definition.processId === definition.processId &&
@@ -374,11 +376,11 @@ export function useVersionNotices({ api, definition, deployment }: VersionNotice
   }, [api, attempt, definition, isNeeded]);
   // The answer of another version stands in the state until the effect above has run.
   const read = held?.of === definition ? held.reading : null;
-  return { reading: told ? null : read, read, readAgain: () => setAttempt((count) => count + 1) };
+  return { reading: told ? null : read, read, isToldByDeployment: told, readAgain: () => setAttempt((count) => count + 1) };
 }
 
 export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
-  // No word of the reading: most versions have no notice, and a line that comes and goes would move the panels below while they are pressed.
+  // No word of the reading, which the line on ended instances has: most versions have no notice, and a line that comes and goes would move the panels below while they are pressed.
   if (reading === null) return null;
   if ("answer" in reading) return <NoticesOfVersion answer={reading.answer} />;
   return (
@@ -393,7 +395,7 @@ export function NoticesOfVersion({ answer: { notices, isRegisteredOtherwise } }:
   if (notices !== null) {
     return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices notices={notices} /></>;
   }
-  return <div className={styles.notices}><p>The engine cannot read this version&apos;s files as it is set up now, so nobody can tell what of the model it ignores. Asking again does not change that. To read why, deploy the files again.</p></div>;
+  return <div className={styles.notices}><p>This version&apos;s files cannot be read, so nobody can tell what of the model the engine ignores. Either the engine is set up otherwise than when they were deployed, or a stored file is missing or damaged. Asking again does not change that. Deploy the files again: the answer says why, or you get a version whose files can be read. If it fails without a reason, a stored file may be damaged, and deploying the same files does not repair it. Then tell an operator of the platform the process and the version.</p></div>;
 }
 
 /** Of a version whose start by hand is refused as `host.deployment.programChanged`, before anybody tries it. */
@@ -494,6 +496,12 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine. It does not count for the steps inside or in the called Process. Write it at each of those steps that may fail, together with <code>camunda:asyncBefore="true"</code>.</>;
     case "reader.retryCycleOwnJobOnly":
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> counts here only for entering or leaving the step, not for work inside it or in the called Process. In CIB Seven it also counts for a step inside that runs before the next wait and before the next asynchronous continuation, if the outer step has an asynchronous start. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore="true"</code>.</>;
+    case "reader.historyDaysNotUnderstood":
+      return <>Process <code>{element}</code>: the value <code>{detail}</code> of <code>camunda:historyTimeToLive</code> was not understood. Instances of this version are never deleted. Write whole days, such as <code>P365D</code>, and deploy the file again. Instances that were started before stay with this version.</>;
+    case "reader.historyDaysNameNotRead":
+      return <>Process <code>{element}</code>: <code>{detail}</code> is not read, because its namespace is another than CIB Seven&apos;s. Only <code>camunda:historyTimeToLive</code> counts, with the prefix for <code>http://camunda.org/schema/1.0/bpmn</code>. Without it, instances of this version are never deleted. If its days are not the ones you want, write them there and deploy the file again. Instances that were started before stay with this version.</>;
+    case "reader.historyDaysOfOtherProcess":
+      return <>Only the days of Process <code>{element}</code> count for ended instances of this version, which is named after it. The file gives other Processes days too, and these count nowhere: <code>{detail}</code>. For a Process to have days of its own, deploy it in a file of its own.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
@@ -530,6 +538,7 @@ function DeploymentResult({ result, timerChoice }: Readonly<{ result: Definition
           <span>{result.definition.processId}, version {result.definition.version}</span>
           {result.timerStart === null ? null : <DeployedTimer timer={result.timerStart} choice={timerChoice} />}
           <DeploymentNotices notices={result.notices} />
+          <EndedInstances reading={{ answer: result }} />
         </section>
       );
     case DefinitionDeployStatus.Rejected:

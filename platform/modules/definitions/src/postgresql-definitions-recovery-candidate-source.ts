@@ -9,8 +9,10 @@ import type {
   RecoveryCandidatePopulation,
 } from "@bpmn-lean/platform-recovery-runtime";
 
+import type { DefinitionReference } from "./contracts.js";
 import type { DefinitionScheduleReference } from "./definition-schedule-contracts.js";
 import { dueTimerProcessesSql } from "./postgresql-definition-timer-start-repository.js";
+import { unreadHistoryDaysSql } from "./postgresql-history-days.js";
 
 export const DefinitionsRecoveryFamily = {
   /** A process with versions whose engine registration has no recorded answer, registered in version order. */
@@ -21,6 +23,8 @@ export const DefinitionsRecoveryFamily = {
   MessageStart: "definitions.message-start",
   /** A process with a timer that the engine is to be told or asked of. */
   TimerStart: "definitions.timer-start",
+  /** A version whose file nobody has read for its days of history. */
+  HistoryDays: "definitions.history-days",
 } as const;
 
 export type DefinitionsRecoveryFamily =
@@ -50,6 +54,10 @@ export type DefinitionsRecoveryCandidate =
   | Readonly<{
       family: typeof DefinitionsRecoveryFamily.MessageStart;
       publicationId: string;
+    }>
+  | Readonly<{
+      family: typeof DefinitionsRecoveryFamily.HistoryDays;
+      reference: DefinitionReference;
     }>;
 
 const candidateLimit = 10_000;
@@ -170,6 +178,11 @@ function recoveryPopulation(
         text: dueTimerProcessesSql("floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint"),
         key: columnKey("process_id"),
       };
+    case DefinitionsRecoveryFamily.HistoryDays:
+      return {
+        text: unreadHistoryDaysSql,
+        key: { columns: "process_id, version", place: "$2, $3", of: (row) => [row.process_id, row.version] },
+      };
     default:
       return assertNever(family);
   }
@@ -218,6 +231,11 @@ function candidateKeyBytes(candidate: DefinitionsRecoveryCandidate): Uint8Array 
     case DefinitionsRecoveryFamily.MessageStart:
       requireIdentity(candidate.publicationId, "publicationId");
       value = [candidate.publicationId];
+      break;
+    case DefinitionsRecoveryFamily.HistoryDays:
+      requireIdentity(candidate.reference.processId, "processId");
+      requireVersion(candidate.reference.version);
+      value = [candidate.reference.processId, candidate.reference.version];
       break;
     default:
       return assertNever(candidate);
@@ -280,6 +298,12 @@ export function decodeDefinitionsRecoveryCandidateKey(
       requireIdentity(value[0], "publicationId");
       candidate = { family, publicationId: value[0] };
       break;
+    case DefinitionsRecoveryFamily.HistoryDays:
+      requireArrayLength(value, 2);
+      requireIdentity(value[0], "processId");
+      requireVersion(value[1]);
+      candidate = { family, reference: { processId: value[0], version: value[1] } };
+      break;
     default:
       return assertNever(family);
   }
@@ -317,6 +341,8 @@ function decodeCandidateRow(
         family,
         publicationId: decodeByteText(row.publication_id),
       };
+    case DefinitionsRecoveryFamily.HistoryDays:
+      return { family, reference: { processId: decodeByteText(row.process_id), version: decodeVersion(row.version) } };
     default:
       return assertNever(family);
   }

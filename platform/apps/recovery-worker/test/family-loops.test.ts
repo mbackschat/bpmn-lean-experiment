@@ -42,6 +42,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.DefinitionsSchedule,
     RecoveryWorkerFamily.DefinitionsMessageStart,
     RecoveryWorkerFamily.DefinitionsTimerStart,
+    RecoveryWorkerFamily.DefinitionsHistoryDays,
     RecoveryWorkerFamily.OperateIncidentAction,
     RecoveryWorkerFamily.OperateIncidentAudit,
     RecoveryWorkerFamily.OperateStepStatistics,
@@ -59,14 +60,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 17);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 18);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 17 family bindings/u,
+    /exactly 18 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 17 family bindings/u,
+    /exactly 18 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -352,7 +353,7 @@ test("the backlog of a family, and its items asked for, reach the claims of its 
     "the first claim is for the one asked for, or for the backlog without what is due");
 });
 
-test("an item that fails again and again waits five minutes at most, and less where the whole family waits for it", async () => {
+test("an item that fails again and again waits five minutes at most, less where the whole family waits for it, and a day where nobody does", async () => {
   const options = loopOptions();
   const pauses = new Map<string, number>();
   for (const family of recoveryWorkerFamilies) {
@@ -371,12 +372,12 @@ test("an item that fails again and again waits five minutes at most, and less wh
     const controller = new AbortController();
     await loop!.runUntilAborted(controller.signal, async () => { controller.abort(); });
   }
-  const shorter = [...pauses].filter(([, pauseMs]) => pauseMs !== 300_000);
+  const others = [...pauses].filter(([, pauseMs]) => pauseMs !== 300_000);
   assert.equal(pauses.size, recoveryWorkerFamilies.length);
-  assert.deepEqual(new Map(shorter), new Map<string, number>([
+  assert.deepEqual(new Map(others), new Map<string, number>([
     [RecoveryWorkerFamily.OperateIncidentAudit, 5_000], [RecoveryWorkerFamily.WorkAudit, 5_000],
     [RecoveryWorkerFamily.OperateEnginePopulation, 5_000], [RecoveryWorkerFamily.OperateInstanceSearch, 5_000], [RecoveryWorkerFamily.OperateSentMessages, 5_000],
-    [RecoveryWorkerFamily.InstancesLook, 5_000],
+    [RecoveryWorkerFamily.InstancesLook, 5_000], [RecoveryWorkerFamily.DefinitionsHistoryDays, 86_400_000],
   ]));
 });
 

@@ -28,6 +28,7 @@ import type {
   CallerPlace,
   DecisionElsewhere,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
@@ -98,6 +99,7 @@ export class SqliteDefinitionRepository implements
   DefinitionEngineRegistrationRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   HumanTaskCatalogRepository
 {
   readonly #database: DatabaseSync;
@@ -230,6 +232,10 @@ export class SqliteDefinitionRepository implements
       }
       throw error;
     }
+  }
+
+  async historyDays(): Promise<null> {
+    return null;
   }
 
   async decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>> {

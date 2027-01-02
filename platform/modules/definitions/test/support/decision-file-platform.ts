@@ -46,7 +46,7 @@ class ReservedInstances extends InMemoryConfirmedProcessInstanceRepository {
   }
 }
 
-/** A profile of the standard's reading alone, whose options differ from those of `profile`. */
+/** A profile of the standard's reading alone, whose options differ from those of `profile`. As `bpmn-2.0.2` it takes days of history of any text. */
 export const standardReading = "standard-reading";
 
 /** `engineHost` is another platform's, for two stores over one engine. */
@@ -57,7 +57,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
     get: async (digest) => content.get(digest)?.slice() ?? null,
   };
   const host = engineHost;
-  const relations = (id: string) => id === standardReading ? [] : profile.bpmn.relationships;
+  const relations = (id: string) => id === standardReading ? ["CIB-AGR-0034"] : profile.bpmn.relationships;
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations: relations });
   const context = gatewayContext(limits, host, relations);
   // PostgreSQL's foreign key. SQLite has none, as its artifacts are files outside the database.
