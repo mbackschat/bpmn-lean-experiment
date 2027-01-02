@@ -50,7 +50,7 @@ const takeBack = `
   DECLARE changed regclass;
   BEGIN
     FOR changed IN SELECT oid::regclass FROM pg_class WHERE relnamespace = 'bpmn_platform'::regnamespace AND relkind = 'r' AND reloptions IS NOT NULL
-      AND relname NOT IN ('instance_readings', 'operate_process_instances', 'work_processes', 'operate_sent_commands')
+      AND relname NOT IN ('instance_readings', 'operate_process_instances', 'work_processes')
     LOOP
       EXECUTE format('ALTER TABLE %s RESET (autovacuum_vacuum_scale_factor, autovacuum_analyze_scale_factor, autovacuum_vacuum_insert_scale_factor)', changed);
     END LOOP;

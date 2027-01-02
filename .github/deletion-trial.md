@@ -97,11 +97,12 @@ Only the rehearsal outlives a step that fails; `try` and `large` end there, and 
 | One instance each can be decided on and cleared, and one is kept by its Message | unchanged since trial 4 |
 | The time that is left is enough | `try`: 2,070 s of 3,600; `large`: 7,500 s of 14,400, of which the fill may take 4,320 |
 | The stock can be decided on | 43,000 of 80,000 in `try`, 198,000 of 800,000 in `large`. The parts decide on 36,000 and 177,000 more at most, so there are enough |
-| Each program says that it is ready | it ends before only if it cannot connect or a module is missing. All programs together have at most 83 connections of 97 |
+| Each program says that it is ready | it ends before only if it cannot connect or a module is missing. All programs together have at most 91 connections of 97: 15 of the trial itself, 16 each of the one that writes and the one with the lists, 36 of the three that read and 8 of the two that clear at a time |
 | The large instance can be decided on | its entries are copied and name it in both records. The statement has five seconds; the test with 50,000 entries reads some hundred pages |
 | A moment to put the large instance first | the earliest of those that are still to go, or an hour ago where none is left |
 | The processors can be watched | if not, the line says so and the part stands |
 | `large` begins after `try` only if `try` is whole | all steps done, nine parts, each with stored steps of which the waiting for a processor is known for 99 %, something cleared at both paces, a Worker halted, the books agree, and at most 20 failures outside the part with faults. Linux told the waiting on the same computers in trial 5 of the lists |
 | The migration can be taken back and comes out the same | the statements that take it back are its own in reverse, and the whole schema is compared before and after. That runs with a thousand instances first, in the small job and again in its own |
+| No statement of the migration takes longer than 300 seconds | nothing makes that sure for a million: it is the limit of the product's own tool, kept here on purpose. If one is stopped there, the migration would fail for such an installation too, and that is the result |
 
 **What it does not show.** The server and Temporal do not run beside the trial, and how long Temporal keeps an ended instance is given and not asked. No Message is sent meanwhile. No export and no daily check of the action history runs. All programs and the database share one machine of GitHub with PostgreSQL's settings as its image has them, but for the log of each cleaning.
