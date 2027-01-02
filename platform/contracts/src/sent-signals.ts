@@ -39,9 +39,10 @@ export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
  * `broadcast`: done and stored by the engine, which counts with its receivers those whom their own Signals reached. Nobody at all is such an
  * end too: a Signal is kept for nobody, and that none was there proves not that none waited. `noLongerWaiting` went on or ended before it came
  * to them, `failed` stayed as they were, and each of the others moved all the same. `failedReceivers` names all of them for whom
- * `failedReceiversByteLimit` has room, in the list of Signals only `listedFailedReceivers`, so those not named are the difference to `failed`. `cutShort`: a command reaches 1,000 at most, and
- * fewer where the identifiers are long or many fail, and these were more, or became more with the Signals of its receivers, so others were left
- * out, whom the engine neither counts nor names. `startsNotAsked`
+ * `failedReceiversByteLimit` has room, in the list of Signals only `listedFailedReceivers`, so those not named are the difference to `failed`.
+ * `cutShort`: a command reaches 1,000 at most, and fewer where the identifiers are long or many fail, and these were more, or became more with
+ * the Signals of its receivers, so others were left out, whom the engine neither counts nor names, and one of `failed` stands for its end. A new
+ * Signal comes to those who failed in the same order, so it may get no further before they are corrected or ended. `startsNotAsked`
  * processes may begin with a Signal that a receiver sent and could not be asked, since the engine has lost their versions; where it met such a one
  * for this Signal itself, nobody was reached (`engineUnable`).
  * `tooManyReceivers`: more than that at the outset, so nobody was reached. The other kinds are those of a Message.

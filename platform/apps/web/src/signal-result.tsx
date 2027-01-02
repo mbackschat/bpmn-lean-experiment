@@ -70,7 +70,7 @@ export function FailedReceivers({ result, readWhole, onOpenInstance }: FailedRec
       </ul>
       {unnamed === 0 ? null : <p>{unnamedFailedText(unnamed)}</p>}
       {failure === null ? null : <p role="alert">{failure}</p>}
-      {result.failed <= listedFailedReceivers || (whole !== null && named.length <= listedFailedReceivers) ? null : (
+      {result.failed <= listedFailedReceivers ? null : (
         // It stays at its place and so keeps the focus.
         <Button everyPress variant={ButtonVariant.Secondary} isPending={isReading} onPress={() => { void press(); }}>{isAll ? `Show only the first ${String(listedFailedReceivers)}` : "Show all"}</Button>
       )}

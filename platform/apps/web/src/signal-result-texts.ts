@@ -12,7 +12,11 @@ const counted = (count: number, one: string, several: string): string => `${numb
 
 const sentences = (texts: readonly string[]): string => texts.reduce((all, each) => `${all} ${each}`);
 
-const reachesAgain = "Before you send the Signal again, look who still needs it: it then reaches everybody who waits by then, and every process that begins with it begins once more.";
+const reachesAll = "reaches everybody who waits by then, and every process that begins with it begins once more.";
+const reachesAgain = `Before you send the Signal again, look who still needs it: it then ${reachesAll}`;
+/** Those who failed wait on, and the engine goes to the receivers in the same order each time. */
+const endsAgain = `A new Signal comes to those who failed before it comes to the others, and where they are many it can end at the same place. So first correct or end the instances below, then send it again. It ${reachesAll}`;
+const whereToLook = "among the running instances of the process, where they still wait at the same step. A process that did not begin has no instance.";
 
 /** What became of a Signal and what the person who reads it can do next. Each text stands below the form and in the list alike. */
 export function signalResultText(result: SignalResult): SendResultText {
@@ -46,7 +50,9 @@ export function signalResultText(result: SignalResult): SendResultText {
 }
 
 function broadcastText(result: Broadcast): SendResultText {
-  const { delivered, started, noLongerWaiting, startsNotAsked, cutShort } = result;
+  const { delivered, started, noLongerWaiting, startsNotAsked, failed, cutShort } = result;
+  // Where it was cut short, one failure stands for all that were left out.
+  const failedOnes = cutShort ? failed - 1 : failed;
   const wentOn = counted(delivered, "waiting step went on with it", "waiting steps went on with it");
   const began = counted(started, "process began", "processes began");
   const isReached = delivered + started > 0;
@@ -56,8 +62,8 @@ function broadcastText(result: Broadcast): SendResultText {
     ...started > 0 ? ["The lists show what began about half a minute later."] : [],
     ...noLongerWaiting > 0 ? [`${number(noLongerWaiting)}${isReached ? " more" : ""} went on or ended before it came there.`] : [],
   ];
-  const left = leftOut(result);
-  if (left.length > 0) return { title: "Sent, but not everybody took it", tone: "open", text: sentences([...facts, ...left, reachesAgain]) };
+  const left = leftOut();
+  if (left.length > 0) return { title: "Sent, but not everybody took it", tone: "open", text: sentences([...facts, ...left, cutShort && failedOnes > 0 ? endsAgain : reachesAgain]) };
   if (isReached) return { title: "Sent to all who waited", tone: "done", text: sentences(facts) };
   return {
     title: "Nobody received it", tone: "nothingChanged",
@@ -68,13 +74,13 @@ function broadcastText(result: Broadcast): SendResultText {
     ]),
   };
 
-  /** Those whom it did not reach although they were there. Where it was cut short, its one failure stands for all that were left out. */
-  function leftOut({ failed }: Broadcast): readonly string[] {
+  /** Those whom it did not reach although they were there. */
+  function leftOut(): readonly string[] {
+    const why = cutShort ? ` for a reason of ${failedOnes === 1 ? "its" : "their"} own` : failed === 1 ? " and stays as it was" : " and stay as they were";
+    const where = failedOnes === 1 ? "It stands below" : `They stand below${failed > listedFailedReceivers ? `, at first ${String(listedFailedReceivers)} of them` : ""}`;
     return [
-      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long or many do not take it. Those whom its receivers reach by Signals of their own count with them. This one came to its end before all: others were left out, who wait on or did not begin. How many is not known.",
-        ...failed > 1 ? ["Some did not take it for a reason of their own, which stands below."] : []]
-        : failed === 0 ? []
-        : [failed === 1 ? "1 did not take it and stays as it was. It stands below." : `${number(failed)} did not take it and stay as they were. They stand below${failed > listedFailedReceivers ? `, at first ${String(listedFailedReceivers)} of them` : ""}.`],
+      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long or many do not take it. Those whom its receivers reach by Signals of their own count with them. This one came to its end before all: others were left out, who wait on or did not begin. How many is not known.", `Look for those left out ${whereToLook}`] : [],
+      ...failedOnes === 0 ? [] : [`${number(failedOnes)} did not take it${why}. ${where}.`],
       ...startsNotAsked === 0 ? [] : [`The engine has lost the deployed version of ${counted(startsNotAsked, "process", "processes")}, so nobody knows whether a Signal that a receiver sent should have begun ${startsNotAsked === 1 ? "it" : "them"}. Tell whoever runs the platform to deploy what is lost again.`],
     ];
   }
@@ -86,14 +92,14 @@ function unable(code: string): string {
     : `Tell whoever runs the platform the code ${code}, and send the Signal again once they say that the cause is gone.`;
 }
 
-/** Those who did not take the Signal and whom nobody names, since one answer has no room for more. */
+/** Those who did not take the Signal and whom the answer does not name. */
 export function unnamedFailedText(count: number): string {
-  return `${number(count)} more did not take it and cannot be named here, since one answer has no room for them. Look for them among the running instances of the process, where they still wait at the same step. A process that did not begin has no instance.`;
+  return `The platform has no names for ${number(count)} more. Look for them ${whereToLook}`;
 }
 
-/** Why one receiver did not take the Signal. None of it advises to send the Signal again, which helps a whole refused one and here would reach all the others once more. */
+/** Why one receiver did not take the Signal. Of the one at which it ended the engine does not say whether it was tried. None of it advises to send the Signal again, which helps a whole refused one and here would reach all the others once more. */
 export function failedReceiverText(refusal: EngineRefusal): string {
-  if (refusal.code !== null && fanOutCutCodes.includes(refusal.code)) return "From here on there were more than one Signal reaches.";
+  if (refusal.code !== null && fanOutCutCodes.includes(refusal.code)) return "The Signal came to its end at this one.";
   const alone = (why: string): string => `${why} Nothing moves only this one on: a new Signal reaches everybody who waits by then. Tell whoever maintains the process model.${codeText(refusal)}`;
   switch (refusal.reason) {
     case CompletionRefusalReason.ValueTooLarge: return alone("One of the values that came with the Signal is longer than the engine stores.");

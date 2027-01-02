@@ -273,7 +273,7 @@ test("all who did not take a Signal are shown at a press, read anew where the li
   };
   const own = shown({ result: failing(620) });
   assert.equal(own.names(), 20);
-  assert.match(own.html(), /380 more did not take it and cannot be named here/u);
+  assert.match(own.html(), /The platform has no names for 380 more/u);
   await own.press("Show all");
   assert.equal(own.names(), 620);
   await own.press("Show only the first 20");
@@ -285,13 +285,13 @@ test("all who did not take a Signal are shown at a press, read anew where the li
     if (answer instanceof Error) throw answer;
     return answer;
   } });
-  assert.doesNotMatch(listed.html(), /cannot be named/u, "the list does not know it");
+  assert.doesNotMatch(listed.html(), /has no names/u, "the list does not know it");
   for (const [names, told] of [[20, /could not be read: No answer came back\./u], [20, /no longer has the record of this Signal/u], [1_000, /Start_999/u]] as const) {
     await listed.press("Show all");
     assert.equal(listed.names(), names);
     assert.match(listed.html(), told);
   }
-  assert.doesNotMatch(listed.html(), /cannot be named|role="alert"/u);
+  assert.doesNotMatch(listed.html(), /has no names|role="alert"/u);
   assert.doesNotMatch(shown({ result: broadcast({ failed: 1, failedReceivers: failing(1).failedReceivers }) }).html(), /Show all/u);
 });
 

@@ -57,9 +57,17 @@ test("a Signal that somebody did not take is no plain success, and nobody is adv
   assert.match(signalResultText(broadcast({ delivered: 3, ...failing(1) })).text, /1 did not take it and stays as it was\. It stands below\./u);
   const cut = signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(1) })).text;
   assert.match(cut, /at most 1,000 receivers, and fewer where the IDs are long or many do not take it.*others were left out.*How many is not known/u);
-  assert.doesNotMatch(cut, /1 did not take it/u, "the one that failed stands for all that were left out");
-  assert.match(signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(2) })).text, /Some did not take it for a reason of their own/u);
+  assert.doesNotMatch(cut, /1 did not take it|First correct/u, "the one that failed stands for all that were left out");
   assert.match(signalResultText(broadcast({ started: 1, startsNotAsked: 1 })).text, /lost the deployed version of 1 process, so nobody knows whether a Signal that a receiver sent should have begun it\./u);
+});
+
+test("where failures may have ended the Signal, they are counted and have to be dealt with before it is sent again", () => {
+  const text = (failed: number) => signalResultText(broadcast({ delivered: 130, cutShort: true, ...failing(failed) })).text;
+  assert.match(text(870), /869 did not take it for a reason of their own\. They stand below, at first 20 of them\./u, "the last one stands for all that were left out");
+  assert.match(text(2), /1 did not take it for a reason of its own\. It stands below\./u);
+  for (const failed of [2, 870]) assert.match(text(failed), /A new Signal comes to those who failed before it comes to the others, and where they are many it can end at the same place\. So first correct or end the instances below, then send it again\./u);
+  for (const failed of [1, 870]) assert.match(text(failed), /Look for those left out among the running instances of the process, where they still wait at the same step\. A process that did not begin has no instance\./u);
+  assert.doesNotMatch(signalResultText(broadcast({ delivered: 3, ...failing(25) })).text, /same place|left out/u, "nobody stands behind them");
 });
 
 test("whatever does not end by itself says what the person can do next", () => {
@@ -71,9 +79,10 @@ test("whatever does not end by itself says what the person can do next", () => {
   ] as const) assert.match(signalResultText(result as SignalResult).text, next);
 });
 
-test("whoever failed is told with the reason, and those past the limit with the limit", () => {
+test("whoever failed is told with the reason, and the one at which the Signal ended with that", () => {
   const told = (code: string) => failedReceiverText({ outcome: "rejected", code });
-  for (const code of fanOutCutCodes) assert.match(told(code), /more than one Signal reaches/u, code);
+  // The engine may have tried this one and had no room for its failure, and it can stand anywhere in the list.
+  for (const code of fanOutCutCodes) assert.equal(told(code), "The Signal came to its end at this one.", code);
   assert.match(failedReceiverText({ outcome: "rolledBack", code: null }), /^After this Signal a later step fails\. Tell whoever maintains the process model\.$/u);
 });
 

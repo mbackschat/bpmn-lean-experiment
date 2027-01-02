@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { NotTakenError, PopulationStandsError, engineFanOutCutCodes } from "@bpmn-lean/engine-api";
 import { failedReceiversByteLimit, fanOutCutCodes } from "@bpmn-lean/platform-contracts";
 import type { SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
-import { BpmnEngineGateway, BpmnSignalGateway, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+import { BpmnEngineGateway, BpmnProcessOperationsGateway, BpmnProcessWorkGateway, BpmnSignalGateway, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 
 import { limits, register, scenarioBytes, sha256, testHost } from "./support.ts";
 
@@ -40,6 +40,11 @@ async function engineWith(...deployed: readonly (keyof typeof models)[]) {
     const started = await engine.startDefinitionVersion({ ...await version(model), processInstanceId, initialVariables: [] });
     assert.equal(started.status, DefinitionStartStatus.Started, JSON.stringify(started));
   };
+  const end = async (hostingProcessInstanceId: string) => {
+    const locator = new BpmnProcessWorkGateway(host).canonicalLocator(hostingProcessInstanceId);
+    const ended = await new BpmnProcessOperationsGateway(host).cancelInstance({ locator, hostingProcessInstanceId, commandId: "end" }, Date.now() + 60_000);
+    assert.ok(ended.kind === "semantic" && ended.outcome === "committed", JSON.stringify(ended).slice(0, 300));
+  };
   const failures: unknown[] = [];
   const sending = (asked: typeof host) => async (commandId: string, request: Partial<SendSignalRequest> = {}) => {
     const sent = await new BpmnSignalGateway(asked).send(commandId, { name: "shift-closed", ...request }, (error) => { failures.push(error); });
@@ -50,11 +55,14 @@ async function engineWith(...deployed: readonly (keyof typeof models)[]) {
     const told = await gateway.settled(commandId, gateway.contentSha256(commandId, { name: "shift-closed", ...request }));
     return told?.kind === "answered" ? told.result : told?.kind ?? null;
   };
-  return { host, start, send: sending(host), sending, settled: settling(host), settling, failures };
+  return { host, start, end, send: sending(host), sending, settled: settling(host), settling, failures };
 }
 
 const broadcast = (over: Partial<Extract<SignalResult, { kind: "broadcast" }>> = {}) =>
   ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0, ...over });
+
+const broadcastOf = (result: SignalResult | string) =>
+  typeof result === "object" && result.kind === "broadcast" ? result : assert.fail(JSON.stringify(result).slice(0, 300));
 
 test("a Signal reaches all who wait and every process that begins with it, and its repeat reaches nobody again", async () => {
   const { send, start, settled } = await engineWith("waits", "starts");
@@ -158,10 +166,22 @@ test("everybody is named whom the engine's own answer can name, however long the
   }
 
   for (let number = 0; number < 160; number += 1) await start("fails", numbered(number, 1_024));
-  const result = await send("s");
-  assert.ok(typeof result === "object" && result.kind === "broadcast", JSON.stringify(result).slice(0, 300));
+  const result = broadcastOf(await send("s"));
   assert.equal(result.cutShort, true, "its own answer is full, and it says so");
   assert.ok(result.failed > 150 && result.failedReceivers.length === result.failed, `${String(result.failedReceivers.length)} of ${String(result.failed)}`);
+});
+
+test("a Signal that failures ended gets no further when it is sent again, and reaches all once enough of them are ended", async () => {
+  const { start, send, end } = await engineWith("fails", "waits");
+  const failing = Array.from({ length: 160 }, (_, number) => String(number).padStart(1_024, "0"));
+  for (const id of failing) await start("fails", id);
+  for (const id of ["healthy 1", "healthy 2"]) await start("waits", id);
+  const first = broadcastOf(await send("first"));
+  assert.deepEqual([first.delivered, first.cutShort], [0, true], "the engine goes by the identifiers, and the healthy ones come last");
+  for (const id of ["second", "third"]) assert.deepEqual(await send(id), first);
+  for (const id of failing.slice(0, 20)) await end(id);
+  const reached = broadcastOf(await send("fourth"));
+  assert.deepEqual([reached.delivered, reached.failed, reached.cutShort], [2, 140, false]);
 });
 
 test("all who did not take a Signal are named, as far as an answer has room, and the callers of called ones are asked for with a limit", async (t) => {
