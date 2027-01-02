@@ -1,4 +1,5 @@
 /** Ends every question about an instance that a person waits for, in one place, because the engine client sets none of them a limit. */
+import { sendingBefore } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
@@ -36,14 +37,25 @@ const calls = {
   schedules: { create: sends, pause: sends, delete: sends, describe: ofPlannedStarts, firing: ofPlannedStarts },
 } satisfies { [Part in Parts]: Methods<EngineHost[Part]> };
 
+/** How much longer a question may be sent than its person waits, so that they are told that nobody answered, and not how the request ended. */
+const sentLongerMs = 1_000;
+
+/**
+ * Asks `work`, which changes nothing, and fails once `inPersonsTime` says that the person must be told something. It is given up then, so it
+ * sends nothing more; where nobody waits it keeps whatever time the work has that it belongs to.
+ */
+export async function askForPerson<Answer>(inPersonsTime: InPersonsTime, work: () => Promise<Answer>): Promise<Answer> {
+  return await inPersonsTime(async (untilEpochMs) => untilEpochMs === Infinity ? await work() : await sendingBefore(untilEpochMs + sentLongerMs, work),
+    () => { throw new DiagnosedFailure(FailureDiagnosis.EngineQuestionUnanswered); });
+}
+
 /** `host`, whose questions fail once `inPersonsTime` says that the person must be told something. */
 export function askedForPerson(host: EngineHost, inPersonsTime: InPersonsTime): EngineHost {
   const ended = <Part extends Parts>(part: Part): EngineHost[Part] => {
     const given = host[part] as unknown as Readonly<Record<string, (...asked: unknown[]) => Promise<unknown>>>;
     return Object.fromEntries(Object.entries<typeof question | Kept>(calls[part]).map(([name, kind]) => {
       const call = (...asked: unknown[]): Promise<unknown> => given[name]!(...asked);
-      return [name, kind !== question ? call : (...asked: unknown[]) =>
-        inPersonsTime(() => call(...asked), () => { throw new DiagnosedFailure(FailureDiagnosis.EngineQuestionUnanswered); })];
+      return [name, kind !== question ? call : (...asked: unknown[]) => askForPerson(inPersonsTime, () => call(...asked))];
     })) as unknown as EngineHost[Part];
   };
   return { ...host, processes: ended("processes"), population: { ...ended("population"), population: host.population.population }, timers: ended("timers"), schedules: ended("schedules") };

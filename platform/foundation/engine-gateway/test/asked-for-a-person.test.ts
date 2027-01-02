@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { EngineHost } from "@bpmn-lean/engine-api";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import { ProcessIncidentObservationStatus, createBpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
-import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { createMemoryEngineHostRuntime, sendLimitEpochMs, sendingBefore } from "@bpmn-lean/platform-engine-gateway/testing";
 
 import { limits, profileRelations } from "./support.ts";
 
@@ -14,7 +14,7 @@ const { askedForPerson } = await import(new URL("../dist/asked-for-a-person.js",
 
 /** The time of a person whose request is over as soon as the engine was asked. */
 const over: InPersonsTime = async (work, late) => {
-  void work();
+  void work(Date.now());
   return late();
 };
 const silence = <Part extends object>(part: Part): Part => new Proxy(part, { get: (of, name) => typeof Reflect.get(of, name) === "function" ? () => new Promise<never>(() => undefined) : Reflect.get(of, name) as unknown });
@@ -50,4 +50,21 @@ test("the gateways that read an instance ask for the person, and wait as long as
   assert.equal((await hurried.processWork.readWorkDetail({ ...instance(hurried), taskId, inputVariableNames: [] })).status, "unavailable");
   const unhurried = opened();
   assert.equal(await Promise.race([unhurried.processOperations.observeIncidents(instance(unhurried)), new Promise((resolve) => { setTimeout(resolve, 20, "waits"); })]), "waits");
+});
+
+test("a question that was given up sends nothing any more, and one that nobody waits for keeps the time of the work it belongs to", async () => {
+  const limits: number[] = [];
+  const noting: EngineHost = { ...memory.host, processes: { ...memory.host.processes, retentionMs: async () => {
+    limits.push(sendLimitEpochMs());
+    return null;
+  } } };
+  const until = Date.now() + 60_000;
+  const waiting: InPersonsTime = async (work) => await work(until);
+  const ask = async (inPersonsTime: InPersonsTime) => { await askedForPerson(noting, inPersonsTime).processes.retentionMs(); };
+  await ask(waiting);
+  await sendingBefore(until - 30_000, async () => { await ask(waiting); });
+  await sendingBefore(until - 30_000, async () => { await ask(withoutPerson); });
+  await ask(withoutPerson);
+  // A second later than the person is told, so that the person's words come first and not those of a request that ran out of time.
+  assert.deepEqual(limits, [until + 1_000, until - 30_000, until - 30_000, Infinity]);
 });

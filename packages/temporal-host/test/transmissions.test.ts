@@ -170,13 +170,14 @@ test("a request that its call comes to only after its time is not sent", async (
   }
 });
 
-test("work with a time bounds every request that it comes to, a call's own time only shortens it, and the innermost holds", async (context) => {
+test("work with a time bounds every request that it comes to, a call's own time only shortens it, as does a time within it, and only what must be sent all the same has none", async (context) => {
   context.mock.method(Math, "random", () => 0);
   const now = Date.now();
   const [work, call] = [now + 60_000, now + 30_000];
   const endOf = async (limitEpochMs: number, own?: number) =>
     (await sendingBefore(limitEpochMs, () => requestOf(new Transmissions(own)))).deadlines[0];
   assert.deepEqual([await endOf(work), await endOf(work, call), await endOf(call, work)], [work, call, call]);
+  assert.deepEqual([await sendingBefore(call, () => endOf(work)), await sendingBefore(work, () => endOf(call))], [call, call]);
   assert.equal(await sendingBefore(now, () => endOf(Infinity)), undefined);
   const connection = Connection.lazy({ address: "127.0.0.1:1", interceptors: [recordingRetries] });
   try {
