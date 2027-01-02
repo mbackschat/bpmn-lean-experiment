@@ -233,8 +233,8 @@ test("what is missing is told and nothing is sent", async (t) => {
 });
 
 const never = async (): Promise<never> => assert.fail("drawing asks for nothing");
-const panelMarkup = (isOperator: boolean | null): string => renderToStaticMarkup(createElement(QueryClientProvider, { client: createQueryClient(), children: createElement(MessagesPanel, {
-  api: { send: never, find: never, list: never }, requests: new OpenRequests(), operator: operator(isOperator), isActive: false,
+const panelMarkup = (isOperator: boolean | null, requests = new OpenRequests()): string => renderToStaticMarkup(createElement(QueryClientProvider, { client: createQueryClient(), children: createElement(MessagesPanel, {
+  api: { send: never, find: never, list: never }, requests, operator: operator(isOperator), isActive: false,
 }) }));
 
 test("the operators choose who may receive it and see the list, and everybody else is told who can", () => {
@@ -248,6 +248,20 @@ test("the operators choose who may receive it and see the list, and everybody el
     assert.doesNotMatch(html, /type="radio"|Messages sent last|Values the instance must have/u);
     assert.equal(/<button[^>]* disabled=""[^>]*>Send</u.test(html), isOperator === null);
   }
+});
+
+test("whoever left the operations group while a Message is open is not told to send it again, which could begin a process", async (t) => {
+  const { enter, press, told, given, page, requests } = formPage(t);
+  (await requests.send({ kind: OpenRequestKind.SentMessage, definition: noVersion, values: "" }, () => "message-1")).unanswered();
+  enter({ ...payment, receivers: "waiting" });
+  given.isOperator = false;
+  page.draw();
+  await press();
+  assert.match(told(), /^This try sent nothing\. Only members of the operations group .* What became of a Message that this page sent is still open: choose “Ask what became of it”/u);
+  assert.match(panelMarkup(true, requests), /enter the same and send it again/u);
+  const notice = panelMarkup(false, requests);
+  assert.match(notice, /If that is still not decided and it was to begin a process, enter the same and send it again: neither begins it twice\. If it was meant for an instance that waits, only a member of the operations group can send it/u);
+  assert.doesNotMatch(notice, /since the platform does not do that by itself/u);
 });
 
 const listed = (commandId: string, result: MessageResult, over: Partial<ListedMessage> = {}): ListedMessage => ({ ...message(commandId, payment, result), sentBy: "shop", businessKey: "4711", ...over });
