@@ -22,6 +22,7 @@
     "test": "pnpm run build && pnpm run test:built"
   },
   "dependencies": {
+    "@bpmn-lean/platform-contracts": "workspace:*",
     "@bpmn-lean/platform-postgresql-runtime": "workspace:*"
   }
 }

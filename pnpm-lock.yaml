@@ -333,6 +333,10 @@ importers:
       '@bpmn-lean/platform-work':
         specifier: workspace:*
         version: link:../../modules/work
+    devDependencies:
+      '@bpmn-lean/platform-identity-policy':
+        specifier: workspace:*
+        version: link:../../foundation/identity-policy
 
   platform/apps/server:
     dependencies:
@@ -482,6 +486,9 @@ importers:
 
   platform/foundation/recovery-runtime:
     dependencies:
+      '@bpmn-lean/platform-contracts':
+        specifier: workspace:*
+        version: link:../../contracts
       '@bpmn-lean/platform-postgresql-runtime':
         specifier: workspace:*
         version: link:../postgresql-runtime

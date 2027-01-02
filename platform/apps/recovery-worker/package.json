@@ -37,5 +37,8 @@
     "@bpmn-lean/platform-postgresql-runtime": "workspace:*",
     "@bpmn-lean/platform-recovery-runtime": "workspace:*",
     "@bpmn-lean/platform-work": "workspace:*"
+  },
+  "devDependencies": {
+    "@bpmn-lean/platform-identity-policy": "workspace:*"
   }
 }
