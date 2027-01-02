@@ -65,7 +65,7 @@ async function workOnOne(page: Page, tasks: Locator, rows: Locator, token: strin
   await complete.click();
   // An answer that takes too long leaves the same completion to be sent again, and the list comes back with the answer.
   const list = tasks.getByRole("button", { name: "Refresh", exact: true });
-  const again = tasks.getByRole("button", { name: "Retry completion", exact: true });
+  const again = tasks.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u });
   await expect(async () => {
     if (await again.isVisible()) await again.click();
     await expect(list).toBeVisible({ timeout: 2_000 });

@@ -191,10 +191,10 @@ test("claims and completes a Boolean task through the global Human Work panel", 
   await expect(reloadedPanel.getByRole("heading", { name: taskName })).toBeVisible();
   expect(privateFactPaths(await browserHeldState(page))).toEqual([]);
   await reloadedPanel.getByRole("button", { name: "Retry completion" }).click();
-  await expect(reloadedPanel).toContainText("Completion is indeterminate");
+  await expect(reloadedPanel).toContainText("it is not known yet whether the engine took it");
   await expect(reloadedPanel.getByRole("heading", { name: taskName })).toBeVisible();
   expect(privateFactPaths(await browserHeldState(page))).toEqual([]);
-  await reloadedPanel.getByRole("button", { name: "Retry completion" }).click();
+  await reloadedPanel.getByRole("button", { name: "Ask again", exact: true }).click();
   await expect(reloadedPanel).toContainText("No current tasks.");
   await expect(reloadedPanel.getByRole("table", { name: "Current tasks" }))
     .toHaveCount(0);

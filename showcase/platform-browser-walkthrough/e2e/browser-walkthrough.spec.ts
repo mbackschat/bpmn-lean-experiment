@@ -325,7 +325,7 @@ async function refreshWorkUntilEmpty(tasks: Locator, page: Page): Promise<void> 
  */
 async function settleRetainedWorkCompletion(tasks: Locator, page: Page): Promise<void> {
   const collectionRefresh = tasks.getByRole("button", { name: "Refresh", exact: true });
-  const retry = tasks.getByRole("button", { name: "Retry completion", exact: true });
+  const retry = tasks.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u });
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (await collectionRefresh.isVisible().catch(() => false)) return;
     if (await retry.isVisible().catch(() => false)) await retry.click();
