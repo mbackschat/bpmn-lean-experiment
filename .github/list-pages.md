@@ -80,6 +80,6 @@ Only what would make its numbers worthless, in the small job: a part that was cu
 
 ## The tests
 
-The suites, the platform tests and the types run beside it, wait for nothing and check out the commit of the product itself, b6c5561521: the branch `feat/list-pages-2` at `fca428989b`, the cure of the deadlock between two recovery Workers (`2f0707762b`) and the shorter numbering (`112b6b283f`). So nothing of this trial is in them, and the product's own `verify.yml` stands where a test reads it. In trial 9 a copy of it in the checkout had kept all platform tests from running.
+The suites, the platform tests and the types run beside it, wait for nothing and check out the commit of the product itself, 5c6c75fe6e: the branch `feat/list-pages-2` at `fca428989b`, the cure of the deadlock between two recovery Workers (`2f0707762b`), the shorter numbering (`112b6b283f`) and the tests that go with it (`1baeea7da7`). So nothing of this trial is in them, and the product's own `verify.yml` stands where a test reads it. In trial 9 a copy of it in the checkout had kept all platform tests from running.
 
 PostgreSQL is the image that the product ships, 18.7.
