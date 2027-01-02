@@ -90,6 +90,7 @@ test("an instance is marked in all three records or in none, one that cannot go 
     read: "historyBeingRead", vanished: "stateUncertain", claimed: "actionUndecided", unconfirmed: "stateUncertain", mixed: "entriesDisagree",
   });
   assert.deepEqual(sent.slice(-2).map(({ text, values }) => [/UPDATE bpmn_platform\.(\w+) SET settled_losses/u.exec(text)?.[1], values]), [["operate_incident_snapshot_control", [2]], ["work_snapshot_control", [2]]]);
+  assert.ok(sent.slice(-2).every(({ text }) => text.includes("GREATEST(settled_losses + $1, 0)")), "a number that is too low stops nobody");
   assert.ok(sent.every(({ text }, index) => index >= sent.length - 2 || !text.includes("snapshot_control")));
   assert.equal(sent.length, 15, "whatever the number of instances");
 });

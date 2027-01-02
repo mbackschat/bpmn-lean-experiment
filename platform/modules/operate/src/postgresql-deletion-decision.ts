@@ -179,7 +179,11 @@ export async function holdBack(
   return new Map(rows.map(({ key, tries, is_new: isNew }) => [key as string, { tries: Number(tries), isNewObstacle: isNew === true }]));
 }
 
-/** Counts `deleted` registrations as settled, so that none is told as lost, or as many as no longer where it is negative. Every start waits for this row, so it is written last. */
+/**
+ * Counts `deleted` registrations as settled, so that none is told as lost, or as many as no longer where it is negative. An
+ * operator sets this number too, after a loss. One that is too low for it then must not keep everybody from being cleared, as a number below zero would. Every start waits for
+ * this row, so it is written last.
+ */
 export async function settleOperateRecords(session: Session, deleted: number): Promise<void> {
-  await session.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET settled_losses = settled_losses + $1 WHERE singleton = true", values: [deleted] });
+  await session.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET settled_losses = GREATEST(settled_losses + $1, 0) WHERE singleton = true", values: [deleted] });
 }

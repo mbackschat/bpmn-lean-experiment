@@ -81,5 +81,5 @@ export async function removeWorkRegistrations(session: Session, keys: readonly s
 
 /** Counts `deleted` registrations as settled, so that none is told as lost, or as many as no longer where it is negative. Every start waits for this row, so it is written last. */
 export async function settleWorkRecords(session: Session, deleted: number): Promise<void> {
-  await session.query({ text: "UPDATE bpmn_platform.work_snapshot_control SET settled_losses = settled_losses + $1 WHERE singleton = true", values: [deleted] });
+  await session.query({ text: "UPDATE bpmn_platform.work_snapshot_control SET settled_losses = GREATEST(settled_losses + $1, 0) WHERE singleton = true", values: [deleted] });
 }

@@ -1,6 +1,7 @@
 /** How the data of ended instances goes after the decision, in turns of the Worker's own loop over the real database. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, test } from "node:test";
 
 import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionTimerStartRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
@@ -32,7 +33,7 @@ if (baseUrl === undefined) {
 } else {
   const database = migratedDatabase(baseUrl, "deletion-clearing");
   const { runtime } = database;
-  const { ask, unchecked, empty, set, keep, ended, states, again } = deletionStore(runtime);
+  const { ask, unchecked, empty, set, keep, ended, endedFor, states, again } = deletionStore(runtime);
   before(async () => {
     await database.createMigrated();
     await ask(letItBeTurnedOn);
@@ -182,6 +183,34 @@ if (baseUrl === undefined) {
       await hourLater();
     }
     assert.deepEqual(await left(), []);
+  });
+
+  test("the guide's statement after a loss counts deleted instances as settled, and one that left them out keeps nobody from coming back", async () => {
+    const guide = await readFile(new URL("../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
+    const [, settlement] = /^## If records of instances are lost\n[^]*?```sql\n[^]*?```[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
+    await ended(2, "first", "second", "lost");
+    await endedFor(0, "lost");
+    await keep("days", 1);
+    await set(true);
+    await decide();
+    assert.deepEqual(await states("first", "second"), [gone, gone]);
+    for (const table of ["operate_process_instances", "work_processes", "confirmed_process_instances"]) await unchecked(`DELETE FROM bpmn_platform.${table} WHERE process_instance_id = 'lost'::bytea`);
+    assert.deepEqual(await lost(), { work: 1, operate: 1 });
+    await runtime.query({ text: settlement! });
+    assert.deepEqual(await lost(), { work: 0, operate: 0 });
+    await hourLater();
+    const { turn, reported, failures } = worker();
+    await turn();
+    assert.deepEqual([await left(), await lost()], [[], { work: 0, operate: 0 }], "nor is anybody told as lost once the data is cleared");
+
+    await ended(2, "third", "fourth");
+    await keep("days", 1);
+    await decide();
+    for (const control of ["operate_incident_snapshot_control", "work_snapshot_control"]) await ask(`UPDATE bpmn_platform.${control} SET settled_losses = 1`);
+    await set(false);
+    await hourLater();
+    await turn();
+    assert.deepEqual([await states("third", "fourth"), reported, failures], [[stays, stays], [], []]);
   });
 
   test("a connection that is cut in the middle sets nobody aside, and the next turn goes on", async () => {
@@ -374,6 +403,7 @@ if (baseUrl === undefined) {
     await ask(`UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted', deleted_at_epoch_ms = CASE WHEN ordinal % 2 = 0 THEN 1 ELSE ${databaseNow} END WHERE process_instance_id <> 'order-0'::bytea`);
     await ask("UPDATE bpmn_platform.work_processes SET observation = 'deleted' WHERE process_instance_id <> 'order-0'::bytea");
     await ask("UPDATE bpmn_platform.confirmed_process_instances SET state = 'deleted', deleted_at_epoch_ms = 1, deleted_after_days = 1 WHERE process_instance_id <> 'order-0'::bytea");
+    for (const control of ["operate_incident_snapshot_control", "work_snapshot_control"]) await ask(`UPDATE bpmn_platform.${control} SET settled_losses = 29999`);
     for (const table of storedOfOne) await ask(`VACUUM (ANALYZE) bpmn_platform.${table}`);
     for (const [setting, statement] of Object.entries(planSettings(storedOfOne))) {
       let [index, all] = [0, 0];

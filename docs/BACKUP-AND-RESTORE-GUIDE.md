@@ -428,7 +428,7 @@ Meanwhile a task or an incident of a lost instance can be missing in these lists
 3. **Decide about the rest.** Where nothing is left of the start either, the statement does not name the instance. If it began within about the last two days, the [search for instances without a record](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record) finds it by itself within a day and takes it up as after a restore. It does not find an instance that a Message began and whose Message is still stored here, since that counts as a record. Such a one, and an older one, is brought back only by [a backup from before the loss](#putting-back-product-2s-database), which is for the whole database and loses what the backup lacks. An instance that a planned start began needs none of this while the row of that start is stored here: it is recorded again by itself, however old it is.
 4. **Say that the loss is dealt with.** Product 2 only knows how many records were lost and not whose, so it cannot see that they were made again. Run the second statement below when the first one returns nothing and you have decided about the rest.
    - Look at the last table that it prints, with the columns `settled_for_operations` and `settled_for_tasks`. The two locks before it also print a row each, whatever becomes of the rest.
-   - **That table has one row:** the loss is dealt with. The two numbers are how many records are settled in all, for the operations and for the tasks, those of earlier losses included. Both pages then stop telling of these records, and the server says of an entry that is not in its lists that it is gone, as before the loss. Records that are lost later are told again.
+   - **That table has one row:** the loss is dealt with. The two numbers are how many records are settled in all, for the operations and for the tasks, those of earlier losses and the [deleted instances](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances) included. Both pages then stop telling of these records, and the server says of an entry that is not in its lists that it is gone, as before the loss. Records that are lost later are told again.
    - **It has no row:** nothing was changed, and both pages go on telling of the loss, because an instance with a confirmed start still lacks a record. Go back to step 2. An instance that just started lacks its records for a moment too, so where many start, run it again, if need be at a quiet time.
    - What it cannot check is an instance without a start, so step 3 comes first: nobody is told any more of one that is still missing then.
    - If you put lost rows back into these tables by hand afterwards, run it again. Otherwise as many later losses are not told.
@@ -453,8 +453,8 @@ SELECT 1 FROM bpmn_platform.operate_incident_snapshot_control FOR UPDATE;
 SELECT 1 FROM bpmn_platform.work_snapshot_control FOR UPDATE;
 WITH kept AS (
   SELECT
-    (SELECT count(*) FROM bpmn_platform.operate_process_instances) AS for_operations,
-    (SELECT count(*) FROM bpmn_platform.work_processes) AS for_tasks
+    (SELECT count(*) FROM bpmn_platform.operate_process_instances WHERE observation <> 'deleted') AS for_operations,
+    (SELECT count(*) FROM bpmn_platform.work_processes WHERE observation <> 'deleted') AS for_tasks
   WHERE NOT EXISTS (
     SELECT 1 FROM bpmn_platform.confirmed_process_instances AS started
     WHERE started.state = 'confirmed' AND (
