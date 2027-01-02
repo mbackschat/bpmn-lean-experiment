@@ -40,3 +40,58 @@ Each Message is taken at most once in every course.
 **Added before its courses ran: several that may match at 90 %.** INTAKE-10 refuted D with three that may match at 75 and 90 %, with a Worker that did nothing but Messages. Here the same is asked with the rest of an instance's work beside them, at 90 %, with two rivals for each Message and for each tenth, and a stop of 20 s, by both ways. The lines are 1 to 3. I expect both to miss line 1 where each Message has rivals.
 
 **Added before its courses ran: three Workers for 600.** Two Workers have no reserve at 600 if one hangs. Three are about 48 % busy each, and two that are left 73 %. Asked by both ways: all three stand still for 20 s, and one hangs for good. Lines 1 to 3, and line 4 against the course on four Workers without trouble (95 % in 58 ms), so at most 570 ms. I expect both to hold.
+
+## Read afterwards
+
+2 January 2027. All of it in the stand-in, every step one turn of 5.8 ms. The limits above are as they were written before each group of courses. Open Messages at seconds 29 / 50 / 110 / 170 / 230.
+
+**A stop of 20 s and a Worker that hangs**
+
+| Case | Version 9's places | D with D 7 |
+|---|---|---|
+| 300 on 1, all stand | 1 / 101 / 1 / 1 / 1, slowest 34 s: held | the same: held |
+| 300 on 2, all stand | 1 / 101 / 1 / 1 / 1, 26 s: held | 25 s: held |
+| 300 on 2, one stands; one hangs | held; held, slowest 61 s | held; held |
+| 600 on 2, all stand; one stands | held, 36 s; held | held, 35 s; held |
+| 600 on 2, one hangs (145 % for the other) | **22 a minute finished, 1,706 open at the end** | 324 a minute, 170 open: lines 1 and 3 missed, as was said before |
+| 600 on 3, all stand; one hangs | held, 28 s; held, 95 % in 75 ms from second 110 on | held, 27 s; held, 60 ms |
+| 600 on 4, all stand; one stands; one hangs | held; held; held | held; held; **one hangs not run** |
+
+My expectation that version 9 would miss line 1 at 73 % was wrong. In INTAKE-9 and INTAKE-10 the Worker did nothing but Messages, so their surcharge in a jam weighed fully; here two thirds of its work are an instance's own steps.
+
+**Above capacity, and a second Worker that joins at second 110**
+
+| One Worker | Version 9's places | D with D 7 |
+|---|---|---|
+| 90 %, alone | 1 / 101 / 113 / 32 / 1: line 1 missed | 1 / 101 / 39 / 1 / 1: held |
+| 90 %, a second one joins | as before 23 s after it joined | 8 s |
+| 110 %, alone | 13 / 113 / 350 / 561 / 861, **47 a minute finished** | 11 / 111 / 152 / 144 / 136, 305 a minute |
+| 110 %, a second one joins | as before only after 159 s, when nothing was sent any more: no cure | 39 s |
+
+**Why version 9 collapses.** Once the line is longer than the ten seconds that a question lives, no question is answered in time and no Message is delivered, while the work of asking is done again and again. A stored Message waits in the line and is taken when its turn comes.
+
+**Several that may match, two rivals**
+
+| | Version 9's places | D with D 7 |
+|---|---|---|
+| each Message, 73 % | held | held |
+| each Message, 90 % | 1 / 101 / 385 / 635 / 904, 39 a minute: all three lines missed | 1 / 101 / 157 / 89 / 1, 402 a minute: **line 1 missed**, lines 2 and 3 held |
+| each tenth, 90 % | 1 / 101 / 206 / 355 / 565, 162 a minute: lines 1 and 3 missed | 1 / 101 / 40 / 1 / 1: held |
+| each Message, 145 % | 0 a minute | 79 a minute, 138 wanted: missed |
+| each tenth, 145 % | 0 a minute | 170 a minute: held |
+
+**One silent instance**
+
+- **Its step fails at once:** no effect on the others, one Worker, both ways.
+- **Its step holds the Workflow thread for five seconds each time:** line 4 missed in every arrangement and by both ways. 95 % of the healthy Messages over the whole course: 300 on 1 48.9 and 21.6 s, 300 on 2 5.4 and 4.9 s, 600 on 2 13.1 s (places), 600 on 4 2.8 and 2.7 s. The harm is proportional to the block. Whether any admitted step can last that long is not measured.
+- **Five earlier courses of this kind were void:** they made the key's Workflow silent in place of the instance. They ran again.
+
+**The line of a silent key.** At first all three Messages were still open after 40 minutes. The stand-in found no Run under an empty Run ID, which the server takes for the current one, so the last look at the silent instance failed for ever. With that cured each had its refusal, 691 to 693 s into the course, 661 s after it was sent: held. Version 9's first Message was still open after 40 minutes, since a delivery that went out keeps its turn until the instance answers; the two behind it were refused at 745 s. **The prototype had a hole of its own behind it:** a last look that fails for good was tried for ever. It now ends after ten minutes with "may have been delivered" (`intake-words.test.ts`).
+
+## With the prices that K measured: limits before the run
+
+Until here each step cost the same 5.8 ms. Now each kind costs what the trial K measured on a real Worker, the middle of its two machines, after the correction that INTAKE-11 names: a step of an instance 3.8 ms, of a part 3.3, of a command, and of a key, which was not measured, 3, of a room 7.5, a question 3; a rebuild costs an instance 23 ms more, a part 36 and the others 9. By these an instance with its Message needs 80 ms in version 9's way and 76 in D's with D 7. The rest of the 140 ms that a whole ordinary instance was measured to need (U 3) lies on its eight own steps, 7.5 ms each. So one Worker is 70 % busy at 300 a minute.
+
+The same cases and the same lines: 300 on one Worker, all stand; 300 on two, one hangs; 600 on two, all stand, and one hangs (140 % for the other); 600 on three, one hangs; one Worker at 90 and 110 %, alone; at 110 % with a second one from second 110 on; two rivals for each Message at 90 %, where the use is read anew from a course without trouble.
+
+What I say before the run: nothing changes its side, except perhaps the rivals, since the steps that a stored question adds are now cheap beside the instance's own ones. **If version 9 finishes at least two thirds of the Worker's capacity at 110 and at 140 %, its collapse was an effect of the equal prices, and the reason to change to D with D 7 falls.** If D with D 7 finishes less than that there, it is no cure for it.

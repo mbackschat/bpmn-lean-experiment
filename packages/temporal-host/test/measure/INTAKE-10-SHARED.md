@@ -59,3 +59,5 @@ Read afterwards: with rooms that read once a minute 95 % of the healthy ones too
 **The course with three that may match beside 1,000 silent instances does not ask what its name says.** Its Messages to the silent ones search by a variable, and the healthy entries there hold a key and no variable, so every one of them has to be asked, 20 to 60 for each Message. Both ways miss line 3: version 9 took all 550 healthy Messages, 95 % within 15.9 s; D with D 7 took 190 and had 360 open at second 170, after 47,821 stored questions. Version 9's questions to one instance go together, a stored one goes alone. So **where many entries show too little, D with D 7 is the worse of the two under load.**
 
 Before the next runs: the same with the silent ones met by key as well, so that three may match and no more, by both ways, each with its own course without silent ones; line 3 as before. I expect both to hold it.
+
+Read afterwards, all by key, three that may match beside 1,000 silent instances; 61 ms without them by both ways, so the limit is 573 ms: version 9 94 ms, D with D 7 393 ms. Both held line 3.

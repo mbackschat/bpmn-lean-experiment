@@ -21,6 +21,16 @@ const { intakePlaces } = await load("worker") as typeof import("../../src/worker
 const [beganMs, aheadS, stickyMs, rebuildTurns, grabbed] = [1_800_000_000_000, 60, 10_000, Number(process.env["REBUILD"] ?? 4), 5];
 /** Turns of one instance in the way of version 9, as `need places` reads them; 145 ms for all of them together. */
 const turnMs = 145 / Number(process.env["TURNS"] ?? 25);
+/**
+ * With PRICES=K each kind has the price that the trial K measured, in ms of a Worker's processor, the middle of its two machines: INTAKE-11-COSTS.md, "the second run".
+ * A key was not measured and counts as a command. The steps of an instance that have nothing to do with its Message carry what is left of the 140 ms of a whole one (U 3).
+ */
+const prices = process.env["PRICES"] === "K" ? { task: { instance: 3.8, rival: 3.8, silent: 3.8, part: 3.3, command: 3, key: 3, room: 7.5 } as Readonly<Record<string, number>>, question: 3,
+  rebuild: { instance: 23, rival: 23, silent: 23, part: 36 } as Readonly<Record<string, number>>, rebuildOther: 9, ownStep: Number(process.env["OWN_STEP"] ?? 0) } : null;
+/** Instances whose next Task is such a step. */
+const ownSteps = new Set<string>();
+/** What one Worker uses at 300 a minute, in percent of itself: 140 ms for each instance with K's prices, 145 without. */
+const usedAt300 = prices === null ? 72.5 : 70;
 const rest = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 type Handler = (...args: unknown[]) => Promise<unknown>;
 type Silent = "fails" | "blocks";
@@ -40,6 +50,8 @@ interface Course {
   readonly rivals?: number; readonly each?: number;
   /** Instead of the measured length of a turn. */
   readonly turnMs?: number;
+  /** With K's prices: all of them so many times. */
+  readonly scale?: number;
   readonly sendS?: number; readonly endS?: number;
 }
 const isSilent = (id: string): boolean => id === "silent-0";
@@ -132,6 +144,10 @@ class Farm {
       const isRebuilt = (home !== undefined && home !== p) || (this.attempts.get(one.of) ?? 0) > 0;
       if (isRebuilt) this.counts.rebuilt += 1;
       let ms = (isRebuilt ? 1 + rebuildTurns : 1) * (this.#course.turnMs ?? turnMs);
+      if (prices !== null) {
+        const kind = kindOf(one.of);
+        ms = ((one.isTask ? prices.task[kind] ?? 3 : prices.question) + (isRebuilt ? prices.rebuild[kind] ?? prices.rebuildOther : 0) + (one.isTask && ownSteps.delete(one.of) ? prices.ownStep : 0)) * (this.#course.scale ?? 1);
+      }
       if (fails && this.#course.silent === "blocks") { ms = 5_000; this.counts.blockedMs += ms; }
       // The stand-in's clock has no less than a millisecond.
       owedMs += ms;
@@ -256,13 +272,13 @@ async function course(context: TestContext, name: string, its: Course) {
       await tell(from, "intakeWordAnswer", id, isLate ? { kind: "late" } : isMine ? { kind: "taken", answer: { kind: "committed" } } : standing());
     }) as never);
     setHandler(defineSignal<[string]>("intakeSummon") as never, (async (room: string) => { await tell(room, "intakeCanAnswer"); }) as never);
-    for (let step = 0; step < 5; step += 1) await sleep(10);
+    for (let step = 0; step < 5; step += 1) { ownSteps.add(workflowId); await sleep(10); }
     isOpen = true;
     await getExternalWorkflowHandle(part).signal(defineSignal("intakeEntries") as never, { from: workflowId, puts: [{ id: 1, entry }], removals: [] } satisfies EntriesMessage as never);
     await condition(() => isTaken);
     const { vars: _, ...removed } = entry;
     await getExternalWorkflowHandle(part).signal(defineSignal("intakeEntries") as never, { from: workflowId, puts: [], removals: [{ ...removed, revision: 2 }] } satisfies EntriesMessage as never);
-    for (let step = 0; step < 3; step += 1) await sleep(10);
+    for (let step = 0; step < 3; step += 1) { ownSteps.add(workflowId); await sleep(10); }
     endedAt.push(Date.now() - beganMs);
   };
   temporal = new TemporalStandIn({ now: beganMs - aheadS * 1_000, scheduler: inOrder,
@@ -304,6 +320,7 @@ async function course(context: TestContext, name: string, its: Course) {
       await until(s * 1_000);
       if (s === 0) atZero = farm.done;
       [open[s], usedAt[s]] = [openNow(), [...farm.usedMs]];
+      if (s === 29) open["ms for an instance"] = Math.round((farm.usedMs.reduce((sum, ms) => sum + ms, 0) - usedAt[0]!.reduce((sum, ms) => sum + ms, 0)) / 29 / perSecond * 10) / 10;
       if (s === 29) open["turns for an instance"] = Math.round((farm.done - atZero) / 29 / perSecond * 100) / 100;
       if (s === 170) old = told.filter((one) => one.outcome === null && !one.isSilent && one.fromMs < (backS ?? 50) * 1_000).length;
     }
@@ -348,10 +365,10 @@ for (const way of ways) {
     const turns = Number(process.env[`TURNS_${String(each)}`] ?? 1);
     test(`need ${way}, two rivals in each ${String(each)}`, async (context) => { await course(context, `need-rivals-${way}-${String(each)}`, { way, workers: 1, perSecond: 5, turnMs: 1, rivals: 2, each, sendS: 60, endS: 60 }); });
     for (const use of [73, 90, 145]) test(`${way} at ${String(use)}, two rivals in each ${String(each)}`, async (context) => {
-      await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, ...use < 100 ? { stand: [0], backS: 50 } : {} });
+      await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, scale: use * 2 / turns, ...use < 100 ? { stand: [0], backS: 50 } : {} });
     });
   }
   for (const use of [73, 90, 110]) for (const joins of [true, false]) test(`${way} at ${String(use)}, ${joins ? "a second one joins" : "alone"}`, async (context) => {
-    await course(context, `joins-${way}-${String(use)}-${joins ? "second" : "alone"}`, { way, workers: 1, perSecond: 5, stand: [0], backS: 50, ...joins ? { joinsS: 110 } : {}, turnMs: turnMs * use / 72.5 });
+    await course(context, `joins-${way}-${String(use)}-${joins ? "second" : "alone"}`, { way, workers: 1, perSecond: 5, stand: [0], backS: 50, ...joins ? { joinsS: 110 } : {}, turnMs: turnMs * use / 72.5, scale: use / usedAt300 });
   });
 }
