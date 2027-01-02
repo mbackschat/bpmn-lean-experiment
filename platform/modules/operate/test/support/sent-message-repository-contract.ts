@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import type { SentMessageRepository, SentMessageToStore } from "@bpmn-lean/platform-operate";
+import type { SentMessageRepository, SentMessageToStore, SentSignalRepository } from "@bpmn-lean/platform-operate";
 
 export const second = 1_000;
 export const hour = 3_600 * second;
@@ -128,4 +128,27 @@ export async function exerciseDamage({ repository, damage }: SentMessageStore): 
   await assert.rejects(repository.find("damaged"));
   await assert.rejects(repository.take(message("damaged")));
   assert.equal((await repository.take(message("whole"))).result, null);
+}
+
+/** A Signal is kept in the same table and is none of the Messages, whichever statement asks. */
+export async function exerciseKinds({ repository, age }: SentMessageStore, signals: SentSignalRepository): Promise<void> {
+  const reached = { kind: "broadcast", delivered: 2, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 1 } as const;
+  const { businessKey, processInstanceId, receivers, ...both } = message("both", { valueNames: { variables: ["percent"] } });
+  assert.deepEqual([businessKey, processInstanceId, receivers], ["", null, "waitingOrStart"]);
+  const signal = { ...both, actorId: "prices", businessKey: null, processInstanceId: null, receivers: null };
+  await repository.take(message("both"));
+  assert.equal(await signals.find("both"), null);
+  const taken = await signals.take(signal);
+  assert.deepEqual([taken.actorId, taken.receivers, taken.result], ["prices", null, null]);
+  await age("both", 100 * second);
+  assert.deepEqual((await signals.takeDue(10)).map(({ commandId }) => commandId), ["both"]);
+  assert.deepEqual((await repository.takeDue(10)).map(({ commandId }) => commandId), ["both"], "the Message keeps its own turn");
+  assert.deepEqual(await signals.answer("both", "ab".repeat(32), reached), reached);
+  assert.equal((await repository.find("both"))?.result, null);
+  await signals.withdraw("both", "ab".repeat(32));
+  await repository.withdraw("both", "ab".repeat(32));
+  assert.deepEqual([await repository.find("both"), (await signals.find("both"))?.result], [null, reached]);
+  await repository.take(message("a Message alone"));
+  assert.deepEqual((await signals.newest(10, null)).sent.map((each) => each?.commandId), ["both"]);
+  assert.deepEqual((await repository.newest(10, null)).sent.map((each) => each?.commandId), ["a Message alone"]);
 }
