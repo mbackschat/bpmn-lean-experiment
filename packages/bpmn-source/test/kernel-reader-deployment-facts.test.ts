@@ -275,7 +275,15 @@ test("days under a name that the profile does not read are not understood, and l
   assert.deepEqual(await daysOf(other(foreign)), notUnderstood);
   assert.deepEqual(await daysOf(other(` xmlns:activiti="http://activiti.org/bpmn" activiti:historyTimeToLive="P9D"`)),
     [{ kind: "notUnderstood", text: "P9D" }, [["reader.historyDaysNameNotRead", "P", `activiti:historyTimeToLive="P9D"`]]]);
-  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="P5D"`), overlay), [{ kind: "days", days: 5 }, []], "the name that is read decides");
+  const unread = (detail: string) => ["reader.historyDaysNameNotRead", "P", detail];
+  const long = `operaton:historyTimeToLive="P3650D"`;
+  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="P5D"`), overlay), [{ kind: "days", days: 5 }, [unread(long)]], "the name that is read decides, and the other is told");
+  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="3650"`), overlay), [{ kind: "days", days: 3650 }, []], "the same days, however they are written");
+  assert.deepEqual(await daysOf(other(`${foreign} camunda:historyTimeToLive="P5d"`), overlay),
+    [{ kind: "notUnderstood", text: "P5d" }, [["reader.historyDaysNotUnderstood", "P", `"P5d"`], unread(long)]]);
+  const second = `<bpmn:process id="Q" isExecutable="true" camunda:historyTimeToLive="P5D"${foreign}><bpmn:startEvent id="QS"/><bpmn:endEvent id="QE"/>${flow("Qf", "QS", "QE")}</bpmn:process></bpmn:definitions>`;
+  assert.deepEqual(await daysOf(other(` camunda:historyTimeToLive="P5D"`).replace("</bpmn:definitions>", second).replace("<bpmn:definitions", `<bpmn:definitions xmlns:operaton="${operaton}"`), overlay),
+    [{ kind: "days", days: 5 }, [["reader.historyDaysOfOtherProcess", "P", `Q ${long}`]]], "nor does another Process say it in silence");
 
   const programOf = async (xml: string): Promise<unknown> => {
     const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay, profile: "history-days", limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([]));

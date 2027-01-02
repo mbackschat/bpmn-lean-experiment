@@ -375,7 +375,7 @@ test("days under a name that is not read are told with the name that is, and tho
   const named = deployedWorkspace([{ code: "reader.historyDaysNameNotRead", element: review.processId, detail: 'operaton:historyTimeToLive="P3650D"' }], { kind: "notUnderstood", text: "P3650D" })
     .replaceAll("<!-- -->", "");
   assert.match(named, new RegExp(`<li>Process <code>${review.processId}</code>: <code>operaton:historyTimeToLive=&quot;P3650D&quot;</code> is not read, because its namespace is another than CIB Seven&#x27;s\\. ` +
-    "Instances of this version are never deleted\\. Write the days as <code>camunda:historyTimeToLive</code>, with the prefix for <code>http://camunda\\.org/schema/1\\.0/bpmn</code>, and deploy the file again\\. " +
+    "Only <code>camunda:historyTimeToLive</code> counts, with the prefix for <code>http://camunda\\.org/schema/1\\.0/bpmn</code>\\. Without it, instances of this version are never deleted\\. If its days are not the ones you want, write them there and deploy the file again\\. " +
     "Instances that were started before stay with this version\\.</li>", "u"));
   assert.match(named, /they stay for good, since the model&#x27;s value <code>P3650D<\/code> was not understood\./u);
 });
@@ -409,7 +409,7 @@ test("a version opened later shows its notices, none where it has none, and says
     renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, historyDays: { kind: "none" } } })).replaceAll("<!-- -->", "");
   assert.match(shown([{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }]), /<strong>1 notice about this model<\/strong>[\s\S]*names the list <code>Results<\/code>/u);
   assert.equal(shown([]), "");
-  assert.match(shown(null), /This version(?:'|&#x27;)s files cannot be read, so nobody can tell [^<]* or a stored file is missing or damaged\. Asking again does not change that\. Deploy the files again: the answer says why, or you get a version whose files can be read\./u);
+  assert.match(shown(null), /This version(?:'|&#x27;)s files cannot be read, so nobody can tell [^<]* or a stored file is missing or damaged\. Asking again does not change that\. Deploy the files again: the answer says why, or you get a version whose files can be read\. If it fails without a reason, a stored file may be damaged, and deploying the same files does not repair it\. Then tell an operator of the platform the process and the version\.</u);
 });
 
 test("the notices of the version just deployed stand once on the page, and those of another version are read", async () => {
