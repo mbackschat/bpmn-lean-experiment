@@ -14,6 +14,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | Review, verify, write documentation or code, set up a machine | [engineering rules](kernel/ENGINEERING-POLICY.md) and the [contributor setup guide](CONTRIBUTOR-SETUP-GUIDE.md) |
 | Change BPMN import or source preservation | [XML ingestion decision](BPMN-XML-INGESTION-DECISION.md), [interchange admission](INTERCHANGE-ADMISSION-SPEC.md), [preserve-only admission](PRESERVE-ONLY-ADMISSION-SPEC.md) |
 | Change Temporal hosting | [Temporal lifecycle](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md), [Temporal defects ledger](TEMPORAL-DEFECTS-LEDGER.md) |
+| Operate the product for others, or find out why something does not go on | [operations specification](OPERATIONS-SPEC.md#find-your-situation) |
 | Work on Product 2 | [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md), [platform implementation map](BPM-PLATFORM-IMPLEMENTATION-MAP.md), [UI design specification](BPM-PLATFORM-UI-DESIGN-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Inspect external source provenance | [SOURCES.md](SOURCES.md) |
 
@@ -109,6 +110,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Platform and engine contributors; repository layout, module ownership, dependency direction, deployment composition and the frontend recommendation preflight |
 | [BPM-PLATFORM-PROPOSAL.md](BPM-PLATFORM-PROPOSAL.md) | Platform contributors and owner; Product 2's contract, engine boundary, surfaces, stack and exclusions |
 | [CIB-SEVEN-MIGRATION-GUIDE.md](CIB-SEVEN-MIGRATION-GUIDE.md) | Whoever deploys a model that ran on CIB Seven; every difference in behaviour of an accepted model and what to check in it |
+| [OPERATIONS-SPEC.md](OPERATIONS-SPEC.md) | Whoever operates Product 2 and the engine; by what they see or plan: what it means, what goes on by itself, what to do and not to do, with the sizes, times and guarantees known today and how long things are kept |
 | [BACKUP-AND-RESTORE-GUIDE.md](BACKUP-AND-RESTORE-GUIDE.md) | Whoever operates Product 2; what to back up, what may be put back together, and what to do after a restore. After a change of its commands for Compose, or of the server's quick start, dispatch the evaluation distribution workflow, which else runs only at a version tag |
 | [SIGN-IN-GUIDE.md](SIGN-IN-GUIDE.md) | Whoever operates Product 2; how people sign in at a web server in front of it, what that server must do, how to check it, and what goes wrong where one line is missing |
 | [BPM-PLATFORM-IMPLEMENTATION-MAP.md](BPM-PLATFORM-IMPLEMENTATION-MAP.md) | Product 2 contributors; modules, persistence, HTTP, UI, deployment, browser evidence and platform exclusions |
