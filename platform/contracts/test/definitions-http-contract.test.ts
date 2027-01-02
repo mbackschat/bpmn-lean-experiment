@@ -19,6 +19,7 @@ import {
 import type {
   DeployedDefinitionVersion,
   ExactPublicSourceIdentity,
+  PublicApiErrorCatalogCode,
 } from "@bpmn-lean/platform-contracts";
 
 const source = {
@@ -352,9 +353,9 @@ test("a start tells besides that its outcome is open, that the engine keeps fail
 
 test("a deployment and a planned date can be refused to a person, and a start never is", () => {
   const answer = { error: { code: PublicApiErrorCode.Forbidden, message: "Only members can." } };
-  for (const codes of [DefinitionDeployApiErrorCodes, DefinitionScheduleApiErrorCodes]) assert.deepEqual(decodePublicApiErrorResponse<PublicApiErrorCode>(answer, codes), answer);
+  for (const codes of [DefinitionDeployApiErrorCodes, DefinitionScheduleApiErrorCodes]) assert.deepEqual(decodePublicApiErrorResponse<PublicApiErrorCatalogCode>(answer, codes), answer);
   for (const codes of [DefinitionStartApiErrorCodes, MessageStartApiErrorCodes]) {
-    assert.throws(() => decodePublicApiErrorResponse<PublicApiErrorCode>(answer, codes), /not allowed by this route/u);
+    assert.throws(() => decodePublicApiErrorResponse<PublicApiErrorCatalogCode>(answer, codes), /not allowed by this route/u);
   }
 });
 
