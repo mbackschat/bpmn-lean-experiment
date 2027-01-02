@@ -1,5 +1,5 @@
 import {
-  TimerStartApiErrorCodes, decodeTimerStartChangeApiResponse, decodeTimerStartApiResponse, decodeTimerStartListApiResponse, definitionTimerStartDonePath,
+  PublicApiErrorCode, TimerStartApiErrorCodes, decodeTimerStartChangeApiResponse, decodeTimerStartApiResponse, decodeTimerStartListApiResponse, definitionTimerStartDonePath,
   definitionTimerStartPath, parseWireJson, timerStartsPath,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -31,7 +31,7 @@ export class TimerStartsApiError extends Error {
 
 /** What is told of a change that failed. After an answer without a reason of the platform's own the change may stand, so nothing is promised of it. */
 export function failedChangeText(cause: unknown): string {
-  return cause instanceof NotAdmittedError || (cause instanceof TimerStartsApiError && cause.status < 500)
+  return cause instanceof NotAdmittedError || (cause instanceof TimerStartsApiError && cause.code !== PublicApiErrorCode.InternalFailure)
     ? cause.message
     : `It is not known whether this was done: ${failureSentence(cause)} Look at the timer below before you try again.`;
 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { LeaseMutationResult, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 import {
@@ -409,7 +409,7 @@ test("a Schedule rewritten while the host answered for it is asked about anew", 
   const asked: string[] = [];
   const service = new DefinitionScheduleService({
     reportFailure: () => undefined,
-    ...readerDependencies([]), schedules,
+    ...readerDependencies([]), schedules, inPersonsTime: withoutPerson,
     host: {
       createOrCompare: async ({ hostScheduleId }: Readonly<{ hostScheduleId: string }>) => {
         asked.push(hostScheduleId);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
@@ -174,20 +174,22 @@ function impatient(waits: () => Promise<unknown>) {
   };
   return { inPersonsTime, going };
 }
+/** How the connection to Temporal ends a request that nobody answered (gRPC UNAVAILABLE). */
+const connectionLost = (message: string): Error => Object.assign(new Error(message), { code: 14, details: message, metadata: {} });
 const unanswered = (isStored: boolean, cause?: RegExp) => (error: unknown): boolean => error instanceof DefinitionScheduleUnansweredError
   && (error.record !== null) === isStored && (cause === undefined ? error.cause === undefined : cause.test(String(error.cause)));
 
 test("an engine that fails to answer is told as such, with whether the planned start is stored", async () => {
   const fixture = createFixture();
-  fixture.host.occurrencesOnce = async () => { throw new Error("dates lost"); };
+  fixture.host.occurrencesOnce = async () => { throw connectionLost("dates lost"); };
   await assert.rejects(fixture.service.put({ ...reference(), dueAt }), unanswered(false, /dates lost/u));
   assert.equal(await fixture.schedules.get(reference()), null);
   const { createOrCompare, inspect } = fixture.host;
-  fixture.host.createOrCompare = async () => { throw new Error("creation lost"); };
+  fixture.host.createOrCompare = async () => { throw connectionLost("creation lost"); };
   await assert.rejects(fixture.service.put({ ...reference(), dueAt }), unanswered(true, /creation lost/u));
   fixture.host.createOrCompare = createOrCompare;
   assert.equal((await fixture.service.put({ ...reference(), dueAt })).schedule.status, DefinitionScheduleState.Scheduled);
-  fixture.host.inspect = async () => { throw new Error("inspection lost"); };
+  fixture.host.inspect = async () => { throw connectionLost("inspection lost"); };
   await assert.rejects(fixture.service.list(reference()), unanswered(true, /inspection lost/u));
   fixture.host.inspect = inspect;
   assert.deepEqual(fixture.failures, [], "the route tells them, which knows the request");
@@ -212,7 +214,7 @@ test("a planned start that is stored goes on once its person was told that its e
   const lost = Promise.withResolvers<void>();
   fixture.host.inspect = async () => {
     await lost.promise;
-    throw new Error("inspection lost");
+    throw connectionLost("inspection lost");
   };
   await assert.rejects(fixture.service.get(reference()), unanswered(true));
   lost.resolve();
@@ -230,6 +232,67 @@ test("a planned start that has its outcome by the time its person is told someth
     return await new Promise<never>(() => undefined);
   };
   assert.equal((await fixture.service.delete(reference()))?.status, DefinitionScheduleState.Cancelled);
+});
+
+/** A planned start whose creation the engine never answers: `meanwhile` happens before whoever planned it is told something. */
+async function plannedLate(meanwhile: (fixture: ReturnType<typeof createFixture>) => Promise<unknown>, cause?: Error) {
+  const told = Promise.withResolvers<void>();
+  const { inPersonsTime } = impatient(async () => await told.promise);
+  const fixture = createFixture(timerDefinition(), inPersonsTime);
+  fixture.host.createOrCompare = async () => {
+    await meanwhile(fixture);
+    if (cause !== undefined) throw cause;
+    told.resolve();
+    return await new Promise<never>(() => undefined);
+  };
+  return { fixture, answer: fixture.service.put({ ...reference(), dueAt }) };
+}
+
+test("a planned start that somebody cancels while it waits for the engine is told as it stands then", async () => {
+  for (const cause of [undefined, connectionLost("creation lost")]) {
+    const { answer } = await plannedLate((fixture) => fixture.schedules.requestCancellation(reference()), cause);
+    await assert.rejects(answer, (error: unknown) => unanswered(true, cause && /creation lost/u)(error)
+      && (error as DefinitionScheduleUnansweredError).record?.state === DefinitionScheduleState.Cancelling);
+  }
+});
+
+test("a planned start that is taken away while it waits for the engine is not told as stored", async () => {
+  for (const cause of [undefined, connectionLost("creation lost")]) {
+    for (const another of [false, true]) {
+      const { answer, fixture } = await plannedLate(async ({ schedules }) => {
+        const [[key, record] = assert.fail("nothing is stored")] = [...schedules.records];
+        schedules.records.delete(key);
+        if (another) schedules.records.set(key, { ...record, dueAt: "2026-08-12T12:00:01.250Z" });
+      }, cause);
+      await assert.rejects(answer, conflictOf(DefinitionScheduleConflict.Removed));
+      assert.deepEqual(fixture.failures, cause === undefined ? [] : [cause]);
+    }
+  }
+});
+
+test("a cancellation whose planned start is taken away while it waits for the engine finds none", async () => {
+  const told = Promise.withResolvers<void>();
+  const { inPersonsTime } = impatient(async () => await told.promise);
+  const fixture = createFixture(timerDefinition(), inPersonsTime);
+  await fixture.service.put({ ...reference(), dueAt });
+  fixture.host.pause = async () => {
+    fixture.schedules.records.clear();
+    told.resolve();
+    return await new Promise<never>(() => undefined);
+  };
+  assert.equal(await fixture.service.delete(reference()), null);
+});
+
+test("a fault of the program and credentials that the engine refuses are not told as an engine that does not answer", async () => {
+  for (const fault of [new TypeError("a fault"), Object.assign(new Error("refused"), { code: 16, details: "unauthorized", metadata: {} })]) {
+    const isFault = (error: unknown): boolean => error === fault;
+    const fixture = createFixture();
+    fixture.host.occurrencesOnce = async () => { throw fault; };
+    await assert.rejects(fixture.service.put({ ...reference(), dueAt }), isFault);
+    fixture.host.createOrCompare = async () => { throw fault; };
+    await assert.rejects(fixture.service.put({ ...reference(), dueAt }), isFault);
+    await assert.rejects(fixture.service.get(reference()), isFault);
+  }
 });
 
 test("a changed occurrence under one public key conflicts without a Schedule host call", async () => {
@@ -585,7 +648,7 @@ test("missing exact definition remains distinct from validation failure", async 
   assert.deepEqual(fixture.host.scheduleCalls, []);
 });
 
-function createFixture(definition: DefinitionMetadata = timerDefinition(), inPersonsTime?: InPersonsTime) {
+function createFixture(definition: DefinitionMetadata = timerDefinition(), inPersonsTime: InPersonsTime = withoutPerson) {
   const definitions = new MemoryDefinitionRepository(definition);
   const schedules = new MemoryScheduleRepository();
   const host = new MemoryHost(definition);
@@ -615,7 +678,7 @@ function createFixture(definition: DefinitionMetadata = timerDefinition(), inPer
       failures.push(error);
       throw new Error("no schedule may depend on its report");
     },
-    ...inPersonsTime === undefined ? {} : { inPersonsTime },
+    inPersonsTime,
     artifacts,
     definitions,
     schedules,

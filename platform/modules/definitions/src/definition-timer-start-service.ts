@@ -1,7 +1,8 @@
 import {
-  DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, UndecodableValueError, maximumListedTimerStarts, withoutPerson,
+  DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, UndecodableValueError, maximumListedTimerStarts,
 } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime, PublicTimerStart, PublicationDefinitionIdentity, TimerStartListResponse, TimerStartSchedule } from "@bpmn-lean/platform-contracts";
+import { isUnanswered } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionTimerHost, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionEngineNames, DefinitionReference, DefinitionRepository } from "./contracts.js";
@@ -23,14 +24,16 @@ type DefinitionTimerStartServiceOptions = Readonly<{
   defaultWish: TimerStartWish;
   /** Told why an order did not reach the engine, whose timer stays pending and is ordered again, and once of each reason why a timer started nothing. */
   reportFailure: (error: unknown) => void;
-  /** How long whoever changes a timer or deploys its version waits for the engine. Absent where nobody does, as in a recovery Worker. */
-  inPersonsTime?: InPersonsTime;
+  /** How long whoever changes a timer or deploys its version waits for the engine, `withoutPerson` where nobody does, as in a recovery Worker. */
+  inPersonsTime: InPersonsTime;
 }>;
 
 /** The outcome of a change with the timer as it stands now. */
 export type TimerStartChanged =
   | Exclude<TimerStartChangeOutcome, { kind: "changed" }>
-  | Readonly<{ kind: "changed"; timer: PublicTimerStart; alsoHeld: readonly number[] }>;
+  | Readonly<{ kind: "changed"; timer: PublicTimerStart; alsoHeld: readonly number[] }>
+  /** The timer is stored as ended, and the engine, which alone knows whether it runs again, did not answer. Nothing was changed. */
+  | Readonly<{ kind: "endUnconfirmed" }>;
 
 export type TimerStartMarked =
   | Readonly<{ kind: "marked"; timer: PublicTimerStart }>
@@ -84,8 +87,9 @@ export class DefinitionTimerStartService {
     let outcome = await repository.change({ ...change, atEpochMs: now() });
     if (outcome.kind === "ended") {
       // An engine that was put back to an older state may run it again.
-      await this.#settleOrReport(change.reference.processId);
+      const isAnswered = await this.#settleOrReport(change.reference.processId);
       outcome = await repository.change({ ...change, atEpochMs: now() });
+      if (outcome.kind === "ended" && !isAnswered) return { kind: "endUnconfirmed" };
     }
     if (outcome.kind !== "changed") return outcome;
     await this.#settleOrReport(change.reference.processId);
@@ -202,15 +206,20 @@ export class DefinitionTimerStartService {
     throw new Error("the engine's timer of an earlier definition version changed at every order");
   }
 
-  /** Settles what is stored for as long as the person waits, and goes on after that: the timer is told as not confirmed meanwhile. */
-  async #settleOrReport(processId: string): Promise<void> {
-    await (this.options.inPersonsTime ?? withoutPerson)(async () => {
+  /**
+   * Settles what is stored for as long as the person waits, and goes on after that: the timer is told as not confirmed meanwhile. `false`
+   * where the engine gave no answer, in that time or at all.
+   */
+  async #settleOrReport(processId: string): Promise<boolean> {
+    return await this.options.inPersonsTime(async () => {
       try {
         await this.settle(processId);
+        return true;
       } catch (error: unknown) {
         if (!isKnownLoss(error)) this.options.reportFailure(error);
+        return !isUnanswered(error);
       }
-    }, () => undefined);
+    }, () => false);
   }
 
   /**
