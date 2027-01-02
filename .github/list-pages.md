@@ -25,11 +25,11 @@ A third of all tasks belongs to one group and the rest to 29 others, one more gr
 |---|---|---|
 | s1 | same: all pages of a person in a row, without the rule for more than 20 tasks of one instance | the same tasks in the same order as today, for all 40 |
 | s2 | same: with that rule | the same tasks as today, each once, and no page of 500 has more than 20 tasks of one instance where others of the same priority are left |
-| p1 | people: a first page with its count, from the question to the last row | 99 of 100 within 20 ms |
+| p1 | people: a first page with its count, from the question to the last row, asked 10 times a second by a process that does nothing else | 99 of 100 within 20 ms |
 | p2 | backup: the same, in its last 2 minutes | 99 of 100 within 20 ms |
 | p3 | people: what the second check, by the product's own decision, finds in the pages | no task that the person may not see |
 | d1 | depth: every next page down to the 100,000th | the slowest of each depth's 20 within 20 ms |
-| d2 | depth: the search in the largest group | each of the three words within 300 ms |
+| d2 | depth: the search in the largest group | each of the three words within 300 ms, in one of its two forms: the text beside the task, or in a narrow table of its own |
 | v1 | servers: pages of 500 | two servers give 1.7 times the looks of one |
 | v2 | servers: the thread of one server with 200 people who look every 5 s, calculated from the time that a look takes of it | at most half of it, in at least one of the three forms |
 
@@ -39,7 +39,7 @@ These are expectations and no bars.
 
 - **today**: decoding 50,000 tasks took 1.85 s on the development computer, and deciding, sorting and answering took less than 0.05 s. The same for the incidents took 0.44 s. The rest of the 2.9 and 2.4 s should be the database's.
 - **p2** is the bar in danger. Tasks are done at the front of the list, and a deleted row costs every look for as long as a snapshot may still need it: 20,000 after 10 minutes, spread over 30 groups and most of them in the largest.
-- **v2**: 500 tasks cost a server about 20 ms, and 200 people ask 40 times a second. So the first form should need four fifths of the thread and fall, while 100 tasks need a fifth of that.
+- **v2**: on the development computer a look at 500 tasks took 24 ms of a server's thread, one at 100 tasks 4.7 ms, and one at 500 where the decoded tasks were kept 6.8 ms. 200 people ask 40 times a second. So the first form should need all of the thread and fall, and the other two a fifth to a quarter.
 
 ## What the trial does not show
 
