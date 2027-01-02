@@ -837,7 +837,7 @@ test("validates all configuration before creating its data directory", async () 
       operationsGroupId: "operators",
       maxWorkProcesses: 100,
       maxWorkTasks: 1000,
-    }), /publicOrigin/u);
+    }), /^PlatformConfigurationError: PLATFORM_PUBLIC_ORIGIN must /u);
     await assert.rejects(stat(dataDirectory), { code: "ENOENT" });
   } finally {
     await rm(root, { recursive: true, force: true });
