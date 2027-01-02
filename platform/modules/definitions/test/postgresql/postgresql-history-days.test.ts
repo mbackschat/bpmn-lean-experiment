@@ -10,7 +10,7 @@ import {
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { decisionPlatform, profile, text } from "../support/decision-file-platform.ts";
+import { decisionPlatform, standardReading, text } from "../support/decision-file-platform.ts";
 import { days, model, storeVersionsFromBefore } from "../support/versions-from-before.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -64,22 +64,23 @@ if (baseUrl === undefined) {
       [days("P7D"), { kind: "days", days: 7 }], [days("0"), { kind: "days", days: 0 }], [days("2147483647"), { kind: "days", days: 2_147_483_647 }], ["", { kind: "none" }],
       [days("P2M"), { kind: "notUnderstood", text: "P2M" }], [days(""), { kind: "notUnderstood", text: "" }], [days("&#0;"), { kind: "notUnderstood", text: "\0" }],
     ] as const) {
-      const result = await deployment.deploy({ bytes: model(attribute), decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
+      const result = await deployment.deploy({ bytes: model(attribute, "Told"), decisionFiles: [], sourceId: "s", semanticProfile: standardReading, expectedSha256: undefined });
       assert.ok(result.status === "deployed", JSON.stringify(result));
       const { version } = result.definition;
-      assert.deepEqual([result.historyDays, await kept(version), (await deployment.getNotices({ processId: "Kept", version }))?.historyDays], [expected, expected, expected]);
+      const place = { processId: "Told", version };
+      assert.deepEqual([result.historyDays, await definitions.historyDays(place), (await deployment.getNotices(place))?.historyDays], [expected, expected, expected]);
     }
     assert.deepEqual(await round(), []);
     assert.equal(await kept(99), null);
   });
 
   test("a version and its days are stored together or not at all", async () => {
-    const [latest] = await definitions.listVersions("Kept");
-    const { processId, source, semanticProfile, startCapabilities, sourceOverlay } = latest!;
+    const before = await definitions.listVersions("Kept");
+    const { processId, source, semanticProfile, startCapabilities, sourceOverlay } = before.find(({ version }) => version === 1)!;
     const store = async (historyDays: Parameters<typeof definitions.allocateNext>[6]) =>
       await definitions.allocateNext({ processId, source, semanticProfile, startCapabilities, sourceOverlay }, null, [], undefined, undefined, undefined, historyDays);
     await assert.rejects(store({ kind: "days", days: 2_147_483_648 }));
-    assert.deepEqual((await definitions.listVersions("Kept"))[0], latest);
+    assert.deepEqual(await definitions.listVersions("Kept"), before);
     const { version } = await store(undefined);
     assert.deepEqual([await kept(version), await round()], [{ kind: "notRead" }, [version]], "a version stored without them is read as one from before");
   });

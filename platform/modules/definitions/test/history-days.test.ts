@@ -8,15 +8,15 @@ import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing
 import { DefinitionDeploymentService, DefinitionHttpRoutes, DefinitionsRecoveryFamily, encodeDefinitionsRecoveryCandidateKey, PostgresqlHistoryDaysRecoveryStep } from "@bpmn-lean/platform-definitions";
 import type { DefinitionRepository } from "@bpmn-lean/platform-definitions";
 
-import { decisionPlatform, profile, sha256, text } from "./support/decision-file-platform.ts";
+import { decisionPlatform, profile, sha256, standardReading, text } from "./support/decision-file-platform.ts";
 import { days, model } from "./support/versions-from-before.ts";
 
 function server() {
   const own = decisionPlatform();
   const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure });
   const ask = async (path: string, init?: RequestInit) => await routes.handle(new Request(`http://test${path}`, init)) ?? assert.fail(`no route for ${path}`);
-  const deploy = async (attribute: string) => {
-    const answer = await ask(`/api/v1/definitions?${new URLSearchParams({ sourceId: "s", semanticProfile: profile.id }).toString()}`,
+  const deploy = async (attribute: string, semanticProfile = profile.id) => {
+    const answer = await ask(`/api/v1/definitions?${new URLSearchParams({ sourceId: "s", semanticProfile }).toString()}`,
       { method: "POST", body: Uint8Array.from(model(attribute)), headers: { "content-type": "application/xml" } });
     const result = decodeDefinitionDeployResult(await answer.json());
     assert.ok(result.status === DefinitionDeployStatus.Deployed, JSON.stringify(result));
@@ -46,6 +46,18 @@ test("a deployment answers the days that its file names, or that it names none, 
     assert.deepEqual((await platform.told(index + 1)).historyDays, expected[index], "local mode keeps none and reads the file when it is asked");
   }
   assert.deepEqual(handed, expected);
+});
+
+test("a deployment whose days cannot be understood succeeds under the standard's reading and says so at once, in a notice and apart from a model without days", async (context) => {
+  const platform = server();
+  const handed = handedOver(context, platform);
+  const texts = [["P1Y", "P1Y", '"P1Y"'], ["", "", '""'], ["&#0;", "\0", String.raw`"\u0000"`]] as const;
+  for (const [index, [written, stated, detail]] of texts.entries()) {
+    const expected = { kind: "notUnderstood", text: stated };
+    const { historyDays, notices } = await platform.deploy(days(written), standardReading);
+    assert.deepEqual([historyDays, handed[index], (await platform.told(index + 1)).historyDays], [expected, expected, expected]);
+    assert.deepEqual(notices, [{ code: "reader.historyDaysNotUnderstood", element: "Kept", detail }]);
+  }
 });
 
 test("what the store has of a version goes before what its file says now, since the instances go by the store", async (context) => {

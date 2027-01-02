@@ -7,9 +7,9 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { profile, text } from "./decision-file-platform.ts";
 
 /** One process from its start to its end, with `attribute` written at it. */
-export const model = (attribute: string): Uint8Array => text(`<?xml version="1.0" encoding="UTF-8"?>
+export const model = (attribute: string, processId = "Kept"): Uint8Array => text(`<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
-<process id="Kept" isExecutable="true"${attribute}><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`);
+<process id="${processId}" isExecutable="true"${attribute}><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`);
 export const days = (value: string): string => ` camunda:historyTimeToLive="${value}"`;
 
 /** Versions 1, 2 and so on of the process `Kept`, each with one of `files`, in the tables as migration 62 left them. */
