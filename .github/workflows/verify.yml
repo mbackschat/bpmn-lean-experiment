@@ -1,14 +1,14 @@
 name: Verify
-# A branch that is never merged: what a customer notices when the engine's Worker is stopped and started. The bar was written before anything ran, in
-# packages/temporal-host/test/measure/RESTART-1.md. Nothing that is found turns the job red: read the lines that begin with RESULT, then those that begin
-# with READING. The code measured is the mainline's own commit, which each job checks out. `first` proves the arrangement with one restart; the arms begin only
-# if it stands, whatever its times were. Twenty minutes at most in all: 7 for `first` and 13 for the arms, which run beside each other.
+# A branch that is never merged: whether a Message that was answered stands in its instance's history although the instance has not ended. What counts was
+# written before anything ran, in packages/temporal-host/test/measure/RESTART-2.md. Nothing that is found turns the job red: read the lines that begin with RESULT, then those that begin
+# with READING. The code measured is the mainline's own commit, which each job checks out. `first` proves the arrangement with one restart; the arm begins only
+# if it stands, whatever its times were. Twenty minutes at most in all: 7 for `first` and 13 for the arm.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-restart-1-${{ github.ref }}
+  group: measure-restart-2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -120,11 +120,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: 'by key, 30 waiting', by: key, waiting: '30', share: '', loads: 'quiet,load,quiet,load' }
-          - { part: 'by key, 300 waiting', by: key, waiting: '300', share: '', loads: 'quiet,load,quiet,load' }
-          - { part: 'by a variable, 30 waiting', by: variable, waiting: '30', share: '', loads: 'quiet,load,quiet,load' }
-          - { part: 'by a variable, 300 waiting', by: variable, waiting: '300', share: '', loads: 'quiet,load,quiet,load' }
-          - { part: 'an eighth of a processor, little to do', by: variable, waiting: '30', share: '0.125', loads: 'quiet' }
           - { part: 'an eighth of a processor, under load', by: variable, waiting: '30', share: '0.125', loads: 'load' }
     env:
       CI: "true"

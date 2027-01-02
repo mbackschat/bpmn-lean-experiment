@@ -1,5 +1,6 @@
 /**
- * What a customer notices when the engine's only Worker is stopped and started (`RESTART-1.md`). It runs on the mainline's code.
+ * What a customer notices when the engine's only Worker is stopped and started (`RESTART-1.md`), and whether a Message that was
+ * answered stands in its instance's history (`RESTART-2.md`). It runs on the mainline's code.
  *   small   one restart with little to do; it proves the arrangement, and the arms begin only if it stands.
  *   run     the arm that SHARE, WAITING and BY name, with one restart for each of LOADS (quiet or load).
  * Never merged.
@@ -10,7 +11,7 @@ import { Client, Connection, WorkflowNotFoundError } from "@temporalio/client";
 
 import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId, setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 
-import { Held, Kind, lost, nobody, noticed, sums, tasksSince, word, type Asked } from "./restart-rows.ts";
+import { Held, Kind, deliveredWord, lost, nobody, noticed, storedDelivery, sums, tasksSince, word, type Asked, type Delivered } from "./restart-rows.ts";
 import { runOf, type Run } from "./task-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
 import { keyOf, keyedPublicationOf, paid, publicationOf, standing as model, startOf } from "./throughput-model.ts";
@@ -228,6 +229,38 @@ async function restart(round: number, isLoaded: boolean): Promise<void> {
   print("READING", `${what}: what the Worker wrote, ${String(lines.length)} lines`, Object.fromEntries([...kinds].sort(([, left], [, right]) => right - left).slice(0, 15)));
 }
 
+/** Reads of every Message that was ever answered whether the server's history of its instance holds it, lifts the limit and waits for their ends. */
+async function deliveries(): Promise<void> {
+  isOver = true;
+  const answered = book.filter(({ kind, answeredMs }) => kind === Kind.Message && answeredMs !== null).map(({ instance }) => instance);
+  const read = new Map<string, ReturnType<typeof storedDelivery>>();
+  const left = [...answered];
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let next = left.pop(); next !== undefined; next = left.pop()) {
+      const workflowId = processInstanceWorkflowId(name, next);
+      // The newest Run first; where it took none, those before it.
+      for (let runId: string | undefined = undefined, runs = 0; runs < 5; runs += 1) {
+        const events: Parameters<typeof storedDelivery>[0] = (await client.workflow.getHandle(workflowId, runId).fetchHistory()).events ?? [];
+        const told = storedDelivery(events);
+        if (runs === 0 || told.word !== null) read.set(next, told);
+        runId = events[0]?.workflowExecutionStartedEventAttributes?.continuedExecutionRunId || undefined;
+        if (told.word !== null || runId === undefined) break;
+      }
+    }
+  }));
+  // Without this an answer that this program cannot read would look like a loss.
+  if (isSmall) fact("an answered Message is read from its instance's history", answered.length > 0 && answered.every((instance) => read.get(instance)?.word === "committed"), [...read].slice(0, 2));
+  const heldAtFirst = await heldOfAll(answered);
+  const open = answered.filter((instance) => heldAtFirst.get(instance) !== Held.Ended);
+  print("READING", "answered Messages, as the limit still holds", { answered: answered.length, notEnded: open.map((instance) => [instance, heldAtFirst.get(instance), read.get(instance)]) });
+  await docker("update", "--cpu-period", String(period.usual), "--cpu-quota", "-1", worker);
+  const liftedMs = Date.now();
+  let held = heldAtFirst;
+  const allEnded = await until(Math.max(20, Math.min(180, secondsLeft() - 30)), async () => { await sleep(2_000); held = await heldOfAll(open); return open.every((instance) => held.get(instance) === Held.Ended); });
+  const rows: readonly Delivered[] = answered.map((instance) => ({ instance, word: read.get(instance)?.word ?? null, waitsFor: read.get(instance)?.waitsFor ?? [], ended: (held.get(instance) ?? heldAtFirst.get(instance)) === Held.Ended }));
+  print("RESULT", "a Message that was answered", { word: deliveredWord(rows), secondsWithoutLimit: seconds(Date.now() - liftedMs), allEnded, notAsItShould: rows.filter(({ word: told, ended }) => told !== "committed" || !ended).slice(0, 20) });
+}
+
 try {
   await prepared();
   await setUpEnginePopulation(client, name);
@@ -241,6 +274,7 @@ try {
     if (secondsLeft() < needsS) { print("RESULT", `restart ${String(at + 1)} ${isLoaded ? "under load" : "with little to do"}`, `DID NOT RUN, ${String(secondsLeft())} s were left`); continue; }
     await restart(at + 1, isLoaded);
   }
+  await deliveries();
   if (isSmall) {
     const ended = book.find(({ kind, answeredMs }) => kind === Kind.Message && answeredMs !== null)?.instance;
     const told = [free[0], ended, "never-was"].map(async (instance) => instance === undefined ? "none" : heldOf(instance));

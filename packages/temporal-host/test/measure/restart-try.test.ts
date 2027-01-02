@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { Scheduling, processInstanceWorkflowId } from "@bpmn-lean/temporal-host/client";
 import { createMemoryProcessHost } from "@bpmn-lean/temporal-host/memory-host";
 
-import { Held, Kind, lost, nobody, noticed, tasksSince, word, type Asked } from "./restart-rows.ts";
+import { Held, Kind, deliveredWord, lost, nobody, noticed, storedDelivery, tasksSince, word, type Asked } from "./restart-rows.ts";
 import { End, runOf } from "./task-rows.ts";
 import { keyOf, keyedPublicationOf, paid, publicationOf, standing, startOf } from "./throughput-model.ts";
 
@@ -61,4 +61,21 @@ test("a Workflow Task that is open as the history is read stands there with its 
     event(5, 11, { workflowTaskScheduledEventAttributes: { attempt: 1 } }), event(6, 11, { workflowTaskStartedEventAttributes: { identity: "worker-1" } }), event(7, 21, { workflowTaskTimedOutEventAttributes: { timeoutType: 1 } }),
     event(8, 21, { workflowTaskScheduledEventAttributes: { attempt: 2 } })] as unknown as Parameters<typeof runOf>[1]);
   assert.deepEqual(tasksSince([run], 10_000, 40_000).map(({ attempt, fromS, toS, end }) => [attempt, fromS, toS, end]), [[1, 1, 11, End.Late], [2, null, 30, End.Open]]);
+});
+
+test("the history alone tells whether an answered Message is stored, and what its instance still waits for", () => {
+  const told = (kind: string) => ({ success: { payloads: [{ data: new TextEncoder().encode(JSON.stringify({ outcome: { kind }, handOver: null })) }] } });
+  const events = (kind: string) => [
+    { eventId: 5, activityTaskScheduledEventAttributes: { activityType: { name: "registerPopulation" } } }, { eventId: 7, activityTaskCompletedEventAttributes: { scheduledEventId: 5 } },
+    { eventId: 9, workflowExecutionUpdateCompletedEventAttributes: { meta: { updateId: "settle:1" }, outcome: told("other") } },
+    { eventId: 14, workflowExecutionUpdateCompletedEventAttributes: { meta: { updateId: "delivery-sha256:ab" }, outcome: told(kind) } },
+    { eventId: 15, activityTaskScheduledEventAttributes: { activityType: { name: "registerPopulation" } } }] as unknown as Parameters<typeof storedDelivery>[0];
+  assert.deepEqual(storedDelivery(events("committed")), { word: "committed", atEvent: 14, waitsFor: ["registerPopulation"] });
+  assert.deepEqual(storedDelivery(events("committed").slice(0, 3)), { word: null, atEvent: null, waitsFor: [] });
+  assert.equal(storedDelivery(events("failed")).word, "failed");
+  const one = (word: string | null, ended: boolean) => ({ instance: "a", word, waitsFor: [], ended });
+  assert.match(deliveredWord([one("committed", true), one(null, true)]), /^LOST: 1 of 2/u);
+  assert.match(deliveredWord([one("committed", true), one("committed", false)]), /^STORED, every one of 2, but 1 did not end/u);
+  assert.match(deliveredWord([one("committed", true)]), /and every one ended$/u);
+  assert.match(deliveredWord([]), /^NO MESSAGE/u);
 });

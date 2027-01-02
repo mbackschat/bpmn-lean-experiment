@@ -1,4 +1,6 @@
 /** What the book of a restart tells, once its arrangement is over. Reads no clock and asks nobody. */
+import type { WorkflowHandle } from "@temporalio/client";
+
 import { End, type Run } from "./task-rows.ts";
 
 export const Kind = { Start: "start", Message: "message" } as const;
@@ -77,4 +79,36 @@ export const sums = (book: readonly Asked[], of: (asked: Asked) => Iterable<read
 export function tasksSince(runs: readonly Run[], stopMs: number, readMs: number): readonly { readonly run: number; readonly event: number; readonly attempt: number; readonly fromS: number | null; readonly toS: number; readonly end: End; readonly by: string }[] {
   return runs.flatMap(({ tasks }, run) => tasks.filter(({ endMs }) => endMs === null || endMs > stopMs).map(({ event, attempt, startedMs, endMs, end, identity }) =>
     ({ run: run + 1, event, attempt, fromS: startedMs === null ? null : seconds(startedMs - stopMs), toS: seconds((endMs ?? readMs) - stopMs), end, by: identity })));
+}
+
+type Event = NonNullable<Awaited<ReturnType<WorkflowHandle["fetchHistory"]>>["events"]>[number];
+
+/**
+ * What the server's own history of one Run of an instance says of the Message that it took: the word that the engine gave, which is stored with
+ * the Update's answer, or `null` where no delivery was ever completed; and the Activities that the Run still waits for.
+ */
+export function storedDelivery(events: readonly Event[]): { readonly word: string | null; readonly atEvent: number | null; readonly waitsFor: readonly string[] } {
+  const under = new Map<string, string>();
+  let [word, atEvent] = [null as string | null, null as number | null];
+  for (const event of events) {
+    const { activityTaskScheduledEventAttributes: scheduled, workflowExecutionUpdateCompletedEventAttributes: answered } = event;
+    if (scheduled != null) under.set(String(event.eventId), scheduled.activityType?.name ?? "");
+    const ended = event.activityTaskCompletedEventAttributes ?? event.activityTaskFailedEventAttributes ?? event.activityTaskTimedOutEventAttributes ?? event.activityTaskCanceledEventAttributes;
+    if (ended != null) under.delete(String(ended.scheduledEventId));
+    if (answered?.meta?.updateId?.startsWith("delivery-sha256:") === true) {
+      const [told] = answered.outcome?.success?.payloads ?? [];
+      const answer = told?.data == null ? null : JSON.parse(new TextDecoder().decode(told.data)) as { readonly outcome?: { readonly kind?: string } } | null;
+      [word, atEvent] = [answer?.outcome?.kind ?? "unreadable", Number(event.eventId)];
+    }
+  }
+  return { word, atEvent, waitsFor: [...under.values()] };
+}
+
+/** One instance whose Message was answered as committed: what the history says, and whether it ended in the time that it was given. */
+export interface Delivered { readonly instance: string; readonly word: string | null; readonly waitsFor: readonly string[]; readonly ended: boolean }
+/** Only an answer whose delivery is not in the history is a loss; one that is there and has not ended is slow or stuck, which its Activity tells. */
+export function deliveredWord(all: readonly Delivered[]): string {
+  const [gone, open] = [all.filter(({ word }) => word !== "committed"), all.filter(({ word, ended }) => word === "committed" && !ended)];
+  return all.length === 0 ? "NO MESSAGE WAS ANSWERED" : gone.length > 0 ? `LOST: ${String(gone.length)} of ${String(all.length)} answered Messages are not in the history`
+    : open.length > 0 ? `STORED, every one of ${String(all.length)}, but ${String(open.length)} did not end` : `STORED, every one of ${String(all.length)}, and every one ended`;
 }
