@@ -1,6 +1,6 @@
 /**
  * Whether the readings go on beside instances that get no answer, and beside an engine that is slow (`.github/recovery-silent.md` has the question, the parts and the bars).
- * usage: node recovery-silent.measure.ts try|together|row|slow|ordinary|outage|edges <open>, and the seconds that the whole may take. A result begins with READING, a verdict with BAR.
+ * usage: node recovery-silent.measure.ts try|together|full|row|slow|ordinary|outage|edges <open>, and the seconds that the whole may take. A result begins with READING, a verdict with BAR.
  */
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
@@ -21,7 +21,7 @@ import type { Listed, Stored, WorkerReport, WorkerTask } from "./recovery-silent
 
 const [kind, openText, secondsText] = process.argv.slice(2);
 const open = Number(openText);
-assert.ok((kind === "try" || kind === "together" || kind === "row" || kind === "slow" || kind === "ordinary" || kind === "outage" || kind === "edges") && open >= 2_000 && open % 7_919 !== 0);
+assert.ok((kind === "try" || kind === "together" || kind === "full" || kind === "row" || kind === "slow" || kind === "ordinary" || kind === "outage" || kind === "edges") && open >= 2_000 && open % 7_919 !== 0);
 const isTry = kind === "try";
 const endsAt = Date.now() + Number(secondsText) * 1_000;
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL!;
@@ -172,10 +172,14 @@ async function tellOfSteps(ids: readonly string[]): Promise<void> {
 
 const dueNow = async (): Promise<number> =>
   await number({ text: `SELECT count(*) AS count FROM ${readings} WHERE due_at_epoch_ms BETWEEN 0 AND floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint` });
+/** Those due without the silent ones, which are due only now and then and not before they are told of. */
+const othersDue = async (): Promise<number> => Number((await target.runtime.query({
+  text: `SELECT count(*) AS count FROM ${readings} WHERE due_at_epoch_ms BETWEEN 0 AND floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AND process_instance_id <> ALL ($1::bytea[])`,
+  values: [[...silent].map((id) => Buffer.from(id))],
+})).rows[0]?.count);
 
-/** `full` keeps 600 due at any time, and a number is the steps in a second. */
-type Load = "full" | number;
-const alwaysDue = 600;
+/** So many others due at any time beside the silent ones, or the steps in a second. */
+type Load = Readonly<{ alwaysDue: number }> | number;
 let isLoading = false;
 let told = 0;
 let latestTellingMs = 0;
@@ -186,8 +190,7 @@ async function load(how: Load, tickMs: number): Promise<void> {
   let [sent, lookedAt] = [0, began];
   for (let tick = 1; isLoading; tick += 1) {
     const before = performance.now();
-    const due = how === "full" ? Number((await target.runtime.query({ text: `SELECT count(*) AS count FROM ${readings} WHERE due_at_epoch_ms BETWEEN 0 AND floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint` })).rows[0]?.count) - silent.size : 0;
-    const count = how === "full" ? Math.max(0, alwaysDue - due) : Math.floor((Date.now() - began) / 1_000 * how) - sent;
+    const count = typeof how === "object" ? Math.max(0, how.alwaysDue - await othersDue()) : Math.floor((Date.now() - began) / 1_000 * how) - sent;
     await tellOfSteps(await nextIds(count));
     sent += count;
     told += count;
@@ -264,7 +267,7 @@ type Part = Readonly<{
   /** Without what lets a question leave its place: no more questions than places, as before. */
   isCureOut?: true;
 }>;
-type Result = Readonly<{ perSecond: number; waits: readonly number[] }>;
+type Result = Readonly<{ perSecond: number; waits: readonly number[]; fullPages: number }>;
 const warmMs = isTry ? 3_000 : 8_000;
 const inMs = (times: readonly number[], share: number): number => at(ascending(times), share);
 
@@ -288,7 +291,7 @@ async function measure({ name: plainName, workers, load: how, seconds, silentOne
     [isLoading, latestTellingMs] = [true, 0];
     const began = Date.now();
     // What the load breaks off with is thrown where it is awaited, and until then it counts as handled.
-    const loading = load(how, how === "full" ? 100 : 250);
+    const loading = load(how, typeof how === "object" ? 100 : 250);
     loading.catch(() => undefined);
     if (aloneMs === 0) {
       await pause(warmMs);
@@ -310,11 +313,14 @@ async function measure({ name: plainName, workers, load: how, seconds, silentOne
     tell(`${name}: from told to stored: ${shown(waits)}, of which ${String(unread.length)} still waited at the end`);
     tell(`${name}: ${String(seen.unanswered)} attempts unanswered in all, ${String(seen.endedForNothing.reduce((all, { times }) => all + times, 0))} of them about others; ${mostAskedOf(seen)}; processors ${(100 * (after.used - before.used) / (after.all - before.all)).toFixed(0)} % busy; the load came at most ${latestTellingMs.toFixed(0)} ms at a time`);
     for (const [what, each = []] of Object.entries(Object.groupBy(seen.listed.filter(({ at: listedAt }) => listedAt >= from && listedAt <= to), ({ what: list }) => list))) tell(`${name}: list of ${what}: ${shown(each.map(({ ms }) => ms))}`);
+    const pages = seen.listed.filter(({ what, at: listedAt }) => what === "the news" && listedAt >= from && listedAt <= to);
+    const fullPages = pages.filter(({ found }) => found >= 1_000).length;
+    tell(`${name}: ${String(fullPages)} of ${String(pages.length)} pages of the news were full`);
     noteFailures(name, seen, isCureOut);
     if (others.length === 0 && isCureOut !== true) unexpected.push(`${name}: nothing was read`);
     const wanted = typeof how === "number" ? how * seconds : 0;
     if (waits.length < (isTry ? 0.85 : 0.95) * wanted) unexpected.push(`${name}: THE LOAD WAS NOT THERE, ${String(waits.length)} of ${String(wanted)} steps were told`);
-    return { perSecond, waits };
+    return { perSecond, waits, fullPages };
   });
 }
 
@@ -328,19 +334,43 @@ function waitsAsWithout(name: string, none: Result | undefined, beside: Result |
 
 // ---- 300 fall silent together
 
-async function together(seconds: number): Promise<void> {
-  for (const [name, how] of [["c2", "full"], ["c4", 33]] as const) {
-    const loaded = how === "full" ? `${String(alwaysDue)} always due` : `${String(how)} steps a second`;
+/** Once `full`, with more than a page of the news has; the cure of that has no setting that takes it out. */
+async function together(seconds: number, isFull = false): Promise<void> {
+  const parts: readonly (readonly [string, Load])[] = isFull ? [["f1", { alwaysDue: 900 }]] : [["c2", { alwaysDue: 600 }], ["c4", 33]];
+  for (const [name, how] of parts) {
+    const loaded = typeof how === "object" ? `${String(how.alwaysDue)} always due` : `${String(how)} steps a second`;
     const common = { workers: 2, load: how, seconds };
     const none = await measure({ ...common, name: `none silent, ${loaded}`, silentOnes: 0 });
-    for (const isCureOut of [false, true]) {
+    for (const isCureOut of isFull ? [false] : [false, true]) {
       const beside = await measure({ ...common, name: `300 silent, ${loaded}`, silentOnes: 300, ...(isCureOut ? { isCureOut } : {}) });
       if (none === undefined || beside === undefined) continue;
-      if (how !== "full") { waitsAsWithout(name, none, beside, isCureOut); continue; }
+      if (isFull && beside.fullPages === 0) unexpected.push(`${name}: THE CASE WAS NOT THERE, no page was full`);
+      if (typeof how === "number") { waitsAsWithout(name, none, beside, isCureOut); continue; }
       const isHeld = beside.perSecond >= none.perSecond * 6 / 7;
       bar(isCureOut ? `${name}, RED IS WANTED HERE: without the cure the others are read less than the bar asks` : `${name}, the others are read nearly as often`, isHeld !== isCureOut, `${beside.perSecond.toFixed(1)} a second against ${none.perSecond.toFixed(1)} with none silent`);
     }
   }
+}
+
+/** How often a Worker asks for the next page while nobody answers, with more due than a page has. */
+async function pagesForNobody(count: number, minutes: number, minuteMs: number): Promise<void> {
+  const name = `one Worker, ${String(count)} due, the engine answers nobody for ${String(minutes)} times ${String(minuteMs / 1_000)} s`;
+  await part(name, minutes * minuteMs + 120_000, async () => {
+    silent.clear();
+    await rested();
+    await tellAtOnce(count);
+    const due = await dueNow();
+    const seen = nothingSeen();
+    const own = await startWorkers(1, questions, seen);
+    own.tell({ isMute: true });
+    const from = Date.now();
+    await pause(minutes * minuteMs);
+    await own.end();
+    const asked = Array.from({ length: minutes }, (_, minute) => seen.listed.filter(({ what, at: listedAt }) => what === "the news" && listedAt >= from + minute * minuteMs && listedAt < from + (minute + 1) * minuteMs));
+    if (due < count || seen.unanswered === 0 || asked[0]!.every(({ found }) => found < 1_000)) unexpected.push(`${name}: THE CASE WAS NOT THERE, ${String(due)} were due and ${String(seen.unanswered)} questions unanswered`);
+    bar("f2, while nobody answers the next page is asked for at most 16 times a minute", asked.every(({ length }) => length <= 16), `${asked.map(({ length }) => String(length)).join(", ")} times, ${shown(asked.flat().map(({ ms }) => ms))}; ${mostAskedOf(seen)}`);
+    noteFailures(name, seen, true);
+  });
 }
 
 // ---- 300 silent ones, one after the other in one Worker, and an engine that answers nobody
@@ -548,6 +578,10 @@ try {
   if (isFilled === true) {
     switch (kind) {
       case "together": await together(150); break;
+      case "full":
+        await together(150, true);
+        await pagesForNobody(5_000, 3, 60_000);
+        break;
       case "row":
         await inARow(180, 3_000);
         await nobody(30, 60, 240);
@@ -557,6 +591,8 @@ try {
       case "edges": await edges(2_500, 120); break;
       case "try":
         await together(8);
+        await together(8, true);
+        await pagesForNobody(2_000, 2, 10_000);
         await inARow(10, 2_000);
         await nobody(5, 10, 15);
         await outage(100, 20, 60);
