@@ -19,9 +19,11 @@
     "platform/foundation/recovery-runtime/test/lease-fenced-database.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-loop-shares.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-loop.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-places.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-runtime-api.test.ts",
     "platform/foundation/recovery-runtime/test/start-recovery.test.ts",
-    "platform/foundation/recovery-runtime/test/support/lease-stores.ts"
+    "platform/foundation/recovery-runtime/test/support/lease-stores.ts",
+    "platform/foundation/recovery-runtime/test/support/stopped-clock.ts"
   ],
   "exclude": []
 }
