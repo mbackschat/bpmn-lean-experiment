@@ -62,7 +62,7 @@ type DriverQueryResult = Readonly<{
 }>;
 
 type PoolClientLike = Readonly<{
-  query: (text: string | Readonly<{ name: string; text: string; values: unknown[] }>, values?: unknown[]) => Promise<DriverQueryResult>;
+  query: (text: string, values?: unknown[]) => Promise<DriverQueryResult>;
   /** With an error the pool throws the connection away. */
   release: (error?: Error) => void;
   on: (event: "error", listener: (error: Error) => void) => unknown;
@@ -224,6 +224,9 @@ function isConnectionKept(error: unknown): boolean {
   return state !== null && !/^(?:08|57P|25P0[34]|25006)/u.test(state);
 }
 
+/** The driver keeps the plan of a statement that has a name, and takes that only so. */
+type AsksByName = Readonly<{ query: (statement: Readonly<{ name: string; text: string; values: unknown[] }>) => Promise<DriverQueryResult> }>;
+
 /** What PostgreSQL plans. Everything else, as the beginning and the end of a transaction, has no plan to keep. */
 const isPlanned = /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b/u;
 
@@ -234,7 +237,7 @@ async function executeQuery<Row extends PostgresqlRow>(
 ): Promise<PostgresqlQueryResult<Row>> {
   const values = [...(query.values ?? [])];
   // PostgreSQL knows a statement by a name of at most 63 bytes, and the driver refuses another text under the same one.
-  const result = await (keepsPlans && isPlanned.test(query.text) ? executor.query({ name: hash("sha256", query.text).slice(0, 60), text: query.text, values }) : executor.query(query.text, values));
+  const result = await (keepsPlans && isPlanned.test(query.text) ? (executor as unknown as AsksByName).query({ name: hash("sha256", query.text).slice(0, 60), text: query.text, values }) : executor.query(query.text, values));
   return {
     rows: result.rows as readonly Row[],
     rowCount: result.rowCount,
