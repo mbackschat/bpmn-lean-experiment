@@ -134,20 +134,20 @@ async function listened(...names: readonly string[]) {
       }
     };
     await begin(names.filter((instanceId) => !hanging.includes(instanceId)), new ProcessClient(environment.client, queue));
-    const all = async (): Promise<void> => {
+    const allAtRest = async (): Promise<void> => {
       // The registrations count and not the waits: the Worker that makes them ends here.
       await until("the waits of all in the registry", () => population.standing(), ({ waiting }) => waiting?.instances.held === names.length);
-    };
-    const later = names.filter((instanceId) => hanging.includes(instanceId));
-    if (later.length === 0) return all();
-    await servedBy(environment.nativeConnection, hangingQueue, [], async () => {
-      await begin(later, new ProcessClient(environment.client, hangingQueue));
-      await all();
-      // The registry knows of a wait before the instance heard so, and that word would leave a Task open once this Worker ends.
-      for (const instanceId of later) {
+      // The registry knows of a wait before the instance heard so, and that word would leave a Task open once its Worker ends. Beside an open Task a Query hangs, also where no Worker can replay.
+      for (const instanceId of names) {
         await until(`${instanceId} at rest`, async () => (await environment.client.workflow.getHandle(chains.get(instanceId)!).describe()).raw,
           ({ pendingWorkflowTask, pendingActivities }) => pendingWorkflowTask == null && (pendingActivities ?? []).length === 0);
       }
+    };
+    const later = names.filter((instanceId) => hanging.includes(instanceId));
+    if (later.length === 0) return allAtRest();
+    await servedBy(environment.nativeConnection, hangingQueue, [], async () => {
+      await begin(later, new ProcessClient(environment.client, hangingQueue));
+      await allAtRest();
     });
     // Any Temporal Signal opens a Task, also one that the instance does not know.
     if (names.includes("busy")) await environment.client.workflow.getHandle(chains.get("busy")!).signal("opensTask");
