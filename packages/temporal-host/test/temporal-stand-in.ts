@@ -42,6 +42,8 @@
  *   `handleWorkflowFailure`).
  * - A Signal is recorded without a Worker, to the Run it names, and refused as not found once that Run closed; one that no
  *   handler takes yet waits for the handler (`service/history/api/signalworkflow/api.go`; `internals.js`, `signalWorkflow`).
+ * - A Signal that a Run sends is stored after its Workflow Task, and never once that Run closed: the server drops what it had not
+ *   sent by then (`service/history/transfer_queue_active_task_executor.go`, `processSignalExecution`).
  * - In an activation Signals and Updates come before other jobs, in the order they came
  *   (`sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`, and a stable sort). Each job
  *   runs up to its first `await`; conditions are evaluated after each job and what they wake runs after the last one
@@ -1083,6 +1085,7 @@ export class TemporalStandIn {
   external(run: Run, workflowId: string, name: string, args: readonly unknown[], resolve: () => void, reject: (error: Error) => void): void {
     record(run, 1, sizeOf(args));
     this.move(`Signals of ${this.name(run.info.workflowId)}`, `${name} to ${this.name(workflowId)}`, () => {
+      if (run.status !== "RUNNING") return;
       let failed: Error | null = null;
       try { this.signal(this.known(workflowId), name, args); } catch (error) { failed = error as Error; }
       record(run, 1, 0);
