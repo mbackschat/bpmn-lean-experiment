@@ -9,7 +9,7 @@
  * Never merged.
  */
 import { beginOf, each, eventsOf, fact, orderOfSilent, proves, readNow, resultLine, runs, silentId, silentOnes, until } from "./intake-entries.ts";
-import { killedWord, orderWord, stopWord, unansweredOf, type Ended, type Pairs } from "./full-rows.ts";
+import { Sendings, killedWord, orderWord, stopWord, unansweredOf, type Ended, type Pairs } from "./full-rows.ts";
 import { World, mode, reading, rounded, setting, within } from "./intake-world.ts";
 import { spread } from "./throughput-statistics.ts";
 import { End } from "./task-rows.ts";
@@ -145,8 +145,8 @@ async function stopOf(name: string, { what, how, instances, stoodS, patienceS, w
     const messageOf = (at: number): string => `M-${String(at)}`;
     const send = async (at: number): Promise<void> => { const id = ids[at]!; await accepted(world, at % 2 === 0 ? keyedPublicationOf(messageOf(at), paid, keyOf(id)) : publicationOf(messageOf(at), paid, id)); };
     const third = Math.floor(instances / 3);
-    const sending: Promise<void>[] = [];
-    const some = (from: number, to: number): void => { for (let at = from; at < to; at += 1) sending.push(send(at)); };
+    const sendings = new Sendings();
+    const some = (from: number, to: number): void => { for (let at = from; at < to; at += 1) sendings.send(messageOf(at), () => send(at)); };
     const control = publicationOf("control", paid, orderOfSilent(0));
     if (withControl && what === "everything") { await accepted(world, control); await sleep(60_000); }
     some(0, third);
@@ -154,12 +154,12 @@ async function stopOf(name: string, { what, how, instances, stoodS, patienceS, w
     const endedMs = Date.now();
     await world.workers.halt(ended, how);
     if (what === "everything") for (const each of ["temporal", "postgresql"]) await docker(how, each);
-    if (withControl && what === "instances") sending.push(accepted(world, control));
+    if (withControl && what === "instances") sendings.send("control", () => accepted(world, control));
     await sleep(stoodS * 125);
     some(third, 2 * third);
     // A second one with the same key behind some of them.
     const behind = Array.from({ length: Math.min(5, Math.floor(third / 2)) }, (_, at) => 2 * Math.ceil(third / 2) + 2 * at);
-    for (const at of behind) sending.push(sending[at]!.then(() => accepted(world, keyedPublicationOf(`second-${String(at)}`, paid, keyOf(ids[at]!)))));
+    for (const at of behind) sendings.behind(messageOf(at), `second-${String(at)}`, () => accepted(world, keyedPublicationOf(`second-${String(at)}`, paid, keyOf(ids[at]!))));
     await sleep(Math.max(0, endedMs + stoodS * 900 - Date.now()));
     some(2 * third, instances);
     await sleep(Math.max(0, endedMs + stoodS * 1_000 - Date.now()));
@@ -177,6 +177,8 @@ async function stopOf(name: string, { what, how, instances, stoodS, patienceS, w
     const [first, second] = [ids.map((_, at) => messageOf(at)), behind.map((at) => `second-${String(at)}`)];
     await until(patienceS, async () => (await endsOf(world, [...first, ...second])).every(({ kind }) => kind !== null), 3_000);
     const [toTake, after] = [await endsOf(world, first), await endsOf(world, second)];
+    // Which one stood in the line of its key first, by that line's own history: a pair that came turned is the trial's fault, and one turned later the engine's.
+    const lines = await each(behind, 5, async (at) => ({ key: keyOf(ids[at]!), cameTurned: (await lineOf(world, keyOf(ids[at]!)))[0] !== commandWorkflowId(world.name, messageOf(at)) }));
     const wentOn = (await each(ids, 16, async (id) => (await world.client.workflow.getHandle(world.workflowIdOf(id)).describe()).status.name)).filter((status) => status === "COMPLETED").length;
     const longest = silenceMs / 1_000 + 140;
     if (withControl) await until(longest + 60, async () => (await endsOf(world, ["control"])).every(({ kind }) => kind !== null), 3_000);
@@ -186,7 +188,7 @@ async function stopOf(name: string, { what, how, instances, stoodS, patienceS, w
     const controlS = refused?.atMs == null ? null : rounded((refused.atMs - sentMs - (what === "everything" ? backMs - endedMs : 0)) / 1_000, 0);
     const unanswered = (await each(world.workers.names, 2, async (worker) => unansweredOf(await logsOf(worker, endedMs)))).flat();
     const row = { toTake, behind: after, instancesEnded: wentOn, control: refused ?? { id: "control", kind: null, code: null, silent: null }, controlS, controlFromTo: [silenceMs / 1_000, longest] as const, stoodS: rounded((resumedMs - endedMs) / 1_000, 0), leastStoodS: stoodS - 10 };
-    return { row, numbers: { what, how, messages: kindsOf(toTake), second: kindsOf(after), instancesEnded: wentOn, control: row.control, controlCountedS: controlS, controlMayBe: row.controlFromTo, stoodS: row.stoodS,
+    return { row, numbers: { what, how, messages: kindsOf(toTake), second: kindsOf(after), cameTurned: lines.filter(({ cameTurned }) => cameTurned), instancesEnded: wentOn, control: row.control, controlCountedS: controlS, controlMayBe: row.controlFromTo, stoodS: row.stoodS,
       lastAnswerAfterTheReturnS: rounded((Math.max(...toTake.map(({ atMs }) => atMs ?? Infinity)) - backMs) / 1_000, 1), afterTheReturnMs: spread(toTake.flatMap(({ atMs }) => atMs === null || atMs < backMs ? [] : [atMs - backMs])),
       answeredBeforeTheReturn: toTake.filter(({ atMs }) => atMs !== null && atMs < resumedMs).length, questionsWithoutAnswer: { byTheRooms: unanswered.filter(({ byRoom }) => byRoom).length, byCommands: unanswered.filter(({ byRoom }) => !byRoom).length } } };
   } finally {

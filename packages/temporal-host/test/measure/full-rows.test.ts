@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, orderWord, partPhase, putOffIn, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
+import { Sendings, fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, orderWord, partPhase, putOffIn, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
 import { gapsOf, runOf } from "./task-rows.ts";
 
 const data = (value: unknown) => ({ payloads: [{ data: new TextEncoder().encode(JSON.stringify(value)) }] });
@@ -80,6 +80,20 @@ test("a stop is withstood if nothing was refused or lost, and says nothing where
   for (const more of [{ toTake: [...ended(59, "committed"), ...ended(1, "refused", "no-answer")] }, { toTake: [...ended(59, "committed"), ...ended(1, null)] }, { toTake: [...ended(59, "committed"), ...ended(1, "noMatch")] },
     { behind: ended(5, "refused") }, { behind: ended(5, "committed") }, { behind: ended(5, null) }, { instancesEnded: 59 }]) assert.equal(word(more), "REFUTED", JSON.stringify(more).slice(0, 200));
   for (const more of [{ control: { ...stop.control, kind: null, code: null } }, { controlS: 20 }, { controlS: 300 }, { controlS: null }, { stoodS: 100 }, { toTake: ended(49, "committed") }]) assert.equal(word(more), "SAYS NOTHING", JSON.stringify(more).slice(0, 200));
+});
+
+test("a second Message is sent once its own first one was accepted, whatever was sent between them", async () => {
+  const [accepted, sent, sendings] = [new Map<string, () => void>(), [] as string[], new Sendings()];
+  const accept = (id: string) => (): Promise<void> => { sent.push(id); return new Promise((resolve) => { accepted.set(id, resolve); }); };
+  for (const id of ["M-0", "control", "M-1", "M-2"]) sendings.send(id, accept(id));
+  sendings.behind("M-1", "second-1", accept("second-1"));
+  for (const other of ["M-0", "control", "M-2"]) accepted.get(other)?.();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.deepEqual(sent, ["M-0", "control", "M-1", "M-2"]);
+  accepted.get("M-1")?.();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(sent.at(-1), "second-1");
+  assert.throws(() => { sendings.behind("M-9", "second-9", accept("second-9")); }, /M-9 was never sent/u);
 });
 
 test("the order of a key is refuted by one pair turned round, and says nothing where the old way turned none round", () => {

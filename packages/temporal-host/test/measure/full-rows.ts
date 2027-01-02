@@ -113,6 +113,18 @@ export const messagesWord = (told: Told, perMinute: number, minutes: number, fil
   wordOf([...whyNotFull(filled), ...(told.n < 0.9 * perMinute * minutes ? [`only ${String(told.n)} Messages`] : [])],
     [...over(told.p95Ms, 5_000, "ms for 95 % of the Messages"), ...over(told.lost, 0, "instances lost"), ...over(told.foundNobody, 0, "Messages that found nobody"), ...(told.finishedAMinute < 0.9 * perMinute ? [`${String(told.finishedAMinute)} finished a minute`] : [])]);
 
+/** What a trial sent, each under its own name, so that a second Message waits for its own first one. By its place in a list it waited for another, once one more was sent between them (2 January 2027). */
+export class Sendings {
+  readonly #of = new Map<string, Promise<void>>();
+  send(id: string, accept: () => Promise<void>): void { if (this.#of.has(id)) throw new Error(`${id} was sent already`); this.#of.set(id, accept()); }
+  behind(first: string, id: string, accept: () => Promise<void>): void {
+    const before = this.#of.get(first);
+    if (before === undefined) throw new Error(`${first} was never sent`);
+    this.send(id, () => before.then(accept));
+  }
+  async all(): Promise<void> { await Promise.all(this.#of.values()); }
+}
+
 /** One Message of V1 or V2, as its command ended, `null` while it is open. */
 export interface Ended { readonly id: string; readonly kind: string | null; readonly code: string | null; readonly silent: string | null }
 const count = (ended: readonly Ended[], of: (each: Ended) => boolean): number => ended.filter(of).length;
