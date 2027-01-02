@@ -126,7 +126,8 @@ export class WorkCompletionSubmission {
   }
 
   /**
-   * Takes an action one submission further, or answers `null` for one that was never sent and whose claim has passed on.
+   * Takes an action one submission further, or answers `null` for one that was never sent and whose claim has passed on, and for one whose
+   * instance was deleted before the answer was there.
    * A submission this process already has on its way is not sent a second time.
    */
   async advance(
@@ -178,7 +179,7 @@ export class WorkCompletionSubmission {
     { binding, result: lostBefore }: StoredWorkCompletionAction,
     locator: string,
     sendBeforeEpochMs: number,
-  ): Promise<WorkCompletionResult> {
+  ): Promise<WorkCompletionResult | null> {
     try {
       this.#active.add(binding.actionId);
       let outcome: WorkCompletionOutcomeInput["outcome"];
@@ -207,6 +208,8 @@ export class WorkCompletionSubmission {
       switch (recorded.kind) {
         case "conflict":
           throw new WorkCompletionIntegrityError("completion outcome conflicted with retained action");
+        case "notFound":
+          return null;
         case "recorded":
         case "retained":
           return requireCompletionResult(recorded.action);

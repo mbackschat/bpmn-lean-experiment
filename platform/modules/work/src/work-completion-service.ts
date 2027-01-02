@@ -86,7 +86,7 @@ export class WorkCompletionService {
         return { kind: "conflict" };
       }
       await this.options.refuseDeleted?.(retained.binding.task.hostingProcessInstanceId);
-      return submissionResult(await this.#thenDelivered(this.#submission.advanceRetained(retained)));
+      return await this.#answer(retained.binding, this.#submission.advanceRetained(retained));
     }
 
     const visible = await this.options.details.findVisibleTaskDetail(
@@ -170,10 +170,16 @@ export class WorkCompletionService {
         return { kind: "conflict" };
       case "reserved":
       case "retained":
-        return submissionResult(
-          await this.#thenDelivered(this.#submission.advance(reservation.action, visible.registration.locator)),
-        );
+        return await this.#answer(binding, this.#submission.advance(reservation.action, visible.registration.locator));
     }
+  }
+
+  /** An action whose claim has passed on is refused like a request that names a claim the actor no longer holds. */
+  async #answer({ task }: WorkCompletionBinding, submission: Promise<WorkCompletionResult | null>): Promise<WorkCompletionServiceResult> {
+    const result = await this.#thenDelivered(submission);
+    if (result !== null) return { kind: "result", result };
+    await this.options.refuseDeleted?.(task.hostingProcessInstanceId);
+    return { kind: "conflict" };
   }
 
   /** What `submission` comes to, after one delivery of all its events: while the history's file is locked, each delivery holds up the whole local server. */
@@ -237,11 +243,6 @@ export class WorkCompletionService {
 function mayCompleteEmpty(means: PublicEmptyCompletion | undefined, shownVersion: string | undefined): boolean {
   if (means?.kind === "refused" || means?.kind === "missing") return false;
   return shownVersion === undefined || (means?.kind === "takesOver" && means.version === shownVersion);
-}
-
-/** An action whose claim has passed on is refused like a request that names a claim the actor no longer holds. */
-function submissionResult(result: WorkCompletionResult | null): WorkCompletionServiceResult {
-  return result === null ? { kind: "conflict" } : { kind: "result", result };
 }
 
 function referenceForVisible(

@@ -38,6 +38,22 @@ test("a repeated action on a task of a deleted instance is told so, and only to 
   for (const ask of ways(serviceFor("somebody else"))) assert.deepEqual(await ask(), { kind: "notFound" });
 });
 
+test("a person whose instance was deleted while the engine was still asked is told so", async () => {
+  let asked = 0;
+  const binding = completionBinding("completion");
+  const service = new WorkMutationService({
+    work: {} as never, details: {} as never, actors: { resolveActor: () => ({ id: binding.actorId, groups: [] }) }, operationsAuthorization: { decide: () => OperationsAuthorizationDecision.Permitted },
+    repository: {
+      getCompletionAction: async () => ({ binding, state: "indeterminate", result: null }), getProcessRegistration: async () => ({ locator: "locator" }),
+      beginCompletionSubmission: async () => ({ kind: "acquired", action: { binding, state: "submitting", result: null } }), recordCompletionOutcome: async () => ({ kind: "notFound" }),
+    } as never,
+    gateway: { completeWork: async () => { throw new Error("no answer"); } } as never, outbox: { reconcileAll: async () => undefined }, auditEvents: { create: (event: object) => event } as never, reportFailure: () => undefined,
+    refuseDeleted: async () => { asked += 1; if (asked === 2) throw error; },
+  });
+  await assert.rejects(service.completeTask("completion", completion), error);
+  assert.equal(await service.recoverCompletion("completion"), null, "nothing is left to do for the recovery");
+});
+
 test("every question about a task of a deleted instance is answered with when that was deleted and after how many days", async () => {
   const { reporter: reportInternalFailure, reports } = recordingInternalFailures();
   const refuse = async () => { throw error; };

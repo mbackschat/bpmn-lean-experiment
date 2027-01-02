@@ -455,9 +455,10 @@ export class PostgresqlWorkRepository {
     const binding = snapshotCompletionBinding(input.binding);
     validateCompletionOutcome(input, binding);
     return await this.runtime.transaction(async (session) => {
+      // An entry about a deleted instance would be deleted before it is copied, and the copy, which goes by the numbers, would stand still for everybody.
+      if (await isInstanceDeleted(session, binding.task.hostingProcessInstanceId)) return { kind: "notFound" };
       const observed = await readCompletion(session, binding.actionId, false);
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
-      // A deleted instance is no reason to refuse the answer: without it the action would keep the data of the instance for good.
       const claim = await lockStoredClaim(session, binding.task);
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };

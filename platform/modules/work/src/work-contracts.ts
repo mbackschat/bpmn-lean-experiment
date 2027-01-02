@@ -242,6 +242,8 @@ export type WorkCompletionOutcomeInput =
 export type WorkCompletionOutcomeResult =
   | DeepReadonly<{ kind: "recorded"; action: StoredWorkCompletionAction }>
   | DeepReadonly<{ kind: "retained"; action: StoredWorkCompletionAction }>
+  /** The data of the instance was deleted or is about to be, so nothing was stored. */
+  | DeepReadonly<{ kind: "notFound" }>
   | DeepReadonly<{ kind: "conflict" }>;
 
 export type WorkAuditOutboxItem = DeepReadonly<{
