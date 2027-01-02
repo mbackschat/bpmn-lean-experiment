@@ -4,7 +4,7 @@
 # READING line says so. The commands follow Temporal's own sample (temporalio/samples-server, compose/, MIT), read on 2027-01-01.
 set -euo pipefail
 
-postgresql=postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382
+postgresql=postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
 server=temporalio/server:1.31.2@sha256:b5ecdb8282bededae2a10c36e8d862e27d0bc2d247fc73c5416025997ab4a1da
 tools=temporalio/admin-tools:1.31.2@sha256:dbc5fcd6ee8f0f4d808bf765af9a87dea9d8a283abfdcfbd2fc148496ba66107
 development=temporalio/temporal:1.8.1@sha256:59561b9ef060eaeb1f46cb6a1842d6cbdd8a393eb3b6d315ecef5fe2f0b1d7a6
@@ -49,7 +49,7 @@ durable() {
 docker pull --quiet "$tools"
 if durable; then
   echo "STORE=postgresql" >> "$GITHUB_ENV"
-  echo "READING the store is PostgreSQL 18.4, the server Temporal 1.31.2 with 128 history shards"
+  echo "READING the store is PostgreSQL 18.7, the server Temporal 1.31.2 with 128 history shards"
 else
   docker logs --tail 40 temporal || true
   docker logs --tail 20 postgresql || true
