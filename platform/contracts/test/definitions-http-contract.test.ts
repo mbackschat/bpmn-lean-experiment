@@ -298,6 +298,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "scheduleNotInForce",
     "noDiagram",
     "deletionNotAvailable",
+    "instanceDeleted",
     "notSignedIn",
     "personChanged",
     "personNotNamed",
@@ -334,6 +335,7 @@ test("legacy Definition, Schedule, and Search sets reject every later route code
     PublicApiErrorCode.ScheduleIdTaken,
     PublicApiErrorCode.ScheduleNotInForce,
     PublicApiErrorCode.NoDiagram,
+    PublicApiErrorCode.InstanceDeleted,
   ];
   for (const route of legacyRoutes) {
     for (const code of laterRouteCodes) {
@@ -361,12 +363,12 @@ test("a pending version is named beside the message, and in the list of versions
   for (const pending of [[], [3]]) assert.throws(() => decodeDefinitionVersionListResponse({ processId: "Order", versions: [], pending }), TypeError);
 });
 
-test("a start tells besides that its outcome is open, that the engine keeps failing at it, or that it waits for an operator, and a planned date tells the last", () => {
-  const { StartFailing, StartUndecided, OperatorNeeded } = PublicApiErrorCode;
-  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, StartFailing, StartUndecided, OperatorNeeded]);
-  assert.deepEqual(MessageStartApiErrorCodes, [...legacyErrorCodes, StartUndecided, OperatorNeeded]);
+test("a start tells besides that its outcome is open, that the engine keeps failing at it, that it waits for an operator, or that its instance was deleted, and a planned date tells the last", () => {
+  const { StartFailing, StartUndecided, OperatorNeeded, InstanceDeleted } = PublicApiErrorCode;
+  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, StartFailing, StartUndecided, OperatorNeeded, InstanceDeleted]);
+  assert.deepEqual(MessageStartApiErrorCodes, [...legacyErrorCodes, StartUndecided, OperatorNeeded, InstanceDeleted]);
   assert.deepEqual(DefinitionScheduleApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.Forbidden, OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce]);
-  for (const code of [StartFailing, StartUndecided, OperatorNeeded]) {
+  for (const code of [StartFailing, StartUndecided, OperatorNeeded, InstanceDeleted]) {
     const answer = { error: { code, message: "The outcome is open." } };
     assert.deepEqual(decodePublicApiErrorResponse(answer, DefinitionStartApiErrorCodes), answer);
   }

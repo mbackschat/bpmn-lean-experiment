@@ -81,7 +81,8 @@ export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
   !sentBefore && (cause instanceof NotAdmittedError || (cause instanceof DefinitionApiError && (cause.status < 500 || refusesSubmission(cause, false))));
 
 /** Whether an error answer says that the ID is used up, which every further sending under it is told too. */
-export const isTaken = (cause: unknown): boolean => cause instanceof DefinitionApiError && cause.status === 409 && cause.code === PublicApiErrorCode.Conflict;
+export const isTaken = (cause: unknown): boolean => cause instanceof DefinitionApiError &&
+  (cause.status === 409 && cause.code === PublicApiErrorCode.Conflict || cause.code === PublicApiErrorCode.InstanceDeleted);
 
 /**
  * What the tab keeps for the one `person` of the page; nothing where the browser refuses it, which some do with an exception. Before

@@ -271,6 +271,47 @@ if (baseUrl === undefined) {
     assert.deepEqual(rows.map((row) => ({ ...row })), [{ state: "reserved", workflow_id: workflowId }]);
   });
 
+  test("the notes of deleted instances keep their starts from being confirmed, listed or taken up again", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const messages = new PostgresqlMessageStartPublicationRepository(runtime);
+    const source = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const planned = scheduleRecord(stored, "schedule-deleted", "planned");
+    await storeStartedSchedule(new PostgresqlDefinitionScheduleRepository(runtime), planned);
+    const published = messageRecord(stored, "message-deleted", "published");
+    await messages.reserve(published);
+    await storeAcceptedMessage(messages, published.publicationId);
+    for (const id of ["planned", "published"]) await confirmed.confirm(confirmedPublication(id, stored), null, { person: "anna" });
+    await confirmed.reserveDirect(directReservation("direct", stored));
+    const note = async (id: string, set: string) =>
+      await runtime.query({ text: `UPDATE bpmn_platform.confirmed_process_instances SET ${set} WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
+    const deletion = { deletedAtEpochMs: Date.UTC(2027, 4, 3), days: 90 };
+    const deleted = `state = 'deleted', operate_pending = false, work_pending = false, deleted_at_epoch_ms = ${String(deletion.deletedAtEpochMs)}, deleted_after_days = 90`;
+    for (const refused of [
+      "state = 'deleted', operate_pending = false, work_pending = false", "deleted_at_epoch_ms = 1, deleted_after_days = 90",
+      "state = 'deleted', deleted_at_epoch_ms = 1, deleted_after_days = 90",
+    ]) await assert.rejects(note("planned", refused), { code: "23514" });
+    await assert.rejects(note("direct", "direct_intent_json = NULL, direct_start_command = NULL"), { code: "23514" });
+    for (const id of ["planned", "published", "direct"]) await note(id, deleted);
+    await note("direct", "direct_intent_json = NULL, direct_start_command = NULL");
+    await note("published", "starter_kind = NULL, started_by = NULL");
+
+    for (const family of [DefinitionsRecoveryFamily.ConfirmedRegistration, DefinitionsRecoveryFamily.DirectStart, DefinitionsRecoveryFamily.Schedule]) {
+      assert.deepEqual(await decoded(source, family), [], family);
+    }
+    const ids = ["planned", "published", "direct", "unknown"];
+    assert.deepEqual(await confirmed.recordedInstances(ids), { recorded: new Set(ids.slice(0, 3)), open: new Set() });
+    assert.deepEqual(await confirmed.startersOf(ids, (error) => { throw error; }), new Map());
+    for (const list of [confirmed.listConfirmed.bind(confirmed), confirmed.listForReconciliation.bind(confirmed)]) assert.deepEqual(await list((error) => { throw error; }), []);
+    for (const id of ids.slice(0, 3)) assert.deepEqual([(await confirmed.get(id))?.state, (await confirmed.get(id))?.deletion], ["deleted", deletion]);
+    const again = async (id: string) => await confirmed.confirm(confirmedPublication(id, stored));
+    for (const id of ids.slice(0, 3)) assert.deepEqual([(await again(id)).inserted, (await again(id)).record.state], [false, "deleted"]);
+    const { rows } = await runtime.query({ text: "SELECT process_instance_id, deleted_at_epoch_ms::text, deleted_after_days FROM bpmn_platform.deleted_instances ORDER BY process_instance_id" });
+    assert.deepEqual(rows.map((row) => [Buffer.from(row.process_instance_id as Uint8Array).toString(), row.deleted_at_epoch_ms, row.deleted_after_days]),
+      ["direct", "planned", "published"].map((id) => [id, String(deletion.deletedAtEpochMs), 90]));
+  });
+
   test("discovers a process once while any of its versions has no recorded engine answer", async () => {
     await resetDatabase(runtime);
     const first = await seedDefinition(runtime, artifacts);

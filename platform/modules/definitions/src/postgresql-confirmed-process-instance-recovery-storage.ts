@@ -1,8 +1,5 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import {
-  ConfirmedProcessInstanceState,
-} from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
@@ -11,11 +8,12 @@ import type {
 import {
   encodeDirectIntent,
   encodePublicInstance,
+  holdsStart,
   requireOwnInstance,
   sameConfirmedRecord,
-  samePublication,
   snapshotConfirmedPublication,
   starterMember,
+  wasConfirmed,
 } from "./confirmed-process-instance-values.js";
 import {
   decodePostgresqlConfirmedProcessInstanceRecord,
@@ -110,10 +108,8 @@ export async function confirmProcessInstanceForRecovery(
   );
   if (
     retained === null ||
-    retained.state !== ConfirmedProcessInstanceState.Confirmed ||
-    retained.intent !== null ||
-    retained.startCommandBytes !== null ||
-    !samePublication(retained, publication)
+    !wasConfirmed(retained.state) ||
+    !holdsStart(retained, { ...publication, intent: null, startCommandBytes: null })
   ) {
     throw new TypeError("recovery confirmation conflicts with retained identity");
   }

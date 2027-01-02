@@ -1,0 +1,21 @@
+/** When the data of an ended instance was deleted, and for how many days after its end its version keeps one. */
+export type InstanceDeletion = Readonly<{ deletedAtEpochMs: number; days: number }>;
+
+/** The instance ended and its data was deleted. The note of it keeps its identity used up, so that nothing begins a second one under it. */
+export class InstanceDeletedError extends Error {
+  readonly processInstanceId: string;
+  readonly deletion: InstanceDeletion;
+
+  constructor(processInstanceId: string, deletion: InstanceDeletion) {
+    super(`Process instance ${processInstanceId} was deleted after its end`);
+    this.name = "InstanceDeletedError";
+    this.processInstanceId = processInstanceId;
+    this.deletion = { ...deletion };
+  }
+}
+
+/** What a request is told of a deleted instance, which `subject` names at the beginning of the sentence. */
+export function deletedInstanceWords(subject: string, { deletion: { deletedAtEpochMs, days } }: InstanceDeletedError): string {
+  return `${subject} had ended, and its data was deleted on ${new Date(deletedAtEpochMs).toISOString().slice(0, 10)} (UTC). ` +
+    `Ended instances of its version are kept for ${days} ${days === 1 ? "day" : "days"}.`;
+}

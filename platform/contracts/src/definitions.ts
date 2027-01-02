@@ -178,6 +178,8 @@ export const PublicApiErrorCode = {
   NoDiagram: "noDiagram",
   /** This installation cannot delete ended instances, so nobody can turn that on. Nothing was changed. */
   DeletionNotAvailable: "deletionNotAvailable",
+  /** The instance had ended and its data was deleted. Nothing was done, and its identity stays used up. */
+  InstanceDeleted: "instanceDeleted",
   /** Nobody is signed in, or the request did not come through the gateway. Nothing was read or done. */
   NotSignedIn: "notSignedIn",
   /** Another person is signed in than the page was opened for. Nothing was done. */
@@ -218,9 +220,11 @@ export const LegacyPublicApiErrorCodes = [
  * `operatorNeeded`: this request started no instance, and none will be before whoever runs the platform acts. It is a 503 without
  * `Retry-After`, because waiting ends nothing. The message says what was then looked up: that the start is stored, so that the platform sends
  * it later by itself and another `startId` would give a second instance; that neither the platform nor the engine knows it; or that an earlier request may have begun it.
+ *
+ * `instanceDeleted` is a 410: this start once gave an instance, whose data was deleted some days after its end. Nothing was started, and only another `startId` starts one.
  */
 export const DefinitionStartApiErrorCodes = [
-  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided, PublicApiErrorCode.OperatorNeeded,
+  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided, PublicApiErrorCode.OperatorNeeded, PublicApiErrorCode.InstanceDeleted,
 ] as const;
 
 /** The pause before a start answered with `startUndecided` is repeated, in seconds: the `Retry-After` of that answer. */

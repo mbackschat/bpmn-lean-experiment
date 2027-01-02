@@ -528,6 +528,7 @@ function namedTimerStart({ startCapabilities: { timerStarts: [timerStart] } }: D
 function answersByItself(held: ConfirmedProcessInstanceRecord, startCommandBytes: Uint8Array): boolean {
   switch (held.state) {
     case ConfirmedProcessInstanceState.Confirmed:
+    case ConfirmedProcessInstanceState.Deleted:
       return true;
     case ConfirmedProcessInstanceState.Reserved:
     case ConfirmedProcessInstanceState.Starting:

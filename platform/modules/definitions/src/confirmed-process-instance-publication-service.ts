@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, InstanceDeletedError } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
@@ -22,7 +22,7 @@ import type {
   DirectProcessInstanceReservation,
   InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
-import { isOtherPerson, isStarterLost, operatePublication, sameIntent, sameStart, starterMember } from "./confirmed-process-instance-values.js";
+import { isOtherPerson, isStarterLost, operatePublication, requireNotDeleted, sameIntent, sameStart, starterMember, wasConfirmed } from "./confirmed-process-instance-values.js";
 import type { UnsentStarts } from "./unsent-starts.js";
 
 export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
@@ -89,9 +89,9 @@ export class ConfirmedProcessInstancePublicationService {
     return started.record;
   }
 
-  /** Lets the start be tried again if `error` left its row `reserved`, as a locked database does; the two errors that end a row do not. */
+  /** Lets the start be tried again if `error` left its row `reserved`, as a locked database does; the errors that end a row or find its instance deleted do not. */
   #keepUnsent(processInstanceId: string, error: unknown): void {
-    if (error instanceof ConfirmedProcessInstanceIntegrityError || error instanceof ConfirmedProcessInstanceRefusedError) return;
+    if (error instanceof ConfirmedProcessInstanceIntegrityError || error instanceof ConfirmedProcessInstanceRefusedError || error instanceof InstanceDeletedError) return;
     this.#unsent?.add(processInstanceId);
   }
 
@@ -101,7 +101,7 @@ export class ConfirmedProcessInstancePublicationService {
     host: DirectProcessInstanceHost,
   ): Promise<ConfirmedProcessInstanceRecord | Readonly<{ record: ConfirmedProcessInstanceRecord; unready: unknown }>> {
     const snapshot = snapshotDirectReservation(reservation);
-    let record = (await this.#repository.reserveDirect(snapshot)).record;
+    let record = requireNotDeleted((await this.#repository.reserveDirect(snapshot)).record);
     if (isOtherPerson(record.starter, snapshot.starter)) {
       throw new ConfirmedProcessInstanceIntegrityError(record.instance.processInstanceId, "another person reserved the same start first");
     }
@@ -193,10 +193,11 @@ export class ConfirmedProcessInstancePublicationService {
         );
       case ConfirmedProcessInstanceState.AddressTaken:
         throw addressTaken(record);
+      case ConfirmedProcessInstanceState.Deleted:
       case ConfirmedProcessInstanceState.Reserved:
       case ConfirmedProcessInstanceState.Starting:
       case ConfirmedProcessInstanceState.Indeterminate:
-        return record;
+        return requireNotDeleted(record);
       default:
         return assertNever(record.state);
     }
@@ -220,7 +221,7 @@ export class ConfirmedProcessInstancePublicationService {
       } catch (error: unknown) {
         // Another request stored its start there meanwhile.
         const stored = await this.#repository.get(processInstanceId);
-        if (error instanceof ConfirmedProcessInstanceIntegrityError && stored !== null) return stored.state === ConfirmedProcessInstanceState.Confirmed;
+        if (error instanceof ConfirmedProcessInstanceIntegrityError && stored !== null) return wasConfirmed(stored.state);
         throw error;
       }
       await this.#deliver(record);
@@ -228,7 +229,7 @@ export class ConfirmedProcessInstancePublicationService {
       const taken = await this.#repository.takeOver(held, { ...exact, intent, startCommandBytes: null, ...starterMember(starterOf(held, intent) ?? starter) });
       if (taken === null) return false;
       await this.#deliver(taken);
-    } else if (held.state === ConfirmedProcessInstanceState.Confirmed) {
+    } else if (wasConfirmed(held.state)) {
       await this.#deliverPending(held);
     } else {
       return false;
@@ -271,15 +272,15 @@ export class ConfirmedProcessInstancePublicationService {
     }
   }
 
-  /** The start or publication stored under `processInstanceId`, whatever its state. */
+  /** The start or publication stored under `processInstanceId`, whatever its state; one of a deleted instance throws `InstanceDeletedError`. */
   async find(processInstanceId: string): Promise<ConfirmedProcessInstanceRecord | null> {
-    return await this.#repository.get(processInstanceId);
+    return requireNotDeleted(await this.#repository.get(processInstanceId));
   }
 
-  /** Reports only an exact durable confirmation, never host-derived evidence. */
+  /** Reports only an exact durable confirmation, never host-derived evidence. One of a deleted instance stays. */
   async isConfirmed(processInstanceId: string): Promise<boolean> {
-    return (await this.#repository.get(processInstanceId))?.state ===
-      ConfirmedProcessInstanceState.Confirmed;
+    const record = await this.#repository.get(processInstanceId);
+    return record !== null && wasConfirmed(record.state);
   }
 
   /**
@@ -492,6 +493,7 @@ export class ConfirmedProcessInstancePublicationService {
         case ConfirmedProcessInstanceState.Confirmed:
         case ConfirmedProcessInstanceState.IntegrityFailure:
         case ConfirmedProcessInstanceState.AddressTaken:
+        case ConfirmedProcessInstanceState.Deleted:
           throw new ConfirmedProcessInstanceIntegrityError(
             current.instance.processInstanceId,
             `the outcome ${target} meets the durable state ${current.state}`,
@@ -507,6 +509,8 @@ export class ConfirmedProcessInstancePublicationService {
     businessKey?: string,
   ): Promise<PublicProcessInstanceIdentity> {
     let record = initial;
+    // Its lists had it before it ended, and take nothing back of a deleted one.
+    if (record.state === ConfirmedProcessInstanceState.Deleted) return structuredClone(record.instance);
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
       throw new ConfirmedProcessInstanceIntegrityError(
         record.instance.processInstanceId,

@@ -84,6 +84,7 @@ export class PostgresqlDirectStartRecoveryStep {
       case ConfirmedProcessInstanceState.Confirmed:
       case ConfirmedProcessInstanceState.IntegrityFailure:
       case ConfirmedProcessInstanceState.AddressTaken:
+      case ConfirmedProcessInstanceState.Deleted:
         return completeWithoutDatabaseChange();
       default:
         return assertNever(record.state);

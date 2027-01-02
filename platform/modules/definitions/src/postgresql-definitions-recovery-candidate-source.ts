@@ -151,7 +151,7 @@ function recoveryPopulation(
                 SELECT 1
                 FROM bpmn_platform.confirmed_process_instances AS confirmed
                 WHERE confirmed.process_instance_id = schedule.process_instance_id
-                  AND confirmed.state = 'confirmed'
+                  AND confirmed.state IN ('confirmed', 'deleted')
               )
             )
           )

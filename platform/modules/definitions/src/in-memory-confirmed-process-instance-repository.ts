@@ -14,13 +14,11 @@ import type {
   InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
+  holdsStart,
   requireAllowedTransition,
   requireDirectEvidence,
   sameConfirmedRecord,
-  sameIntent,
-  samePublication,
   sameStart,
-  sameStartCommandBytes,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
@@ -162,11 +160,7 @@ export class InMemoryConfirmedProcessInstanceRepository
     requireDirectEvidence(intent, startCommandBytes, state);
     const existing = this.#records.get(exact.instance.processInstanceId);
     if (existing !== undefined) {
-      if (
-        !samePublication(existing, exact) ||
-        !sameIntent(existing.intent, intent) ||
-        !sameStartCommandBytes(existing.startCommandBytes, startCommandBytes)
-      ) {
+      if (!holdsStart(existing, { ...exact, intent, startCommandBytes })) {
         throw new ConfirmedProcessInstanceIntegrityError(
           exact.instance.processInstanceId,
         );

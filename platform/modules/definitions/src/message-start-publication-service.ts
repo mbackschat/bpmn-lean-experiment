@@ -104,8 +104,18 @@ export class MessageStartPublicationService {
     }
   }
 
+  /**
+   * The stored publication; that of a deleted instance throws, whether it is still stored or not. The note of the instance is read after it, because
+   * the note is there before the publication goes: without both, a repeat would be a first request.
+   */
+  async #stored(publicationId: string): Promise<MessageStartPublicationRecord | null> {
+    const record = await this.#dependencies.publications.get(publicationId);
+    await this.#dependencies.confirmedInstances.find(messageStartPrivateIdentity(publicationId, this.#dependencies.identities).processInstanceId);
+    return record;
+  }
+
   async #put(publicationId: string, request: AskedStart): Promise<PutMessageStartPublicationResult> {
-    const previous = await this.#dependencies.publications.get(publicationId);
+    const previous = await this.#stored(publicationId);
     if (previous !== null) {
       return { created: false, publication: await this.#answer(previous, request) };
     }
@@ -162,7 +172,7 @@ export class MessageStartPublicationService {
   async get(publicationId: string): Promise<MessageStartPublication | null> {
     requirePublicationId(publicationId);
     const wasUnderWay = this.#underWay.has(publicationId);
-    const record = await this.#dependencies.publications.get(publicationId);
+    const record = await this.#stored(publicationId);
     if (record === null && (wasUnderWay || this.#underWay.has(publicationId))) throw new MessageStartPublicationUnderWayError();
     if (record === null || record.state === MessageStartPublicationState.AddressTaken) return null;
     try {
