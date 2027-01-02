@@ -178,9 +178,10 @@ if (baseUrl === undefined) {
     } finally {
       await ask("DROP FUNCTION bpmn_platform.refuses_change() CASCADE");
     }
+    // The last turn rests for a minute, so the first of these two decides and the second clears only once that is over.
     for (let turns = 0; turns < 2; turns += 1) {
-      await worker().turn();
       await hourLater();
+      await worker().turn();
     }
     assert.deepEqual(await left(), []);
   });

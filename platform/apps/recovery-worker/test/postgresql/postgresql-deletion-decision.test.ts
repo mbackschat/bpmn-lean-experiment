@@ -268,7 +268,6 @@ if (baseUrl === undefined) {
     await unchecked("UPDATE bpmn_platform.audit_work_events SET hosting_process_instance_id = 'other'::bytea WHERE ordinal = 77776");
     assert.deepEqual(await decide(), { deleted: 0, heldBack: 1 });
     assert.deepEqual(await states("held"), [`${stays} entriesDisagree`]);
-    for (const table of ["work_audit_outbox", "audit_work_events"]) await unchecked(`DELETE FROM bpmn_platform.${table}`);
   });
 
   /** The rows that the steps of a plan looked at in the instances of both lists. */

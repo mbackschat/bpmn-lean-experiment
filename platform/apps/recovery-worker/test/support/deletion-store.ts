@@ -23,7 +23,7 @@ export function deletionStore(runtime: PostgresqlRuntime) {
   };
   const empty = async () => {
     await ask(emptyTables);
-    for (const table of ["definition_history_days", "operate_history_deletion_changes", "confirmed_process_instances", "operate_instance_releases", "operate_history_deletion_rest", "operate_deleted_instances", "action_history_marks", "operate_sent_commands"]) await unchecked(`DELETE FROM bpmn_platform.${table}`);
+    for (const table of ["definition_history_days", "operate_history_deletion_changes", "confirmed_process_instances", "operate_instance_releases", "operate_history_deletion_rest", "operate_deleted_instances", "action_history_marks", "operate_sent_commands", "audit_work_events", "audit_incident_events"]) await unchecked(`DELETE FROM bpmn_platform.${table}`);
   };
   /** Turns the deletion on since `hours`, or off. */
   const set = async (isOn: boolean, defaultDays: number | null = null, hours = 1) => {
