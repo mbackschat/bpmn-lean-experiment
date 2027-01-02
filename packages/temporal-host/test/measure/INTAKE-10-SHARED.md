@@ -1,0 +1,20 @@
+# One Worker for everything: limits before the run
+
+2 January 2027, written before any of these courses ran. In the courses of INTAKE-9 the parts always answered in 30 ms. In the product one Worker process serves the instances, the parts and the commands, so a stop holds them together. Here one line of turns serves all: each Workflow Task of an instance, a part, a command or a room is one turn, and so is each question that is answered. The part, command and room Workflows are the real ones; the instances are stubs that keep an entry in a part as an instance does: a new wait is stored there and confirmed, and when it ends its entry is removed. Each Message is taken by one instance, which then ends. So in each second ten waits begin, ten Messages are sent and ten waits end, over 20 names. Waits begin 60 s before their Message. An Activity does not go on while the Worker stands, though its time does.
+
+**The use** is what a course without a stop and with a Worker that is never busy needs in turns for a second, divided by the turns that the Worker has. It is read first, once for one instance that may match and once for three, and both ways below get the same Worker.
+
+| Way | What happens to a look that a part does not answer |
+|---|---|
+| D, `gives way` | As version 8: the look gives way, comes again, and the command begins anew |
+| D 7, `left` | One question for the ten seconds that the server keeps it, in 24 places that nobody has to give up. Who has no place or no question to join within a quarter of a second, or hears nothing, leaves the look at the part as a stored word |
+
+**The lines are those of INTAKE-9**, for 10 Messages a second over 240 s and a stop from second 30 to 50:
+
+1. Open Messages fall in each whole minute after the return (seconds 50, 110, 170, 230), or are at most five above their number before the stop.
+2. None sent before the return is open at second 170. Judged at 50 and 75 % only, as the jam needs 180 s at 90 % even without any waste.
+3. Beside 1,000 silent instances, met at ten a second, 95 % of five healthy Messages a second take at most 1.2 times and 500 ms longer than without them.
+
+Besides, in every course each Message is taken exactly once.
+
+**D 7 is left out** if D meets lines 1 and 2 without it at 50, 75 and 90 %, with one instance that may match and with three. **The design is handed back** if D with D 7 misses a line. I expect D without it to miss the first line at 75 %.

@@ -170,8 +170,17 @@ type Heard = readonly (readonly [instance: string, answer: AskAnswer])[];
 /** An instance at which a word is to be left. `isTroubled`: Temporal shows a Task of it that nobody has done for five seconds, so one more word would help nobody. */
 export interface Target { readonly instance: string; readonly isTroubled: boolean }
 
+/** A look that a part did not answer as a question, left there as a stored word; its answer comes in pieces that one Signal can carry. */
+export interface LookMessage { readonly from: string; readonly id: string; readonly look: Look }
+export interface LookedMessage { readonly id: string; readonly at: number; readonly of: number; readonly answer: LookAnswer }
+/** What parts answered to a command's stored looks, `null` for one that is not there; each counts for one look. `before` are the counts of its last look (rule 8). */
+export interface Looked { readonly answers: readonly (readonly [part: string, answer: LookAnswer | null])[]; readonly before: readonly (readonly [part: string, puts: number])[] }
+
 export interface CommandArgs {
   readonly asks?: AsksBy;
+  /** A look is listened to for as long as the server keeps it, never gives way and is left at its part where no answer came. */
+  readonly leavesLooks?: boolean;
+  readonly looked?: Looked;
   /** What instances answered to stored words. */
   readonly heard?: Heard;
   readonly population: string;
@@ -209,7 +218,9 @@ export const stillTriedMs = 120_000;
 export interface CommandOutcome { readonly kind: string; readonly code: string | null; /** The instance that did not answer. */ readonly silent?: string; readonly effort: Effort; readonly turnMs: number; readonly findMs: number; readonly deliverMs: number }
 
 export type Found =
-  | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
+  | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly target: Target; readonly effort: Effort }
+  /** These parts did not answer a look, so it is left there. */
+  | { readonly kind: "look"; readonly parts: readonly string[]; readonly heard: Heard; readonly looked: Looked; readonly effort: Effort }
   | { readonly kind: "none" | "several"; readonly effort: Effort }
   /** One entry alone may match, and every part said so of one moment: the Message itself may go. */
   | { readonly kind: "only"; readonly target: Target; readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly heard: Heard; readonly effort: Effort }
@@ -257,6 +268,8 @@ export interface RoomArgs {
 }
 
 export const entriesSignal = defineSignal<[EntriesMessage]>("intakeEntries");
+export const leftLookSignal = defineSignal<[LookMessage]>("intakeLeftLook");
+export const lookedSignal = defineSignal<[LookedMessage]>("intakeLooked");
 export const looksSignal = defineSignal<[count: number]>("intakeLooks");
 export const storedSignal = defineSignal<[ids: readonly PutId[]]>("intakeStored");
 export const wantSignal = defineSignal<[command: string]>("intakeWant");

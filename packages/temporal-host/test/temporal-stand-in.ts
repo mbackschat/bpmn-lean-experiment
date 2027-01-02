@@ -343,6 +343,8 @@ export interface StandInOptions {
   readonly clock?: () => number;
   /** How many Signals the server takes in one Run, 10,000 by default (`history.maximumSignalsPerExecution`). */
   readonly signalsOfARun?: number;
+  /** The turn of its Worker that a Workflow Task waits for; what comes for the Run meanwhile is done in the same one. Without it each is done at once. */
+  readonly turnOf?: (workflowId: string, type: string) => Promise<void>;
   /** Told what every request brought, by its label without a number, before its answer can be lost. */
   readonly heard?: (request: string, value: unknown) => void;
 }
@@ -398,6 +400,8 @@ export class TemporalStandIn {
   private readonly broken = new Map<string, Error>();
   /** The typed detail with which the service says that it holds no such Workflow. */
   private missing: readonly Uint8Array[] = [detailOf(grpc.notFound, "NotFoundFailure", new Uint8Array())];
+  /** The Runs whose Workflow Task waits for a turn of its Worker. */
+  private readonly inLine = new Set<Run>();
   /** What waits on each Task Queue no Worker polls. */
   private readonly unpolled = new Map<string, (() => void)[]>();
   private readonly options: StandInOptions;
@@ -878,7 +882,16 @@ export class TemporalStandIn {
   /** A Workflow Task of `run`, if none waits for its Worker. */
   private schedule(run: Run): void {
     const label = `task ${this.name(run.info.workflowId)}`;
-    if (this.moves.some((move) => move.actor === label)) return;
+    if (this.moves.some((move) => move.actor === label) || this.inLine.has(run)) return;
+    const { turnOf } = this.options;
+    if (turnOf !== undefined) {
+      this.inLine.add(run);
+      void acting.run({ temporal: this, run: null, actor: label, scope: null }, () => turnOf(run.info.workflowId, run.type)).then(() => { this.inLine.delete(run); this.task(run, label); });
+      return;
+    }
+    this.task(run, label);
+  }
+  private task(run: Run, label: string): void {
     this.move(label, label, async (move) => {
       if (run.status !== "RUNNING" || (run.begun && run.jobs.length === 0)) return;
       if (this.scheduler.suggests(move)) {

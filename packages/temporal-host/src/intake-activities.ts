@@ -271,6 +271,20 @@ export class Turns<Item, All, One> {
     });
   }
 
+  /** As `look`, but one that is not sent within `soonMs` leaves the line; one that is sent hears whatever comes of it. */
+  async lookSoon(look: Item, soonMs: number): Promise<Heard<One>> {
+    let own: Waiting<Item, One> | undefined;
+    const answer = new Promise<Heard<One>>((heard, fail) => { own = { look, heard, fail }; this.#waiting.push(own); });
+    answer.catch(() => undefined);
+    if (!this.#isAsking) void this.#ask();
+    try { return await orLater(Date.now() + soonMs, answer); } catch (error) {
+      const at = own === undefined ? -1 : this.#waiting.indexOf(own);
+      if (at < 0) return await answer;
+      this.#waiting.splice(at, 1);
+      throw error;
+    }
+  }
+
   async #ask(): Promise<void> {
     this.#isAsking = true;
     while (this.#waiting.length > 0) {
@@ -300,6 +314,9 @@ export class Line extends Turns<Look, LooksAnswer, Shared> {
 const slowPartMs = Number(process.env["INTAKE_SLOW_PART_MS"] ?? 0);
 const slowPart = async (left: AbortSignal): Promise<void> => { if (slowPartMs > 0) await Promise.race([sleep(slowPartMs), new Promise((resolve) => { left.addEventListener("abort", resolve); })]); };
 const linesTo = new Map<string, Line>();
+/** The lines of those that leave a look that nobody answers, and their places, where nobody gives way. */
+const plainLinesTo = new Map<string, Line>();
+const plainPartPlaces = new Places(questionPlaces, 4, false);
 
 type Ask = readonly [name: string, publication: Wire];
 type Asks = Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>;
@@ -354,6 +371,23 @@ class Search {
   readonly #places: Kind;
   constructor(client: Client, isCured: boolean, sharesAsks: boolean, asks: AsksBy = AsksBy.Places) {
     [this.#client, this.#isCured, this.#sharesAsks, this.#places] = [client, isCured, isCured && sharesAsks, asks === AsksBy.Places ? askPlaces : { quick: free, patient: free }];
+  }
+  /** The parts that did not answer a look, and what others answered meanwhile; `null` where looks are made as in version 8. */
+  readonly left = new Set<string>();
+  readonly answered = new Map<string, LookAnswer | null>();
+  leaves: Map<string, LookAnswer | null> | null = null;
+  async #plainLook(id: string, look: Look): Promise<Shared> {
+    const given = this.leaves!;
+    const held = given.get(id);
+    if (held !== undefined) { given.delete(id); return held; }
+    const line = plainLinesTo.get(id) ?? new Line(async (looks, counts) => {
+      const chains = openChains(this.#client);
+      try { return await plainPartPlaces.with(id, Date.now() + soonMs, (away) => chains.withAbortSignal(away, () => chains.withDeadline(Date.now() + keptMs, () => chains.getHandle(id).query(looksQuery, looks)))); }
+      catch (error) { if (isGone(error)) return null; counts.unanswered += 1; throw error; }
+    });
+    plainLinesTo.set(id, line);
+    try { const { answer, ...counts } = await line.lookSoon(look, soonMs); this.add(counts); this.answered.set(id, answer); return answer; }
+    catch { this.add({ unanswered: 1 }); this.left.add(id); return { entries: [], puts: 0 }; }
   }
   target(instance: string): Promise<Target> { return targetOf(this.#client, instance); }
   /** One question, never repeated; `null` where no answer came, whatever the reason, so that a word has to ask. */
@@ -448,7 +482,7 @@ class Search {
 
   /** `null` where nobody ever opened the part; one that was closed is opened again by the watch, so until then nobody knows what it held (rule 17). */
   async #part(id: string, look: Look): Promise<Shared> {
-    const answer = this.#isCured ? await this.#together(id, look) : await this.ask(() => openChains(this.#client).getHandle(id).query(lookQuery, look));
+    const answer = this.leaves !== null ? await this.#plainLook(id, look) : this.#isCured ? await this.#together(id, look) : await this.ask(() => openChains(this.#client).getHandle(id).query(lookQuery, look));
     if (answer !== null || await this.#client.workflow.getHandle(id).describe().then(() => false, (error: unknown) => { if (error instanceof WorkflowNotFoundError) return true; throw error; })) return answer;
     throw new Later();
   }
@@ -522,7 +556,7 @@ class Search {
 const mostLooksMore = (parts: number): number => parts > 50 ? 1 : 5;
 
 /** Rules 7 to 9 up to the delivery. */
-async function found(search: Search, population: string, command: Wire, look: Look, asks: AsksBy, heard: NonNullable<CommandArgs["heard"]>): Promise<Found> {
+async function found(search: Search, population: string, command: Wire, look: Look, asks: AsksBy, heard: NonNullable<CommandArgs["heard"]>, looked?: CommandArgs["looked"]): Promise<Found> {
   const publication = populationPort.publication(command);
   const root = partId(population, look.name);
   const asked = new Map<string, AskAnswer>(heard);
@@ -553,12 +587,14 @@ async function found(search: Search, population: string, command: Wire, look: Lo
     return true;
   };
   // Rule 8.
-  let [before, looksMore] = [new Map<string, number>(), 0];
+  let [before, looksMore] = [new Map<string, number>(looked?.before), 0];
   for (let pauseMs = 0; ; pauseMs = Math.min(1_000, Math.max(20, 2 * pauseMs))) {
     if (pauseMs > 0 && looksMore === 0) await search.pause(pauseMs);
     search.add({ looks: 1, rounds: 1 });
     const seen = new Map<string, number>();
+    search.answered.clear();
     const entries = await search.look(root, look, seen);
+    if (search.left.size > 0) return { kind: "look", parts: [...search.left], heard: [...asked], looked: { answers: [...search.answered], before: [...before] }, effort: search.effort };
     // Two halves answer at two moments: one may hold nobody any more, and the other nobody yet.
     const isOneMoment = seen.size < 2 || (seen.size === before.size && [...seen].every(([id, puts]) => before.get(id) === puts));
     before = seen;
@@ -614,7 +650,8 @@ async function found(search: Search, population: string, command: Wire, look: Lo
   if (only === undefined) return { kind: "none", effort: search.effort };
   if (second !== undefined) return { kind: "several", effort: search.effort };
   const [instance, [, target, channel]] = only;
-  return { kind: "one", instance, delivery: populationPort.messageDelivery(command, target, channel), effort: search.effort };
+  const answer = asked.get(instance);
+  return { kind: "one", instance, delivery: populationPort.messageDelivery(command, target, channel), waits: answer?.kind === "waits" ? answer.waits : [], target: await search.target(instance), effort: search.effort };
 }
 
 /** `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
@@ -662,12 +699,13 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       return await owed(client(), instance) === null ? Asked.Back : await why(client(), instance);
     },
     hasRead: async (instance, word) => await hasRead(client(), instance, word),
-    findReceivers: async ({ population, command, look, search: queue, back, slow, asks = AsksBy.Places, heard = [] }) => {
+    findReceivers: async ({ population, command, look, search: queue, back, slow, asks = AsksBy.Places, heard = [], leavesLooks, looked }) => {
       if (back !== undefined) silences.delete(back);
       for (const to of slow ?? []) gaveWay(to);
       const search = new Search(client(), queue !== undefined, sharesAsks, asks);
       try {
-        return await found(search, population, command, look, asks, heard);
+        if (leavesLooks === true) search.leaves = new Map(looked?.answers);
+        return await found(search, population, command, look, asks, heard, looked);
       } catch (error) {
         if (!(error instanceof Later)) throw error;
         search.add({ givenUp: 1 });

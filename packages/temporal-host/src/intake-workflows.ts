@@ -4,9 +4,9 @@ import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandl
 import { transportRetry } from "./activity-retry.js";
 import { canonicalBytes } from "./capacity.js";
 import {
-  Asked, AsksBy, answerSignal, canAnswerSignal, summonSignal, wordAnswerSignal, wordSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, enterSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, noTurnSignal, partBytes, provedSignal, roomSignal, standingQuery,
+  Asked, AsksBy, answerSignal, canAnswerSignal, summonSignal, wordAnswerSignal, wordSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, enterSignal, entriesSignal, entryKey, inPieces, isLater, leftLookSignal, lookedSignal, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, noTurnSignal, partBytes, provedSignal, roomSignal, standingQuery,
   storedSignal, stuckSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId, patience, roomWorkflowId, stillTriedMember, stillTriedMs,
-  type AskAnswer, type CommandArgs, type CommandOutcome, type Target, type WordAnswer, type WordMessage, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId, type RoomArgs, type RoomLocalActivities, type RoomWord,
+  type AskAnswer, type CommandArgs, type CommandOutcome, type Target, type WordAnswer, type WordMessage, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type LookAnswer, type Looked, type PartArgs, type PutId, type RoomArgs, type RoomLocalActivities, type RoomWord,
 } from "./intake.js";
 
 const together = (one: Effort, other: Effort): Effort =>
@@ -270,6 +270,14 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
 
   setHandler(lookQuery, (look) => children !== null ? { children } : { entries: entries.all().filter((entry) => mayMatch(entry, look)), puts: puts() });
   setHandler(looksQuery, (looks) => children !== null ? { children } : { entries: looks.map((look) => entries.all().filter((entry) => mayMatch(entry, look))), puts: puts() });
+  setHandler(leftLookSignal, async ({ from, id: word, look }) => {
+    if (look.key !== undefined) counts(1);
+    const pieces: LookAnswer[] = [];
+    if (children !== null) pieces.push({ children });
+    else for (const rest = entries.all().filter((entry) => mayMatch(entry, look)); rest.length > 0 || pieces.length === 0;) pieces.push({ entries: rest.splice(0, within(rest, Infinity, partBytes.signal)), puts: puts() });
+    // Whoever hears nothing since this Run ended first asks again after a minute.
+    for (const [at, answer] of pieces.entries()) await told(from, lookedSignal, { id: word, at, of: pieces.length, answer });
+  });
   setHandler(wayQuery, () => children);
   setHandler(standingQuery, () => ({ entries: entries.size, children, cleared, taken, isBusy: acks.busy() }));
   setHandler(storedSignal, (ids) => { for (const put of ids) dividing?.owed.delete(put); });
@@ -633,14 +641,47 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
       isTroubled = false;
     }
   };
+  const lookedFrom = new Map<string, (LookAnswer | undefined)[]>();
+  setHandler(lookedSignal, ({ id, at, of, answer }) => { const pieces = lookedFrom.get(id) ?? Array.from<LookAnswer | undefined>({ length: of }); pieces[at] ??= answer; lookedFrom.set(id, pieces); });
+  /** The answers of `parts` to the look, left at each once; `gone` where one is not there, whom the watch opens again. */
+  const lookedOf = async (parts: readonly string[], before: Looked): Promise<Looked | "gone" | "over"> => {
+    const answers = await Promise.all(parts.map(async (part) => {
+      for (let silentMs = 0; ;) {
+        const id = `${workflowId}/${String(words += 1)}`;
+        const isStored = await toldAtLast(silenceMs, part, leftLookSignal, { from: workflowId, id, look: args.look });
+        if (isStored !== true) return isStored === null ? "over" as const : "gone" as const;
+        const whole = (): boolean => lookedFrom.get(id)?.every((piece) => piece !== undefined) === true;
+        for (let isLost = false; !isLost && !await condition(whole, wordMs);) {
+          const what = await activities.seeSilent(part);
+          if (what === Asked.Back) isLost = !whole(); else if (what === Asked.Silent) silentMs += wordMs; else silentMs = 0;
+          if (silentMs >= silenceMs) return "over" as const;
+        }
+        if (!whole()) continue;
+        const pieces = lookedFrom.get(id)! as readonly LookAnswer[];
+        const [one] = pieces;
+        return [part, one !== undefined && "children" in one ? one : { entries: pieces.flatMap((piece) => "entries" in piece ? piece.entries : []), puts: one?.puts ?? 0 }] as const;
+      }
+    }));
+    const heard: (readonly [string, LookAnswer | null])[] = [...before.answers];
+    for (const answer of answers) { if (typeof answer === "string") return answer; heard.push(answer); }
+    return { answers: heard, before: before.before };
+  };
   /** Goes on while words are the next step; what it returns is an outcome or something to look for again. */
   const settled = async (first: Found): Promise<Found | { readonly kind: "over"; readonly outcome: CommandOutcome }> => {
    let found = first;
    const over = async (...how: Parameters<typeof end>) => ({ kind: "over", outcome: await end(...how) }) as const;
-   while (byWords && (found.kind === "only" || found.kind === "leave")) {
-    const heardNow = new Map<string, AskAnswer>(found.heard);
+   while (byWords && (found.kind === "only" || found.kind === "leave" || found.kind === "look" || (found.kind === "one" && args.asks === AsksBy.Word))) {
     const { effort } = found;
-    if (found.kind === "only") {
+    if (found.kind === "look") {
+      const looked = await lookedOf(found.parts, found.looked);
+      if (looked === "gone") return { kind: "later", effort };
+      if (looked === "over") return over("refused", "no-part", effort);
+      const again = await search.findReceivers({ ...args, heard: found.heard, looked });
+      found = { ...again, effort: together(effort, again.effort) };
+      continue;
+    }
+    const heardNow = new Map<string, AskAnswer>(found.kind === "one" ? [] : found.heard);
+    if (found.kind === "only" || found.kind === "one") {
       const { target, waits } = found;
       const told = await answerOf(target, waits);
       if (told === "over") return over("refused", "no-answer", effort, target.instance);
