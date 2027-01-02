@@ -12,6 +12,7 @@ import type {
 import {
   decodeWorkCompletionRequest,
   parseStrictJson,
+  withoutPerson,
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
@@ -572,6 +573,7 @@ async function createHarness(options: Readonly<{
   });
   const details = new WorkTaskDetailService({ work, gateway });
   const service = new WorkMutationService({
+    inPersonsTime: withoutPerson,
     work,
     details,
     actors,

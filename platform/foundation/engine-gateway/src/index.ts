@@ -37,7 +37,6 @@ import {
   type EngineStartReadiness,
   type TemporalTls,
 } from "@bpmn-lean/engine-api";
-import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import type {
   ExactPublicSourceIdentity,
   InPersonsTime,
@@ -510,8 +509,8 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   profileRelations: ProfileRelations;
   /** What the deployment's Workers serve; a definition needing more is refused before it starts. */
   servedRequirements: EngineServedRequirements;
-  /** Ends the questions about instances that a person waits for. Absent where nobody waits, as in a recovery Worker. */
-  inPersonsTime?: InPersonsTime;
+  /** Ends the questions about instances that a person waits for, `withoutPerson` where nobody does, as in a recovery Worker. */
+  inPersonsTime: InPersonsTime;
   /** Told why the engine host failed a read that the engine answers as unavailable. */
   reportFailure: (error: unknown) => void;
   /** Told each refused completion of a task (`BpmnProcessWorkGateway`). */
@@ -558,7 +557,7 @@ export class BpmnEngineGatewayRuntime {
     const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };
     // What begins an instance is ended by nobody here: its request has an answer of its own for that, and goes on, since the same request again is safe.
     const context = gatewayContext(options, host, options.profileRelations);
-    const asked = askedForPerson(host, options.inPersonsTime ?? withoutPerson);
+    const asked = askedForPerson(host, options.inPersonsTime);
     this.gateway = new BpmnEngineGateway({ ...options, host });
     this.scheduleHost = new BpmnDefinitionScheduleGateway(context);
     this.timerStarts = new BpmnTimerStartGateway(host);

@@ -1,3 +1,4 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -262,6 +263,7 @@ function mutationService(
   }>,
 ): IncidentMutationService {
   return new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     reportFailure: () => undefined,
     aggregation,
     repository,

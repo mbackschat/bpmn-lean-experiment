@@ -1,3 +1,4 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -155,6 +156,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     },
   });
   const service = new WorkMutationService({
+    inPersonsTime: withoutPerson,
     work,
     details: new WorkTaskDetailService({ work, gateway }),
     actors,

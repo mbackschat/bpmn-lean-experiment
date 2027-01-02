@@ -1,4 +1,4 @@
-import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom, withoutPerson } from "@bpmn-lean/platform-contracts";
+import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
   InPersonsTime,
@@ -58,8 +58,8 @@ export type WorkCompletionServiceOptions = WorkCompletionSubmissionOptions & Rea
   details: Pick<WorkTaskDetailService, "findVisibleTaskDetail">;
   actors: ActorResolver;
   repository: WorkCompletionRepository;
-  /** Ends the wait of the person who completes a task. Absent where nobody waits. */
-  inPersonsTime?: InPersonsTime;
+  /** Ends the wait of the person who completes a task, `withoutPerson` where nobody waits. */
+  inPersonsTime: InPersonsTime;
   /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. Nothing is stored for it then, not even that somebody asked again. */
   refuseDeleted?(processInstanceId: string): Promise<void>;
 }>;
@@ -182,7 +182,7 @@ export class WorkCompletionService {
   /** What `submit` comes to, or that its end is open once the person must be told something: it is stored, goes on and records its end by itself. */
   async #inTime(binding: WorkCompletionBinding, submit: () => Promise<WorkCompletionResult | null>): Promise<WorkCompletionResult | null> {
     let isTold = false;
-    return await (this.options.inPersonsTime ?? withoutPerson)(async () => {
+    return await this.options.inPersonsTime(async () => {
       try {
         return await this.#thenDelivered(submit());
       } catch (error: unknown) {

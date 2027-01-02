@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { IncidentAuditSearchService, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { decodeIncidentAuditEvent } from "@bpmn-lean/platform-contracts";
+import { decodeIncidentAuditEvent, withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   IncidentActionAuditOutboxService,
   IncidentMutationDeliveryMode,
@@ -156,6 +156,7 @@ if (baseUrl === undefined) {
     assert.deepEqual((await history.search({ actionKind: "releaseHeldStep", limit: 100 })).events, [incidentAudit(release, "reserved")]);
 
     const mutations = new IncidentMutationService({
+      inPersonsTime: withoutPerson,
       reportFailure: () => undefined,
       aggregation: {
         publishedSubject: async () => assert.fail("recovery looks for no subject"),

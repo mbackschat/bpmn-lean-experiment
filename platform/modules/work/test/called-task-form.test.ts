@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
-import { decodeHumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import { decodeHumanTaskCatalogV1, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1, HumanTaskCatalogV1, PublicWorkTask, StructuredWorkCompletionRequestV1, WorkAuditEvent,
 } from "@bpmn-lean/platform-contracts";
@@ -100,6 +100,7 @@ async function platform(t: TestContext, { open = task(), known = "known" }: Setu
       work, gateway, emptyCompletion: emptyCompletion({ gateway, catalogs, userTask: async (of) => { state.asked = of; return { expectedEntries: null }; } }),
     });
     return { details, service: new WorkMutationService({
+      inPersonsTime: withoutPerson,
       work, details, actors, operationsAuthorization: new OperationsAuthorizationPolicy("operators"), repository, gateway, outbox, reportFailure: () => undefined,
       auditEvents: { create: (input: Omit<WorkAuditEvent, "eventId" | "recordedAt">): WorkAuditEvent => ({ eventId: `event-${++events}`, recordedAt: "2026-08-16T10:00:00.000Z", ...structuredClone(input) }) },
     }) };

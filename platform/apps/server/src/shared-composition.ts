@@ -422,6 +422,7 @@ function composeSharedPlatformServer(
     withoutRecord: async (processInstanceId) => await withoutRecord.ask(processInstanceId),
   });
   const incidentMutations = new IncidentMutationService({
+    inPersonsTime: requestTime.inPersonsTime,
     isReleased, refuseDeleted,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
     aggregation: incidentAggregation,

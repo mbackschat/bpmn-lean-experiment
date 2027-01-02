@@ -23,7 +23,7 @@ import type {
   IncidentAuditOutboxItem,
   StoredIncidentAction,
 } from "@bpmn-lean/platform-operate";
-import { isUnreadableAuditEvent } from "@bpmn-lean/platform-contracts";
+import { isUnreadableAuditEvent, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
@@ -608,6 +608,7 @@ function recoveryFixture(
     },
   };
   const mutations = new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     reportFailure: () => undefined,
     isReleased,
     aggregation: new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: (failure) => assert.fail(failure) }),

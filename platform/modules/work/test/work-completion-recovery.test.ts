@@ -1,3 +1,4 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -382,6 +383,7 @@ async function withPlatform(
         });
         const nobody = async (): Promise<never> => assert.fail("recovery asks for no actor, task or form");
         const mutations = new WorkMutationService({
+          inPersonsTime: withoutPerson,
           work: { findTask: nobody, findVisibleTask: nobody, readStructuredTask: nobody, readFormOf: nobody },
           details: { findVisibleTaskDetail: nobody },
           actors: { resolveActor: () => assert.fail("recovery resolves no actor") },

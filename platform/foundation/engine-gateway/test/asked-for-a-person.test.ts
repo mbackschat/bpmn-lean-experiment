@@ -38,17 +38,17 @@ test("whoever waits is told that a question got no answer, and nothing that was 
 });
 
 test("the gateways that read an instance ask for the person, and wait as long as it takes where there is none", async () => {
-  const opened = (inPersonsTime?: InPersonsTime) => createBpmnEngineGatewayRuntime({
+  const opened = (inPersonsTime: InPersonsTime) => createBpmnEngineGatewayRuntime({
     ...limits, profileRelations, reportFailure: () => undefined, reportRefusedCompletion: () => undefined, servedRequirements: memory.host.served,
     temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,
-    engineHostRuntime: { ...memory, host: silent }, ...(inPersonsTime === undefined ? {} : { inPersonsTime }),
+    engineHostRuntime: { ...memory, host: silent }, inPersonsTime,
   });
   const instance = (of: ReturnType<typeof opened>) => ({ locator: of.processWork.canonicalLocator("instance"), hostingProcessInstanceId: "instance" });
   const hurried = opened(over);
   assert.equal((await hurried.processOperations.observeIncidents(instance(hurried))).status, ProcessIncidentObservationStatus.Unavailable);
   const taskId = { processInstanceId: "instance", elementId: "Task", activation: 1 };
   assert.equal((await hurried.processWork.readWorkDetail({ ...instance(hurried), taskId, inputVariableNames: [] })).status, "unavailable");
-  const unhurried = opened();
+  const unhurried = opened(withoutPerson);
   assert.equal(await Promise.race([unhurried.processOperations.observeIncidents(instance(unhurried)), new Promise((resolve) => { setTimeout(resolve, 20, "waits"); })]), "waits");
 });
 
@@ -73,6 +73,7 @@ test("the failing instances that Temporal does not tell are told as unanswered, 
   const told = async (thrown: Error): Promise<unknown> => {
     const processes: EngineHost["processes"] = { ...memory.host.processes, failing: async () => { throw thrown; } };
     const gateway = createBpmnEngineGatewayRuntime({
+      inPersonsTime: withoutPerson,
       ...limits, profileRelations, reportFailure: () => undefined, reportRefusedCompletion: () => undefined, servedRequirements: memory.host.served,
       temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,
       engineHostRuntime: { ...memory, host: { ...memory.host, processes } },

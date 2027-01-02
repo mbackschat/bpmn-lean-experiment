@@ -12,6 +12,7 @@ import { SqliteAuditRepository } from "@bpmn-lean/platform-audit";
 import {
   ActionHistoryUnusableMessage, AuditDeliveryStandsStillMessage, DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, incidentActionPath, incidentAuditPath, incidentsPath, isUnreadableAuditEvent, processInstancesPath,
   workAuditPath, workTaskClaimPath, workTaskCompletionPath, workTasksPath,
+  withoutPerson,
 } from "@bpmn-lean/platform-contracts";
 import { FakeActorResolver } from "@bpmn-lean/platform-identity-policy";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
@@ -130,6 +131,7 @@ test("while another program holds the history's file, a task action waits for on
     registration, task: { id }, detail: { form: null }, storedClaim: await repository.getClaim({ hostingProcessInstanceId: "host-1", taskId: { ...taskId, ...id } }),
   });
   const mutations = new WorkMutationService({
+    inPersonsTime: withoutPerson,
     work: { findVisibleTask: visible }, details: { findVisibleTaskDetail: visible }, repository, reportFailure: () => undefined,
     actors: new FakeActorResolver({ id: "demo-user", groups: [] }),
     gateway: {
