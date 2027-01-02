@@ -50,3 +50,27 @@ One Worker, one machine, models with few Events: how long a rebuild takes at a c
 ## After the first start (run 53247272511)
 
 Nothing was measured: the reader refused the trial's own model, whose Process and Event were both called `Waits`. No limit changed. Since then a test without a server compiles every model that these programs deploy, and a part without a whole result says NOT MEASURED. Both jobs run on Node 26.14.0, the version that `.node-version`, `package.json` and the `Dockerfile` of this branch name; the repository has moved to 26.15.1 since. It stays so that the numbers can be compared with the trials before, which ran on the same base.
+
+## What the second run said (53248305136)
+
+Both jobs were whole, and every fact was as it must be. What corrects the text above:
+
+- **An orderly end does not take the Worker's name away.** It counted as there for 89.4 s, as after a kill (89.3 s). The server does that only with `frontend.enableCancelWorkerPollsOnShutdown`, which is off unless an operator turns it on (`constants.go` of 1.31.2).
+- **A Worker that is cut off without an end** counts as there for 150 s: the server lets its last poll run to its end after 60 s, notes that moment, and 90 s go from there. For 140 s of them an instance with a Task due counted as silent.
+- **"Its step fails at once" stands for no case of the product.** The program answered each Task itself and failed it about 20 times a second. A real Worker reports only the first attempt and lets each later one run out, one attempt in 30 s: refused in the first, hanging for up to 30 s in the second, refused at once from the third on. The next trial uses a real Worker whose step throws.
+- **"worker-1 ENDED BY ITSELF: exited 137"** was the trial's own kill. Such a line now says "was ended by the trial".
+- **Its Worker is gone and nothing is due:** 5 s each only for the first 18 s, then refused after 4 s (code 9), not 5 s for ever as expected.
+
+**What makes the 90 s longer or shorter.** The time counts from the last moment that the server noted for a poll, and a poll of a quiet queue is noted when it begins and when it ends.
+
+| What happens | Counts as unserved | Falls on |
+|---|---|---|
+| Worker killed or stopped | 30 to 90 s later, by when its last poll began | the safe side: it counts as "waits" until then, which does not count towards the ten minutes |
+| Worker cut off without an end | up to 150 s later | **the instance,** with at most 140 s if a Task was due; they go back to nothing at "unserved" |
+| Worker or Temporal stands still for 20 s | not at all: the newest poll is then at most about 80 s old | nobody |
+| The same for over 30 s | wrongly, until the next poll | the safe side: the time begins anew |
+| Temporal is started again | wrongly and at once, until the Workers ask again, since the list lies in memory | the safe side |
+| The clock of the asking Worker is behind the server's | later by as much | the instance, as if cut off |
+| It is ahead by over 30 s | wrongly in each quiet minute | the safe side, **but then nobody is ever told that the wait is over** |
+
+Only the last row can last. All but the first two rows and the fifth are calculated from the server's code and seen by nobody.
