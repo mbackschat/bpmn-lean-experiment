@@ -9,7 +9,7 @@ import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-le
 
 import { cancellationItem, incidentItem, releaseItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
 import type { AuditRepositoryHarness } from "../support/audit-repository-contract.ts";
-import { createHarness, createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+import { createHarness, createOwnDatabase, filledBeforeIndexed, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
@@ -44,7 +44,7 @@ if (baseUrl === undefined) {
 
   /** Three delivered events of each stream, damaged by `statements`. */
   const damagedBy = async (statements: readonly string[]): Promise<AuditRepositoryHarness> => {
-    const harness = await createHarness(database.runtime, { limitMs: 100, intervalMs: 50 });
+    const harness = await createHarness(database.runtime, { limitMs: 20, intervalMs: 10 });
     for (const ordinal of [1, 2, 3]) {
       await harness.publishWork(workItem(ordinal));
       await harness.work.record(workItem(ordinal));
@@ -203,7 +203,7 @@ if (baseUrl === undefined) {
         return result;
       },
     } as unknown as PostgresqlRuntime;
-    const wait = { limitMs: 100, intervalMs: 50 };
+    const wait = { limitMs: 20, intervalMs: 10 };
     const [work, incident] = [new PostgresqlAuditRepository(watched, wait), new PostgresqlIncidentAuditRepository(watched, wait)];
     const release = workItem(3, { action: { kind: "release", actionId: "work-action-3", outcome: "released" } });
     // Each filter, the member that the second entry then lacks, and the whole entries that the filter selects.
@@ -244,14 +244,16 @@ if (baseUrl === undefined) {
     const identity = "convert_to('long-' || ordinal, 'UTF8')";
     const { taskId, hostingProcessInstanceId, action } = workItem(1).event;
     const bytes = (value: string) => `'${value}'::bytea`;
-    for (let first = 4; first <= last; first += portion) {
-      const ordinals = `generate_series(${first}, ${Math.min(last, first + portion - 1)}) AS ordinal`;
-      await run(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered)
-      SELECT ordinal, ${identity}, ${identity}, '${action.outcome}', ${text}, true FROM ${ordinals}`);
-      await run(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
-      SELECT ordinal, ${identity}, 'actor'::bytea, ${bytes(taskId.processInstanceId)}, ${bytes(hostingProcessInstanceId)}, ${bytes(taskId.elementId)}, ${taskId.activation}, '${action.kind}',
-        ${identity}, '${action.outcome}', ${text} FROM ${ordinals}`);
-    }
+    await filledBeforeIndexed(database.runtime, [source, sink], async () => {
+      for (let first = 4; first <= last; first += portion) {
+        const ordinals = `generate_series(${first}, ${Math.min(last, first + portion - 1)}) AS ordinal`;
+        await run(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered)
+        SELECT ordinal, ${identity}, ${identity}, '${action.outcome}', ${text}, true FROM ${ordinals}`);
+        await run(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
+        SELECT ordinal, ${identity}, 'actor'::bytea, ${bytes(taskId.processInstanceId)}, ${bytes(hostingProcessInstanceId)}, ${bytes(taskId.elementId)}, ${taskId.activation}, '${action.kind}',
+          ${identity}, '${action.outcome}', ${text} FROM ${ordinals}`);
+      }
+    });
     for (const head of [sourceHead, sinkHead]) await run(`UPDATE ${head} SET head = ${last}`);
     const repository = new PostgresqlAuditRepository(database.runtime);
     const look = async (beginning: Readonly<{ afterOrdinal?: number }> = {}) => await repository.search({ actorId: "actor", order: "newestFirst", limit: 20, ...beginning });

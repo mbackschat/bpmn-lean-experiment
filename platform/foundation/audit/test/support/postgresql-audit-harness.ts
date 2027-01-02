@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
@@ -12,6 +9,7 @@ import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime"
 import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
+import { migratedDatabase } from "../../../postgresql-runtime/test/support/migrated-database.ts";
 import type { AuditRepositoryHarness, workItem } from "./audit-repository-contract.ts";
 
 const migrationDirectories = [
@@ -27,18 +25,12 @@ export async function migrateAuditDatabase(connectionString: string): Promise<vo
   await runPostgresqlMigrations({ connectionString, migrationDirectories });
 }
 
-/** Runs the migrations that come before the one called `name`. */
-async function migrateBefore(connectionString: string, name: string): Promise<void> {
-  const files = (await Promise.all(migrationDirectories.map(async (directory) => (await readdir(directory)).map((file) => ({ directory, file }))))).flat();
-  const end = files.find(({ file }) => file.includes(`_${name}__`))?.file.slice(0, 4);
-  assert.ok(end !== undefined, name);
-  const prefix = await mkdtemp(join(tmpdir(), "audit-migrations-"));
-  try {
-    for (const { directory, file } of files) if (file.slice(0, 4) < end) await copyFile(join(directory, file), join(prefix, file));
-    await runPostgresqlMigrations({ connectionString, migrationDirectories: [prefix] });
-  } finally {
-    await rm(prefix, { recursive: true, force: true });
-  }
+/** The number of the migration that comes before the one called `name`. */
+async function numberBefore(name: string): Promise<number> {
+  const files = (await Promise.all(migrationDirectories.map(async (directory) => await readdir(directory)))).flat();
+  const number = files.find((file) => file.includes(`_${name}__`))?.slice(0, 4);
+  assert.ok(number !== undefined, name);
+  return Number(number) - 1;
 }
 
 /**
@@ -48,24 +40,30 @@ async function migrateBefore(connectionString: string, name: string): Promise<vo
 export async function createOwnDatabase(
   baseUrl: string, before?: string,
 ): Promise<Readonly<{ runtime: PostgresqlRuntime; drop: () => Promise<void>; upgrade: () => Promise<void> }>> {
-  const name = `bpmn_audit_${randomUUID().replaceAll("-", "")}`;
-  const admin = createTestRuntime(baseUrl);
-  await admin.query({ text: `CREATE DATABASE "${name}"` });
-  const url = new URL(baseUrl);
-  url.pathname = `/${name}`;
-  const runtime = createTestRuntime(url.toString());
-  const drop = async () => {
-    await runtime.close();
-    await admin.query({ text: `DROP DATABASE "${name}" WITH (FORCE)` });
-    await admin.close();
-  };
+  const own = migratedDatabase(baseUrl, "audit");
   try {
-    await (before === undefined ? migrateAuditDatabase(url.toString()) : migrateBefore(url.toString(), before));
+    if (before === undefined) await own.createMigrated();
+    else {
+      await own.create();
+      await own.migrate(await numberBefore(before));
+    }
   } catch (error: unknown) {
-    await drop();
+    await own.drop();
     throw error;
   }
-  return { runtime, drop, upgrade: async () => { await migrateAuditDatabase(url.toString()); } };
+  const runtime = createTestRuntime(own.connectionString);
+  return { runtime, drop: async () => { await runtime.close(); await own.drop(); }, upgrade: async () => { await own.migrate(); } };
+}
+
+/** Has `fill` store many entries in `tables` while they have no index but the unique ones, and builds the others again afterwards, which takes a fraction of the time. */
+export async function filledBeforeIndexed(runtime: PostgresqlRuntime, tables: readonly string[], fill: () => Promise<void>): Promise<void> {
+  const { rows: indexes } = await runtime.query({
+    text: "SELECT indexrelid::regclass::text AS name, pg_get_indexdef(indexrelid) AS definition FROM pg_index WHERE indrelid = ANY ($1::regclass[]) AND NOT indisunique", values: [tables],
+  });
+  assert.ok(indexes.length > 0);
+  for (const { name } of indexes) await runtime.query({ text: `DROP INDEX ${String(name)}` });
+  await fill();
+  for (const { definition } of indexes) await runtime.query({ text: String(definition) });
 }
 
 export function createTestRuntime(connectionString: string): PostgresqlRuntime {

@@ -5,8 +5,9 @@ import type { AuditFilter } from "./audit-filter.js";
 import { maximumDifferingEntries } from "./history-entry.js";
 import { contentHashesSql } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditTables } from "./postgresql-audit-stream.js";
-import { numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
-import { readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
+import { boundSql, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { isRefusedThroughout, readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
+import type { LookEnd } from "./postgresql-history-parts.js";
 
 const blockBits = 10;
 const blockLength = 2 ** blockBits;
@@ -19,8 +20,6 @@ const refusedLength = 64;
 const mostRefused = 4_000;
 /** How many refusals that may take. One damaged page of a table takes about 10 to 15. */
 const narrowingRefusals = 500;
-/** So many single entries, evenly spread, tell a record that is lost, for which the other one is needed, from one with damaged pages. */
-const sampledEntries = 8;
 
 /**
  * The entries from `first` to `last` that the two records do not hold alike, or hold neither, those that stand in one of them twice, and those
@@ -28,16 +27,16 @@ const sampledEntries = 8;
  * that need not differ. Null if more than `maximumDifferingEntries` differ, or if a part of the two records differs and none of its entries tells
  * how. Throws the refusal of the database where one record is lost, or so damaged that it takes too long to find out what can be read.
  *
- * `signal` ends the search between two statements.
+ * `end` ends the search between two statements.
  */
 export async function differingOrdinals(
   database: Pick<PostgresqlRuntime, "query">, stream: PostgresqlAuditTables, filters: readonly AuditFilter[],
-  first: number, last: number, signal: AbortSignal | undefined,
+  first: number, last: number, end: LookEnd,
 ): Promise<readonly number[] | null> {
   const found: number[] = [];
   const refused: number[] = [];
   const named = async ({ text, values }: Statement): Promise<readonly number[]> => {
-    signal?.throwIfAborted();
+    end.goesOn();
     const { rows } = await database.query<PostgresqlRow & Readonly<{ found: unknown }>>({ text, values });
     return rows.map((row) => requireAuditOrdinal(row.found, `place of the ${stream.name}`));
   };
@@ -53,21 +52,15 @@ export async function differingOrdinals(
     }
     return ofBlocks;
   };
-  const mayNarrow = upToRefusals(narrowingRefusals, () => signal?.throwIfAborted());
+  const mayNarrow = upToRefusals(narrowingRefusals, end.narrowsOn);
   let isLost: boolean | null = null;
-  const isRecordLost = async (): Promise<boolean> => {
-    for (let index = 0; index < sampledEntries; index += 1) {
-      const place = first + Math.floor((last - first) * index / (sampledEntries - 1));
-      for await (const part of readableParts(place, place, { mayNarrow }, differing)) if (part.isRead) return false;
-    }
-    return true;
-  };
   for (let [from, to] = [first, 0]; from <= last; from = to + 1) {
     // Counted from where the search begins, so that a look at the newest entries needs one statement wherever they stand.
     to = Math.min(last, (Math.floor(from / blockLength) + portionBlocks) * blockLength - 1);
     for await (const part of readableParts(from, to, { mayNarrow, enough: refusedLength }, differing)) {
       if (!part.isRead) {
-        isLost ??= await isRecordLost();
+        // A record that is lost, for which the other one is needed, and not one with damaged pages.
+        isLost ??= await isRefusedThroughout(first, last, differing);
         refused.push(...refusedNumbers(part, refusedLength));
         if (isLost || refused.length > mostRefused) throw part.refusal;
       } else if (part.found === null) return null;
@@ -109,7 +102,7 @@ function differingBlocksSql(stream: PostgresqlAuditTables, filters: readonly Aud
 function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly AuditFilter[], blocks: readonly number[], from: number, to: number): Statement {
   const values: unknown[] = [blocks, from, to];
   const contradicts = contradictsFiltersSql(filters, numberedParameters(values), "strpos");
-  const ofBlock = `ordinal >= ((listed.named - 1) << ${String(blockBits)}) AND ordinal < (listed.named << ${String(blockBits)}) AND ordinal BETWEEN $2::bigint AND $3::bigint`;
+  const ofBlock = `ordinal >= ((listed.named - 1) << ${String(blockBits)}) AND ordinal < (listed.named << ${String(blockBits)}) AND ordinal BETWEEN ${boundSql("$2")} AND ${boundSql("$3")}`;
   const record = (table: string, outcomeColumn: string, also: string) => `
       SELECT stored.* FROM unnest($1::bigint[]) AS listed (named) CROSS JOIN LATERAL (
         SELECT ordinal, event_id, action_id, ${outcomeColumn} AS action_outcome, event_json${also} FROM ${table} WHERE ${ofBlock}
@@ -120,7 +113,7 @@ function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly Au
     WITH places AS (
       SELECT ordinal FROM unnest($1::bigint[]) AS listed (named)
       CROSS JOIN LATERAL generate_series((listed.named - 1) << ${String(blockBits)}, (listed.named << ${String(blockBits)}) - 1) AS ordinal
-      WHERE ordinal BETWEEN $2::bigint AND $3::bigint
+      WHERE ordinal BETWEEN ${boundSql("$2")} AND ${boundSql("$3")}
     ), first_record AS MATERIALIZED (${record(stream.source, "action_outcome", "")}
     ), second_record AS MATERIALIZED (${record(stream.sink, stream.outcomeColumn, `, ${contradicts} AS contradicted`)}
     )

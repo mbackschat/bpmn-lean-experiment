@@ -6,8 +6,9 @@ import { ActionHistoryCheck, PostgresqlAuditRepository, readActionHistoryCheck }
 import type { HistoryReading } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { printedStatements } from "../../../../../scripts/backup-guide-commands.ts";
 import { workItem } from "../support/audit-repository-contract.ts";
-import { createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+import { createOwnDatabase, filledBeforeIndexed, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** More than a look compares, so that the older ones are read only where a page or the daily check leads to them. */
@@ -39,14 +40,16 @@ if (baseUrl === undefined) {
       const stored = `(SELECT ordinal, 'person-' || ordinal % ${String(people)} AS person, 'instance-' || ordinal % ${String(instances)} AS instance FROM generate_series($1::bigint, $2::bigint) AS ordinal) AS stored`;
       const bytes = (text: string) => `convert_to(${text}, 'UTF8')`;
       for (const table of [source, sink]) await ask(`ALTER TABLE ${table} SET (autovacuum_enabled = false)`);
-      for (let first = 1; first <= entries; first += 5_000) {
-        const values = [first, Math.min(entries, first + 4_999), json];
-        await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
-          SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("'action-' || ordinal")}, 'claimed', ${event}, true, ${bytes("instance")} FROM ${stored}`, values);
-        await ask(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
-          SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("person")}, ${bytes("instance")}, ${bytes("instance")}, 'Activity_CheckInvoice'::bytea, 1, 'claim', ${bytes("'action-' || ordinal")}, 'claimed', ${event}
-          FROM ${stored}`, values);
-      }
+      await filledBeforeIndexed(runtime, [source, sink], async () => {
+        for (let first = 1; first <= entries; first += 5_000) {
+          const values = [first, Math.min(entries, first + 4_999), json];
+          await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+            SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("'action-' || ordinal")}, 'claimed', ${event}, true, ${bytes("instance")} FROM ${stored}`, values);
+          await ask(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
+            SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("person")}, ${bytes("instance")}, ${bytes("instance")}, 'Activity_CheckInvoice'::bytea, 1, 'claim', ${bytes("'action-' || ordinal")}, 'claimed', ${event}
+            FROM ${stored}`, values);
+        }
+      });
       for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = $1`, [entries]);
       await ask("CREATE EXTENSION pg_buffercache");
     } catch (error: unknown) {
@@ -104,13 +107,49 @@ if (baseUrl === undefined) {
       const down = (from: number, step: number, count: number) => Array.from({ length: count }, (_, index) => from - index * step);
       const inNewest = [...isLost].filter((ordinal) => ordinal > entries - 10_000).length;
 
+      const began = performance.now();
       const newest = await repository.search({ actorId: "person-0", order: "newestFirst", limit: 50 });
+      context.diagnostic(`a page beside the lost last page took ${String(statements)} statements and ${(performance.now() - began).toFixed(0)} ms`);
       assert.deepEqual(places(newest), expected(down(entries, people, 50)));
       assert.ok(newest.entries.some(({ kind }) => kind === "oneRecord"));
       assert.deepEqual([newest.completeness.comparison, newest.completeness.damaged, newest.completeness.missing], ["compared", inNewest, 0]);
+      // Each lost page is halved away once in the comparison, once in the selection and once where the entries are read.
       assert.ok(statements < 400, `${String(statements)} statements`);
       const ofInstance = await repository.snapshotHostingProcessInstance(`instance-${String(older % instances)}`, { maxEvents: 100, maxStoredBytes: 1_000_000 });
       assert.deepEqual([ofInstance.events.length, ofInstance.marks.filter(({ kind }) => kind === "unreadable")], [entries / instances - 1, [{ kind: "unreadable", position: 2, count: 1 }]]);
+
+      // Both tables refuse the whole, and in parts, as the guide says, they name between them every entry that one of them still has.
+      const [setting, statement, ...rest] = await printedStatements("When the database cannot read one of the two");
+      assert.ok(statement !== undefined && rest.length === 0);
+      const found = new Set<number>();
+      for (const table of [source, sink]) {
+        let refusals = 0;
+        const askPart = async (from: number, to: number): Promise<void> => {
+          const text = [[source, table], ["SELECT 1)", `SELECT ${String(from)})`], ["SELECT 1000000)", `SELECT ${String(to)})`], ["the ID of the instance", `instance-${String(older % instances)}`]]
+            .reduce((asked, [printed, own]) => {
+              assert.equal(asked.split(printed!).length, 2, printed);
+              return asked.replace(printed!, own!);
+            }, statement);
+          const answer = await runtime.transaction(async (session) => {
+            await session.query({ text: setting!.replace("SET ", "SET LOCAL ") });
+            return (await session.query({ text })).rows;
+          }).catch((error: Error & { code?: string }) => {
+            if (error.code !== "XX001") throw error;
+            return null;
+          });
+          if (answer !== null) for (const { ordinal } of answer) found.add(Number(ordinal));
+          else {
+            refusals += 1;
+            if (from === to) return;
+            const middle = Math.floor((from + to) / 2);
+            await askPart(from, middle);
+            await askPart(middle + 1, to);
+          }
+        };
+        await askPart(1, entries);
+        assert.ok(refusals > 1 && refusals < 200, `${String(refusals)} refusals`);
+      }
+      assert.deepEqual([...found].toSorted((one, other) => one - other), Array.from({ length: entries / instances }, (_, index) => older % instances + index * instances).filter((ordinal) => !isLostInBoth(ordinal)));
 
       assert.deepEqual(await checked(runtime), { entries, damaged: isLost.size, missing: 0, unmarked: 0, isLate: false, isCompared: true, indexLosses: [], uncountedTables: [sink, source] },
         "no index is named for a page of its table, which building it anew does not bring back");

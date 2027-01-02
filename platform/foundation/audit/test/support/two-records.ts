@@ -6,6 +6,8 @@ import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-le
 import { workItem } from "./audit-repository-contract.ts";
 import { workRows } from "./stored-audit-rows.ts";
 
+const { boundSql } = await import(new URL("../../dist/postgresql-audit-values.js", import.meta.url).href) as typeof import("../../src/postgresql-audit-values.ts");
+
 export type Stored = Map<number, PostgresqlRow>;
 
 export const event = (ordinal: number): WorkAuditEvent => workItem(ordinal).event;
@@ -21,7 +23,7 @@ export function history(head: number) {
   /** The entries of a record that it cannot read. It refuses each statement that reaches one of them, and counts the entries without them, in the index. */
   const unreadableEntries = new Map<Stored, readonly number[]>();
   /** Whether a page reads the entries that it selects, and a count those that it counts, as where not everybody sees a part of the table yet, and not their index alone. */
-  const pages = { readEntries: false };
+  const pages: { readEntries: boolean; ofSelection: readonly number[] } = { readEntries: false, ofSelection: [] };
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
   /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it, or what it says instead of counting. */
@@ -32,8 +34,9 @@ export function history(head: number) {
   const counts = { atMost: Number.POSITIVE_INFINITY };
   /** How many entries each statement that counts through an index asked for. */
   let parts: number[] = [];
-  /** The kinds of statement that take too long. */
+  /** The kinds of statement that take too long, and who ends them: the driver without an answer, or the database. */
   const late = new Set<string>();
+  const ends = { byDatabase: false };
   /** What happens once, right behind the first answer to a statement of this kind. */
   const following = new Map<string, () => void>();
   let statements: string[] = [];
@@ -49,7 +52,7 @@ export function history(head: number) {
   let asked: readonly number[] = [];
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
-    if (late.has(kind)) throw new Error("Query read timeout");
+    if (late.has(kind)) throw ends.byDatabase ? Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }) : new Error("Query read timeout");
     const follows = following.get(kind);
     following.delete(kind);
     follows?.();
@@ -121,12 +124,19 @@ export function history(head: number) {
       const [from, to] = (/AS found\b/u.test(text) && text.includes("WITH places") ? values.slice(1) : values) as readonly [number, number];
       return ordinal >= from && ordinal <= to;
     };
+    // To estimate how many entries a range holds that ends in the last fiftieth of them, PostgreSQL 18 reads the last one, whatever the range
+    // (`ineq_histogram_selectivity`, seen on 2027-01-01). It does so only for a bound that it knows while it plans, as a parameter by itself is.
+    const bounds = [...text.matchAll(/ordinal (?:[<>]=?|BETWEEN) \$(\d+)(?:::bigint)?(?: AND \$(\d+)(?:::bigint)?)?/gu)].flatMap(([, ...places]) => places.flatMap((place) => place === undefined ? [] : [values[Number(place) - 1] as number]));
+    const isLastReadToPlan = (asked: Stored) => {
+      const last = Math.max(...bounds) > 0 ? sorted(asked.keys()).at(-1)! : 0;
+      return bounds.some((bound) => bound > last * 0.98) && unreadableEntries.get(asked)?.includes(last) === true;
+    };
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
-      if (unreadable.has(asked) || unreadableEntries.get(asked)?.some(reaches) === true) refuse();
+      if (isLastReadToPlan(asked) || unreadable.has(asked) || unreadableEntries.get(asked)?.some(reaches) === true) refuse();
     }
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
       rows.some(({ ordinal }) => unreadableEntries.get(record)?.includes(Number(ordinal)) === true) ? refuse() : answers(kind, rows);
-    if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
+    if (text.includes(`ordinal BETWEEN ${boundSql("$1")} AND ${boundSql("$2")}`) && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
     }
@@ -160,6 +170,7 @@ export function history(head: number) {
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && isSelected(record.get(ordinal)!))
         .flatMap((ordinal) => Array.from({ length: text.includes("GROUP BY") ? 1 : timesIn(record, ordinal) }, () => ordinal));
       const page = (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) }));
+      if (ofSecond && page.some(({ ordinal }) => pages.ofSelection.includes(Number(ordinal)))) refuse();
       return pages.readEntries ? stored("shown", page) : answers("shown", page);
     }
     const direction = text.includes("DESC") ? -1 : 1;
@@ -168,7 +179,9 @@ export function history(head: number) {
     }
     if (/AS stored\b/u.test(text)) {
       const [from, to, but, actor] = values as readonly [number, number, readonly number[], string];
-      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
+      const bound = (operator: "<" | ">") => values.find((_, index) => text.includes(`ordinal ${operator} ${boundSql(`$${String(index + 1)}`)}`)) as number | undefined;
+      const begins = (ordinal: number) => ordinal < (bound("<") ?? Infinity) && ordinal > (bound(">") ?? 0);
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && begins(ordinal) && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
     asked = values[0] as readonly number[];
@@ -179,7 +192,7 @@ export function history(head: number) {
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, following, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, ends, following, told,
     unusable, counts,
     /** The lengths of the parts since this was asked last. */
     parts: () => {
@@ -199,9 +212,11 @@ export function history(head: number) {
       await apply(session);
       return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, uncountedTables: JSON.parse(String(check!.result_uncounted_tables ?? "null")), indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
     },
-    look: async (query: Readonly<{ order?: "newestFirst"; afterOrdinal?: number }> = {}, signal?: AbortSignal) => {
+    look: async ({ afterOrdinal, ...query }: Readonly<{ order?: "newestFirst"; afterOrdinal?: number }> = {}, signal?: AbortSignal) => {
       statements = [];
-      return await service.search({ actorId: "actor", limit: 50, ...query }, signal);
+      // As the service writes it, which refuses any other.
+      const cursor = afterOrdinal === undefined ? {} : { cursor: `v1.${Buffer.from(`${query.order === undefined ? "" : `${query.order}:`}${afterOrdinal}`).toString("base64url")}` };
+      return await service.search({ actorId: "actor", limit: 50, ...query, ...cursor }, signal);
     },
     lookAtInstance: async (id: string) => await repository.snapshotHostingProcessInstance(id, { maxEvents: 50, maxStoredBytes: 100_000 }),
   };

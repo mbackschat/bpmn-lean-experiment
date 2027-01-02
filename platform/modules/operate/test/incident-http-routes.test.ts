@@ -21,7 +21,7 @@ import type {
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
-  ActionHistoryUnusableMessage, DiagnosedFailure, FailureDiagnosis,
+  ActionHistoryTooLongMessage, ActionHistoryUnusableMessage, DiagnosedFailure, FailureDiagnosis,
   decodeIncidentActionApiResponse, decodeIncidentAuditApiResponse, decodeIncidentDetailApiResponse, decodeIncidentListApiResponse,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -288,13 +288,15 @@ test("a delivery that fails suppresses the audit, and neither the list nor an in
   assert.deepEqual([calls.outbox, recorded.reports.length], [1, 1]);
 });
 
-test("a look at a history whose records contradict each other tells what a person can do, and names its reason in the log", async () => {
-  const recorded = recordingInternalFailures();
-  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryDisagrees) });
-  const response = await createRoutes({ calls: counters(), outboxFailure: failure, reportInternalFailure: recorded.reporter }).handle(request("/api/v1/incident-audit"));
-  assert.equal(response?.status, 503);
-  await assertError(response, "operatorNeeded", ActionHistoryUnusableMessage);
-  assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
+test("a look at a history whose records contradict each other, or that takes too long, tells what a person can do, and names its reason in the log", async () => {
+  for (const [diagnosis, message] of [[FailureDiagnosis.ActionHistoryDisagrees, ActionHistoryUnusableMessage], [FailureDiagnosis.ActionHistoryTooLong, ActionHistoryTooLongMessage]] as const) {
+    const recorded = recordingInternalFailures();
+    const failure = new Error("unavailable", { cause: new DiagnosedFailure(diagnosis) });
+    const response = await createRoutes({ calls: counters(), outboxFailure: failure, reportInternalFailure: recorded.reporter }).handle(request("/api/v1/incident-audit"));
+    assert.equal(response?.status, 503);
+    await assertError(response, "operatorNeeded", message);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
+  }
 });
 
 test("reports the caught error, route, method and pathname without the query for each unexpected failure", async () => {

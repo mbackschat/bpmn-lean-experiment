@@ -48,6 +48,11 @@ export function historyDisagrees(...cause: readonly [cause?: unknown]): Diagnose
   return new DiagnosedFailure(FailureDiagnosis.ActionHistoryDisagrees, cause.length === 0 ? {} : { cause: cause[0] });
 }
 
+/** Why a look was refused that took longer than it may, or of which one statement did. */
+export function historyTookTooLong(cause: unknown): DiagnosedFailure {
+  return new DiagnosedFailure(FailureDiagnosis.ActionHistoryTooLong, { cause });
+}
+
 export class AuditEventIntegrityError extends Error {
   constructor(eventId: string) {
     super(`audit event ${eventId} conflicts`, { cause: historyDisagrees() });

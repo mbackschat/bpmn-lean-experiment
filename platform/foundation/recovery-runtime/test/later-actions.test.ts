@@ -18,6 +18,8 @@ const kindsOfCommand: Readonly<Record<string, readonly string[]>> = {
   releaseEngineHold: ["releaseHeldStep"],
   // Which instance takes a message only the engine tells: the mark of its step has it read.
   publishEngineMessage: [],
+  // Only asks what became of such a message.
+  observeEnginePopulationResult: [],
 };
 
 /** The functions of the engine that the gateway calls with a command's identity. */

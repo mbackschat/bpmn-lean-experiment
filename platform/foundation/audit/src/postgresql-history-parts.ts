@@ -33,6 +33,16 @@ export async function* readableParts<Found>(
   }
 }
 
+/** So many single entries, evenly spread, tell what the database cannot read at all from what is damaged here and there. */
+const sampledEntries = 8;
+
+/** Whether the database refuses each of some numbers from `first` to `last` when it is asked for that one alone. */
+export async function isRefusedThroughout(first: number, last: number, read: (from: number, to: number) => Promise<unknown>): Promise<boolean> {
+  const places = new Set(Array.from({ length: sampledEntries }, (_, index) => first + Math.floor((last - first) * index / (sampledEntries - 1))));
+  for (const place of places) if ((await readPart(place, place, read)).isRead) return false;
+  return true;
+}
+
 async function readPart<Found>(from: number, to: number, read: (from: number, to: number) => Promise<Found>): Promise<ReadPart<Found>> {
   try {
     return { from, to, isRead: true, found: await read(from, to) };
@@ -48,11 +58,14 @@ export function refusedNumbers({ from, to, refusal }: RefusedPart, atMost: numbe
   return Array.from({ length: to - from + 1 }, (_, index) => from + index);
 }
 
-/** Says yes `most` times. `goesOn` throws where nobody waits any more. */
-export function upToRefusals(most: number, goesOn: () => void): () => boolean {
+/** What ends a look between two statements. `goesOn` throws where nobody waits any more, `narrowsOn` also where the look has no time left to find out more. */
+export type LookEnd = Readonly<{ goesOn: () => void; narrowsOn: () => void }>;
+
+/** Says yes `most` times. `narrowsOn` throws where that has to end. */
+export function upToRefusals(most: number, narrowsOn: () => void): () => boolean {
   let left = most;
   return () => {
-    goesOn();
+    narrowsOn();
     left -= 1;
     return left >= 0;
   };

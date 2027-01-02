@@ -26,6 +26,8 @@ test("only what did something is told as done, and what is still open is never t
     assert.ok(title.length < 40 && text.endsWith("."), result.kind);
   }
   for (const kind of ["undecided", "notTaken"] as const) assert.match(textOf(results[kind]).text, /^This is no failure: .*twice\.$/u);
+  // The list shows one without an answer as undecided, also where it never reached the engine, and the platform keeps no value to send it with.
+  assert.match(textOf(results.undecided).text, /does not send the Message again by itself.*whoever sent it has to send the same again/u);
   assert.equal(new Set(Object.values(results).map((result) => textOf(result).title)).size, Object.keys(results).length, "each result has a title of its own");
 });
 

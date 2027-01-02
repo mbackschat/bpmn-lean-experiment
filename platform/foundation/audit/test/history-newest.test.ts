@@ -1,8 +1,9 @@
 /** What a look compares of a history that is longer than the newest entries, and what it says of the older ones. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
-import { unmarkedEntries } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, unmarkedEntries } from "@bpmn-lean/platform-contracts";
 
 import { damage, event, history } from "./support/two-records.ts";
 
@@ -226,6 +227,72 @@ test("a stretch of many hundred entries that one record lost among the older one
     seen.unreadableEntries.set(seen.records.second, Array.from({ length: 900 }, (_, index) => from + index));
     const { completeness, events } = await seen.look(order === "oldestFirst" ? {} : { order, afterOrdinal: 19_950 });
     assert.deepEqual([completeness.comparison, events.length], ["compared", 50], order);
-    assert.ok(seen.refusals() <= 4_000, `${String(seen.refusals())} refusals`);
+    assert.ok(seen.refusals() > 50 && seen.refusals() <= 4_000, `${String(seen.refusals())} refusals`);
   }
+});
+
+test("where the database cannot read the last page of a record, a look is refused for the entries of that page alone", async () => {
+  const seen = history(20_000);
+  seen.pages.readEntries = true;
+  const ofPage = Array.from({ length: 15 }, (_, index) => 19_986 + index);
+  seen.unreadableEntries.set(seen.records.second, ofPage);
+  const { completeness, events } = await seen.look({ order: "newestFirst" });
+  assert.deepEqual([completeness.comparison, completeness.damaged, events.length], ["compared", ofPage.length, 50]);
+  assert.ok(seen.refusals() < 150, `${String(seen.refusals())} refusals`);
+  // An entry that differs beside it is found by its number, which has to be read too.
+  damage(seen.records.first, 19_900, "{}");
+  assert.equal((await seen.look({ order: "newestFirst" })).completeness.damaged, ofPage.length + 1);
+});
+
+const numbers = (first: number, count: number) => Array.from({ length: count }, (_, index) => first + index);
+
+/** A look at a page over many entries that the second record lost, while each refusal of the database takes `refusalMs`. */
+async function slowly(context: TestContext, seen: ReturnType<typeof history>, refusalMs: number, query: Parameters<ReturnType<typeof history>["look"]>[0]) {
+  const beginsMs = performance.now();
+  const clock = context.mock.method(performance, "now", () => beginsMs + seen.refusals() * refusalMs);
+  try {
+    return { reading: await seen.look(query), failure: null };
+  } catch (error: unknown) {
+    return { reading: null, failure: (error as Error).cause instanceof DiagnosedFailure ? ((error as Error).cause as DiagnosedFailure).diagnosis : error };
+  } finally {
+    clock.mock.restore();
+  }
+}
+
+test("a look at a page beside many lost entries has 20 seconds to find them, then the other record alone is asked, and without that the answer names the time", async (context) => {
+  const look = async (refusalMs: number, lostByFirst: readonly number[]) => {
+    const seen = history(30_000);
+    seen.pages.readEntries = true;
+    seen.unreadableEntries.set(seen.records.second, numbers(19_001, 900));
+    if (lostByFirst.length > 0) seen.unreadableEntries.set(seen.records.first, lostByFirst);
+    const { reading, failure } = await slowly(context, seen, refusalMs, { order: "newestFirst", afterOrdinal: 19_905 });
+    return { failure, told: reading && [reading.completeness.comparison, reading.events.length, reading.completeness.damaged], tookMs: seen.refusals() * refusalMs };
+  };
+  assert.deepEqual((await look(6, [25_000])).told, ["compared", 50, 901]);
+  const late = await look(20, []);
+  assert.deepEqual(late.told, ["oneRecordUsable", 50, 0]);
+  assert.ok(late.tookMs > 19_000 && late.tookMs < 21_000, `${String(late.tookMs)} ms`);
+  const refused = await look(20, [25_000]);
+  assert.deepEqual([refused.told, refused.failure], [null, FailureDiagnosis.ActionHistoryTooLong]);
+});
+
+test("no entry counts as damaged that a look had no time to read", async (context) => {
+  const answers: string[] = [];
+  for (const refusalMs of [0.1, 8, 14]) {
+    const seen = history(30_000);
+    seen.pages.readEntries = true;
+    seen.unreadableEntries.set(seen.records.second, numbers(19_001, 900));
+    seen.unreadableEntries.set(seen.records.first, [...numbers(18_996, 3), ...numbers(19_300, 200)]);
+    const { reading, failure } = await slowly(context, seen, refusalMs, { afterOrdinal: 18_990 });
+    answers.push(reading === null ? String(failure) : `${String(reading.completeness.damaged)} damaged, ${String(reading.marks.filter(({ kind }) => kind === "unreadable").length)} unreadable`);
+  }
+  assert.deepEqual(answers, ["903 damaged, 0 unreadable", "903 damaged, 0 unreadable", FailureDiagnosis.ActionHistoryTooLong]);
+});
+
+test("an entry that the selection of a page was refused, but that can be read, is whole", async () => {
+  const seen = history(30_000);
+  seen.pages.readEntries = true;
+  seen.pages.ofSelection = numbers(19_001, 30);
+  const { completeness, events, marks } = await seen.look({ order: "newestFirst", afterOrdinal: 19_040 });
+  assert.deepEqual([completeness.comparison, completeness.damaged, events.length, marks], ["compared", 0, 50, []]);
 });
