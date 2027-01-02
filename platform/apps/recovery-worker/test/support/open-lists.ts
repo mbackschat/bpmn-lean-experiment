@@ -42,7 +42,7 @@ export const emptyTables = `
     bpmn_platform.operate_step_totals, bpmn_platform.operate_incident_snapshot_control, bpmn_platform.operate_incident_actions,
     bpmn_platform.operate_incident_action_audit_outbox, bpmn_platform.work_processes, bpmn_platform.work_snapshot_control, bpmn_platform.work_claims, bpmn_platform.work_actions,
     bpmn_platform.work_completions, bpmn_platform.work_audit_outbox, bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence,
-    bpmn_platform.recovery_leases CASCADE;
+    bpmn_platform.recovery_leases, bpmn_platform.confirmed_process_instances CASCADE;
   INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head) VALUES (true, 0);
   INSERT INTO bpmn_platform.work_snapshot_control (singleton, population_head) VALUES (true, 0)
 `;
