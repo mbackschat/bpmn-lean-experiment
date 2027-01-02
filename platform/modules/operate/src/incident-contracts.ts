@@ -169,8 +169,8 @@ export type IncidentAuditOutboxItem = Readonly<{
 export type IncidentActionReservationResult =
   | Readonly<{ kind: "reserved" | "retained"; action: StoredIncidentAction }>
   | Readonly<{ kind: "forbidden" | "conflict" }>
-  /** A cancellation of the instance has no final result yet (`waitsForCancel`), so nothing was stored. */
-  | Readonly<{ kind: "cancelUnderway" }>;
+  /** These cancellations of the instance have no final result yet (`waitsForCancel`), so nothing was stored. */
+  | Readonly<{ kind: "cancelUnderway"; cancellations: readonly string[] }>;
 
 /** An action acquired from `reserved` was never sent before; `indeterminate` and `submitting` leave that open. */
 export type IncidentActionSubmissionResult =

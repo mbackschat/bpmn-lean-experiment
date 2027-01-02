@@ -620,8 +620,12 @@ Migration 0066 adds an index of the leases of items of which an attempt settled 
 
 While [a cancellation of an instance has no final result](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#a-cancellation-comes-first), Product 2 takes no new Retry and no new permission for one more attempt of that instance any more. No migration belongs to it.
 
-- The answer is 409 with the new code `cancelUnderway`, where such an action was taken before. Nothing of it is stored or sent. A program that repairs incidents waits for the end of the cancellation and then gives the action under a new action ID. A strict reader of the former codes refuses the new one.
+- The answer is 409 with the new code `cancelUnderway`, where such an action was taken before. Nothing of it is stored or sent. A program that repairs incidents reads in the history of operator actions whether the cancellation has its end, and then gives the action under a new action ID. A strict reader of the former codes refuses the new one.
 - Ask everybody to reload the pages that are still open from before the update, since they cannot read that code.
+
+### The step time of the ingress
+
+The one Workflow through which every start and every Message passes may take 30 seconds for a step, no longer 10, so a small Worker gets on after a restart. That holds for an engine that is set up with this version. One that was set up before [keeps its 10 seconds](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#workflow-chain-capacity) for good, and there the cure stays [a whole processor for each Worker](../../../docs/ARCHITECTURE.md).
 
 ## Tests
 

@@ -45,6 +45,7 @@ import {
   applyPostgresqlIncidentRecoveryOutcome,
   applyPostgresqlIncidentRecoverySubmission,
 } from "./postgresql-incident-action-recovery-storage.js";
+import { OperatePostgresqlRecoveryFamily } from "./postgresql-operate-recovery-candidates.js";
 import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
 import {
   encodePostgresqlByteText,
@@ -130,7 +131,10 @@ export class PostgresqlIncidentActionRepository
       const retained = await selectAction(session, actionId, true);
       if (retained !== null) return classifyReservation(retained, binding);
       await requireRegistration(session, binding);
-      if (waitsForCancel(binding.interaction.kind) && await hasOpenCancel(session, binding)) return { kind: "cancelUnderway" };
+      if (waitsForCancel(binding.interaction.kind)) {
+        const cancellations = await openCancellations(session, binding);
+        if (cancellations.length > 0) return { kind: "cancelUnderway", cancellations };
+      }
       const subject = subjectColumns(binding);
       const inserted = await session.query({
         text: `
@@ -379,20 +383,27 @@ function decodeActionRow(row: PostgresqlRow): StoredIncidentAction {
   }
 }
 
-/** Whether a cancellation of the instance is stored without a final result. One that another transaction stores just now comes after this action. */
-async function hasOpenCancel(session: PostgresqlSession, binding: IncidentActionBinding): Promise<boolean> {
+/**
+ * The cancellations of the instance that are stored without a final result. One that another transaction stores just now comes after this action.
+ * One that the recovery Workers gave up for good never gets a result, so nothing waits for it.
+ */
+async function openCancellations(session: PostgresqlSession, binding: IncidentActionBinding): Promise<readonly string[]> {
   const { rows } = await session.query({
     text: `
-      SELECT 1 AS found
-      FROM bpmn_platform.operate_incident_actions
+      SELECT action_id
+      FROM bpmn_platform.operate_incident_actions AS action
       WHERE hosting_process_instance_id = $1
         AND action_kind IN ('cancelIncidentProcess', 'cancelInstance')
         AND state IN ('reserved', 'submitting', 'indeterminate')
-      LIMIT 1
+        AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.recovery_leases AS lease
+          WHERE lease.family = '${OperatePostgresqlRecoveryFamily.IncidentAction}' AND lease.item_key = action.action_id AND lease.state = 'failed'
+        )
+      ORDER BY action_id
     `,
     values: [encodePostgresqlByteText(binding.hostingInstance.processInstanceId)],
   });
-  return rows.length !== 0;
+  return rows.map((row) => requirePostgresqlByteText(row, "action_id"));
 }
 
 async function requireRegistration(

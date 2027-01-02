@@ -407,7 +407,7 @@ export function registerIncidentActionRepositoryContract(
         assert.equal((await reserve(cancel)).kind, "reserved", name);
         const declined = async (state: string) => {
           for (const later of [incidentBinding(`retry-${name}`), heldStepBinding(`release-${name}`)]) {
-            assert.deepEqual(await reserve(later), { kind: "cancelUnderway" }, `${name} ${state}`);
+            assert.deepEqual(await reserve(later), { kind: "cancelUnderway", cancellations: [cancel.actionId] }, `${name} ${state}`);
             assert.equal(await fixture.incidents.get(later.actionId), null, "nothing of it is stored");
           }
         };

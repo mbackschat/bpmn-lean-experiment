@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 
 import {
   IncidentActionAuditOutboxService,
@@ -66,7 +67,7 @@ for (const actionIndex of [0, 1] as const) {
   }
 }
 
-test("a Retry given after a cancellation whose answer was lost reaches neither the store nor the engine until that one is decided", async () => {
+test("a Retry declined for a cancellation whose answer was lost has that one asked for again, and a later Retry is taken", async () => {
   await withStore(async ({ processRepository, actionRepository }) => {
     const published = incidentPublication("instance", true);
     await processRepository.recordConfirmed(publication("instance"));
@@ -78,15 +79,18 @@ test("a Retry given after a cancellation whose answer was lost reaches neither t
     const actions = service(processRepository, actionRepository, gateway);
     const [retry, cancel] = published.interactions;
     const submit = (actionId: string, interaction: IncidentActionRequest) => actions.submitAuthorized({ actorId: "operator-a" }, actionId, interaction);
+    const sent = () => gateway.actionCalls.map(({ stimulus }) => stimulus.commandId);
     const open = await submit("cancel", cancel);
     assert.equal(open.kind === "result" && open.result.state, "indeterminate");
-    const sent = gateway.actionCalls.length;
-    assert.deepEqual(await submit("retry", retry), { kind: "cancelUnderway" });
-    assert.deepEqual([await actionRepository.get("retry"), gateway.actionCalls.length], [null, sent]);
+    assert.deepEqual(sent(), ["cancel"]);
     isLost = false;
-    const decided = await submit("cancel", cancel);
-    assert.equal(decided.kind === "result" && decided.result.state, "outcomeUnknown", "a refusal after a lost answer tells nothing");
+    assert.deepEqual(await submit("retry", retry), { kind: "cancelUnderway" });
+    assert.equal(await actionRepository.get("retry"), null);
+    // Nobody waits for what the declined Retry set going.
+    for (let looks = 0; looks < 400 && (await actionRepository.get("cancel"))?.state !== "outcomeUnknown"; looks += 1) await pause(5);
+    assert.deepEqual(sent(), ["cancel", "cancel"], "the Retry itself was not sent");
     assert.equal((await submit("retry", retry)).kind, "result");
+    assert.deepEqual(sent(), ["cancel", "cancel", "retry"]);
   });
 });
 
