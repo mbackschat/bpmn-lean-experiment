@@ -16,6 +16,7 @@ export * from "./definition-start-command.js";
 export { InvalidSendRequestError, SendApiErrorCodes, isFinalSendResult, listedNameLength, sendAgainSeconds, sentPageSize } from "./sent-commands.js";
 export type { MessageInstance, OpenSendResult, SentPlace } from "./sent-commands.js";
 export * from "./sent-messages.js";
+export * from "./sent-signals.js";
 export * from "./find-text.js";
 export * from "./instance-business-keys.js";
 export * from "./listed-step-texts.js";
