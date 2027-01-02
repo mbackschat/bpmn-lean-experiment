@@ -144,7 +144,7 @@ test("the question names the Signal and whom it reaches, what it cannot tell, an
   const { props, text } = asked(null);
   for (const words of [
     "price list changed", "every instance that waits for it", "every version", "every process whose newest version begins with it", "the operations group may send to all of them", "cannot be taken back",
-    "all other Messages and Signals wait, and so does every process that a Message or a Timer begins", "In our test that was about 10 seconds for 100 receivers, and it is probably almost 2 minutes for 1,000",
+    "all other Messages and Signals wait, and so does every process that a Message or a Timer begins", "In our test that was about 10 seconds for 100 receivers and almost 2 minutes for 1,000, and it took longer until all that waited were through. Starts by hand, tasks and running instances go on as usual.",
     "cannot say beforehand how many", "more than 1,000, nobody receives it", "A model under the profile bpmn-2.0.2 takes no Signal by its name",
   ]) assert.ok(text.includes(words), words);
   assert.doesNotMatch(text, /has no answer yet/u);

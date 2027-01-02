@@ -20,7 +20,7 @@ export function SignalQuestion({ name, undecided, onCancel, onConfirm }: SignalQ
       {undecided === null ? null : undecided.isFromHere
         ? <p>Your Signal with this name has no answer yet. With the same values this is the same Signal again, and nobody receives it twice. With other values it is a new one: whoever waits by then receives it beside the first.</p>
         : <p>{undecided.sentBy} sent a Signal with this name that has no answer yet. Only {undecided.sentBy} can send that one again, from the tab or the program that sent it. Yours is a new one: whoever waits by then receives it beside the other.</p>}
-      <p>While it goes to many, all other Messages and Signals wait, and so does every process that a Message or a Timer begins. In our test that was about 10 seconds for 100 receivers, and it is probably almost 2 minutes for 1,000. Tasks and running instances go on.</p>
+      <p>While it goes to many, all other Messages and Signals wait, and so does every process that a Message or a Timer begins. In our test that was about 10 seconds for 100 receivers and almost 2 minutes for 1,000, and it took longer until all that waited were through. Starts by hand, tasks and running instances go on as usual.</p>
       <p>The platform cannot say beforehand how many there are. If there are more than 1,000, nobody receives it. Afterwards the page shows the numbers.</p>
       <p>{notByName}</p>
     </ConfirmationDialog>
