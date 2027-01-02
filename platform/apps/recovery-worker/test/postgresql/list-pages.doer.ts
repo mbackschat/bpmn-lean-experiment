@@ -4,17 +4,22 @@
  */
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { claimInput, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { claimInput, completionBinding, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
 import { completeAs, openLists, reviewOf } from "../support/open-lists.ts";
 
-export type Claim = Readonly<{ actionId: string; person: string; hosting: string; activation: number }>;
+/** A first task that nobody has, and how often its holder has changed so far, which whoever claims it has to name. */
+export type FreeTask = Readonly<{ hosting: string; generation: number }>;
+export type Claim = FreeTask & Readonly<{ actionId: string; person: string; activation: number }>;
 export type Claimed = Readonly<{ at: number; ms: number; outcome: string }>;
 /** Instances whose first task is claimed and done, tasks that are only claimed, and instances that start. */
 export type DoerMessage = Readonly<{ done?: readonly string[]; claims?: readonly Claim[]; inLanes?: InLanes; starts?: readonly string[]; stop?: true }>;
-/** Claims one after the other in so many lanes at the same time, without anything between them, for `forMs` at most. All of them are told together. */
-export type InLanes = Readonly<{ claims: readonly Claim[]; lanes: number; forMs: number }>;
+/**
+ * For `forMs` each of so many lanes claims one of the tasks, releases it, and goes on to the next one, without anything between them. After the last task the first one comes again, so that
+ * they never run out, and at the end nobody has any of them. All is told together.
+ */
+export type InLanes = Readonly<{ name: string; tasks: readonly FreeTask[]; lanes: number; forMs: number }>;
 /** What came of it. The task of one of `refused` had somebody else. */
-export type DoerReport = Readonly<{ isReady?: true; done: readonly string[]; refused: readonly string[]; claimed: readonly Claimed[]; started: readonly string[]; failures: readonly string[]; lanesTookMs?: number }>;
+export type DoerReport = Readonly<{ isReady?: true; done: readonly string[]; refused: readonly string[]; claimed: readonly Claimed[]; released: readonly Claimed[]; started: readonly string[]; failures: readonly string[]; lanesTookMs?: number }>;
 
 const database = createPostgresqlRuntime({
   connectionString: process.argv[2]!, applicationName: "pages-doer", maxConnections: Number(process.argv[4] ?? 16), connectionTimeoutMs: 5_000, idleTimeoutMs: 30_000, queryTimeoutMs: 5_000,
@@ -22,38 +27,59 @@ const database = createPostgresqlRuntime({
 });
 const { work, start } = openLists(database, () => performance.now());
 
-async function claim({ actionId, person, hosting, activation }: Claim): Promise<string> {
+async function claimed({ actionId, person, hosting, activation, generation }: Claim) {
   const task = reviewOf(hosting, activation);
   const own = <Event extends object>(event: Event) => ({ ...event, ...task });
-  const { audit: { claimed, idempotent, conflict }, ...input } = claimInput(actionId, person, 0, actionId);
-  return (await work.claimTask({ ...input, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } })).kind;
+  const { audit: { claimed, idempotent, conflict }, ...input } = claimInput(actionId, person, generation, actionId);
+  return await work.claimTask({ ...input, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } });
+}
+const claim = async (one: Claim): Promise<string> => (await claimed(one)).kind;
+
+/** `generation` is that of the claim. */
+async function release({ actionId, person, hosting, activation, generation }: Claim) {
+  const task = reviewOf(hosting, activation);
+  const own = <Event extends object>(event: Event) => ({ ...event, ...task });
+  const { audit: { released, idempotent, conflict }, ...input } = releaseInput(actionId, person, generation, actionId);
+  return await work.releaseTask({ ...input, task, audit: { released: own(released), idempotent: own(idempotent), conflict: own(conflict) } });
 }
 
 async function finish(id: string): Promise<boolean> {
-  if (await claim({ actionId: `doer-claim-${id}`, person: "doer", hosting: id, activation: 1 }) !== "claimed") return false;
+  if (await claim({ actionId: `doer-claim-${id}`, person: "doer", hosting: id, activation: 1, generation: 0 }) !== "claimed") return false;
   await completeAs(work, { ...completionBinding(`doer-complete-${id}`), actorId: "doer", task: reviewOf(id) }, "committed");
   return true;
 }
 
 const failureOf = (error: unknown): string => `${String(error)}${error instanceof Error && error.cause !== undefined ? ` (${String(error.cause)})` : ""}`.slice(0, 300);
 const tell = (report: Partial<DoerReport>, sent: () => void = () => undefined) => {
-  process.send!({ done: [], refused: [], claimed: [], started: [], failures: [], ...report } satisfies DoerReport, undefined, undefined, sent);
+  process.send!({ done: [], refused: [], claimed: [], released: [], started: [], failures: [], ...report } satisfies DoerReport, undefined, undefined, sent);
 };
 /** Runs one piece of work and tells of it, or why it failed. */
 const run = (work: () => Promise<Partial<DoerReport>>): Promise<void> => work().then(tell, (error: unknown) => { tell({ failures: [failureOf(error)] }); });
 
-async function inLanesOf({ claims, lanes, forMs }: InLanes): Promise<Partial<DoerReport>> {
-  const waiting = claims[Symbol.iterator]();
-  const claimed: Claimed[] = [];
+async function inLanesOf({ name, tasks, lanes, forMs }: InLanes): Promise<Partial<DoerReport>> {
+  const generations = tasks.map(({ generation }) => generation);
+  const [claims, releases]: [Claimed[], Claimed[]] = [[], []];
+  let number = 0;
+  const timed = async <Result extends Readonly<{ kind: string }>>(into: Claimed[], run: () => Promise<Result>): Promise<Result | undefined> => {
+    const [at, began] = [Date.now(), performance.now()];
+    let failure = "";
+    const result = await run().catch((error: unknown) => { failure = failureOf(error); return undefined; });
+    into.push({ at, ms: performance.now() - began, outcome: result?.kind ?? failure });
+    return result;
+  };
   const from = performance.now();
   await Promise.all(Array.from({ length: lanes }, async () => {
-    for (let next = waiting.next(); next.done !== true && performance.now() - from < forMs; next = waiting.next()) {
-      const [at, began] = [Date.now(), performance.now()];
-      const outcome = await claim(next.value).catch(failureOf);
-      claimed.push({ at, ms: performance.now() - began, outcome });
+    while (performance.now() - from < forMs) {
+      const [own, index] = [`${name}-${String(number)}`, number % tasks.length];
+      const one = { person: `person-${String(number % 200)}`, hosting: tasks[index]!.hosting, activation: 1 };
+      number += 1;
+      const taken = await timed(claims, async () => await claimed({ ...one, actionId: `${own}-claim`, generation: generations[index]! }));
+      if (taken?.kind !== "claimed") continue;
+      const freed = await timed(releases, async () => await release({ ...one, actionId: `${own}-release`, generation: taken.result.claim.generation }));
+      if (freed?.kind === "released") generations[index] = freed.result.claimGeneration;
     }
   }));
-  return { claimed, lanesTookMs: performance.now() - from };
+  return { claimed: claims, released: releases, lanesTookMs: performance.now() - from };
 }
 
 const underWay = new Set<Promise<void>>();

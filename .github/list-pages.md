@@ -204,3 +204,27 @@ Only what is wrong with the arrangement: another number of something than there 
 ### What is expected, and no bar
 
 At 80 readings a second and with plans made anew the programs need about 4.3 processors by the numbers of the small part, so this half will probably say TOO LITTLE. With the plans kept it should be about 3.4. Then the bars for times are still those of a computer used to more than 70 %. What a database on a computer of its own would need is told apart, as PostgreSQL's part of the processors.
+
+## The trial after that, written on 2 January 2027 before its first run
+
+Run 53279162327 had a small part that did everything and was stopped by two lines of one kind: claims of free tasks refused, "hostingProcessInstanceId must be nonempty well-formed Unicode". The cause was the trial. Its part with the recorded actions claimed all free tasks but 25 and gave none back. The part after it asked for 183 and handed in no identity at all for 158 of them, and the last part found none free and did so for all 115. The product refused them before it stored anything, as it should. What this trial changes:
+
+- **Recorded actions give their tasks back.** Each lane claims a task, releases it and goes on, so that the tasks go round, each step lasts its 8 seconds in the small part too, and nobody holds one at the end, which the trial counts after each step. An entry is now a claim or a release, each of which takes the one row in the same way. Both are told with their times.
+- **A slow disk** is played by PostgreSQL itself, with 1, 4 and 16 connections in both ways: with `commit_siblings = 0` every commit waits `commit_delay`, here 5 ms, while it holds the lock for writing the log, and only then writes. A real slow disk differs in one thing: whoever commits during those 5 ms is still taken along, and there would be taken along only by the next writing. Entries that hold the one row until they are committed cannot come together there, so the two are the same as long as the log says "for 1.00 entries at a time". Where it says clearly more, the number is too good and does not count.
+- **A part begins with an empty queue.** Before each part the recovery Workers read what the part before has left, with nothing beside them, for at most 180 seconds (40 in the small part). The trial says with how many due and owed the part begins. What ended in an earlier part the Workers of a later one are now told.
+- **The part with 100,000 owed readings comes last** in **others**, and the small part has the same order.
+
+What each part leaves for the next one, read through once in this order:
+
+| Part | Leaves | What makes that harmless |
+|---|---|---|
+| people, twice, and backup | instances to be read; 5 tasks a second that somebody has now; the front of the list is further on; ended instances that the list still shows | the queue is emptied; each part asks anew which tasks are free and has at least six times as many as it claims; in all parts together the front stays below 3/10 of the list, which is checked; ended ones stay, as they would for minutes |
+| same | nothing | it only reads |
+| crowd | one open instance with 1,000 tasks, 50 to 1,000 of them claimed | all in one group, where 980 of them stand back behind the tasks of others; whatever is read of it later has a single task |
+| starts | the look at the engine's list stood still for ten minutes | a new one is stored before its load ends |
+| actions | six claimed tasks, and two rows in the record for each round of a task | all others are free again, which is counted; the three tables are cleared up; nobody is owed a reading for a claim |
+| today | what people leaves | as there |
+| owed | up to 100,000 owed readings in the large part | nothing comes after it there; in the small part 1,500, which are read first |
+| outage | most instances due | it is the last one |
+
+The bars stay as they are, and none is added.

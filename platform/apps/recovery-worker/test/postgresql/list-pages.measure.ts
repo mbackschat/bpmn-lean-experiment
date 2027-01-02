@@ -19,7 +19,7 @@ import { completeReview } from "../support/open-lists.ts";
 import { comparePagesWithWholeList } from "../support/pages-beside-whole-list.ts";
 import { copyInstance, explain, tablesOfOne } from "../support/statement-plans.ts";
 import { groupOf, readingOver, templates } from "./list-pages.engine.ts";
-import type { Claim, Claimed, DoerMessage, DoerReport } from "./list-pages.doer.ts";
+import type { Claim, Claimed, DoerMessage, DoerReport, FreeTask } from "./list-pages.doer.ts";
 import { askForms, formNames, formsOf, planText, proposedIndexSql, statementNames } from "./list-pages.forms.ts";
 import type { Asked, FormName, StatementName } from "./list-pages.forms.ts";
 import { ProcessorUse } from "./list-pages.processors.ts";
@@ -421,6 +421,8 @@ async function startWorkers(readsOnlyNamed: boolean, onReport: (report: WorkerRe
     return { worker, gone };
   }));
   const tellEach = (messageOf: (index: number) => WorkerMessage): void => { for (const [index, { worker }] of own.entries()) worker.send(messageOf(index)); };
+  // What ended in an earlier part, and the list still shows, these do not know by themselves.
+  tellEach(() => ({ ends: [...notShown.ended.keys()] }));
   return {
     tellEach, tell: (message: WorkerMessage) => { tellEach(() => message); },
     end: async (name: string): Promise<void> => {
@@ -432,14 +434,43 @@ async function startWorkers(readsOnlyNamed: boolean, onReport: (report: WorkerRe
   };
 }
 
+/** What is still to be read: of so many instances the list shows something that no reading knows, and of so many a task was done since. */
+const toBeRead = async (): Promise<Readonly<{ due: number; owed: number }>> => ({
+  due: await count("SELECT count(*) AS count FROM bpmn_platform.instance_readings WHERE due_at_epoch_ms IS NOT NULL AND read_mark IS DISTINCT FROM 'missing'"),
+  owed: await count("SELECT count(DISTINCT hosting_process_instance_id) AS count FROM bpmn_platform.work_audit_outbox WHERE reading_owed AND action_outcome = 'committed'"),
+});
+/** Lets the recovery Workers read what the part before left to them, with nothing else beside them, so that the next part begins with an empty queue, or says with how full a one. */
+async function settle(before: string, longestMs: number): Promise<void> {
+  const from = Date.now();
+  const first = await toBeRead();
+  const notToldYet = (): number => notShown.steps.size + notShown.started.size;
+  let [left, lookedAt] = [first, 0];
+  if (first.due + first.owed + notToldYet() === 0) return;
+  const failures: string[] = [];
+  const workers = await startWorkers(false, (report) => { failures.push(...report.failures); });
+  while (left.due + left.owed + notToldYet() > 0 && Date.now() - from < longestMs) {
+    if (Date.now() - lookedAt > 5_000) { lookedAt = Date.now(); await keepLook(); }
+    await engineLists();
+    await pause(1_000);
+    left = await toBeRead();
+  }
+  await workers.end(`before ${before}`);
+  tell(`${before} begins with ${String(left.due)} instances due and ${String(left.owed)} owed a reading, after ${((Date.now() - from) / 1_000).toFixed(0)} s in which the Workers read what the part before had left: ${String(first.due)} due and ${String(first.owed)} owed`);
+  for (const failure of new Set(failures)) tell(`before ${before} the recovery Worker told ${String(failures.filter((other) => other === failure).length)} times: ${failure}`);
+}
+
 /** Instances whose first task is open and nobody has, in an order by chance. They lie where neither the front of the list comes nor `nextScattered`. */
-async function freeTasks(): Promise<readonly string[]> {
+async function freeTasks(): Promise<readonly FreeTask[]> {
   const ids = Array.from({ length: Math.floor(open * 0.2) }, (_, index) => idAt(Math.floor(open * 0.75) + index * 7_919 % Math.floor(open * 0.2)));
   const { rows } = await patient.query({
-    text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.work_open_tasks WHERE process_instance_id = ANY ($1::bytea[]) AND activation = 1 AND holder IS NULL", values: [ids.map((id) => Buffer.from(id))],
+    text: `SELECT convert_from(task.process_instance_id, 'UTF8') AS id, COALESCE(claim.claim_generation, 0) AS generation
+      FROM bpmn_platform.work_open_tasks AS task LEFT JOIN bpmn_platform.work_claims AS claim ON claim.hosting_process_instance_id = task.process_instance_id
+        AND claim.task_process_instance_id = task.task_process_instance_id AND claim.element_id = task.element_id AND claim.activation = task.activation
+      WHERE task.process_instance_id = ANY ($1::bytea[]) AND task.activation = 1 AND task.holder IS NULL`,
+    values: [ids.map((id) => Buffer.from(id))],
   });
-  const isFree = new Set(rows.map(({ id }) => String(id)));
-  return ids.filter((id) => isFree.has(id));
+  const generations = new Map(rows.map(({ id, generation }) => [String(id), Number(generation)]));
+  return ids.flatMap((hosting) => { const generation = generations.get(hosting); return generation === undefined ? [] : [{ hosting, generation }]; });
 }
 
 type Load = Readonly<{ stop: () => Promise<void> }>;
@@ -477,6 +508,7 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
     doerFailures.push(...report.failures);
   }) : undefined;
   const free = isWhole ? await freeTasks() : [];
+  let hasNoneLeft = false;
   await countStatements();
   isLoading = true;
   const began = Date.now();
@@ -503,7 +535,12 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
         workers.tell({ endsWhenDone: ends });
         const fresh = Array.from({ length: Math.floor(seconds * 16.5) - started }, () => idAt(open + (begun += 1)));
         const claiming: Claim[] = [];
-        for (const due = Math.floor(seconds * 5); claims < due; claims += 1) claiming.push({ actionId: `claim-${name}-${String(claims)}`, person: `person-${String(claims % 200)}`, hosting: free[claims]!, activation: 1 });
+        for (const due = Math.floor(seconds * 5); claims < due && !hasNoneLeft;) {
+          const task = free[claims];
+          if (task === undefined) { hasNoneLeft = true; break; }
+          claiming.push({ ...task, actionId: `claim-${name}-${String(claims)}`, person: `person-${String(claims % 200)}`, activation: 1 });
+          claims += 1;
+        }
         doer.send({ done: first, starts: fresh, claims: claiming });
         const others = nextScattered(Math.floor(seconds * 30.5) - scatteredSent);
         await tellOfSteps([...new Set(others)]);
@@ -530,6 +567,7 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
       await workers.end(name);
       await tellStatements(name, seconds, isWhole ? 14 : 6);
       const refusals = claimed.filter(({ outcome }) => outcome !== "claimed");
+      if (hasNoneLeft) unexpected.push(`${name}: THE FREE TASKS RAN OUT after ${String(free.length)} claims`);
       if (refusals.length > 0) unexpected.push(`${name}: ${String(refusals.length)} of ${String(claimed.length)} claims of free tasks were refused, the first: ${refusals[0]!.outcome}`);
       tell(`${name}, ${String(recoveryWorkers)} recovery Workers: ${(stored / seconds).toFixed(1)} readings a second were stored, by why ${JSON.stringify(Object.fromEntries(reasons))}, ${String(notStored)} attempts stored nothing, from told to stored ${shown(waits)}; the work came at most ${latestMs.toFixed(0)} ms at a time`);
       if (isWhole) {
@@ -743,43 +781,59 @@ async function logWrites(): Promise<Readonly<{ times: number; ms: number }>> {
 
 /**
  * How many recorded actions come through in a second where nothing else is done: each takes the one row that numbers them, and holds it until it is committed. As the product has it and with
- * that row taken last, with 1, 4, 16 and 32 connections. At last the same without waiting for the disk, which tells how much of it is the disk and is no way to run the product.
+ * that row taken last, with 1, 4, 16 and 32 connections. Then the same without waiting for the disk, which tells how much of it is the disk and is no way to run the product, and at last with a
+ * disk that takes 5 ms longer. PostgreSQL itself plays that one: with `commit_siblings` at 0 each commit waits `commit_delay` while it holds the lock for writing the log, and then writes what has
+ * come until then. Of a real slow disk the last part differs, as there only the next writing would take the others along. So it holds only where the disk is waited for once for each entry,
+ * which is told.
  */
 async function actions(seconds: number): Promise<void> {
   const free = await freeTasks();
-  const steps = [...[1, 4, 16, 32].map((lanes) => [lanes, true] as const), ...[1, 16].map((lanes) => [lanes, false] as const)].flatMap(([lanes, waitsForDisk]) => [false, true].map((takesHeadLast) => ({ lanes, waitsForDisk, takesHeadLast })));
-  const each = Math.floor((free.length - 20) / steps.length);
-  for (const takesHeadLast of [false, true]) await twins(takesHeadLast, free.slice(takesHeadLast ? 10 : 0, takesHeadLast ? 20 : 10));
+  const disks = {
+    own: { text: "", settings: [] },
+    none: { text: ", WITHOUT WAITING FOR THE DISK (a diagnosis)", settings: ["synchronous_commit = off"] },
+    slow: { text: ", A DISK THAT TAKES 5 MS LONGER", settings: ["commit_delay = 5000", "commit_siblings = 0"] },
+  } as const;
+  const steps = [...[1, 4, 16, 32].map((lanes) => [lanes, "own"] as const), ...[1, 16].map((lanes) => [lanes, "none"] as const), ...[1, 4, 16].map((lanes) => [lanes, "slow"] as const)]
+    .flatMap(([lanes, disk]) => [false, true].map((takesHeadLast) => ({ lanes, disk, takesHeadLast })));
+  for (const takesHeadLast of [false, true]) await twins(takesHeadLast, free.slice(takesHeadLast ? 3 : 0, takesHeadLast ? 6 : 3));
+  // They go round, and every step has them all.
+  let tasks = free.slice(6);
+  const twinned = new Set(free.slice(0, 6).map(({ hosting }) => hosting));
   await statistics.query({ text: "ALTER SYSTEM SET track_wal_io_timing = on" });
   await statistics.query({ text: "SELECT pg_reload_conf()" });
   try {
-    for (const [index, { lanes, waitsForDisk, takesHeadLast }] of steps.entries()) {
-      const name = `recorded actions, ${String(lanes)} connections, the row that numbers them taken ${takesHeadLast ? "last" : "as today"}${waitsForDisk ? "" : ", WITHOUT WAITING FOR THE DISK (a diagnosis)"}`;
-      await statistics.query({ text: `ALTER ROLE trial_doer SET synchronous_commit = ${waitsForDisk ? "on" : "off"}` });
-      const claimed: Claimed[] = [];
+    for (const [index, { lanes, disk, takesHeadLast }] of steps.entries()) {
+      const name = `recorded actions, ${String(lanes)} connections, the row that numbers them taken ${takesHeadLast ? "last" : "as today"}${disks[disk].text}`;
+      await statistics.query({ text: "ALTER ROLE trial_doer RESET ALL" });
+      for (const setting of disks[disk].settings) await statistics.query({ text: `ALTER ROLE trial_doer SET ${setting}` });
+      const [claimed, released]: [Claimed[], Claimed[]] = [[], []];
       let tookMs = 0;
-      const doer = await startDoer((report) => { claimed.push(...report.claimed); tookMs = report.lanesTookMs ?? tookMs; }, takesHeadLast, lanes);
+      const doer = await startDoer((report) => { claimed.push(...report.claimed); released.push(...report.released); tookMs = report.lanesTookMs ?? tookMs; }, takesHeadLast, lanes);
       await countStatements();
       const [watching, before] = [watch(), await logWrites()];
-      const first = 20 + index * each;
-      doer.send({ inLanes: { lanes, forMs: seconds * 1_000, claims: free.slice(first, first + each).map((hosting, number) => ({ actionId: `action-${String(first + number)}`, person: `person-${String(number % 200)}`, hosting, activation: 1 })) } });
+      doer.send({ inLanes: { name: `action-${String(index)}`, lanes, forMs: seconds * 1_000, tasks } });
       await until(`${name}: it came to its end`, () => tookMs > 0, seconds * 1_000 + 15_000);
       const use = await watching.stop();
       // A backend that rests tells its last numbers only after ten seconds, and one that ends at once.
       await doer.end();
       const after = await logWrites();
-      if (lanes === 16 && waitsForDisk) await tellStatements(name, tookMs / 1_000, 24);
+      if (lanes === 16 && disk === "own") await tellStatements(name, tookMs / 1_000, 24);
       tellUse(name, use);
       const [writes, wroteMs] = [after.times - before.times, after.ms - before.ms];
-      tell(`${name}: ${(claimed.length * 1_000 / tookMs).toFixed(0)} entries a second, ${String(claimed.length)} in ${(tookMs / 1_000).toFixed(1)} s, each claim ${shown(claimed.map(({ ms }) => ms))}; the disk was waited for ${String(writes)} times, each ${(wroteMs / Math.max(1, writes)).toFixed(2)} ms, for ${(claimed.length / Math.max(1, writes)).toFixed(2)} entries at a time`);
-      const refused = claimed.filter(({ outcome }) => outcome !== "claimed");
-      if (refused.length > 0) unexpected.push(`${name}: ${String(refused.length)} of ${String(claimed.length)} were refused, the first: ${refused[0]!.outcome}`);
+      const entries = claimed.length + released.length;
+      tell(`${name}: ${(entries * 1_000 / tookMs).toFixed(0)} entries a second, ${String(entries)} in ${(tookMs / 1_000).toFixed(1)} s, each claim ${shown(claimed.map(({ ms }) => ms))}, each release ${shown(released.map(({ ms }) => ms))}; the disk was waited for ${String(writes)} times, each ${(wroteMs / Math.max(1, writes)).toFixed(2)} ms${disk === "slow" ? " and 5 ms more" : ""}, for ${(entries / Math.max(1, writes)).toFixed(2)} entries at a time`);
+      const refused = [...claimed.filter(({ outcome }) => outcome !== "claimed"), ...released.filter(({ outcome }) => outcome !== "released")];
+      if (refused.length > 0) unexpected.push(`${name}: ${String(refused.length)} of ${String(entries)} were refused, the first: ${refused[0]!.outcome}`);
+      tasks = (await freeTasks()).filter(({ hosting }) => !twinned.has(hosting));
+      if (tasks.length < free.length - twinned.size) unexpected.push(`${name}: ${String(free.length - twinned.size - tasks.length)} tasks have not become free again`);
     }
   } finally {
-    await statistics.query({ text: "ALTER ROLE trial_doer RESET synchronous_commit" });
+    await statistics.query({ text: "ALTER ROLE trial_doer RESET ALL" });
     await statistics.query({ text: "ALTER SYSTEM RESET track_wal_io_timing" });
     await statistics.query({ text: "SELECT pg_reload_conf()" });
   }
+  // The thousands of changes in a few minutes are the trial's, and the next part is not to clear them up.
+  await patient.query({ text: "VACUUM (ANALYZE) bpmn_platform.work_open_tasks, bpmn_platform.work_claims, bpmn_platform.work_audit_outbox" });
 }
 
 const outcomesOfTwins: string[] = [];
@@ -787,7 +841,9 @@ const outcomesOfTwins: string[] = [];
  * The same action sent twice at the same time, while somebody else holds the row that numbers the entries, so that neither of the two can have seen the entry of the other. What the callers are told
  * and what is stored has to be the same in both ways.
  */
-async function twins(takesHeadLast: boolean, [held = "", other = "", untouched = ""]: readonly string[]): Promise<void> {
+async function twins(takesHeadLast: boolean, tasks: readonly FreeTask[]): Promise<void> {
+  const [held, other, untouched] = tasks;
+  assert.ok(held !== undefined && other !== undefined && untouched !== undefined, "there have to be three free tasks for the same action sent twice");
   const name = `the same action twice at the same time, the row that numbers the entries taken ${takesHeadLast ? "last" : "as today"}`;
   const claimed: Claimed[] = [];
   const doer = await startDoer((report) => { claimed.push(...report.claimed); }, takesHeadLast);
@@ -801,11 +857,11 @@ async function twins(takesHeadLast: boolean, [held = "", other = "", untouched =
     await until(`${name}: both are answered`, () => claimed.length === claims.length, 15_000);
     return claimed.map(({ outcome }) => outcome).toSorted();
   };
-  const claimOf = (actionId: string, hosting: string, person: string): Claim => ({ actionId: `${actionId}${takesHeadLast ? "-last" : "-first"}`, person, hosting, activation: 1 });
+  const claimOf = (actionId: string, task: FreeTask, person: string): Claim => ({ ...task, actionId: `${actionId}${takesHeadLast ? "-last" : "-first"}`, person, activation: 1 });
   await send([claimOf("twin-holder-1", held, "holder"), claimOf("twin-holder-2", other, "holder")], false);
   const told: string[] = [];
-  for (const [what, actionId, hostings] of [["refused, for two tasks", "twin-two", [held, other]], ["refused, for the same task", "twin-same", [held, held]], ["taken, for the same task", "twin-taken", [untouched, untouched]]] as const) {
-    const claims = hostings.map((hosting) => claimOf(actionId, hosting, "twin"));
+  for (const [what, actionId, these] of [["refused, for two tasks", "twin-two", [held, other]], ["refused, for the same task", "twin-same", [held, held]], ["taken, for the same task", "twin-taken", [untouched, untouched]]] as const) {
+    const claims = these.map((task) => claimOf(actionId, task, "twin"));
     const outcomes = await send(claims, true);
     const { rows } = await patient.query({ text: "SELECT action_outcome AS outcome, count(*) AS count FROM bpmn_platform.work_audit_outbox WHERE action_id = convert_to($1, 'UTF8') GROUP BY action_outcome ORDER BY action_outcome", values: [claims[0]!.actionId] });
     told.push(`${what}: told ${outcomes.toString().replaceAll(/-(?:last|first)\b/gu, "")}, stored ${rows.map((row) => `${String(row.count)} ${String(row.outcome)}`).toString()}`);
@@ -844,7 +900,7 @@ async function crowd(seconds: number): Promise<void> {
   reading.catch(() => undefined);
   // None waits for the one before it, or a long one would hide those that should have come meanwhile.
   for (let number = 0; isReading; number += 1) {
-    doer.send({ claims: [{ actionId: `crowd-${String(number)}`, person: `person-${String(number % 200)}`, hosting: id, activation: storedFrom + number * 7 % 1_000 }] });
+    doer.send({ claims: [{ actionId: `crowd-${String(number)}`, person: `person-${String(number % 200)}`, hosting: id, activation: storedFrom + number * 7 % 1_000, generation: 0 }] });
     await pause(50);
   }
   await reading;
@@ -969,7 +1025,12 @@ async function same(): Promise<void> {
 
 try {
   tell(`${String(cpus().length)} processors, ${cpus()[0]?.model ?? "unknown"}`);
-  const run = async (name: string, minutes: number, measure: () => Promise<void>): Promise<void> => { [keepsPlans, shortBefore] = [false, short.length]; await part(name, minutes * 60_000, measure); };
+  const run = async (name: string, minutes: number, measure: () => Promise<void>): Promise<void> => {
+    keepsPlans = false;
+    await part(`what came before ${name}`, 240_000, async () => { await settle(name, isTry ? 40_000 : 180_000); });
+    [keepsPlans, shortBefore] = [false, short.length];
+    await part(name, minutes * 60_000, measure);
+  };
   if (await part("the fill", 22 * 60_000, async () => { await fill(); return true; }) === true) {
     switch (kind) {
       case "people":
@@ -980,20 +1041,21 @@ try {
       case "others":
         await run("crowd", 3, async () => { await crowd(60); });
         await run("starts", 6, async () => { await starts(20); });
-        await run("owed", 6, async () => { await owed(100_000, 90); });
-        await run("actions", 5, async () => { await actions(8); });
+        await run("actions", 8, async () => { await actions(8); });
         await run("today", 8, async () => { await today(300); });
+        // More than the Workers read in the time that is left is owed after it, so it is the last one.
+        await run("owed", 6, async () => { await owed(100_000, 90); });
         break;
       case "outage": await run("outage", 15, async () => { await outage(300_000, 240); }); break;
       case "try":
         await run("people", 2, async () => { await looks(20, false, false); });
         await run("people, plans kept", 2, async () => { await looks(20, false, true); });
         await run("backup", 2, async () => { await looks(24, true, true); });
-        await run("actions", 2, async () => { await actions(2); });
         await run("same", 2, same);
-        await run("today", 2, async () => { await today(30); });
         await run("crowd", 2, async () => { await crowd(15); });
         await run("starts", 3, async () => { await starts(3); });
+        await run("actions", 8, async () => { await actions(8); });
+        await run("today", 2, async () => { await today(30); });
         await run("owed", 2, async () => { await owed(1_500, 15); });
         await run("outage", 4, async () => { await outage(Math.floor(open * 2 / 3), 20); });
     }
