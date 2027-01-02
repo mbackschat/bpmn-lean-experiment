@@ -89,13 +89,16 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
     if (candidateKeys.length === 0) return [];
     const keys = candidateKeys.map((key) => Buffer.from(key));
     return await this.#runtime.transaction(async (session) => {
+      // In one order, so that two Workers which find the same new items never wait for each other in a circle; and all due at the same time, so
+      // that this order does not replace the supplied one.
       await session.query({
         text: `
           INSERT INTO bpmn_platform.recovery_leases (
             family, item_key, state, next_attempt_at, attempt_count
           )
-          SELECT $1, candidate.item_key, 'ready', clock_timestamp(), 0
+          SELECT $1, candidate.item_key, 'ready', statement_timestamp(), 0
           FROM unnest($2::bytea[]) AS candidate(item_key)
+          ORDER BY candidate.item_key
           ON CONFLICT (family, item_key) DO NOTHING
         `,
         values: [family, keys],
