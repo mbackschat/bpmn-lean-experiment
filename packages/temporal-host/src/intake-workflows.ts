@@ -598,7 +598,7 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
   let isShown = false;
   /** Lists show from now on that it is not delivered yet and still being tried, or no longer. */
   const shows = (isTried: boolean): void => { if (isTried !== isShown) { isShown = isTried; upsertMemo({ [stillTriedMember]: isTried ? { sinceMs: beganMs } : null }); } };
-  const byWords = args.asks === AsksBy.Word || args.asks === AsksBy.Question;
+  const byWords = args.asks === AsksBy.Word || args.asks === AsksBy.Listen || args.asks === AsksBy.ListenFree || args.asks === AsksBy.Question;
   const said = new Map<string, WordAnswer>();
   setHandler(wordAnswerSignal, (id, told) => { if (!said.has(id)) said.set(id, told); });
   let words = 0;
@@ -625,7 +625,7 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
           const leftMs = sentMs + silenceMs + 35_000 - Date.now();
           if (take !== undefined && leftMs > 0) await condition(isHeard, leftMs);
           if (isHeard()) break;
-          return take === undefined || !await activities.hasMoved(target.instance, sentMs) ? "over" : "unknown";
+          return take === undefined || !await activities.hasRead(target.instance, id) ? "over" : "unknown";
         }
       }
       const answer = said.get(id)!;

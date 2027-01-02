@@ -1,6 +1,6 @@
 /** PROBE, never merged: the Activities of the scalable intake (version 5), and what a Worker process remembers of the way to the parts. */
 import { Context } from "@temporalio/activity";
-import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, defaultPayloadConverter, type Client } from "@temporalio/client";
 
 import { closedForGood } from "./closed-chain.js";
 import {
@@ -162,7 +162,7 @@ const twoOf = (): Kind => ({ quick: new Places(), patient: new Places(questionPl
 const [partPlaces, askPlaces, roomPlaces] = [twoOf(), twoOf(), (({ room }) => ({ quick: room, patient: room }))({ room: new Places(questionPlaces, 4, false) })];
 /** Where nobody waits for a place, and where whoever waits longer than `soonMs` leaves a word instead. */
 const [free, several] = [new Places(Infinity, Infinity, false), new Places(questionPlaces, 4, false)];
-const soonMs = 1_000;
+const soonMs = 250;
 /** So long the server keeps a question that no Worker took; who listens as long loses no answer, so no Worker works for nobody. */
 const keptMs = 10_000;
 /** A Task that nobody did for so long: nobody leaves one word more at its instance. */
@@ -210,15 +210,23 @@ async function soonAgain<T>(work: () => Promise<T>): Promise<T> {
 const polledMs = 90_000;
 /** `temporal.api.enums.v1`: TIMEOUT_TYPE_SCHEDULE_TO_START. */
 const scheduleToStart = 2;
-/** Since when a Workflow Task of `instance` waits to be done, `null` where none does: the server knows it without a Worker. */
-async function owedSince(client: Client, instance: string): Promise<number | null> {
-  const { raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe();
-  const at = task?.originalScheduledTime ?? task?.scheduledTime;
-  return at == null ? null : Number(at.seconds ?? 0) * 1_000 + Math.floor((at.nanos ?? 0) / 1e6);
+/** Whether a Workflow Task of `instance` waits to be done, and for how long at its present attempt: the server knows it without a Worker. A chain that it does not find owes none. */
+async function owed(client: Client, instance: string): Promise<{ readonly forMs: number; readonly attempt: number } | null> {
+  const { raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe().catch((error: unknown) => { if (error instanceof WorkflowNotFoundError) return { raw: { pendingWorkflowTask: null } }; throw error; });
+  return task == null ? null : { forMs: Date.now() - Number(task.scheduledTime?.seconds ?? 0) * 1_000 - Math.floor((task.scheduledTime?.nanos ?? 0) / 1e6), attempt: task.attempt ?? 1 };
 }
 async function targetOf(client: Client, instance: string): Promise<Target> {
-  const sinceMs = await owedSince(client, instance).catch((error: unknown) => { if (error instanceof WorkflowNotFoundError) return null; throw error; });
-  return { instance, isTroubled: sinceMs !== null && Date.now() - sinceMs >= troubledMs };
+  const task = await owed(client, instance);
+  return { instance, isTroubled: task !== null && (task.attempt > 1 || task.forMs >= troubledMs) };
+}
+/** Whether a Workflow Task of `instance` was completed behind the word `id` in its history, which is read from its end: if not, nobody has read the word. */
+async function hasRead(client: Client, instance: string, id: string): Promise<boolean> {
+  for await (const event of runHistoryBackwards(client, instance, "", { left: null, leave: () => undefined })) {
+    if (event.workflowTaskCompletedEventAttributes != null) return true;
+    const [word] = event.workflowExecutionSignaledEventAttributes?.input?.payloads ?? [];
+    if (word != null && (defaultPayloadConverter.fromPayload(word) as { readonly id?: unknown } | null)?.id === id) return false;
+  }
+  return true;
 }
 /** What the server shows of an instance that did not answer: whether anybody serves it, and whether its own step fails or it only waits for its turn. */
 export async function whySilent(client: Client, instance: string): Promise<Asked> {
@@ -351,7 +359,7 @@ class Search {
   /** One question, never repeated; `null` where no answer came, whatever the reason, so that a word has to ask. */
   async once(instance: string, name: string, publication: Wire, asks: AsksBy): Promise<AskAnswer | null> {
     this.add({ questions: 1 });
-    const [places, wholeMs] = asks === AsksBy.Word ? [several, keptMs] : [free, quietMs];
+    const [places, wholeMs] = [asks === AsksBy.Question || asks === AsksBy.ListenFree ? free : several, asks === AsksBy.Question ? quietMs : keptMs];
     try {
       const chains = openChains(this.#client);
       const answers = await places.with(instance, Date.now() + soonMs, (left) => chains.withAbortSignal(left, () => chains.withDeadline(Date.now() + wholeMs, () => chains.getHandle(instance).query(asksQuery, [[name, publication]]))));
@@ -569,7 +577,7 @@ async function found(search: Search, population: string, command: Wire, look: Lo
       if (stale.size > 0) await search.remove(root, stale);
       return { kind: "only", target: await search.target(lone.instance), waits: unknownYet.map(({ wait, revision }) => [wait, revision]), heard: [...asked], effort: search.effort };
     }
-    const byWord = asks === AsksBy.Word || asks === AsksBy.Question;
+    const byWord = asks === AsksBy.Word || asks === AsksBy.Listen || asks === AsksBy.ListenFree || asks === AsksBy.Question;
     const all = await each(ask, 16, async (instance) => [instance, byWord ? await search.once(instance, look.name, publication, asks) : await search.question(instance, look.name, publication)] as const);
     const answers = all.flatMap(([instance, answer]) => answer === null ? [] : [[instance, answer] as const]);
     const left = all.flatMap(([instance, answer]) => answer === null ? [instance] : []);
@@ -651,9 +659,9 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       return says(Asked.Back);
     },
     seeSilent: async (instance) => {
-      try { return await owedSince(client(), instance) === null ? Asked.Back : await why(client(), instance); } catch (error) { if (error instanceof WorkflowNotFoundError) return Asked.Back; throw error; }
+      return await owed(client(), instance) === null ? Asked.Back : await why(client(), instance);
     },
-    hasMoved: async (instance, sinceMs) => { const owedMs = await owedSince(client(), instance); return owedMs === null || owedMs > sinceMs; },
+    hasRead: async (instance, word) => await hasRead(client(), instance, word),
     findReceivers: async ({ population, command, look, search: queue, back, slow, asks = AsksBy.Places, heard = [] }) => {
       if (back !== undefined) silences.delete(back);
       for (const to of slow ?? []) gaveWay(to);

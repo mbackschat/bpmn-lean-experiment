@@ -158,10 +158,9 @@ export type AskAnswer =
 /**
  * How a command learns what an instance says. `places` is the design of version 8: a question with a time limit in one of few places, which gives way and comes
  * again. `summons`: one question, and then one stored word of the room that the instance answers as soon as it can, after which the command asks anew. `question`:
- * one question, and then the same one as a stored word. `word`: the Message itself as a stored word where one entry alone may match, else as `question`, whose
- * question is listened to for as long as the server keeps it.
+ * one question, and then the same one as a stored word. `listen`: the same, but the question is listened to for as long as the server keeps it. `listenFree`: that without places. `word`: the Message itself as a stored word where one entry alone may match, else as `listen`.
  */
-export const AsksBy = { Places: "places", Summons: "summons", Question: "question", Word: "word" } as const;
+export const AsksBy = { Places: "places", Summons: "summons", Question: "question", Listen: "listen", ListenFree: "listenFree", Word: "word" } as const;
 export type AsksBy = (typeof AsksBy)[keyof typeof AsksBy];
 /** What a command leaves at an instance: a question, or with `take` the Message itself, which changes something only if its waits for the name are still those and if it is taken before `untilMs`. */
 export interface WordMessage { readonly from: string; readonly id: string; readonly name: string; readonly publication: Wire; readonly take?: { readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly untilMs: number } }
@@ -305,8 +304,8 @@ export interface IntakeActivities {
   readonly askSilent: (instance: string, isShort: boolean) => Promise<{ readonly what: Asked; readonly askedForMs: number }>;
   /** What Temporal itself shows of an instance with a stored word: no question and no place, so it says it also of a thousand at once. */
   readonly seeSilent: (instance: string) => Promise<Asked>;
-  /** Whether the instance did a Workflow Task since `sinceMs`. If not, it has read nothing that was stored since. */
-  readonly hasMoved: (instance: string, sinceMs: number) => Promise<boolean>;
+  /** Whether the instance may have read the word of this identifier, as its history tells. */
+  readonly hasRead: (instance: string, word: string) => Promise<boolean>;
   /** Those of `workflowIds` whose chain Temporal calls ended for good (rules 2 and 19). */
   readonly endedOf: (workflowIds: readonly string[]) => Promise<readonly string[]>;
 }

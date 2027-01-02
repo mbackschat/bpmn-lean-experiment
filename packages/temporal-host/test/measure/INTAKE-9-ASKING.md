@@ -16,3 +16,14 @@
 3. With 1,000 silent instances, met at ten a second, 95 % of the healthy Messages beside them (five a second, the Worker half used) take at most 1.2 times and 500 ms longer than without the silent ones.
 
 Otherwise **REFUTED**. At 50 and at 90 % use the same numbers are read. At 90 % the jam needs 180 s even without any waste (20 s × 0.9 / 0.1), so there only the first line is judged. I expect A refuted at 75 %, B refuted, B2 not worse for ever but standing still at a jam of five to ten seconds, and D not refuted.
+
+Added on 2 January 2027 at 10:45, after the first courses of A, B, B2 and D and before any course of B3; no limit above was changed:
+
+| Way | What a command does |
+|---|---|
+| B3, `listen` | As B2, but the question is listened to for the ten seconds the server keeps it, in 24 places with one second at most for a place. It separates the two ideas in D: no lost answers, and the Message itself as the word |
+| B4, `listenFree` | As B3 without places. Added after B3 had failed the third line (1,160 ms beside 130 ms): its silent ones held all places |
+
+D with three instances that may match each Message failed the third line as well (1,160 ms beside 130 ms), since its questions waited a second for a place that silent ones held. That wait is now a quarter of a second for B3 and D; the results of B3 and D with several candidates that were read before are marked with the second. No limit was changed.
+
+With the quarter of a second B3 passes all three lines too. Written before the next course: the same load, but the commands run in eight processes, so that they have 192 places instead of 24. I expect B3 to stand still in the jam as B4 did, since its places are all that limits the questions which are answered for nobody; D with one that may match to be as before; and D with three to show the same weakness as B3 or not.
