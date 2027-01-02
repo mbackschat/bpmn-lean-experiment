@@ -4,6 +4,12 @@
  */
 import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
+/** For which values PostgreSQL plans a statement: each time for its own, or once for all there may be. */
+export const plannedFor = { ownValues: "a plan for its values", allValues: "the one plan for all values" } as const;
+export type PlannedFor = typeof plannedFor[keyof typeof plannedFor];
+/** The plans that a connection which keeps its plans may take for `query`. */
+export const waysToPlan = ({ plannedAnew }: Pick<PostgresqlQuery, "plannedAnew"> = {}): readonly PlannedFor[] => plannedAnew === true ? [plannedFor.ownValues] : [plannedFor.ownValues, plannedFor.allValues];
+
 const inQuotes = (text: string): string => `${text.includes("\\") ? " E" : ""}'${text.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
 const textOf = (value: unknown): string => value instanceof Uint8Array ? `\\x${Buffer.from(value).toString("hex")}` : String(value);
 const elementOf = (value: unknown): string => value === null || value === undefined ? "NULL" : `"${textOf(value).replaceAll("\\", "\\\\").replaceAll("\"", "\\\"")}"`;
@@ -27,4 +33,11 @@ export async function explainGenerally(session: Pick<PostgresqlSession, "query">
     // What is prepared stays beyond the transaction that prepared it.
     await session.query({ text: "DEALLOCATE ALL" });
   }
+}
+
+/** Explains `query` in the caller's transaction with the plan of this kind, and returns what `EXPLAIN` tells. */
+export async function explainFor(way: PlannedFor, session: Pick<PostgresqlSession, "query">, options: string, query: PostgresqlQuery): Promise<unknown> {
+  if (way === plannedFor.allValues) return await explainGenerally(session, options, query);
+  const { rows: [row] } = await session.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${query.text}`, values: query.values ?? [] });
+  return (row as { "QUERY PLAN": [unknown] })["QUERY PLAN"][0];
 }

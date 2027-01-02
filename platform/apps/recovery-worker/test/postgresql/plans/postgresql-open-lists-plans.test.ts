@@ -7,6 +7,7 @@ import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSessi
 import { recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
+import { plannedFor, waysToPlan, type PlannedFor } from "../../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { recordLook } from "../../../../../foundation/recovery-runtime/test/support/record-look.ts";
@@ -107,8 +108,8 @@ if (baseUrl === undefined) {
   };
 
   /** The rows that `query` sees of each history after `setting`, which is undone, with the plan and the most that one step of it has. */
-  const seenBy = async (query: PostgresqlQuery, name: string, setting: string) => {
-    const { Plan: plan, "Planning Time": planningMs, "Execution Time": ms, JIT: compiled } = await orItsPlan(async () => await explain(runtime, "ANALYZE, BUFFERS", query, setting), () => query, setting);
+  const seenBy = async (query: PostgresqlQuery, name: string, setting: string, way = plannedFor.ownValues as PlannedFor) => {
+    const { Plan: plan, "Planning Time": planningMs, "Execution Time": ms, JIT: compiled } = await orItsPlan(async () => await explain(runtime, "ANALYZE, BUFFERS", query, setting, way), () => query, setting);
     const rows = new Map<string, number>(histories.map((table) => [table, 0]));
     const nodes: string[] = [];
     let [most, step] = [0, ""];
@@ -133,8 +134,8 @@ if (baseUrl === undefined) {
       await orItsPlan(async () => await look(over), () => sent[0], "SELECT 1");
       assert.equal(sent.length, 1);
       const tooMuch: string[] = [];
-      for (const [setting, statement] of Object.entries(settings)) {
-        const { rows, most, told } = await seenBy(sent[0]!, setting, statement);
+      for (const [setting, statement] of Object.entries(settings)) for (const way of waysToPlan(sent[0])) {
+        const { rows, most, told } = await seenBy(sent[0]!, `${setting}, ${way}`, statement, way);
         context.diagnostic(told);
         if (most > mostRows || [...rows.values()].some((seen) => seen > atMost)) tooMuch.push(told);
       }

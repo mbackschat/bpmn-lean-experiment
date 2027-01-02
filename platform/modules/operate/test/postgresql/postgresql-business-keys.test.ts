@@ -6,6 +6,7 @@ import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { explainFor, waysToPlan } from "../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { nestedOccurrenceFirstPage } from "../flow-node-occurrence-fixture.ts";
@@ -115,9 +116,11 @@ if (baseUrl === undefined) {
     await seedKeys();
     const { observed, asked } = observing();
     assert.deepEqual((await observed.search({ businessKey: "4711", limit: 50 })).map(({ instance }) => instance.processInstanceId), ["first"]);
-    const plan = (await runtime.query({ text: `EXPLAIN ${asked().text}`, values: asked().values ?? [] })).rows.map((row) => String(row["QUERY PLAN"]));
-    assert.ok(plan.some((line) => line.includes("operate_business_keys_digest_idx")), JSON.stringify(plan));
-    assert.deepEqual(plan.filter((line) => /Seq Scan on operate_(?:business_keys|process_instances)/u.test(line)), []);
+    for (const way of waysToPlan(asked())) {
+      const plan = JSON.stringify(await runtime.transaction(async (session) => await explainFor(way, session, "COSTS", asked())));
+      assert.match(plan, /"Index Name":"operate_business_keys_digest_idx"/u, way);
+      assert.doesNotMatch(plan, /"Node Type":"Seq Scan"[^{}]*"Relation Name":"operate_(?:business_keys|process_instances)"/u, `${way}: ${plan}`);
+    }
   });
 
   test("the keys of 20,000 instances, as a search among 10,000 tasks asks for them, are read by the primary key and never by the whole table", async (context) => {
@@ -132,12 +135,13 @@ if (baseUrl === undefined) {
       readMs.push(Math.round(performance.now() - from));
       assert.deepEqual([keys.length, damaged], [20_000, 0]);
     }
-    const [{ Plan: plan, "Execution Time": executionMs }] = (await runtime.query({ text: `EXPLAIN (ANALYZE, FORMAT JSON) ${asked().text}`, values: asked().values ?? [] }))
-      .rows[0]!["QUERY PLAN"] as [Readonly<Record<string, unknown>>];
-    const inAll = JSON.stringify(plan);
-    context.diagnostic(JSON.stringify({ evidence: "business-keys-of-a-search", asked: 20_000, stored: 99_999, readMs, executionMs }));
-    assert.match(inAll, /"Index Name":"operate_business_keys_pkey"/u);
-    assert.doesNotMatch(inAll, /"Seq Scan"/u);
+    for (const way of waysToPlan(asked())) {
+      const { Plan: plan, "Execution Time": executionMs } = await runtime.transaction(async (session) => await explainFor(way, session, "ANALYZE", asked())) as Readonly<Record<string, unknown>>;
+      const inAll = JSON.stringify(plan);
+      context.diagnostic(JSON.stringify({ evidence: "business-keys-of-a-search", asked: 20_000, stored: 99_999, readMs, way, executionMs }));
+      assert.match(inAll, /"Index Name":"operate_business_keys_pkey"/u, way);
+      assert.doesNotMatch(inAll, /"Seq Scan"/u, way);
+    }
   });
 
   test("a called instance has the key its call gave it, and a damaged row keeps nobody from the others", async () => {

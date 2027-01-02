@@ -7,6 +7,7 @@ import { publicationIdentityForPublicProcessInstance, serializeCanonicalExecutio
 import { PostgresqlExecutionProjectionReader, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { explainFor, waysToPlan } from "../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
@@ -100,12 +101,11 @@ if (baseUrl === undefined) {
   };
 
   /** `query` explained after `setting`, which is undone. */
-  const explain = async ({ text, values = [] }: PostgresqlQuery, setting: string): Promise<PlanNode> => await runtime.withDedicatedSession(async (session) => {
+  const explain = async (query: PostgresqlQuery, setting: string, way = waysToPlan()[0]!): Promise<PlanNode> => await runtime.withDedicatedSession(async (session) => {
     await session.query({ text: "BEGIN" });
     try {
       await session.query({ text: setting });
-      const { rows: [row] } = await session.query({ text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${text}`, values });
-      return (row as { "QUERY PLAN": [{ Plan: PlanNode }] })["QUERY PLAN"][0].Plan;
+      return (await explainFor(way, session, "ANALYZE, BUFFERS", query) as { Plan: PlanNode }).Plan;
     } finally {
       await session.query({ text: "ROLLBACK" });
     }
@@ -144,8 +144,9 @@ if (baseUrl === undefined) {
       const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
       const answer = await read(new PostgresqlExecutionProjectionReader({ runtime: over, maxAgeMs: 60_000 }));
       assert.deepEqual([answer.kind, answer.cause, sent.length], [kind, undefined, 1]);
-      for (const [known, setting] of Object.entries(statistics)) {
-        const plan = await explain(sent[0]!, setting);
+      for (const [statisticsOf, setting] of Object.entries(statistics)) for (const way of waysToPlan(sent[0])) {
+        const known = `${statisticsOf}, ${way}`;
+        const plan = await explain(sent[0]!, setting, way);
         const scans = scansOf(plan);
         const of = (table: string) => scans.filter(([relation]) => relation === table);
         const lookedAt = (table: string) => of(table).reduce((sum, [, , rows]) => sum + rows, 0);

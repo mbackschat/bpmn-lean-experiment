@@ -2,17 +2,19 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
-import { boundedKey, TaskPart, WorkTaskList } from "@bpmn-lean/platform-work";
+import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { boundedKey, PostgresqlWorkRepository, PostgresqlWorkTaskLookup, TaskPart, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkTaskList, TaskPlace } from "@bpmn-lean/platform-work";
 
+import { explainFor, waysToPlan } from "../../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { claimInput, releaseInput } from "../../../../../modules/work/test/support/work-repository-contract.ts";
 import { runtimeAfter } from "../../support/listened-runtime.ts";
-import { openLists } from "../../support/open-lists.ts";
+import { completeReview, openLists, reviewOf } from "../../support/open-lists.ts";
 import { tasksFor } from "../../support/pages-beside-whole-list.ts";
 import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
-import type { PlanNode } from "../../support/statement-plans.ts";
+import type { Explained, PlanNode } from "../../support/statement-plans.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** Every fourth instance has its task held, by one of ten people. */
@@ -21,6 +23,7 @@ const [shownTasks, countedTasks] = [100, 1_000];
 /** What is counted of one cause at the most, twice of what a list counts, with the rows of a page. */
 const mostRows = 2 * (countedTasks + 1) + shownTasks + 1;
 const maxAgeMs = 86_400_000;
+type PlanOfStatement = Readonly<{ setting: string; query: PostgresqlQuery; nodes: readonly PlanNode[]; ms: number }>;
 
 if (baseUrl === undefined) {
   test("the plans of the pages of open tasks require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
@@ -73,7 +76,7 @@ if (baseUrl === undefined) {
   };
 
   /**
-   * The statements that `ask` sends of a list with their plans, each in all installations that are unlike this one, without the two counts that go through all
+   * The statements that `ask` sends of a list with their plans, each in all installations that are unlike this one and with each kind of plan, without the two counts that go through all
    * instances beside the looks: of the lost records every ten minutes, and of the open instances twice a minute while some are old.
    */
   async function explained(ask: (list: PostgresqlWorkTaskList, sent: PostgresqlQuery[]) => Promise<void>, more: Parameters<typeof tasksFor>[3] = {}) {
@@ -87,22 +90,24 @@ if (baseUrl === undefined) {
     const { list, reported } = tasksFor(over, maxAgeMs, person, { shownTasks, countedTasks, ...more });
     await ask(list, sent);
     assert.deepEqual(reported, []);
-    const plans: Readonly<{ setting: string; query: PostgresqlQuery; nodes: readonly PlanNode[]; ms: number }>[] = [];
+    const plans: PlanOfStatement[] = [];
     for (const query of sent.filter(({ text }) => !text.includes("population_ordinal >") && !text.includes("AS open_instances"))) {
       for (const [setting, statement] of Object.entries(planSettings([]))) {
         if (setting.startsWith("histories")) continue;
-        const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, [statement, ...under.get(query)!].join("; "));
-        const nodesOf = (node: PlanNode): readonly PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
-        plans.push({ setting, query, nodes: nodesOf(plan), ms });
+        for (const way of waysToPlan(query)) {
+          const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, [statement, ...under.get(query)!].join("; "), way);
+          plans.push({ setting: `${setting}, ${way}`, query, nodes: nodesOf(plan), ms });
+        }
       }
     }
     return plans;
   }
+  const nodesOf = (node: PlanNode): readonly PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
   /** What looked at more rows than `most`, each such step of a plan for itself. */
-  const beyond = (plans: Awaited<ReturnType<typeof explained>>, most: number): readonly string[] => plans.flatMap(({ setting, query, nodes }) => nodes.filter((node) => rowsSeen(node) > most)
+  const beyond = (plans: readonly PlanOfStatement[], most: number): readonly string[] => plans.flatMap(({ setting, query, nodes }) => nodes.filter((node) => rowsSeen(node) > most)
     .map((node) => `${setting}: ${String(rowsSeen(node))} rows by ${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"] ?? ""}, of ${query.text.trim().slice(0, 80).replaceAll(/\s+/gu, " ")}`));
   const mostOf = (nodes: readonly PlanNode[]): PlanNode => nodes.reduce((most, node) => rowsSeen(node) > rowsSeen(most) ? node : most);
-  const told = ({ setting, query, nodes, ms }: Awaited<ReturnType<typeof explained>>[number]): string => {
+  const told = ({ setting, query, nodes, ms }: PlanOfStatement): string => {
     const most = mostOf(nodes);
     return `${setting}: ${String(ms)} ms, most rows of a step ${String(rowsSeen(most))} by ${most["Node Type"]} ${most["Index Name"] ?? most["Relation Name"] ?? ""}, of ${query.text.trim().slice(0, 80).replaceAll(/\s+/gu, " ")}`;
   };
@@ -138,11 +143,22 @@ if (baseUrl === undefined) {
       for (const plan of plans) context.diagnostic(told(plan));
       assert.deepEqual(beyond(plans, which === WorkTaskList.Claimed ? held : open - held), []);
       // Without statistics PostgreSQL may take the other index, which reads the rows, until the table is analyzed.
-      const own = plans.filter(({ setting, query }) => setting === "the statistics of these rows" && query.text.includes("strpos("));
+      const own = plans.filter(({ setting, query }) => setting.startsWith("the statistics of these rows,") && query.text.includes("strpos("));
       const large = own.flatMap(({ nodes }) => nodes.filter((node) => node["Relation Name"] === "work_open_tasks" && rowsSeen(node) > mostRows));
-      if (which === WorkTaskList.Inbox) assert.deepEqual(large.map((node) => [node["Node Type"], node["Index Name"], node["Heap Fetches"]]), [["Index Only Scan", "work_open_tasks_text_idx", 0]]);
+      if (which === WorkTaskList.Inbox) assert.deepEqual(large.map((node) => [node["Node Type"], node["Index Name"], node["Heap Fetches"]]), waysToPlan().map(() => ["Index Only Scan", "work_open_tasks_text_idx", 0]));
     });
   }
+
+  test("a search that its page asks again finds the tasks that it shows by their keys", async (context) => {
+    const plans = await explained(async (list, sent) => {
+      await list.read(WorkTaskList.Inbox, null, { find: "open review" });
+      sent.length = 0;
+      assert.equal((await list.read(WorkTaskList.Inbox, null, { find: "open review", isRepeated: true })).value.tasks.length, shownTasks);
+      assert.equal(sent.filter(({ text }) => text.includes("strpos(")).length, 0);
+    }, { sharedForMs: 600_000 });
+    for (const plan of plans) context.diagnostic(told(plan));
+    assert.deepEqual(beyond(plans, mostRows), []);
+  });
 
   test("what was done after a number is found without going through the actions before it", async (context) => {
     const plans = await explained(async (list, sent) => {
@@ -154,6 +170,40 @@ if (baseUrl === undefined) {
     }, { sharedForMs: 600_000, doneSharedForMs: 600_000 });
     for (const plan of plans) context.diagnostic(told(plan));
     assert.deepEqual(beyond(plans, mostRows), []);
+  });
+
+  test("what somebody does with one task looks at no other, however many there are", async (context) => {
+    const plans: PlanOfStatement[] = [];
+    // Each statement is explained right before it is sent, in its own transaction: later it would meet what it had stored itself, or wait for its locks.
+    const over = runtimeAfter(runtime, async (query, _settings, within) => {
+      const explainAll = async (session: PostgresqlSession) => {
+        for (const [setting, statement] of Object.entries(planSettings([]))) for (const way of waysToPlan(query)) {
+          if (setting.startsWith("histories")) continue;
+          await session.query({ text: `SAVEPOINT one_way; ${statement}` });
+          const { Plan: plan, "Execution Time": ms } = await explainFor(way, session, "ANALYZE, BUFFERS", query) as Explained;
+          await session.query({ text: "ROLLBACK TO SAVEPOINT one_way" });
+          plans.push({ setting: `${setting}, ${way}`, query, nodes: nodesOf(plan), ms });
+        }
+      };
+      await (within === null ? runtime.transaction(explainAll) : explainAll(within));
+    });
+    const [free, done] = [`open-${String(held + 10)}`, `open-${String(held + 20)}`];
+    const work = new PostgresqlWorkRepository(over);
+    const { audit, ...claim } = claimInput("claim-one", "ada", 0, "claim-one");
+    const { audit: releaseAudit, ...release } = releaseInput("release-one", "ada", 1, "release-one");
+    const own = <Events extends object>(events: Events): Events => Object.fromEntries(Object.entries(events).map(([name, event]) => [name, { ...event as object, ...reviewOf(free) }])) as Events;
+    assert.equal((await new PostgresqlWorkTaskLookup(over).find(reviewOf(free).taskId))?.registration.instance.processInstanceId, free);
+    assert.ok(await work.getProcessRegistration(free));
+    assert.equal((await work.claimTask({ ...claim, task: reviewOf(free), audit: own(audit) })).kind, "claimed");
+    assert.equal((await work.getClaim(reviewOf(free))).claim?.actorId, "ada");
+    assert.equal(await work.getClaimReleaseAction("release-one"), null);
+    assert.equal((await work.releaseTask({ ...release, task: reviewOf(free), audit: own(releaseAudit) })).kind, "released");
+    await completeReview(over, done, "committed");
+    assert.equal((await work.getCompletionAction(`complete-${done}`))?.binding.actorId, "ada");
+    const ownPlans = plans.filter(({ setting }) => setting.startsWith("the statistics of these rows,"));
+    assert.ok(ownPlans.length > 20, String(ownPlans.length));
+    for (const plan of ownPlans) context.diagnostic(told(plan));
+    assert.deepEqual(beyond(plans, 10), []);
   });
 
   // The last tests, as they leave the instances old.

@@ -5,6 +5,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSource, PostgresqlSentMessageRepository, PostgresqlSentSignalRepository } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { explainFor, waysToPlan } from "../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { exerciseBounds, exerciseDamage, exerciseKinds, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, exerciseTurnsBesideBadOnes, message } from "../support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "../support/sent-message-repository-contract.ts";
@@ -98,9 +99,8 @@ if (baseUrl === undefined) {
     const page = await watched.newest(50, null);
     assert.equal((await watched.newest(50, page.next)).sent.length, 50);
     await watched.newest(50, { sentAtEpochMs: 1_700_000_000_000 + 50_000, commandId: "seeded 50000" });
-    for (const [index, query] of asked.entries()) {
-      const { rows } = await runtime.query<{ "QUERY PLAN": unknown }>({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });
-      const plan = JSON.stringify(rows[0]?.["QUERY PLAN"]);
+    for (const [index, query] of asked.entries()) for (const way of waysToPlan(query)) {
+      const plan = JSON.stringify(await runtime.transaction(async (session) => await explainFor(way, session, "ANALYZE, BUFFERS", query)));
       assert.doesNotMatch(plan, /"Seq Scan"/u, query.text);
       assert.doesNotMatch(plan, /"Actual Rows":(?:[1-9]\d{3,})/u, query.text);
       if (index < sendings) continue;

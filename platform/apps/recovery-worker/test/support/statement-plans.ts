@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { explainFor, plannedFor, type PlannedFor } from "../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
+
 export type PlanNode = Readonly<{
   "Node Type": string; "Relation Name"?: string; "Index Name"?: string; "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number;
   "Rows Removed by Index Recheck"?: number; "Heap Fetches"?: number; Plans?: readonly PlanNode[];
@@ -28,14 +30,13 @@ export const planSettings = (histories: readonly string[]): Readonly<Record<stri
   "the size of tables with one row": statistics(1, 1),
 });
 
-/** `query` explained after `setting`, which is undone. */
-export async function explain(runtime: PostgresqlRuntime, options: string, { text, values = [] }: PostgresqlQuery, setting: string): Promise<Explained> {
+/** `query` explained after `setting`, which is undone, with a plan for its values unless another is asked for. */
+export async function explain(runtime: PostgresqlRuntime, options: string, query: PostgresqlQuery, setting: string, way = plannedFor.ownValues as PlannedFor): Promise<Explained> {
   return await runtime.withDedicatedSession(async (session) => {
     await session.query({ text: "BEGIN" });
     try {
       await session.query({ text: setting });
-      const { rows: [row] } = await session.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${text}`, values });
-      return (row as { "QUERY PLAN": [Explained] })["QUERY PLAN"][0];
+      return await explainFor(way, session, options, query) as Explained;
     } finally {
       await session.query({ text: "ROLLBACK" });
     }

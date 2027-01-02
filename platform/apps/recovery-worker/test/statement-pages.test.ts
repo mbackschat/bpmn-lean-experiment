@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { literalOf } from "./support/general-plan.ts";
+import { literalOf } from "../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { grownPages, itemsGiven, withItemsOf } from "./support/statement-pages.ts";
 
 const asked = (...values: readonly unknown[]) => ({ text: "SELECT", values });

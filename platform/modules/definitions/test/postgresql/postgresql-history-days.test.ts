@@ -9,6 +9,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { explainFor, waysToPlan } from "../../../../foundation/postgresql-runtime/test/support/general-plan.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { decisionPlatform, standardReading, text } from "../support/decision-file-platform.ts";
 import { days, model, storeVersionsFromBefore } from "../support/versions-from-before.ts";
@@ -137,9 +138,8 @@ if (baseUrl === undefined) {
     const { rows: [size] } = await runtime.query({ text: "SELECT relpages FROM pg_class WHERE oid = 'bpmn_platform.definition_history_days'::regclass" });
     assert.ok(Number(size!.relpages) > 200, "the table is large enough to tell a look at all of it");
     assert.ok(asked.length > 0);
-    for (const query of asked) {
-      const { rows: [row] } = await runtime.query({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });
-      const [{ Plan: plan }] = row!["QUERY PLAN"] as [{ Plan: Readonly<Record<string, number>> }];
+    for (const query of asked) for (const way of waysToPlan(query)) {
+      const { Plan: plan } = await runtime.transaction(async (session) => await explainFor(way, session, "ANALYZE, BUFFERS", query)) as { Plan: Readonly<Record<string, number>> };
       const pages = plan["Shared Hit Blocks"]! + plan["Shared Read Blocks"]!;
       context.diagnostic(`${String(pages)} pages of ${String(size!.relpages)}`);
       assert.ok(pages <= 10, `${String(pages)} pages: ${query.text}`);
