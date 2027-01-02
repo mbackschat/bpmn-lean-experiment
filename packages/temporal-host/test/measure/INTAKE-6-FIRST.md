@@ -46,3 +46,7 @@
 ## What this cannot say
 
 One Worker, one machine, models with few Events: how long a rebuild takes at a customer is not measured here, only whether the question waits for it.
+
+## After the first start (run 53247272511)
+
+Nothing was measured: the reader refused the trial's own model, whose Process and Event were both called `Waits`. No limit changed. Since then a test without a server compiles every model that these programs deploy, and a part without a whole result says NOT MEASURED. Both jobs run on Node 26.14.0, the version that `.node-version`, `package.json` and the `Dockerfile` of this branch name; the repository has moved to 26.15.1 since. It stays so that the numbers can be compared with the trials before, which ran on the same base.

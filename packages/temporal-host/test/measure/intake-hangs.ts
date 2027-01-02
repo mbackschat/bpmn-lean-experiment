@@ -8,7 +8,7 @@ import { each, proves, resultLine, runs } from "./intake-entries.ts";
 import { World, mode, reading, rounded } from "./intake-world.ts";
 import { hangWord, type Hung } from "./hang-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
-import { paid, waiter } from "./throughput-model.ts";
+import { modelsOfIntake, paid } from "./throughput-model.ts";
 import { address, namespace, prepared, processorsOf } from "./throughput-parts.ts";
 import { spread } from "./throughput-statistics.ts";
 
@@ -32,7 +32,7 @@ async function hangs(): Promise<void> {
     let isOver = false;
     try {
       const [worker] = world.workers.names as [string];
-      const waits = await world.deploy("waits", await waiter(paid, "Waits"));
+      const waits = await world.deploy("waits", await modelsOfIntake.waits());
       const ids = await each(Array.from({ length: 2 * crowd }, (_, at) => `I-${String(at)}`), 6, async (id) => await world.start(waits, id));
       const control = await each(ids.slice(0, 50), 1, async (id) => await ask(client, id, "instance", 5_000));
       reading("HANGS, in the Worker's memory and nothing due:", told(control));

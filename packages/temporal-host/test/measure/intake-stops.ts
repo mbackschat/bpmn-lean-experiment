@@ -13,7 +13,7 @@ import { World, mode, reading, rounded, setting, within } from "./intake-world.t
 import { spread } from "./throughput-statistics.ts";
 import { End } from "./task-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
-import { keyOf, keyedPublicationOf, paid, publicationOf, waiter } from "./throughput-model.ts";
+import { keyOf, keyedPublicationOf, modelsOfIntake, paid, publicationOf } from "./throughput-model.ts";
 import { docker, logsOf, namespace, prepared } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -68,7 +68,7 @@ async function seen(): Promise<void> {
     let isOver = false;
     try {
       const [serving] = world.workers.names as [string];
-      const instance = await world.start(await world.deploy("waits", await waiter(paid, "Waits")), "I");
+      const instance = await world.start(await world.deploy("waits", await modelsOfIntake.waits()), "I");
       const receiver = async (what: string, taskQueue: string): Promise<string> => (await world.client.workflow.start("runTrialReceiver", { workflowId: `${what}-${world.name}`, taskQueue })).workflowId;
       const unserved = await receiver("unserved", `unserved-${world.name}`);
       if (!await until(60, async () => (await world.client.workflow.getHandle(partId(world.name, paid)).query(standingQuery)).entries === 1)) throw new Error("the instance does not stand in its part");
@@ -133,7 +133,7 @@ async function stopOf(name: string, { what, how, instances, stoodS, patienceS, w
   try {
     const silenceMs = Number(setting("INTAKE_SILENCE_MS", "600000"));
     const ended = what === "instances" ? world.workers.names.slice(0, 1) : [...world.workers.names];
-    const waits = await world.deploy("waits", await waiter(paid, "Waits"));
+    const waits = await world.deploy("waits", await modelsOfIntake.waits());
     const ids = Array.from({ length: instances }, (_, at) => `I-${String(at)}`);
     await each(ids, 6, async (id) => await world.start(waits, id));
     const standing = async (): Promise<number> => (await world.client.workflow.getHandle(partId(world.name, paid)).query(standingQuery)).entries;

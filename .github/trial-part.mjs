@@ -2,8 +2,10 @@
 // begin with READING.
 //   part <name> <seconds> <Node tests at least> <browser tests at least> <command>
 //   end <name of a part>...
+// With EXPECTS_RESULT=1 a part has measured something only if it wrote lines that begin with RESULT and none of them says NOT WHOLE or FAILED; `end`
+// repeats at the end of the job what is missing.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const read = (line) => { console.log(`READING ${line}`); };
@@ -46,9 +48,11 @@ async function part(name, seconds, leastNode, leastBrowser, command) {
   const [tests, failed, cancelled, skipped] = ["tests", "fail", "cancelled", "skipped"].map(node);
   const [passedThere, failedThere, flaky, skippedThere, unrun] = ["passed", "failed", "flaky", "skipped", "did not run"].map(browser);
   const ran = passedThere + failedThere + flaky;
+  const results = lines.filter((line) => line.startsWith("RESULT "));
   const faults = [
     ...(isCut ? [`CUT OFF after ${String(seconds)} s`] : []),
     ...(exit !== "0" || failed + cancelled + failedThere + unrun > 0 ? ["FAILED"] : []),
+    ...(process.env.EXPECTS_RESULT === "1" && (results.length === 0 || results.some((line) => /^RESULT [^{[]*: (?:NOT WHOLE|FAILED)/u.test(line))) ? [`NOT MEASURED (${results.length === 0 ? "no line with RESULT" : "a result that is not whole"})`] : []),
     ...(flaky > 0 ? ["FLAKY"] : []),
     ...(tests < leastNode || ran < leastBrowser ? ["FEWER TESTS THAN EXPECTED"] : []),
   ];
@@ -56,7 +60,7 @@ async function part(name, seconds, leastNode, leastBrowser, command) {
     ...(leastNode + tests > 0 ? [`Node tests: ${String(tests)} ran, at least ${String(leastNode)} expected, ${String(failed)} failed, ${String(cancelled)} cancelled, ${String(skipped)} skipped`] : []),
     ...(leastBrowser + ran > 0 ? [`browser tests: ${String(ran)} ran, at least ${String(leastBrowser)} expected, ${String(failedThere)} failed, ${String(flaky)} flaky, ${String(skippedThere)} skipped, ${String(unrun)} did not run`] : []),
   ];
-  read(`${name}: ${faults.length === 0 ? "GREEN" : faults.join(", ")}; exit ${exit} after ${String(Math.round((Date.now() - began) / 1_000))} of ${String(seconds)} s; ${counts.length === 0 ? "no tests expected, only the exit counts" : counts.join("; ")}`);
+  read(`${name}: ${faults.length === 0 ? "GREEN" : faults.join(", ")}; exit ${exit} after ${String(Math.round((Date.now() - began) / 1_000))} of ${String(seconds)} s; ${counts.length === 0 ? process.env.EXPECTS_RESULT === "1" ? `${String(results.length)} lines with RESULT` : "no tests expected, only the exit counts" : counts.join("; ")}`);
   const shown = new Set();
   const show = (from, length) => {
     for (const [offset, line] of lines.slice(from, from + length).entries()) {
@@ -78,5 +82,8 @@ async function part(name, seconds, leastNode, leastBrowser, command) {
 
 const [what, ...rest] = process.argv.slice(2);
 if (what === "part" && rest.length === 5) await part(rest[0], Number(rest[1]), Number(rest[2]), Number(rest[3]), rest[4]);
-else if (what === "end") for (const name of rest) { if (!existsSync(fileOf(name))) read(`${name}: DID NOT RUN`); }
+else if (what === "end") for (const name of rest) {
+  const said = existsSync(fileOf(name)) ? readFileSync(fileOf(name), "utf8") : "NOT MEASURED, DID NOT RUN";
+  if (said !== "") read(`${name}: ${said}`);
+}
 else throw new Error("usage: see the head of this file");
