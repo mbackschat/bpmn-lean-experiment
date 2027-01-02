@@ -13,6 +13,8 @@ import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesS
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
+import { grownPages, itemsGiven, withItemsOf } from "../../support/statement-pages.ts";
+import type { PagesRead } from "../../support/statement-pages.ts";
 import { copyInstance, tablesOfOne } from "../../support/statement-plans.ts";
 
 const { createRecoveryWorker } = await import(new URL("../../../dist/composition.js", import.meta.url).href) as typeof import("../../../src/composition.ts");
@@ -70,9 +72,9 @@ if (baseUrl === undefined) {
 
   /**
    * Runs the Worker until each family has asked twice and each statement of `earlier` has come again, and returns the most pages that each of its
-   * statements read. One that did not come again would be held to nothing.
+   * statements read, by how many items it was given, which are as many as `earlier` where it can be. One that did not come again would be held to nothing.
    */
-  const pagesRead = async (action: number, open: number, earlier: ReadonlyMap<string, number> = new Map()): Promise<ReadonlyMap<string, number>> => {
+  const pagesRead = async (action: number, open: number, earlier: ReadonlyMap<string, PagesRead> = new Map()): Promise<ReadonlyMap<string, PagesRead>> => {
     await moveSource(3_600_000);
     await runtime.transaction(async (session) => {
       for (const text of [
@@ -102,14 +104,20 @@ if (baseUrl === undefined) {
     await runtime.query({ text: `UPDATE pg_class SET reltuples = reltuples * ${String(planned / open)} WHERE relnamespace = '${p}'::regnamespace AND relkind IN ('r', 'i') AND reltuples >= ${String(open / 2)}` });
     assert.equal((await lists.candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 1_000)).length, 0, "the steps of the copies are not counted");
 
-    const most = new Map<string, number>();
+    const most = new Map<string, Map<number, number>>();
     const asked = new Map<string, number>();
     const watched = (session: PostgresqlSession): PostgresqlSession => ({
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
-        const times = (asked.get(query.text) ?? 0) + 1;
-        asked.set(query.text, times);
+        // Several families send the same statements for their items, each as many as it has.
+        const kind = `${String(itemsGiven(query))} ${query.text}`;
+        const times = (asked.get(kind) ?? 0) + 1;
+        asked.set(kind, times);
         // Explaining takes as long as the statement, and the turn would never rest if each of its readings took so much longer.
-        if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) most.set(query.text, Math.max(most.get(query.text) ?? 0, await pagesOf(session, query, open)));
+        if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) {
+          const comparable = withItemsOf(query, earlier.get(query.text));
+          const [items, pages, read] = [itemsGiven(comparable), await pagesOf(session, comparable, open), most.get(query.text) ?? new Map<number, number>()];
+          most.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
+        }
         return await session.query<Row>(query);
       },
     });
@@ -162,10 +170,16 @@ if (baseUrl === undefined) {
     ] as const) {
       for (const pages of [before, after]) assert.ok([...pages.keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
     }
-    const grown = [...after].filter(([text, pages]) => pages > (before.get(text) ?? 0) * 1.5 + 20);
-    context.diagnostic(`${String(after.size)} statements; those that read more: ${JSON.stringify(grown.map(([text, pages]) => [before.get(text) ?? null, pages, text.replaceAll(/\s+/gu, " ").slice(0, 300)]))}`);
+    const grown = [...after].flatMap(([text, pages]) => {
+      const more = grownPages(before.get(text) ?? new Map(), pages);
+      return more === null ? [] : [[text, more] as const];
+    });
+    const short = (text: string): string => text.replaceAll(/\s+/gu, " ").trim().slice(0, 300);
+    context.diagnostic(`${String(after.size)} statements; those that read more: ${JSON.stringify(grown.map(([text, more]) => [more, short(text)]))}`);
+    context.diagnostic(`pages by items given, before and after: ${JSON.stringify([...after].filter(([, pages]) => [...pages.keys()].some((items) => items > 0)).map(([text, pages]) => [short(text).slice(0, 60), [...before.get(text) ?? []], [...pages]]))}`);
     const reasons = Object.keys(mayReadMore);
-    assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, pages]) => `${String(before.get(text) ?? "not sent")} pages beside ${String(few)} open instances and ${String(pages)} beside ${String(many)}: ${text}`), []);
+    assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, { items, pages, earlier }]) =>
+      `${earlier === null ? "not sent" : `${String(earlier[1])} pages for ${String(earlier[0])} items`} beside ${String(few)} open instances and ${String(pages)} for ${String(items)} beside ${String(many)}: ${text}`), []);
     assert.deepEqual(reasons.filter((part) => !grown.some(([text]) => text.includes(part))), [], "a statement that does not read more needs no reason");
   });
 }
