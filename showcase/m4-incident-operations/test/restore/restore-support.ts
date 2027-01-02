@@ -147,7 +147,13 @@ export async function migrate(connectionString: string): Promise<string> {
 
 export type Answer = Readonly<{ status: number; body: unknown; headers: Headers }>;
 type Body = Readonly<{ type: string; content: string }>;
+/** How the server learns who sends a request: its settings for that, and the headers with which `ask` and `until` go past a gateway. */
+export type WhoAsks = Readonly<{ settings: Readonly<Record<string, string>>; headers: Readonly<Record<string, string>> }>;
+const everybodyIsOne: WhoAsks = { settings: { PLATFORM_IDENTITY: "singleUser", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]' }, headers: {} };
+
 export type Platform = Readonly<{
+  /** The server's own address. */
+  address: string;
   ask: (method: "GET" | "POST" | "PUT", path: string, body?: Body) => Promise<Answer>;
   /** Asks until `holds` takes the answer, and does `between` before each further question. */
   until: (path: string, what: string, holds: (body: unknown) => boolean, between?: () => Promise<void>) => Promise<unknown>;
@@ -158,22 +164,23 @@ export type Platform = Readonly<{
 }>;
 
 /** Runs `use` with one server and one recovery Worker over the database, and stops both behind it. */
-export async function withPlatform<Result>(connectionString: string, temporal: Temporal, use: (platform: Platform) => Promise<Result>): Promise<Result> {
+export async function withPlatform<Result>(connectionString: string, temporal: Temporal, use: (platform: Platform) => Promise<Result>, whoAsks: WhoAsks = everybodyIsOne): Promise<Result> {
   const port = await freePort();
+  const address = `http://127.0.0.1:${String(port)}`;
   const shared = {
     ...showcaseEngineDeploymentEnvironment(), PLATFORM_POSTGRESQL_RUNTIME_URL: connectionString,
     PLATFORM_TEMPORAL_ADDRESS: temporal.address, PLATFORM_TEMPORAL_TLS: "off", PLATFORM_TEMPORAL_NAMESPACE: temporal.namespace, PLATFORM_TEMPORAL_TASK_QUEUE: taskQueue,
   };
   const server = run("platform/apps/server/dist/main.js", {
-    ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_IDENTITY: "singleUser", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]',
+    ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", ...whoAsks.settings,
   });
   const parts = [
     server,
     run("platform/apps/recovery-worker/dist/main.js", { ...shared, PLATFORM_RECOVERY_WORKER_ID: "bpmn-restore-recovery", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000" }),
   ];
   const ask: Platform["ask"] = async (method, path, body) => {
-    const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, {
-      method, signal: AbortSignal.timeout(answerMs), ...(body === undefined ? {} : { headers: { "content-type": body.type }, body: body.content }),
+    const response = await fetch(`${address}${path}`, {
+      method, signal: AbortSignal.timeout(answerMs), headers: { ...whoAsks.headers, ...(body === undefined ? {} : { "content-type": body.type }) }, ...(body === undefined ? {} : { body: body.content }),
     });
     return { status: response.status, body: await response.json(), headers: response.headers };
   };
@@ -198,7 +205,7 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   try {
     await until("/api/v1/definitions", "a server that answers", () => true);
     return await use({
-      ask, until, output: () => parts.map(({ output }) => output(Infinity)).join("\n"),
+      address, ask, until, output: () => parts.map(({ output }) => output(Infinity)).join("\n"),
       killServer: async () => { server.process.kill("SIGKILL"); await server.ended; },
     });
   } catch (error: unknown) {
