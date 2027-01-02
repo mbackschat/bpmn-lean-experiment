@@ -1,6 +1,6 @@
 /** The engine's refusal codes in the platform's words, the same for whatever it refuses. */
 import {
-  engineComputedValueCodes, engineEntriesExpectedCode, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode,
+  engineComputedValueCodes, engineEndsWithOutputsCode, engineEntriesExpectedCode, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode,
   engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
 } from "@bpmn-lean/engine-api";
 import { CompletionRefusalReason, isEngineRefusalReason } from "@bpmn-lean/platform-contracts";
@@ -18,6 +18,7 @@ export function refusalReason(code: string | null): CompletionRefusalReason | nu
   if (code === null) return null;
   if (code === engineTaskNotOpenCode) return CompletionRefusalReason.TaskNotOpen;
   if (code === engineEntriesExpectedCode) return CompletionRefusalReason.EntriesExpected;
+  if (code === engineEndsWithOutputsCode) return CompletionRefusalReason.EndsWithOutputs;
   if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
   if (engineComputedValueCodes.includes(code)) return CompletionRefusalReason.ResultNotStorable;
   if (engineTooMuchDataCodes.includes(code)) return CompletionRefusalReason.TooMuchData;

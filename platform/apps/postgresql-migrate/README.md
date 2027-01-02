@@ -363,7 +363,7 @@ If you [go on all the same](#if-you-go-on-all-the-same), use **Cancel Process** 
 
 For every update:
 
-- A held step can have the new reasons `scriptVarUnnamed`, `tooMuchForScript` and `keyUnusable`. A refused completion, start or Message and a failed Signal can have `tooMuchForScript`, `keyMissing`, `keyEmpty` and `keyNotText`. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
+- A held step can have the new reasons `scriptVarUnnamed`, `tooMuchForScript` and `keyUnusable`. A refused completion, start or Message and a failed Signal can have `tooMuchForScript`, `keyMissing`, `keyEmpty` and `keyNotText`, and a refused completion `endsWithOutputs` as well. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
 ### Lists read by what changed
 

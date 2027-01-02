@@ -11,6 +11,12 @@ export const engineTaskNotOpenCode = "unknown-user-task";
 /** A Data Output, or the output data item of a loop's instance, got no value, and no output parameter reads it, which fails first. */
 export const engineEntriesExpectedCode = "output-unavailable";
 
+/**
+ * The instance would end at a step that has output parameters, whose outputs would then be written where no scope is left (CIB-LIM-0006). The
+ * model decides that, so the same entries give the same, and others help only where the Process chooses its way by them.
+ */
+export const engineEndsWithOutputsCode = "instance-end-reruns-outputs";
+
 /** A name that something reads has no value: an entry of the task, or in the second case what a later step reads. */
 export const engineMissingValueCodes: readonly string[] = [engineEntriesExpectedCode, "unknown-variable"];
 

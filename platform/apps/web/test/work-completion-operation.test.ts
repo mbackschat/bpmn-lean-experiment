@@ -89,13 +89,14 @@ test("each refusal of the engine tells the person what became of the task and wh
     [semantic("semanticFailure"), /because an output of the task itself or a later step failed.*Check your entries, since the failure may depend on them/u],
     [semantic("unsupported"), /something that the engine cannot carry out/u],
     [semantic("rejected"), /^The engine refused the completion\. Nothing was changed\./u],
+    [semantic("rolledBack", "endsWithOutputs"), /would end at a step that has output parameters.*Check your entries first: where the Process chooses its way by them, others may lead past that step\. If they are right as they are, completing the task again gives the same\. An operator can then only cancel the Process instance/u],
   ] as const;
   for (const [message, expected] of messages) {
     assert.match(message, expected);
     assert.doesNotMatch(message, /semantic|rolledBack|unsupported|host\.|undefined/u);
     assert.equal(message.includes("tell whoever"), message.includes("Name action 7f3a to them"), "whoever is told needs what the log names it by");
   }
-  assert.equal(new Set(messages.map(([message]) => message)).size, 13, "only a rolled back and a failed step read alike");
+  assert.equal(new Set(messages.map(([message]) => message)).size, 14, "only a rolled back and a failed step read alike");
   assert.doesNotMatch(semantic("unsupported", "tooManySteps"), /horter texts/u, "of the texts only a business key counts there");
 });
 

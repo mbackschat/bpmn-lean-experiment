@@ -561,7 +561,7 @@ This is a known weakness of the present release: the engine asks every instance 
 
 | Three examples, traced in the code | What can be done |
 |---|---|
-| `instance-end-reruns-outputs`: the last open step of the process has output parameters, and no arrow leads on from it | Other entries do not help, although the page suggests them, unless they lead to another step. If another path of the instance is still open, complete this step before that path ends. Otherwise end the instance. In the model, draw an End Event behind the step |
+| `instance-end-reruns-outputs`: the last open step of the process has output parameters, and no arrow leads on from it | For a task the page names this reason itself. Other entries help only where they lead to another step. If another path of the instance is still open, complete this step before that path ends. Otherwise end the instance. In the model, draw an End Event behind the step |
 | `multiInstance.collectionRemoved`: the list that a loop goes through is gone before its next round | It goes on if another open step of the instance writes the list again. Otherwise end the instance |
 | A Script uses `execution`, for example to write into another step | The page names this reason itself. Each attempt runs the same Script, so end the instance |
 
@@ -646,8 +646,8 @@ This is a known weakness of the present release: the engine asks every instance 
 #### A task that nobody can do here
 
 - **You see:** "Open tasks that cannot be shown here", for operators only.
-- **It means:** the model asks for something that the platform does not offer, such as candidate users, several groups, a form key or several form fields. Nobody can claim or complete it here. The instance waits.
-- **Do:** end the instance with Cancel Process, and have the model changed for later ones. The page also speaks of a program that could complete it, but the platform's HTTP interface has no way for that. For an incident that cannot be shown there is only Cancel Process, too. Right after an update, an entry "for one person" goes by itself.
+- **It means:** the model asks for something that the platform does not offer, such as candidate users, several groups, a form key or several form fields. Neither a person nor a program can claim or complete it. The instance waits.
+- **Do:** see in the model whether the step can end by itself, as by a boundary timer. If not, end the instance with Cancel Process, [which loses its work](#an-instance-that-cannot-go-on). Have the model changed, or every later instance waits there too. For an incident that cannot be shown there is only Cancel Process, too. Right after an update, an entry "for one person" goes by itself.
 
 ### Timers that start nothing
 

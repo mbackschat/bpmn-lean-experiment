@@ -208,6 +208,7 @@ test("a refusal never asks a person who entered nothing for other entries, and n
   }
   assert.match(semantic("rejected", "entriesExpected"), /^The engine expects a value at this point that this page has no field for\. Nothing was changed, and the task stays open\..* can cancel the Process instance .*\. Release the task, .* and tell whoever maintains the process model\. Name action/u);
   assert.match(messageOf({ kind: "semantic", outcome: "rolledBack", reason: "entriesExpected", names: ["Out", "Other"] }), /^The engine expects a value for Out and Other at this point that this page has no field for\. /u);
+  assert.match(semantic("rolledBack", "endsWithOutputs"), /Completing it here again gives the same\. An operator can only cancel the Process instance.*Release the task, .* and tell whoever maintains the process model that the Process must not end at such a step/u);
   assert.match(semantic("rejected", "taskNotOpen"), /^This task is no longer open/u);
   assert.match(semantic("rolledBack"), /because an output of the task itself or a later step failed/u);
   assert.match(messageOf({ kind: "processClosed" }), /Your completion was not taken\. Ask an operator if the work is still needed\.$/u);
@@ -218,7 +219,10 @@ test("an open task with a form key says why it is not here and what can be done 
   const entries = [{ hostingInstance, entry: { processInstanceId: "process-1", elementId: "Review", reason: "formKey" } }];
   const html = renderToStaticMarkup(createElement(UnsupportedTasks, { entries }));
   assert.match(html, /It uses a form key, so its form and the entries it needs belong to another application/u);
-  assert.match(html, /Nobody can claim or complete them here\. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances\./u);
+  assert.match(html, /The platform has no way to claim or complete them, for a person or for a program\./u);
+  assert.match(html, /wait until the Process leaves the step by itself, where its model lets it, as by a Timer\. Otherwise only cancelling the Process instance is left, under Operations, Process instances/u);
+  assert.match(html, /ends for good what it still had to do, with every instance it called.*not taken back.*begins from the start/u);
+  assert.match(html, /until the process model is changed, every further instance that comes to the step waits there as well: tell whoever maintains it what stands under Reason\./iu);
   const incidents = renderToStaticMarkup(createElement(UnsupportedIncidents, { entries: [{ hostingInstance, entry: { processInstanceId: "called-1", elementId: "Send", reason: "timer" } }] }));
   assert.match(incidents, /no action here for one of them alone\. You can cancel the Process instance under Operations.*<code>Send<\/code> in called instance <code>called-1<\/code>.*A Timer failed/u);
   assert.doesNotMatch(incidents, /claim|complete/u);

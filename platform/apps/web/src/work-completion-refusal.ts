@@ -3,7 +3,7 @@ import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
 import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
-import { entriesExpectedMessage, refusalWithoutEntries } from "./work-refusal-without-entries.ts";
+import { endsWithOutputsMessage, entriesExpectedMessage, refusalWithoutEntries } from "./work-refusal-without-entries.ts";
 
 type RejectedCompletion = Extract<WorkCompletionResult, { state: "rejected" }>;
 type SemanticRefusal = Extract<RejectedCompletion["engineResult"], { kind: "semantic" }>;
@@ -47,6 +47,8 @@ function reasonMessage(reason: CompletionRefusalReason, names: readonly string[]
       return `After this task the Process instance would ${waitWithoutKey(reason)} Nothing was changed, and the task stays open. If the task asks for the value, enter it; if it does not or that does not help, tell whoever maintains the process model ${keyBeforeWait}.`;
     case CompletionRefusalReason.EntriesExpected:
       return entriesExpectedMessage(names);
+    case CompletionRefusalReason.EndsWithOutputs:
+      return endsWithOutputsMessage("Check your entries first: where the Process chooses its way by them, others may lead past that step. If they are right as they are, completing the task again gives the same. An operator can then only cancel");
   }
 }
 

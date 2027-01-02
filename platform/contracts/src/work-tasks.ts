@@ -253,6 +253,11 @@ export enum CompletionRefusalReason {
   KeyNotText = "keyNotText",
   /** The process model expects a value of this task that the completion did not have. */
   EntriesExpected = "entriesExpected",
+  /**
+   * The instance would end at a step that has output parameters, which the engine cannot do. The same entries give the same; others
+   * can lead past that step only where the Process chooses its way by them.
+   */
+  EndsWithOutputs = "endsWithOutputs",
 }
 
 export type WorkCompletionResult =
