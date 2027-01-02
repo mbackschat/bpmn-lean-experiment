@@ -20,3 +20,20 @@ Besides, in every course each Message is taken exactly once.
 **D 7 is left out** if D meets lines 1 and 2 without it at 50, 75 and 90 %, with one instance that may match and with three. **The design is handed back** if D with D 7 misses a line. I expect D without it to miss the first line at 75 %.
 
 Added after the courses with 20 names at 50 and 75 % and before any with 200: with 20 names one process never has more than 20 looks under way, since those of one name go together, so nobody ever had to give way in them. **The same courses therefore run with 200 names too,** and D 7 is left out only if D meets the lines without it there as well. The need was read as 120 turns a second with one that may match and as 190 with three.
+
+Read afterwards, open Messages at seconds 50 / 110 / 170 / 230, 11 before the stop. Each Message was taken once in each course, and line 2 held in each.
+
+| | D, looks give way | D 7, looks left |
+|---|---|---|
+| One, 20 names, 50 / 75 / 90 % | 11 from second 110 on in all three | the same, but 31 at second 110 at 90 % |
+| One, 200 names, 75 % | 201 / 30 / 11 / 11 | 201 / 22 / 11 / 11 |
+| One, 200 names, 90 % | 201 / 275 / 119 / 31, line 1 missed | 201 / 189 / 104 / 21 |
+| Three, 20 names, 50 % | 11 from second 110 on | the same |
+| Three, 20 names, 75 % | 201 / 144 / 11 / 11 | 201 / 297 / 191 / 20, line 1 missed |
+| Three, 20 names, 90 % | 201 / 420 / 433 / 746, line 1 missed | 201 / 476 / 631 / 785, line 1 missed |
+| Three, 200 names, 50 % | not run | 11 from second 110 on |
+| Three, 200 names, 75 % | 201 / 335 / 291 / 202, line 1 missed | 201 / 425 / 461 / 496, line 1 missed |
+| Three, 200 names, 90 % | not run | 201 / 531 / 787 / 1,010, line 1 missed |
+| 95 % of the healthy ones beside 1,000 silent, one that may match; 55 ms without them | 13,618 ms, line 3 missed | 17,225 ms, line 3 missed |
+
+So the design with D 7 misses lines 1 and 3 and is handed back. One that may match, 200 names at 50 %, and three beside silent instances were not run.
