@@ -25,6 +25,7 @@ import {
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   InstanceLookService,
+  RecoveryCandidateSource,
   RecoveryCause,
   RecoveryHandlerContext,
   RecoveryHandlerOutcome,
@@ -86,27 +87,6 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
 ]);
 
 /**
- * How many instances one recovery Worker reads at once, where the setting for all families is lower. It is meant for one recovery Worker
- * beside one Worker of the engine: the Workflows of that one run in one thread, which eight questions at once filled, two of them for each
- * instance (hosted measurement, 2026-12-29). More would let every command wait longer and make no list younger. Nothing limits the
- * questions of several recovery Workers together.
- */
-const readingsAtOnce = 4;
-
-/**
- * The readings take all that is due as one batch, up to the candidate limit. The loop rests after each batch and waits there for an
- * instance that does not answer, and after an update or an outage every open instance is due.
- */
-function pace(
-  family: RecoveryWorkerFamily,
-  { batchSize, candidateLimit, concurrency }: Pick<CreateRecoveryLoopsOptions, "batchSize" | "candidateLimit" | "concurrency">,
-): Pick<RecoveryLoopOptions, "batchSize" | "concurrency"> {
-  return family === RecoveryWorkerFamily.InstancesReading
-    ? { batchSize: candidateLimit, concurrency: Math.max(concurrency, readingsAtOnce) }
-    : { batchSize, concurrency };
-}
-
-/**
  * The longest pause of an item in the families for which the five minutes of the others are wrong. Where more than the item waits for it,
  * they would let the action history fall behind, hide the instances that the engine began, or make both lists old.
  */
@@ -122,12 +102,8 @@ const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   [RecoveryWorkerFamily.DefinitionsHistoryDays]: unreadHistoryDaysRestMs,
 };
 
-export type RecoveryFamilyBinding = Readonly<{
+export type RecoveryFamilyBinding = RecoveryCandidateSource & Readonly<{
   family: string;
-  listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
-  listBacklog?: NonNullable<RecoveryLoopOptions["listBacklog"]>;
-  listWished?: NonNullable<RecoveryLoopOptions["listWished"]>;
-  listAtRest?: NonNullable<RecoveryLoopOptions["listAtRest"]>;
   /** `null` for a family whose items have no such moment that the platform knows, so that each new family decides it. */
   neededBy: NonNullable<RecoveryLoopOptions["neededBy"]> | null;
   handle: (
@@ -154,13 +130,13 @@ export type CreateRecoveryLoopsOptions = Readonly<{
   sendingBefore: <T>(epochMs: number, work: () => Promise<T>) => Promise<T>;
   confirmStore: NonNullable<RecoveryLoopOptions["confirmStore"]>;
   workerId: Uint8Array;
-  /** The most keys that a binding lists, and so the largest batch there can be. */
-  candidateLimit: number;
   batchSize: number;
   leaseDurationMs: number;
   itemDeadlineMs: number;
   retryDelayMs: number;
   concurrency: number;
+  /** The same for the readings of instances, which share their places. */
+  readingsAtOnce: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;
   reportFailure: (family: RecoveryWorkerFamily, error: unknown) => void;
@@ -177,17 +153,15 @@ export function createRecoveryLoops(
     const loop = new RecoveryLoop(options.store, {
       family,
       workerId: Uint8Array.from(options.workerId),
-      ...pace(family, options),
+      batchSize: options.batchSize,
+      concurrency: family === RecoveryWorkerFamily.InstancesReading ? options.readingsAtOnce : options.concurrency,
       leaseDurationMs: options.leaseDurationMs,
       itemDeadlineMs: options.itemDeadlineMs,
       retryDelayMs: options.retryDelayMs,
       ...(longestPauseMs === undefined ? {} : { longestItemPauseMs: longestPauseMs }),
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
-      listCandidateKeys: binding.listCandidateKeys,
-      ...(binding.listBacklog === undefined ? {} : { listBacklog: binding.listBacklog }),
-      ...(binding.listWished === undefined ? {} : { listWished: binding.listWished }),
-      ...(binding.listAtRest === undefined ? {} : { listAtRest: binding.listAtRest }),
+      ...(binding.shares === undefined ? { listCandidateKeys: binding.listCandidateKeys } : { shares: binding.shares }),
       ...(binding.neededBy === null ? {} : { neededBy: binding.neededBy }),
       // Its reading of the instance says that nothing was settled, and how often in a row.
       handlesLeftBehind: family === RecoveryWorkerFamily.InstancesReading,

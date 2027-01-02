@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 
-import { OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
+import { historyBacklogSql, OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { longestUnreadSql, withActivitiesSql } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesSql, withoutAttemptSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -26,9 +26,10 @@ const mayReadMore: Readonly<Record<string, string>> = {
 /** More than the 5,000 that one statement of a whole look at the engine's list takes. */
 const [few, many] = [6_000, 24_000];
 /**
- * PostgreSQL goes through a whole table where that is cheaper than some hundred lookups by key, which it is up to about 100,000 instances, and does
- * no harm. So it plans here as beside this many: it takes the tables to have so many rows, a page read in order costs as much more as there
- * would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
+ * Beside few instances PostgreSQL may ask by key where it goes through whole tables beside many, so a test of this size would see nothing: the
+ * list of what somebody waits for took about 2 ms beside 6,000, 24,000 and 112,500 instances and 345 ms beside 450,000, before it asked by
+ * key itself (hosted, 2027-01-02). So it plans here as beside this many: it takes the tables to have so many rows, a page read in order costs as
+ * much more as there would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
  */
 const planned = 450_000;
 const p = "bpmn_platform";
@@ -89,6 +90,9 @@ if (baseUrl === undefined) {
         `DELETE FROM ${p}.action_history_damage`,
         // It has something to compare.
         `UPDATE ${p}.audit_work_sink_head SET head = ${String(action)}`,
+        // As many instances as are open had no answer. They are none of these, or the turn would pass over all.
+        `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          SELECT '${readingFamily}', convert_to('silent-' || number, 'UTF8'), 'ready', 'infinity', 1 FROM generate_series(1, ${String(open)}) AS number`,
       ]) await session.query({ text });
     });
     for (const table of [...tables, "recovery_leases", "operate_reading_wishes", "work_audit_outbox"]) for (const text of ["VACUUM", "ANALYZE"]) await runtime.query({ text: `${text} ${p}.${table}` });
@@ -148,8 +152,11 @@ if (baseUrl === undefined) {
     const before = await pagesRead(1, few);
     await seedInPortions({ first: few, last: many - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
     const after = await pagesRead(2, many, before);
-    for (const [what, part] of [["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"],
-      ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`]] as const) {
+    for (const [what, part] of [
+      ["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"], ["the news", withoutAttemptSql(dueReadingsSql("news"), readingFamily)],
+      ["what is to be read again", withoutAttemptSql(dueReadingsSql("again"), readingFamily)], ["what had no answer", unsettledReadingsSql(readingFamily)], ["the histories", historyBacklogSql()],
+      ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`],
+    ] as const) {
       for (const pages of [before, after]) assert.ok([...pages.keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
     }
     const grown = [...after].filter(([text, pages]) => pages > (before.get(text) ?? 0) * 1.5 + 20);

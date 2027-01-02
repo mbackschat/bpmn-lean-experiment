@@ -97,9 +97,8 @@ export class RecoveryCandidatePager {
   }
 
   /**
-   * The members that `text` selects, in its order and always from its beginning, for `listWished` and `listAtRest` of
-   * `RecoveryLoopOptions`: the loop gives them a share of its claims only, so they keep no other member from its turn. `text`
-   * has the limit `$1`.
+   * The members that `text` selects, in its order and always from its beginning, for the lists of
+   * `RecoveryShares` that get a share of the claims only, so that they keep no other member from its turn. `text` has the limit `$1`.
    */
   async inOrder(
     session: Pick<PostgresqlSession, "query">,

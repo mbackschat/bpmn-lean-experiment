@@ -5,9 +5,10 @@ import type { PostgresqlInstanceHistory, PostgresqlOpenIncidents, PostgresqlOper
 import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
-  RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, withActivitiesSql,
+  RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, unsettledReadingsSql,
+  withActivitiesSql, withoutAttemptSql,
 } from "@bpmn-lean/platform-recovery-runtime";
-import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease } from "@bpmn-lean/platform-recovery-runtime";
+import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease, RecoveryShares } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
 
 /**
@@ -27,6 +28,8 @@ const activityPauseMs = { shortest: 20_000, longest: 60_000, forEachInstance: 12
 const turnPace = { pauseMs: 250, pauseForEachReadingMs: 5, atOnce: 4, overdueAfterMs: 2_000 };
 /** How many instances the turn offers for one claim. The first may be under way elsewhere. */
 const offeredInTurn = 8;
+/** How many instances whose last question had no answer one look finds. After an outage of the engine they fill all places, and looks are 250 ms apart. */
+const unsettledAtOnce = 32;
 /** What the last reading counts for in the mean time that one takes. */
 const lastReadingShare = 0.2;
 
@@ -67,9 +70,35 @@ export class InstanceReading {
     this.#options = options;
   }
 
-  async listDue(): Promise<RecoveryCandidatePage> {
+  /**
+   * How the readings share their places: the news come first, what is to be read again after an update may have half of the places beside them, and
+   * the rests of histories a quarter. Whatever one of the lists has, and however many of its instances do not answer, the others go on.
+   */
+  shares({ places, questionsAtMost }: Readonly<{ places: number; questionsAtMost: number }>): RecoveryShares {
+    return {
+      listNews: async () => await this.listDue("news"),
+      listUnsettled: async () => await this.listUnsettled(),
+      listOthers: [
+        { list: async () => await this.listDue("again"), places: Math.max(1, Math.floor(places / 2)) },
+        { list: async () => await this.listHistories(), places: Math.max(1, Math.floor(places / 4)) },
+      ],
+      listWished: async () => await this.listWished(),
+      listAtRest: async () => await this.listTurn(),
+      pageSize: this.#options.candidateLimit,
+      attemptsAtMost: questionsAtMost,
+    };
+  }
+
+  /** What is due, without the instances that an attempt is under way for or had no result (`listUnsettled`). */
+  async listDue(which: "news" | "again"): Promise<RecoveryCandidatePage> {
     const { database, family, candidateLimit } = this.#options;
-    return await this.#pager.page(database, { family, text: dueReadingsSql(), key: columnKey("candidate_key") }, candidateLimit);
+    return await this.#pager.page(database, { family: which, text: withoutAttemptSql(dueReadingsSql(which), family), key: columnKey("candidate_key") }, candidateLimit);
+  }
+
+  /** The instances whose last question had no answer, once their pause is over. */
+  async listUnsettled(): Promise<RecoveryCandidatePage> {
+    const { database, family } = this.#options;
+    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family), key: columnKey("candidate_key") }, unsettledAtOnce);
   }
 
   /** The instances of whose histories something has still to be read. */

@@ -7,7 +7,7 @@ import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-pos
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { completeReview, openLists } from "../../support/open-lists.ts";
+import { completeReview, openLists, readingFamily } from "../../support/open-lists.ts";
 import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
 import type { PlanNode } from "../../support/statement-plans.ts";
 
@@ -42,7 +42,15 @@ if (baseUrl === undefined) {
   });
   after(async () => { await database.drop(); });
 
-  const analyze = async () => { for (const table of [...tablesOfOne, "work_audit_outbox"]) await change(`VACUUM (ANALYZE) bpmn_platform.${table}`); };
+  const analyze = async () => { for (const table of [...tablesOfOne, "work_audit_outbox", "recovery_leases"]) await change(`VACUUM (ANALYZE) bpmn_platform.${table}`); };
+  /** Every other instance had no answer and waits out its pause, which ends for `open-5` alone. */
+  const silence = async (last: number) => {
+    await change(`
+      INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+      SELECT '${readingFamily}', convert_to('open-' || number, 'UTF8'), 'ready', clock_timestamp() + CASE number WHEN 5 THEN interval '-1 second' ELSE interval '1 hour' END, 1
+      FROM generate_series(5, ${String(last)}, 2) AS number ON CONFLICT DO NOTHING
+    `);
+  };
   const copyBoth = async (first: number, last: number) => {
     // The first places are taken by the two that are copied.
     await copyInstance(runtime, "open-0", first, last, 1);
@@ -68,7 +76,9 @@ if (baseUrl === undefined) {
   }
 
   const lists = {
-    "the instances to be read": [async (over: ReturnType<typeof openLists>) => await over.due(), ["open-1", "open-2", "open-3"]],
+    "the instances with news": [async (over: ReturnType<typeof openLists>) => await over.reading.listDue("news"), ["open-1", "open-2", "open-3"]],
+    "the instances to be read again": [async (over: ReturnType<typeof openLists>) => await over.reading.listDue("again"), []],
+    "the instances without an answer": [async (over: ReturnType<typeof openLists>) => await over.reading.listUnsettled(), ["open-5"]],
     "the histories to be read on": [async (over: ReturnType<typeof openLists>) => await over.reading.listHistories(), ["open-4"]],
   } as const;
 
@@ -83,6 +93,7 @@ if (baseUrl === undefined) {
       "UPDATE bpmn_platform.instance_readings SET history_whole_until_epoch_ms = 0, history_again_at_epoch_ms = 1 WHERE process_instance_id = 'open-4'::bytea",
     );
     await completeReview(runtime, "open-3", "indeterminate");
+    await silence(few);
     await analyze();
     const settings = planSettings(["work_audit_outbox"]);
     const seen = async (): Promise<Readonly<Record<string, number>>> => {
@@ -104,6 +115,7 @@ if (baseUrl === undefined) {
     await seedInPortions({ first: few + 1, last: many, rowsEach: 2 }, async (first, last) => {
       await copyBoth(first, last);
     });
+    await silence(many);
     await analyze();
     const after = await seen();
     const tooMany = Object.entries(after).filter(([name, rows]) => rows > mostRows || rows > before[name]! + 20).map(([name, rows]) => `${name}: ${String(before[name])} rows at ${String(few)} instances and ${String(rows)} at ${String(many)}`);

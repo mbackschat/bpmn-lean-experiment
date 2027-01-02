@@ -328,32 +328,6 @@ test("every family tells each item it gives up for good in one line, with the re
   }
 });
 
-test("the backlog of a family, and its items asked for, reach the claims of its loop", async () => {
-  const claims: unknown[] = [];
-  const { InstancesReading: readings, OperateStepStatistics: steps } = RecoveryWorkerFamily;
-  const [known, key, older] = [encoder.encode("known"), encoder.encode("new"), encoder.encode("older")];
-  const options = loopOptions();
-  const loops = createRecoveryLoops({
-    ...options,
-    batchSize: 2,
-    store: {
-      ...options.store,
-      enqueueCandidates: async ({ candidateKeys }) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
-      claimFirst: async (input) => { claims.push([input.family, input.itemKeys, input.firstAttempt]); return null; },
-    },
-    bindings: recoveryWorkerFamilies.map((each) => ({
-      ...binding(each), listCandidateKeys: async () => [known, key] as never,
-      ...(each === readings ? { listBacklog: async () => [key, older] as never } : each === steps ? { listWished: async () => [key] as never } : {}),
-    })),
-  }).filter(({ family }) => family === readings || family === steps);
-  for (const loop of loops) {
-    const controller = new AbortController();
-    await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
-  }
-  assert.deepEqual(claims, [[steps, [key], true], [steps, [known, key], false], [readings, [older], true], [readings, [known, key], false]],
-    "the first claim is for the one asked for, or for the backlog without what is due");
-});
-
 test("an item that fails again and again waits five minutes at most, less where the whole family waits for it, and a day where nobody does", async () => {
   const options = loopOptions();
   const pauses = new Map<string, number>();
@@ -382,44 +356,59 @@ test("an item that fails again and again waits five minutes at most, less where 
   ]));
 });
 
-test("four instances are read at once and all that are due as one batch, and every other family keeps the settings", async () => {
+test("the instances are read at as many places as the setting has, from all their lists and without a batch, and every other family keeps the settings for all", async () => {
   const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
   const options = loopOptions();
   const paces = new Map<string, readonly number[]>();
   for (const family of recoveryWorkerFamilies) {
+    const isReading = family === RecoveryWorkerFamily.InstancesReading;
+    const [silent, broken] = [keys[0]!, keys[1]!];
     const waiting = [...keys];
-    const [silent, broken] = [waiting[0]!, waiting[1]!];
-    let answered = 0;
-    let [underWay, most, answeredBesideTheSilent] = [0, 0, 0];
+    let [underWay, most, answered, answeredBesideTheSilent] = [0, 0, 0, 0];
+    const list = (first: number, last: number) => async () => keys.slice(first, last).filter((key) => waiting.includes(key)) as never;
     const loop = createRecoveryLoops({
-      ...options, batchSize: 10,
+      ...options, batchSize: 10, pollingDelayMs: 20,
       store: {
         ...options.store,
-        ...claimable(({ family: asking }) => asking === family ? waiting : []),
+        enqueueCandidates: async ({ family: asking, candidateKeys }) => (asking === family ? candidateKeys : []).map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+        claimFirst: async ({ family: claiming, itemKeys, leaseToken, workerId }) => {
+          const place = waiting.findIndex((key) => itemKeys.some((each) => Buffer.compare(each, key) === 0));
+          return place < 0 ? null : { family: claiming, itemKey: waiting.splice(place, 1)[0]!, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt: 1 };
+        },
         complete: async () => LeaseMutationResult.Applied,
         retry: async () => LeaseMutationResult.Applied,
       },
-      bindings: recoveryWorkerFamilies.map((each) => ({
-        ...binding(each), listCandidateKeys: async () => keys as never,
-        handle: async ({ itemKey }: { itemKey: Uint8Array }) => {
+      bindings: recoveryWorkerFamilies.map((each) => {
+        const { listCandidateKeys: _, ...other } = binding(each);
+        const handle = async ({ itemKey }: { itemKey: Uint8Array }) => {
           most = Math.max(most, underWay += 1);
           const is = (key: Uint8Array) => Buffer.compare(itemKey, key) === 0;
-          await wait(is(silent) && family === RecoveryWorkerFamily.InstancesReading ? 200 : 1);
+          await wait(is(silent) && isReading ? 300 : 5);
           underWay -= 1;
           if (is(silent)) answeredBesideTheSilent = answered;
           if (is(broken)) throw new Error("no answer");
           answered += 1;
-          return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-        },
-      })),
+          return { kind: RecoveryHandlerOutcomeKind.Complete as const, apply: async () => undefined, cause: null };
+        };
+        return each === RecoveryWorkerFamily.InstancesReading
+          ? { ...other, handle, shares: {
+              listNews: list(0, 10), listUnsettled: list(10, 12), listOthers: [{ list: list(12, 20), places: 2 }, { list: list(20, 30), places: 1 }], listWished: list(30, 35), listAtRest: list(35, 40),
+              pageSize: 1_000, attemptsAtMost: 80,
+            } }
+          : { ...other, handle, listCandidateKeys: async () => keys as never };
+      }),
     }).find((each) => each.family === family)!;
     const controller = new AbortController();
-    await loop.runUntilAborted(controller.signal, async ({ claimed, completed, retried }) => {
-      controller.abort();
-      paces.set(family, [most, claimed, completed, retried, answeredBesideTheSilent]);
+    const sums = { claimed: 0, completed: 0, retried: 0 };
+    await loop.runUntilAborted(controller.signal, async (run) => {
+      for (const field of ["claimed", "completed", "retried"] as const) sums[field] += run[field];
+      if (!isReading || sums.claimed === 40) controller.abort();
+      paces.set(family, [sums.claimed, sums.completed, sums.retried, answeredBesideTheSilent]);
     });
+    // The one from the list of those without an answer is asked beside the places.
+    assert.equal(most, isReading ? 5 : 1, family);
   }
-  assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, family === RecoveryWorkerFamily.InstancesReading ? [4, 40, 39, 1, 38] : [1, 10, 9, 1, 0]]));
+  assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, family === RecoveryWorkerFamily.InstancesReading ? [40, 39, 1, 38] : [10, 9, 1, 0]]));
 });
 
 test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
@@ -533,12 +522,12 @@ function loopOptions() {
       fail: async () => LeaseMutationResult.LeaseLost,
     },
     workerId: encoder.encode("worker"),
-    candidateLimit: 1_000,
     batchSize: 1,
     leaseDurationMs: 30_000,
     itemDeadlineMs: 10_000,
     retryDelayMs: 1_000,
     concurrency: 1,
+    readingsAtOnce: 4,
     pollingDelayMs: 250,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
     confirmStore: async () => undefined,

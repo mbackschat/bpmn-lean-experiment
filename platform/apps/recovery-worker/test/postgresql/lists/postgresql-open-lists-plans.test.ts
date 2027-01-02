@@ -74,7 +74,7 @@ if (baseUrl === undefined) {
         database: over, family: readingFamily, engine: { read: async () => assert.fail("nobody is asked") }, candidateLimit: 1_000, history: p.history, candidates: p.candidates, reportFailure: () => assert.fail("nothing is reported"),
         incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 1 }),
         tasks: new PostgresqlOpenTasks({ maxTasks: 1, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null } }),
-      }).listDue();
+      }).listDue("news");
       assert.deepEqual(due.map((key) => Buffer.from(key).toString()), [actedOn]);
     }],
     "the instances that somebody waits for": [500, async (over) => {

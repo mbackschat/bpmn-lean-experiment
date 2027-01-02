@@ -4,13 +4,10 @@ import type { RecoveryLease, RecoveryLeaseStore, RecoveryQueueOptions } from "@b
 /** Leases at most `batchSize` of the due candidates one after the other, as one batch of a recovery loop does. */
 export async function claimDue(
   store: RecoveryLeaseStore,
-  { candidateKeys, batchSize, backlog, turn = false, ...options }: RecoveryQueueOptions & Readonly<{
-    candidateKeys: readonly Uint8Array[]; batchSize: number; backlog?: readonly Uint8Array[]; turn?: boolean;
-  }>,
+  { candidateKeys, batchSize, ...options }: RecoveryQueueOptions & Readonly<{ candidateKeys: readonly Uint8Array[]; batchSize: number }>,
 ): Promise<readonly RecoveryLease[]> {
-  const queue = await RecoveryQueue.open(store, { ...options, workerId: Uint8Array.from(options.workerId) },
-    { keys: candidateKeys, ...(backlog === undefined ? {} : { backlog }) });
+  const queue = await RecoveryQueue.open(store, { ...options, workerId: Uint8Array.from(options.workerId) }, candidateKeys);
   const leases: RecoveryLease[] = [];
-  for (let claimed = await queue.claim(turn); claimed !== null; claimed = leases.length < batchSize ? await queue.claim(turn) : null) leases.push(claimed.lease);
+  for (let lease = await queue.claim(); lease !== null; lease = leases.length < batchSize ? await queue.claim() : null) leases.push(lease);
   return leases;
 }

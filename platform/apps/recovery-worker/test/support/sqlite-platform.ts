@@ -58,7 +58,7 @@ const earlier = `
     process_id, definition_version, source_sha256, element_id, open_count, completed_count, cancelled_count, PRIMARY KEY (process_id, definition_version, source_sha256, element_id)
   );
   CREATE TABLE bpmn_platform.operate_reading_wishes (process_instance_id PRIMARY KEY, asked_at_epoch_ms);
-  CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at);
+  CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at, attempt_count, lease_token, worker_id, failure_code, failure_evidence);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.operate_incident_action_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.work_snapshot_control VALUES (true, 0, 0);
@@ -176,6 +176,7 @@ function inSqlite(text: string): string {
     .replaceAll(" OFFSET 0)", ")")
     .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
     .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
+    .replaceAll(/= ANY \(\(SELECT ARRAY\[('[^']*')\]\)\)/gu, "= $1")
     .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(").replaceAll("jsonb_build_array(", "json_array(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }

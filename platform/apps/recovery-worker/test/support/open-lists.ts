@@ -10,7 +10,7 @@ import {
 import type { BoundIncidentAction, EnginePopulationFinding, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { InstanceLookService, LeaseMutationResult, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage, RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
 
@@ -159,7 +159,11 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     },
   });
 
-  const due = async () => await reading.listDue();
+  /** All that is due, whatever the reason, as the loop has it in two lists. */
+  const due = async (): Promise<RecoveryCandidatePage> => {
+    const keys = [...await reading.listDue("news"), ...await reading.listDue("again")];
+    return keys.filter((key, place) => keys.findIndex((other) => Buffer.compare(key, other) === 0) === place).toSorted((left, right) => Buffer.compare(left, right)) as unknown as RecoveryCandidatePage;
+  };
   /** `leftBehind` is for an attempt after one that ended with its Worker, and `attempts` counts them all since one came through. */
   const prepare = async (key: Uint8Array, withinMs = 10_000, leftBehind = false, attempts = 1): Promise<RecoveryHandlerOutcome> => await reading.handle({ itemKey: key, leftBehind, attempt: attempts }, {
     deadlineEpochMs: Date.now() + withinMs,
