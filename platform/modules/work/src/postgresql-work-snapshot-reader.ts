@@ -439,7 +439,7 @@ function instanceKey(processInstanceId: string): string {
 }
 
 /** The key that the rows of an instance are stored under, for the log: its bytes in hexadecimal digits where they are no text. */
-function storedKey(key: unknown): string {
+export function storedKey(key: unknown): string {
   try {
     return decodePostgresqlWorkText(key, "process_instance_id");
   } catch {

@@ -42,7 +42,7 @@ if (baseUrl === undefined) {
     const untilStopped = async (work: () => Promise<unknown>) => {
       try { while (!stop.signal.aborted) await work(); } catch (error: unknown) { errors.push(error); }
     };
-    const [incidents, work] = p.lists();
+    const [incidents, work] = p.lists({ isWrittenMeanwhile: true });
     const background = [
       ...Array.from({ length: 3 }, async () => { await worker(p, errors).runUntilAborted(stop.signal, () => undefined); }),
       untilStopped(async () => {

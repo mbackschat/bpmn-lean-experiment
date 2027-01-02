@@ -1,0 +1,217 @@
+/** What the pages of the open tasks keep of what the whole list protected, over SQLite and over the real database. */
+import assert from "node:assert/strict";
+
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { ClaimsForbiddenError, WorkTaskList } from "@bpmn-lean/platform-work";
+import type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "@bpmn-lean/platform-work";
+
+import { claimInput, completionBinding, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { completeAs, maxAgeMs, openLists, operateOn, retryOf, reviewOf } from "./open-lists.ts";
+import type { OpenLists } from "./open-lists.ts";
+import { allPages, comparePagesWithWholeList, tasksFor } from "./pages-beside-whole-list.ts";
+
+const ada = { id: "ada", groups: ["reviewers"] };
+const anna = { id: "anna", groups: [] };
+const otto = { id: "otto", groups: ["operators"] };
+
+const named = ({ value }: WorkTaskPage): readonly string[] => value.tasks.map(({ hostingInstance, task }) => `${hostingInstance.processInstanceId}/${String(task.id.activation)}`);
+const causes = ({ value }: WorkTaskPage) => Object.fromEntries((value.unread?.causes ?? []).map(({ cause, processInstances }) => [cause, processInstances]));
+
+/** Each look by a server of its own, as if nobody had looked before. */
+const look = async (runtime: PostgresqlRuntime, person: Parameters<typeof tasksFor>[2], which: WorkTaskList = WorkTaskList.Inbox, more: Partial<PostgresqlWorkTaskListOptions> = {}) =>
+  await allPages(tasksFor(runtime, maxAgeMs, person, more).list, which);
+const shownTo = async (...asked: Parameters<typeof look>) => (await look(...asked)).flatMap(named);
+
+const ofTask = <Input extends Readonly<{ audit: object }>>(input: Input, id: string, activation: number): Input => {
+  const task = reviewOf(id, activation);
+  return { ...input, task, audit: Object.fromEntries(Object.entries(input.audit).map(([name, event]) => [name, { ...event as object, ...task }])) };
+};
+const namedIn = (id: string) => id.startsWith("named") ? { namedPerson: "anna" } : {};
+
+async function claim(p: OpenLists, actorId: string, id: string, activation = 1, generation = 0): Promise<void> {
+  const action = `claim-${id}-${String(activation)}-${String(generation)}`;
+  assert.equal((await p.work.claimTask({ ...ofTask(claimInput(action, actorId, generation, action), id, activation), ...namedIn(id) })).kind, "claimed");
+}
+async function release(p: OpenLists, actorId: string, id: string, activation: number, generation: number): Promise<void> {
+  const action = `release-${id}-${String(activation)}-${String(generation)}`;
+  assert.equal((await p.work.releaseTask({ ...ofTask(releaseInput(action, actorId, generation, action), id, activation), ...namedIn(id) })).kind, "released");
+}
+async function cancel(runtime: PostgresqlRuntime, id: string): Promise<void> {
+  const { incident: _incident, interaction: _retry, ...common } = retryOf(id);
+  await operateOn(runtime, { ...common, interaction: { kind: "cancelInstance", processInstanceId: id } }, "committed");
+}
+
+/** `runtime` with the statements that were sent through it. */
+function listened(runtime: PostgresqlRuntime): Readonly<{ over: PostgresqlRuntime; sent: PostgresqlQuery[] }> {
+  const sent: PostgresqlQuery[] = [];
+  return { sent, over: { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime };
+}
+
+export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
+  "the pages together have every task once in the order of the list, however many a page has: first what the person holds, then what is free": async (runtime) => {
+    const p = openLists(runtime);
+    const ids = ["a", "b", "c", "d", "e", "named-1", "named-2"];
+    p.engine.groups.set("a", ["reviewers", "clerks", null, "reviewers"]);
+    p.engine.groups.set("b", ["clerks", "clerks"]);
+    p.engine.groups.set("c", [null, "reviewers", "reviewers"]);
+    await p.start(...ids);
+    await p.turn();
+    await claim(p, "ada", "e");
+    await claim(p, "ada", "c", 2);
+    await claim(p, "ada", "a", 2);
+    await claim(p, "ben", "a", 4);
+    await release(p, "anna", "named-2", 1, 1);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+    // Ada no longer finds what she holds of the clerks, as she is none of them.
+    assert.deepEqual(await shownTo(runtime, ada), ["c/2", "e/1", "a/1", "c/3", "d/1", "named-2/1"]);
+    // Whom the model names finds the task without a group, until it is freed.
+    assert.deepEqual(await shownTo(runtime, anna), ["named-1/1"]);
+    assert.deepEqual(await shownTo(runtime, otto), ["a/3", "c/1"]);
+    assert.deepEqual(await shownTo(runtime, { id: "ada", groups: ["clerks", "reviewers", "none-has-this"] }), ["a/2", "c/2", "e/1", "a/1", "b/1", "b/2", "c/3", "d/1", "named-2/1"]);
+    for (const shownTasks of [1, 3, 5, 6, 7, 100]) {
+      const pages = await look(runtime, ada, WorkTaskList.Inbox, { shownTasks });
+      assert.deepEqual(pages.flatMap(named), ["c/2", "e/1", "a/1", "c/3", "d/1", "named-2/1"], String(shownTasks));
+      assert.equal(pages.length, Math.ceil(6 / shownTasks));
+      assert.deepEqual(new Set(pages.map(({ tasksOfList }) => tasksOfList)), new Set([6]));
+    }
+    // More than are counted are told as one more.
+    assert.equal((await look(runtime, ada, WorkTaskList.Inbox, { countedTasks: 3 }))[0].tasksOfList, 4);
+  },
+
+  "a higher priority comes first, and within one the twenty-first of an instance and its group comes after all others": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "parallel");
+    await p.turn();
+    // The columns are what the writer stores; `stored-open-task.test.ts` holds them against the tasks.
+    const mark = async (id: string, activation: number, set: string) => {
+      await runtime.query({ text: `UPDATE bpmn_platform.work_open_tasks SET ${set} WHERE process_instance_id = $1 AND activation = $2`, values: [Buffer.from(id), activation] });
+    };
+    await mark("b", 1, "rank = 10");
+    await mark("a", 1, "stands_back = true");
+    await mark("parallel", 2, "rank = 90");
+    for (const shownTasks of [1, 2, 3, 4, 5]) {
+      assert.deepEqual(await shownTo(runtime, ada, WorkTaskList.Inbox, { shownTasks }), ["b/1", "parallel/1", "parallel/3", "a/1", "parallel/2"], String(shownTasks));
+    }
+  },
+
+  "claimed tasks are shown to operators alone, whoever holds them, in the order of the holders and page by page": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "named-1", "parallel");
+    await p.turn();
+    for (const [holder, activation] of [["zoe", 1], ["ben", 2], ["Zora", 3]] as const) await claim(p, holder, "parallel", activation);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+    for (const shownTasks of [1, 2, 4]) {
+      const pages = await look(runtime, otto, WorkTaskList.Claimed, { shownTasks });
+      assert.deepEqual(pages.flatMap(({ value }) => value.tasks.map(({ claim: held, task }) => [held?.actorId, task.id.activation])), [["Zora", 3], ["anna", 1], ["ben", 2], ["zoe", 1]]);
+      assert.equal(pages[0].tasksOfList, 4);
+    }
+    const { over, sent } = listened(runtime);
+    await assert.rejects(tasksFor(over, maxAgeMs, ada).list.read(WorkTaskList.Claimed), ClaimsForbiddenError);
+    assert.deepEqual(sent, [], "nothing is read for somebody who may not have it");
+    const { list } = tasksFor(runtime, maxAgeMs, otto);
+    const { next } = await list.read(WorkTaskList.Claimed);
+    await assert.rejects(list.read(WorkTaskList.Inbox, next), TypeError, "a place of one list is none of the other");
+  },
+
+  "what somebody claims, frees or completes is right at the next look at every server, also while they share what holds for the whole list": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "c");
+    await p.turn();
+    const { over, sent } = listened(runtime);
+    const servers = [1, 2].map(() => tasksFor(over, maxAgeMs, ada, { sharedForMs: 600_000, shownTasks: 10 }).list);
+    const all = async () => await Promise.all(servers.map(async (list) => await list.read(WorkTaskList.Inbox)));
+    await all();
+    sent.length = 0;
+    for (const page of await all()) assert.deepEqual([named(page), causes(page)], [["a/1", "b/1", "c/1"], {}]);
+    assert.equal(sent.length, 4, "the page and what was done since the readings, for each of them");
+    await claim(p, "ada", "c");
+    for (const page of await all()) assert.deepEqual(named(page), ["c/1", "a/1", "b/1"]);
+    await claim(p, "ben", "a");
+    for (const page of await all()) assert.deepEqual(named(page), ["c/1", "b/1"]);
+    await release(p, "ben", "a", 1, 1);
+    await completeAs(p.work, { ...completionBinding("complete-c"), actorId: "ada", task: reviewOf("c") }, "committed");
+    // The next tasks of that instance are not known before its next reading, which the list says.
+    for (const page of await all()) assert.deepEqual([named(page), causes(page)], [["a/1", "b/1"], { taskCompleted: 1 }]);
+    await cancel(runtime, "a");
+    await p.work.recordObservation("b", "closed");
+    for (const page of await all()) assert.deepEqual([named(page), causes(page), page.next], [[], { notReadYet: 1, taskCompleted: 1 }, null]);
+  },
+
+  "an instance that somebody cancelled has no task in the list, and the page reads on behind many of them": async (runtime) => {
+    const p = openLists(runtime);
+    const ids = Array.from({ length: 30 }, (_, index) => `i-${String(index).padStart(2, "0")}`);
+    await p.start(...ids);
+    await p.turn();
+    const cancelled = ids.slice(1, 28);
+    for (const id of cancelled) await cancel(runtime, id);
+    const { over, sent } = listened(runtime);
+    const { list } = tasksFor(over, maxAgeMs, ada, { shownTasks: 3, sharedForMs: 600_000 });
+    const first = await list.read(WorkTaskList.Inbox);
+    assert.deepEqual(named(first), ["i-00/1"]);
+    assert.ok(first.next !== null);
+    sent.length = 0;
+    const second = await list.read(WorkTaskList.Inbox, first.next);
+    // Five pages in a row without a task, and not the whole list for one look. The place says that it goes on.
+    assert.deepEqual([named(second), second.next === null, sent.length], [[], false, 6]);
+    assert.deepEqual((await allPages(list, WorkTaskList.Inbox)).flatMap(named), ["i-00/1", "i-28/1", "i-29/1"]);
+    assert.deepEqual(causes(first), { notReadYet: cancelled.length });
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+  },
+
+  "of a stored task that is damaged the one that the engine told is shown, and where that is damaged too its instance alone is missing and told": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "c", "d", "e");
+    await p.turn();
+    const change = async (id: string, set: string) => {
+      await runtime.query({ text: `UPDATE bpmn_platform.work_open_tasks SET ${set} WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
+    };
+    await change("a", "shown_json = replace(shown_json, 'Review', 'Revise')");
+    await change("b", "shown_form = 0");
+    await change("c", "shown_json = '{', task_json = '{'");
+    await change("d", "shown_form = 0, task_json = '{'");
+    await runtime.query({ text: "UPDATE bpmn_platform.work_processes SET public_instance_json = '{' WHERE process_instance_id = $1", values: [Buffer.from("d")] });
+    const { list, reported } = tasksFor(runtime, maxAgeMs, otto, { shownTasks: 10 });
+    const ofAda = tasksFor(runtime, maxAgeMs, { ...ada, groups: ["reviewers", "operators"] }, { shownTasks: 10 });
+    for (let looks = 0; looks < 2; looks += 1) {
+      const page = await ofAda.list.read(WorkTaskList.Inbox);
+      assert.deepEqual([named(page), page.value.tasks[0]!.task.name, causes(page)], [["a/1", "b/1", "e/1"], "Review", { unreadable: 2 }]);
+      assert.deepEqual([page.value.unread!.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId), page.value.unread!.unnamed], [["c"], 1]);
+      assert.deepEqual([causes(await list.read(WorkTaskList.Inbox)), reported], [{}, []], "nobody else's page reads it");
+    }
+    assert.deepEqual((ofAda.reported as DiagnosedFailure[]).map(({ diagnosis }) => diagnosis), ["a", "c", "d"].map(() => FailureDiagnosis.OpenTasksUnreadable), "each instance once");
+  },
+
+  "what can be shown of no task is told to operators with its instance, until that ends": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b");
+    await p.turn();
+    await runtime.query({
+      text: "UPDATE bpmn_platform.work_instance_readings SET unsupported_tasks_json = $1 WHERE process_instance_id = $2",
+      values: [JSON.stringify([{ processInstanceId: "b", elementId: "Sign", reason: "formKey" }]), Buffer.from("b")],
+    });
+    const { list } = tasksFor(runtime, maxAgeMs, otto, { sharedForMs: 600_000 });
+    const notices = async () => (await list.read(WorkTaskList.Inbox)).value.unsupportedTasks;
+    assert.equal(JSON.stringify(await notices()).includes("Sign"), true);
+    assert.equal((await look(runtime, ada))[0].value.unsupportedTasks, undefined);
+    await cancel(runtime, "b");
+    assert.equal(JSON.stringify(await notices() ?? null).includes("Sign"), false);
+  },
+
+  "more than a thousand instances without a reading are only told to be more than that, and a hundred are named": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("read");
+    await p.turn();
+    const ids = Array.from({ length: 1_100 }, (_, index) => `silent-${String(index)}`);
+    await p.start(...ids);
+    const first = (await look(runtime, otto))[0];
+    assert.ok(causes(first).notReadYet! > 1_000);
+    // A turn takes a thousand.
+    await p.turn();
+    await p.turn();
+    const second = (await look(runtime, otto))[0];
+    assert.ok(causes(second).unanswered! > 1_000);
+    assert.deepEqual([Object.keys(causes(second)), second.value.unread?.instances?.length], [["unanswered"], 100]);
+  },
+};

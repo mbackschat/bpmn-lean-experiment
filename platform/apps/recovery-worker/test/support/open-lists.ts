@@ -19,6 +19,7 @@ import { incidentAudit } from "../../../../modules/operate/test/support/incident
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { historyAnswer } from "./engine-history.ts";
 import type { EngineHistory } from "./engine-history.ts";
+import { comparePagesWithWholeList } from "./pages-beside-whole-list.ts";
 import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
 
 const { InstanceReading } = await import(new URL("../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../src/instance-reading.ts");
@@ -78,7 +79,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     /** Whether a due step of each instance `waits…` waits for a call, as a stand-in: no engine host lets one wait yet. */
     lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false,
     /** How far from now the time is that the engine names to read again, `null` where it names none. */
-    lookAgainInMs: null as number | null, answersIn: async (_id: string): Promise<void> => undefined,
+    lookAgainInMs: null as number | null, /** The group of each open task of an instance, `null` for one that the model gives to none. Without an entry there is one for the reviewers. */
+    groups: new Map<string, readonly (string | null)[]>(), answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
@@ -102,8 +104,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
       : {
           work: state === "unreadableTasks" ? { status: "unreadable", cause: new TypeError("secret") } : {
             status: "open", unsupportedTasks: [],
-            openUserTasks: (state === "reviewed" ? [] : state === "crowded" ? Array.from({ length: maxEntries + 1 }, (_, index) => index + 1) : id.startsWith("parallel") ? [1, 2, 3] : [1]).map((activation) => ({
-              id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } },
+            openUserTasks: (state === "reviewed" ? [] : state === "crowded" ? Array.from({ length: maxEntries + 1 }, (_, index) => index + 1) : id.startsWith("parallel") ? [1, 2, 3] : engine.groups.get(id)?.map((_, index) => index + 1) ?? [1]).map((activation) => ({
+              id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", ...assignedTo(engine.groups.get(id)?.[activation - 1]),
               ...(id.startsWith("named") ? { namedPerson: "anna" } : {}),
             })),
           },
@@ -223,7 +225,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
       }
     },
     pages: new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs }),
-    lists: (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing),
+    /** The lists of one server. Each look at the tasks also holds their pages against the whole list, unless somebody writes meanwhile, when the two are of two moments. */
+    lists: (sharing: Readonly<{ sharedForMs?: number; isWrittenMeanwhile?: true }> = {}) => listsOver(runtime, operate, work, sharing),
     /** The notices of the Work list. What cannot be read for it is told by `lists`, and never stands in `reported`, which is what the family reports. */
     notices: async () => (await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined }).read()).value.unsupportedTasks,
     taskLookup: new PostgresqlWorkTaskLookup(runtime),
@@ -231,7 +234,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
   };
 }
 
-function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, sharing: Readonly<{ sharedForMs?: number }>) {
+function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, { isWrittenMeanwhile, ...sharing }: Readonly<{ sharedForMs?: number; isWrittenMeanwhile?: true }>) {
   const reported: unknown[] = [];
   const reportUnread = (failure: unknown) => { reported.push(failure); };
   const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: maxEntries, shownEntries: 1_000, reportUnread, ...sharing });
@@ -252,6 +255,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     name: "work", registrations: "bpmn_platform.work_processes", part: "bpmn_platform.work_instance_readings", reported,
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
+      if (isWrittenMeanwhile !== true) await comparePagesWithWholeList(runtime, maxAgeMs);
       const { value, freshness } = await workReader.read();
       return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId),
         mayBeOver: value.tasks.filter(({ mayBeOver }) => mayBeOver).map(({ registration }) => registration.instance.processInstanceId),
@@ -260,6 +264,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     },
   }] as const;
 }
+
+const assignedTo = (group: string | null = "reviewers") => group === null ? {} : { metadata: { assignment: { candidates: [{ kind: "group", id: group }] } } };
 
 export type OpenLists = ReturnType<typeof openLists>;
 export type OpenList = ReturnType<typeof listsOver>[number];

@@ -30,6 +30,10 @@ export type {
   PostgresqlWorkSnapshotServiceOptions,
 } from "./postgresql-work-snapshot-service.js";
 export { ClaimsForbiddenError, WorkTaskList } from "./work-task-projection.js";
+export { TaskPart } from "./postgresql-open-task-pages.js";
+export type { TaskPlace } from "./postgresql-open-task-pages.js";
+export { PostgresqlWorkTaskList } from "./postgresql-work-task-list.js";
+export type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "./postgresql-work-task-list.js";
 export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,

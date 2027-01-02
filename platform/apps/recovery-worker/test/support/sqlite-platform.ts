@@ -68,7 +68,7 @@ const earlier = `
 
 const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
-  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys", "is_read",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
@@ -127,9 +127,11 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
         database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
       // Nor does it know a subquery that looks at the rows before it, so each key is looked for among the pairs.
+      statement = statement.replace(/SELECT of_group\.\* FROM unnest\([^)]*\) AS mine \(id\)\s+CROSS JOIN LATERAL \(([\s\S]*?) ORDER BY [^()]*? LIMIT \$1\) AS of_group/u,
+        (_, ofOne: string) => ofOne.replace("= mine.id", "IN (SELECT c0 FROM temp.given)"));
       statement = statement.replace(/SELECT kept\.\* FROM (unnest\([^)]*\)) AS asked \(hosting, own\)\s+CROSS JOIN LATERAL \(\s*(SELECT[\s\S]*?)\s+WHERE[\s\S]*?\) AS kept/u,
         "$2 WHERE (hosting_process_instance_id, process_instance_id) IN (SELECT asked.* FROM $1 AS asked)")
-        .replace(/unnest\([^)]*\)/u, "temp.given").replace(/= ANY \(\$\d+[^)]*\)/u, "IN (SELECT c0 FROM temp.given)");
+        .replace(/unnest\([^)]*\)/u, "temp.given").replaceAll(/= ANY \(\$\d+[^)]*\)/gu, "IN (SELECT c0 FROM temp.given)");
     }
     const prepared = database.prepare(statement);
     if (!/^\s*(?:SELECT|WITH)|RETURNING/u.test(statement) || /^\s*WITH[\s\S]*\bUPDATE bpmn/u.test(statement)) return { rows: [], rowCount: Number(prepared.run(parameters).changes) };
