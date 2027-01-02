@@ -16,6 +16,8 @@ import { createdIngress } from "./created-ingress.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
 const { createHostActivities } = await load("activities") as typeof import("../../src/activities.ts");
+// PROBE: an instance stands in the parts of the names it waits for, and no longer in the registry.
+const { createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { PopulationClient, ProcessClient } = await load("client") as typeof import("../../src/client.ts");
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../../src/population-address.ts");
 const { registryCapacity } = await load("population-registry") as typeof import("../../src/population-registry.ts");
@@ -57,7 +59,7 @@ export async function hosted() {
     failures += 1;
     throw invalid();
   }]));
-  const temporal = new TemporalStandIn({ workflows, scheduler: inOrder, activities: breakable as ConstructorParameters<typeof TemporalStandIn>[0]["activities"] });
+  const temporal = new TemporalStandIn({ workflows, scheduler: inOrder, activities: { ...createIntakeActivities(undefined, false), ...createIntakeLocalActivities(), ...breakable } as unknown as ConstructorParameters<typeof TemporalStandIn>[0]["activities"] });
   const [processes, population] = [new ProcessClient(temporal.client(), "q"), new PopulationClient(temporal.client(), "P", config)];
   createdIngress(temporal, config);
   const calling = <T>(call: () => Promise<T>) => {

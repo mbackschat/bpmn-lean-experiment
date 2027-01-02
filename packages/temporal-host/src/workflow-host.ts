@@ -695,12 +695,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(registrationRefusedSignal, () => undefined);
   /** PROBE: the entries whose part said that it holds them, by the number each was sent under. */
   const acknowledged = new Set<PutId>();
-  setHandler(storedSignal, (ids) => { for (const id of ids) acknowledged.add(id); });
+  setHandler(storedSignal, (ids) => { for (const id of ids) acknowledged.add(id); noteEnd(); });
   // PROBE: after a reset in Temporal the parts hold what this Run never said; a later life replaces all of it (rule 18).
   setHandler(renewSignal, (held) => {
-    if (!isLater(held, { life, revision: log.cursor.revision })) return;
-    life = Math.max(Date.now(), held.life + 1);
-    stored.clear();
+    taken += 1;
+    if (isLater(held, { life, revision: log.cursor.revision })) {
+      life = Math.max(Date.now(), held.life + 1);
+      stored.clear();
+    }
+    noteEnd();
   });
   // PROBE: a Message of a command Workflow (rules 1, 15 and 16); the ledger answers a repeated one, refusals too.
   setHandler(deliverSignal, async ({ command, deliveryId, delivery }) => {
