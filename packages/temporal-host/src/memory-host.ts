@@ -558,7 +558,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           memo: populationStartMemo({
             population: name, deploymentId: entry.deploymentId, processInstanceId: this.populationPort.instanceIdOf(entry.state),
           }),
-          instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry, steps: 0,
+          instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry, steps: 0, steppedMs: this.now(),
         };
         const judged = this.#judge(workflowId, chain, origin, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return { kind: "failed", failure: this.populationPort.capacityFailure(judged.code) };
