@@ -1,12 +1,12 @@
 name: Verify
 # A branch that is never merged: whether the pages of open tasks keep their bars at 450,000 open. .github/list-pages.md has the parts and the bars, written before the first run.
-# small tries every part once. Only if it is whole the suites, the tests and the types run, and after them the large parts. Read the lines that begin with READING and BAR; a job never turns red.
+# small tries every part once, and beside it the suites, the tests and the types run. Only if small is whole the large parts begin. Read the lines that begin with READING and BAR; a job never turns red.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-list-pages-3-${{ github.ref }}
+  group: measure-list-pages-4-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   small:
@@ -77,7 +77,7 @@ jobs:
         run: |
           set -o pipefail
           pnpm install --frozen-lockfile
-          cp ../platform/apps/recovery-worker/test/postgresql/list-pages.engine.ts ../platform/apps/recovery-worker/test/postgresql/list-pages.reading.ts platform/apps/recovery-worker/test/postgresql/
+          cp ../platform/apps/recovery-worker/test/postgresql/list-pages.engine.ts ../platform/apps/recovery-worker/test/postgresql/list-pages.reading.ts ../platform/apps/recovery-worker/test/postgresql/list-pages.worker.ts platform/apps/recovery-worker/test/postgresql/
           ./scripts/pnpm.sh run build:platform-postgresql 2>&1 | tee -a "$RUNNER_TEMP/build.log"
 
       - name: Measure
@@ -102,8 +102,6 @@ jobs:
 
   suites:
     name: all database suites
-    needs: small
-    if: needs.small.outputs.whole == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -166,8 +164,6 @@ jobs:
 
   tests:
     name: platform tests without a database (${{ matrix.part }})
-    needs: small
-    if: needs.small.outputs.whole == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -222,8 +218,6 @@ jobs:
 
   types:
     name: all types
-    needs: small
-    if: needs.small.outputs.whole == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -271,8 +265,8 @@ jobs:
 
   people:
     name: people 450000
-    needs: [small, suites, tests, types]
-    if: ${{ !cancelled() && needs.small.outputs.whole == 'true' }}
+    needs: small
+    if: needs.small.outputs.whole == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -347,8 +341,8 @@ jobs:
 
   backup:
     name: backup 450000
-    needs: [small, suites, tests, types]
-    if: ${{ !cancelled() && needs.small.outputs.whole == 'true' }}
+    needs: small
+    if: needs.small.outputs.whole == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -423,8 +417,8 @@ jobs:
 
   others:
     name: others 450000
-    needs: [small, suites, tests, types]
-    if: ${{ !cancelled() && needs.small.outputs.whole == 'true' }}
+    needs: small
+    if: needs.small.outputs.whole == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -499,8 +493,8 @@ jobs:
 
   reading:
     name: reading 450000
-    needs: [small, suites, tests, types]
-    if: ${{ !cancelled() && needs.small.outputs.whole == 'true' }}
+    needs: small
+    if: needs.small.outputs.whole == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -565,7 +559,7 @@ jobs:
         run: |
           set -o pipefail
           pnpm install --frozen-lockfile
-          cp ../platform/apps/recovery-worker/test/postgresql/list-pages.engine.ts ../platform/apps/recovery-worker/test/postgresql/list-pages.reading.ts platform/apps/recovery-worker/test/postgresql/
+          cp ../platform/apps/recovery-worker/test/postgresql/list-pages.engine.ts ../platform/apps/recovery-worker/test/postgresql/list-pages.reading.ts ../platform/apps/recovery-worker/test/postgresql/list-pages.worker.ts platform/apps/recovery-worker/test/postgresql/
           ./scripts/pnpm.sh run build:platform-postgresql 2>&1 | tee -a "$RUNNER_TEMP/build.log"
 
       - name: Measure

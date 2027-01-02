@@ -24,7 +24,7 @@ export type ServerTask = Readonly<{
 /** The statements of a look by what they are for: the page, what was done since (`beside`), what the others share (`shared`), and what nobody waits for. */
 export type Purpose = "page" | "beside" | "shared" | "ages" | "lost";
 export type Look = Readonly<{ at: number; ms: number; kind: "first" | "next" | "claimed"; tasks: number; of: Readonly<Record<Purpose, number>> }>;
-export type Start = Readonly<{ firstLookMs: number; ownMs: number; saysNotCounted: boolean; agesMs: number; lostMs: number; aged: number; lost: number }>;
+export type Start = Readonly<{ firstLookMs: number; pageMs: number; ownMs: number; saysNotCounted: boolean; agesMs: number; lostMs: number; aged: number; lost: number }>;
 export type ServerReport = Readonly<{ looks: readonly Look[]; starts: readonly Start[]; nothing: readonly number[]; reported: readonly string[]; failures: readonly string[]; cpuMs: number; tookMs: number; bytes: number }>;
 
 /** What a statement of the list is for, by a part of its text that no other has. A statement that is not known is an error of the trial. */
@@ -129,10 +129,11 @@ async function serve(task: ServerTask): Promise<void> {
         const { value } = await list.read(WorkTaskList.Inbox);
         return { ms: performance.now() - began, value, ownMs: Object.entries(firstTaken).reduce((sum, [purpose, ms]) => isWaitedFor(purpose as Purpose) ? sum + ms : sum, 0) };
       });
+      const firstPageMs = firstTaken.page;
       await list.settled();
       const { value } = await asking.run(person, async () => await list.read(WorkTaskList.Inbox));
       starts.push({
-        firstLookMs: first.ms, ownMs: first.ownMs, saysNotCounted: first.value.lostRecordsNotCounted === true, agesMs: firstTaken.ages, lostMs: firstTaken.lost, aged: value.aged?.processInstances ?? 0, lost: value.lostRecords ?? 0,
+        firstLookMs: first.ms, pageMs: firstPageMs, ownMs: first.ownMs, saysNotCounted: first.value.lostRecordsNotCounted === true, agesMs: firstTaken.ages, lostMs: firstTaken.lost, aged: value.aged?.processInstances ?? 0, lost: value.lostRecords ?? 0,
       });
       await list.settled();
     }
