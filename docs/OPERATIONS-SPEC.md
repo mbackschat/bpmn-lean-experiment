@@ -60,6 +60,7 @@ This document is for whoever runs the product for others: what to do when someth
 | "It waits for the service for hours" | [A step waits for a Worker or a service](#a-step-waits-for-a-worker-or-a-service) |
 | "A task should have appeared and is not there" | [Something should show and does not](#something-should-show-and-does-not) |
 | "I completed a task and it is still there" | [A completed task without an answer](#a-completed-task-without-an-answer) |
+| "The task refuses every completion" | [An instance that cannot go on](#an-instance-that-cannot-go-on) |
 | "The task is held by somebody who is away", or "a colleague has left" | [A task in the hands of somebody who is away](#a-task-in-the-hands-of-somebody-who-is-away) |
 | "My Retry is refused" (`cancelUnderway`) | [A Retry while a cancellation is open](#a-retry-while-a-cancellation-is-open) |
 | "I cancelled it and it still runs" | [A cancellation without a result](#a-cancellation-without-a-result) |
@@ -72,7 +73,7 @@ This document is for whoever runs the product for others: what to do when someth
 
 **You want to know how it works:** [the parts](#the-parts), [what happens when one stops](#what-happens-when-one-part-stops), [what to watch](#what-to-watch), [sizes](#2-sizes), [fixed limits](#what-no-size-changes), [what to expect](#3-what-to-expect).
 
-**To look something up:** the [reference](OPERATIONS-REFERENCE.md) has every [limit](OPERATIONS-REFERENCE.md#limits), every [answer](OPERATIONS-REFERENCE.md#answers), every [setting](OPERATIONS-REFERENCE.md#settings), every [line of the log](OPERATIONS-REFERENCE.md#log-lines) and every [time](OPERATIONS-REFERENCE.md#times).
+**To look something up:** the [reference](OPERATIONS-REFERENCE-GUIDE.md) has every [limit](OPERATIONS-REFERENCE-GUIDE.md#limits), every [answer](OPERATIONS-REFERENCE-GUIDE.md#codes-in-an-answer), every [setting](OPERATIONS-REFERENCE-GUIDE.md#settings), every [line of the log](OPERATIONS-REFERENCE-GUIDE.md#lines-in-the-log) and every [time](OPERATIONS-REFERENCE-GUIDE.md#times).
 
 **How to read it:**
 
@@ -139,7 +140,7 @@ Such a program [signs in at the gateway](SIGN-IN-GUIDE.md) under a name of its o
 | Engine Worker, `GET /readyz` on the same port | Also that it reaches its place at Temporal and can run Scripts | Whether instances are slow |
 | Recovery Worker, the file named by `PLATFORM_RECOVERY_WORKER_HEALTH_FILE` | It is there once the start succeeded, and names each kind of work that cannot go on | That the Worker hangs: then it goes on saying that all is well |
 
-The logs of the server and the recovery Worker have one JSON line for each failure, the same one at most every five minutes, and every five minutes what the recovery Worker did ([all lines](OPERATIONS-REFERENCE.md#log-lines)). No line quotes a value of a process. Watch the size of both databases and the free disk too.
+The logs of the server and the recovery Worker have one JSON line for each failure, the same one at most every five minutes, and every five minutes what the recovery Worker did ([all lines](OPERATIONS-REFERENCE-GUIDE.md#lines-in-the-log)). No line quotes a value of a process. Watch the size of both databases and the free disk too.
 
 **With Kubernetes:**
 
@@ -215,7 +216,7 @@ It keeps nothing, so run two behind one address and replace them one by one, exc
 
 ### What no size changes
 
-These are fixed. Apart from the last one no setting changes them ([all limits](OPERATIONS-REFERENCE.md#limits)).
+These are fixed. Apart from the last one no setting changes them ([all limits](OPERATIONS-REFERENCE-GUIDE.md#limits)).
 
 | Limit | What happens there | What you can do |
 |---|---|---|
@@ -248,7 +249,7 @@ These are fixed. Apart from the last one no setting changes them ([all limits](O
 | A planned start | How it stands now. One that was cancelled stays cancelled | Refused with 409 | Refused with 409 as long as the date is taken |
 | **A deployment** | **It has no identifier.** Sent again it is another version, counts toward the 4,096, and a fixed date of its timer that has passed starts an instance at once. Look at the list of versions first | | |
 
-Owner: [requests without an answer](BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses), [all answers](OPERATIONS-REFERENCE.md#answers).
+Owner: [requests without an answer](BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses), [all answers](OPERATIONS-REFERENCE-GUIDE.md#codes-in-an-answer).
 
 ### Starts
 
@@ -446,7 +447,7 @@ The [three rules](#operating-the-product) hold in all of them.
 
 | Another answer | Do |
 |---|---|
-| `operatorNeeded` | The sender got a code. Look it up among the [answers](OPERATIONS-REFERENCE.md#answers), remove the cause, then let the same be sent again |
+| `operatorNeeded` | The sender got a code. Look it up among the [answers](OPERATIONS-REFERENCE-GUIDE.md#codes-in-an-answer), remove the cause, then let the same be sent again |
 | 409 `instanceSilent` | An instance that could be meant [does not answer](#one-instance-does-not-answer). Once it does, send the Message or the Signal **under a new identifier**, since the old one keeps this answer |
 | `mayHaveBeenDelivered` | Nobody can find out any more. Look at the instance. Only if it still waits is a new Message right. Before you send a payment again, look at the books |
 
@@ -544,7 +545,25 @@ This is a known weakness of the present release: the engine asks every instance 
 - **You see:** an entry under Held steps, with its reason.
 - **It means:** the step got something that the engine cannot use, for example an answer that is too large or has the wrong form. It is no incident. The other paths of the instance go on.
 - **Do:** correct the handler, and the answer that it may have kept for this step. Then allow one more attempt. That calls the handler again with the same key. If the same comes back, the step is held again.
-- **Two reasons** do not go away by another attempt: the instance stands at a limit (`limitReached`), or the step leads to a Script that would be handed too much data (`tooMuchForScript`). Then end the instance with Cancel Process and correct the model.
+- **Some reasons do not go away by another attempt:** see the next section.
+
+#### An instance that cannot go on
+
+- **You see one of two things.** Somebody completes a task, and the page says that nothing was changed and the task stays open, each time again. Or a step is held, and each further attempt ends as a held step again.
+- **It means:** the next step of the model reaches something that the engine cannot carry out, a [limit of the engine](OPERATIONS-REFERENCE-GUIDE.md#limits). Nothing is damaged. The instance stands where it was, and its other paths go on.
+- **The code of the limit** stands on no page. For a task it is in the server's log, in the line `completionRefused` with the action ID that the page names. For a held step it is in the engine Worker's log, in the line `a step is held`.
+- **By itself:** nothing. Another path of the instance, such as a boundary timer of this step, can still end the wait.
+- **Do:**
+  1. See whether something can still change what the step meets: other entries in the task, a corrected answer of the handler, or another open task of the instance. No page sets a variable.
+  2. **If nothing can, the only way is to end the instance** with Cancel Process, have the model corrected, deploy it and start anew.
+- **What is lost then:** everything that the instance still had to do, on all its paths and in every instance that it called. Its history stays. Nothing carries its values over: whoever starts anew has to enter them again. What its services did stays done and is not taken back: make sure that the new instance does not do it a second time.
+- **Do not** allow attempt after attempt for a service step: each one calls the service again.
+
+| Three examples, traced in the code | What can be done |
+|---|---|
+| `instance-end-reruns-outputs`: the last open step of the process has output parameters, and no arrow leads on from it | Other entries do not help, although the page suggests them, unless they lead to another step. If another path of the instance is still open, complete this step before that path ends. Otherwise end the instance. In the model, draw an End Event behind the step |
+| `multiInstance.collectionRemoved`: the list that a loop goes through is gone before its next round | It goes on if another open step of the instance writes the list again. Otherwise end the instance |
+| A Script uses `execution`, for example to write into another step | The page names this reason itself. Each attempt runs the same Script, so end the instance |
 
 #### A step waits for a Worker or a service
 
@@ -615,7 +634,7 @@ This is a known weakness of the present release: the engine asks every instance 
 - **You see:** the page says that the end is still open, or a program gets 202 `indeterminate`. The task may still be in the list.
 - **It means:** the completion is stored, and the engine has not confirmed it.
 - **By itself:** the recovery Worker sends it again after about a minute, and goes on until it is decided.
-- **Do:** press "Ask again", or wait. While it is open, the claim stays, nobody can free the task, and a second completion gets 409 `completionUnderway`. In the history of the instance, a record with the action ID of the completion proves that it counts.
+- **Do:** press "Ask again", or wait. (If the answer is that the engine refused it, and that again and again, see [an instance that cannot go on](#an-instance-that-cannot-go-on).) While it is open, the claim stays, nobody can free the task, and a second completion gets 409 `completionUnderway`. In the history of the instance, a record with the action ID of the completion proves that it counts.
 - **503 `workSnapshotUnavailable` is something else:** the instance could not be read, and nothing was stored or changed. Try again.
 
 #### A task in the hands of somebody who is away
@@ -692,7 +711,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 #### An engine Worker hangs
 
 - **You see:** the line `Evaluation BPMN Worker hangs and ends itself`.
-- **By itself:** it ends after 60 seconds without a sign of life, and Compose or Kubernetes starts it again. Until then Messages, Signals and starts can wait, **also with a healthy second Worker**. When one of two hung for two and a half minutes, Messages took 149 and 158 seconds, and one more than three minutes (measured 31 December 2026, before Workers ended themselves).
+- **By itself:** it ends after 60 seconds without a sign of life, and Compose or Kubernetes starts it again. Until then Messages, Signals and starts can wait, **also with a healthy second Worker**.
 - **Do:** nothing, unless the line comes again and again. Then the log around it is what the maintainers need. If the line says that the Worker **still** hangs, its container has no init process: restart the container, and add one.
 - **Not noticed:** if only the inner part of the Temporal library stands still, `/healthz` still says that all is well, and nothing restarts the Worker. So restart an engine Worker that is not ready for more than a few minutes while Temporal is healthy, or when no instance goes on and no log says why.
 
@@ -881,14 +900,11 @@ Owner: [backup and restore](BACKUP-AND-RESTORE-GUIDE.md#before-anything-happens)
 
 **The product itself deletes no instance, no history and no record.** The page Incidents has a section "Deletion of ended instances". It counts what would be old enough, and cannot be turned on in this release: the answer is 409 `deletionNotAvailable`. So the platform's database only grows.
 
-| What | Kept | What it means for you |
-|---|---|---|
-| Instances, histories, tasks, who did what, sent Messages, starts, and the identifiers of all of them | For ever | Plan the disk for years. [Numbers](#the-two-databases) |
-| An ended instance in Temporal, with its steps | For the retention period, then Temporal deletes it | What the platform has not read by then is lost for its history |
-| A planned start that is over, in Temporal | Until soon after its date, otherwise seven days after its last event | The platform keeps its record |
-| Notices of Signals that left somebody out or failed | The newest eight of each kind, for 30 days | Look in time |
-| Logs, with Compose | Five files of 10 MB for each part | Collect them yourself if you need them for longer |
-| The identifiers of open requests in a web page | Until the tab closes | Settle open requests before |
+- **For ever, in the platform's database:** instances, histories, tasks, who did what, sent Messages, starts, and the identifiers of all of them. Plan the disk for years ([numbers](#the-two-databases)).
+- **For the retention period, in Temporal:** an ended instance with its steps, and the engine's first answers. What the platform has not read by then is lost for its history.
+- **For 30 days at most:** the notices of Signals that left somebody out or failed, the newest eight of each kind.
+- **Until Docker replaces them, with Compose:** the logs, five files of 10 MB for each part. Collect them yourself if you need them for longer.
+- [Everything else](OPERATIONS-REFERENCE-GUIDE.md#what-is-removed-and-when) stands in the reference.
 
 **When the database is getting large,** give it more disk. Do not delete rows by hand, not even old ones: rows of several tables belong together, and a start that is repeated would begin a second instance.
 
