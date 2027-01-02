@@ -52,6 +52,8 @@ export interface EvaluationWorkerDependencies {
   startHealthServer(port: number, runtime: EvaluationWorkerRuntime): Promise<EvaluationWorkerHealthServer>;
   /** Ends this process from now on if it hangs. */
   watch(): void;
+  /** Tells the operator one line. */
+  writeLine(line: string): void;
 }
 
 /** The command line: no argument runs the Worker, each command sets up what it needs, once. */
@@ -61,8 +63,11 @@ export async function runEvaluationWorkerCommand(
   dependencies: EvaluationWorkerDependencies = temporalDependencies,
 ): Promise<void> {
   switch (args[0]) {
-    case undefined:
-      return runEvaluationWorker(loadEvaluationWorkerConfig(environment), dependencies);
+    case undefined: {
+      const config = loadEvaluationWorkerConfig(environment);
+      dependencies.writeLine(startLine(environment));
+      return runEvaluationWorker(config, dependencies);
+    }
     case "initialize-fresh-namespace": {
       const [retentionSeconds] = integersOf(args, "--retention-seconds");
       return dependencies.initializeFreshNamespace(loadEvaluationWorkerConfig(environment), retentionSeconds!);
@@ -73,6 +78,12 @@ export async function runEvaluationWorkerCommand(
     default:
       throw new TypeError(usage);
   }
+}
+
+/** Which release this is, in the form of the platform's programs (`platform/foundation/failure-log/src/failure-line.ts`), which cannot be imported here. */
+function startLine(environment: NodeJS.ProcessEnv): string {
+  const revision = environment["BPMN_RELEASE_REVISION"] ?? "";
+  return `${JSON.stringify({ event: "starting", program: "engineWorker", revision: /^[0-9a-f]{40}$/u.test(revision) ? revision : null })}\n`;
 }
 
 /** The values of exactly `options` after the command, in this order. */
@@ -247,4 +258,5 @@ const temporalDependencies: EvaluationWorkerDependencies = {
   watch: () => {
     endWhenHung({ name: "Evaluation BPMN Worker", repeated: "Temporal repeats what it had taken." });
   },
+  writeLine: (line) => { process.stderr.write(line); },
 };

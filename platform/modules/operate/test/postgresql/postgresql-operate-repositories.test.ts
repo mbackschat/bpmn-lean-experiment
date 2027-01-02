@@ -1,3 +1,4 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
@@ -197,6 +198,7 @@ if (baseUrl === undefined) {
       },
     };
     const mutations = new IncidentMutationService({
+      inPersonsTime: withoutPerson,
       reportFailure: () => undefined,
       aggregation: new PostgresqlIncidentMutationAggregation({
         lookup: { find: async () => null }, repository: processes, gateway, maxAgeMs: 1_000, callersOf: () => [], withoutRecord: async () => "none",

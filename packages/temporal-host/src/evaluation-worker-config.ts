@@ -4,7 +4,6 @@
  */
 import { longestScriptMs } from "./activity-retry.js";
 import { parseConfiguredEffects, type ConfiguredEffect } from "./configured-effects.js";
-import { engineQueueRefusal } from "./handler-queue.js";
 import { readTemporalTls, temporalTlsSettings, type TemporalServer } from "./temporal-server.js";
 
 export interface EvaluationWorkerConfig extends TemporalServer {
@@ -46,7 +45,7 @@ export function loadEvaluationWorkerConfig(environment: NodeJS.ProcessEnv): Eval
     address: readText(environment, variables.address),
     tls,
     namespace: readText(environment, variables.namespace),
-    taskQueue: readEngineQueue(environment, variables.taskQueue),
+    taskQueue: readText(environment, variables.taskQueue),
     identity: readText(environment, variables.identity),
     healthPort: readInteger(environment, variables.healthPort, 65_535),
     scriptTimeoutMs: readInteger(environment, variables.scriptTimeoutMs, longestScriptMs),
@@ -59,13 +58,6 @@ function readText(environment: NodeJS.ProcessEnv, name: string): string {
   if (value === undefined || value.length === 0 || value.trim() !== value || !value.isWellFormed()) {
     throw new TypeError(`${name} must be an exact well-formed nonempty string`);
   }
-  return value;
-}
-
-function readEngineQueue(environment: NodeJS.ProcessEnv, name: string): string {
-  const value = readText(environment, name);
-  const refusal = engineQueueRefusal(value);
-  if (refusal !== null) throw new TypeError(`${name}: ${refusal}`);
   return value;
 }
 

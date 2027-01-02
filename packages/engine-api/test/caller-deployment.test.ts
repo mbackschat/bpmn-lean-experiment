@@ -8,7 +8,7 @@ import { test } from "node:test";
 import {
   EngineDeploymentStatus, engineDeploymentRequestId, engineRecordedVersion, registerEngineDeployment, type EngineDeploymentRequest, type EngineHost,
 } from "@bpmn-lean/engine-api";
-import { canonicalJson, type JsonValue } from "@bpmn-lean/temporal-host/host";
+import { canonicalJson, sendLimitEpochMs, sendingBefore, type JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { carried, check, document, order, overtaking, version } from "./caller-models.ts";
 import { deployed, limits, standardProfile, testHost } from "./support.ts";
@@ -59,6 +59,22 @@ test("a caller overtaken at every try is not taken: it uses no number, nothing i
     Infinity), null);
   assert.equal(deploymentId(await registerEngineDeployment({ ...request, host })), 5);
   assert.deepEqual(await carried(host, 5), [["Check", 4, 4]]);
+});
+
+test("what a registration asks about other deployments is sent no longer than the work it belongs to has time", async () => {
+  const host = testHost();
+  await deployed(await check(host, 1));
+  await deployed(await order(host, 1));
+  const { labelled } = host.population;
+  const limits: number[] = [];
+  host.population.labelled = async (id) => {
+    limits.push(sendLimitEpochMs());
+    return await labelled.call(host.population, id);
+  };
+  const until = Date.now() + 60_000;
+  const request = await order(host, 2);
+  assert.equal(deploymentId(await sendingBefore(until, () => registerEngineDeployment(request))), 3);
+  assert.deepEqual([...new Set(limits)], [until], "for the version before it, and for the process it calls");
 });
 
 test("a deployed caller sent again is the version it was, with the called process it had; the next version takes the newest one", async () => {

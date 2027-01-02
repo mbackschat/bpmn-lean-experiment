@@ -5,6 +5,7 @@ import type {
   RecoveryLoopRun,
 } from "@bpmn-lean/platform-recovery-runtime";
 
+import { RecoveryWorkerConfigurationError } from "./config.js";
 import type {
   RecoveryWorkerFamily,
   SupervisedRecoveryLoop,
@@ -119,9 +120,10 @@ export class RecoveryWorkerRuntime {
   }
 }
 
-/** Tells the operator once why the worker ended: a wrong setting of the engine's connection in its own words, which quote no value, anything else by class and place. */
+/** Tells the operator once why the worker ended: a wrong setting in its own words, which quote no value, anything else by class and place. */
 export function reportRecoveryWorkerFailure(error: unknown, writeLine: (line: string) => void = writeToStderr): void {
-  if (error instanceof TemporalSettingsError) {
+  // The files of the connection to Temporal are read once more when it is made, and may have changed.
+  if (error instanceof RecoveryWorkerConfigurationError || error instanceof TemporalSettingsError) {
     writeLine(`${error.message}\n`);
     return;
   }

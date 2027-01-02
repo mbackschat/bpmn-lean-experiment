@@ -16,7 +16,6 @@ import type {
   IncidentOperationsGateway,
   StoredIncidentAction,
 } from "./incident-contracts.js";
-import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { answerOrSilence, answerWithinAttempt, deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
@@ -56,8 +55,8 @@ export type IncidentMutationServiceOptions = Readonly<{
   auditEvents: IncidentAuditEventFactory;
   recovery?: IncidentActionRecoveryRepository;
   deliveryMode?: IncidentMutationDeliveryMode;
-  /** Ends the wait of the person who acts. Absent where nobody waits. */
-  inPersonsTime?: InPersonsTime;
+  /** Ends the wait of the person who acts, `withoutPerson` where nobody waits. */
+  inPersonsTime: InPersonsTime;
   /** Told why the engine gave no answer to a request, which the action records only as `indeterminate`. */
   reportFailure: FailureReport;
   /** Whether an operator released the instance, which the engine did not know: it is asked for no more, and nobody learns what became of the action. */
@@ -142,6 +141,9 @@ export class IncidentMutationService {
       case "forbidden":
       case "conflict":
         return { kind: reservation.kind };
+      case "cancelUnderway":
+        this.#takeCancellationsFurther(reservation.cancellations);
+        return { kind: "cancelUnderway" };
       case "reserved":
       case "retained":
         return this.#requestedResult(reservation.action);
@@ -197,10 +199,23 @@ export class IncidentMutationService {
     }
   }
 
+  /**
+   * Asks the engine again for cancellations that hold an action back. Without recovery Workers nobody else does before the server starts anew, and the page
+   * that sent one may be gone, so the action would be declined all that time. Its sender does not wait for it.
+   */
+  #takeCancellationsFurther(actionIds: readonly string[]): void {
+    switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
+      case IncidentMutationDeliveryMode.BackgroundRecovery:
+        return;
+      case IncidentMutationDeliveryMode.Immediate:
+        void Promise.all(actionIds.map(async (actionId) => await this.#advance(actionId).catch(this.#reportFailure))).then(async () => { await this.deliverEvents(); });
+    }
+  }
+
   /** What `submit` comes to, or that its end is open once the person must be told something: it is stored, goes on and records its end by itself. */
   async #inTime(binding: IncidentActionBinding, submit: () => Promise<IncidentMutationSuccess>): Promise<IncidentMutationSuccess> {
     let isTold = false;
-    return await (this.#options.inPersonsTime ?? withoutPerson)(async () => {
+    return await this.#options.inPersonsTime(async () => {
       try {
         return await submit();
       } catch (error: unknown) {

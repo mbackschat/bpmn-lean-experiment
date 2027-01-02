@@ -14,6 +14,7 @@ import {
   MessageStartApiErrorCodes,
   PublicApiErrorCode,
   decodePublicApiErrorResponse,
+  withoutPerson,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
@@ -582,6 +583,7 @@ function createFixture(
       }
       if (behavior === CompilerBehavior.Reject) {
         const runtime = createBpmnEngineGatewayRuntime({
+          inPersonsTime: withoutPerson,
           maxSourceBytes: 1_024,
           temporalAddress: "localhost:7233",
           temporalTls: null,

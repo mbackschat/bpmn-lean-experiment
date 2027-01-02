@@ -40,10 +40,10 @@ test("a wrong setting is told in its own sentence, and the process exits with 1"
 
 for (const [name, wrong, sentence] of [
   ["read from the environment", { PLATFORM_STORAGE_MODE: marker }, "PLATFORM_STORAGE_MODE must be local or shared"],
-  ["checked as a whole", { PLATFORM_PUBLIC_ORIGIN: `http://runtime:${marker}@host` }, "publicOrigin must be an absolute HTTP or HTTPS origin without credentials, path, query, or fragment"],
+  ["checked as a whole", { PLATFORM_PUBLIC_ORIGIN: `http://runtime:${marker}@host` }, "PLATFORM_PUBLIC_ORIGIN must be an absolute HTTP or HTTPS origin without credentials, path, query, or fragment"],
   ["holding a list", { PLATFORM_FAKE_ACTOR_GROUPS_JSON: `["${marker}"` }, "PLATFORM_FAKE_ACTOR_GROUPS_JSON must be a strict JSON array"],
   ["holding the missing engine deployment", { PLATFORM_ENGINE_DEPLOYMENT_JSON: undefined }, "PLATFORM_ENGINE_DEPLOYMENT_JSON is required"],
-  ["holding a wrong engine deployment", { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, profiles: marker }) }, "engine deployment.profiles must be a JSON object"],
+  ["holding a wrong engine deployment", { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, profiles: marker }) }, "PLATFORM_ENGINE_DEPLOYMENT_JSON.profiles must be a JSON object"],
 ] as const) {
   test(`a setting ${name} is told in its own sentence`, async () => {
     assert.equal(await toldBy(runPlatformServer({ ...environment, ...wrong })), `${sentence}\n`);
@@ -62,6 +62,8 @@ test("no setting's sentence quotes its value or takes a second line, whatever th
     { PLATFORM_FAKE_ACTOR_GROUPS_JSON: JSON.stringify([value, value]) },
     { PLATFORM_OPERATIONS_GROUP_ID: `${value}\ud800` },
     { PLATFORM_TEMPORAL_ADDRESS: value },
+    { PLATFORM_TEMPORAL_ADDRESS: `localhost:${marker}`, PLATFORM_TEMPORAL_TLS: "off" },
+    { PLATFORM_TEMPORAL_TASK_QUEUE: `__temporal_${marker}` },
     { PLATFORM_TEMPORAL_API_KEY: value },
     ...["PLATFORM_TEMPORAL_TLS_CA_FILE", "PLATFORM_TEMPORAL_TLS_CERT_FILE", "PLATFORM_TEMPORAL_TLS_KEY_FILE", "PLATFORM_TEMPORAL_API_KEY_FILE"]
       .flatMap((name) => ["off", "on"].map((mode) => ({ PLATFORM_TEMPORAL_TLS: mode, [name]: value }))),
@@ -70,7 +72,7 @@ test("no setting's sentence quotes its value or takes a second line, whatever th
   ];
   for (const settings of wrong) {
     const line = await toldBy(runPlatformServer({ ...environment, ...settings }));
-    assert.match(line, /^(?:PLATFORM_[A-Z_]+|publicOrigin|engine deployment|profile 1 of engine deployment\.profiles) [^\n]+\n$/u, JSON.stringify(settings));
+    assert.match(line, /^(?:profile 1 of )?PLATFORM_[A-Z_]+(?:\.profiles)?:? [^\n]+\n$/u, JSON.stringify(settings));
     assert.equal(line.includes(marker), false, line);
   }
 });
@@ -86,7 +88,7 @@ test("a foreign error behind the deployment reader is not told as a setting", as
 for (const [name, settings, sentence] of [
   ["blank PostgreSQL address", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: " \t", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_POSTGRESQL_RUNTIME_URL must not be blank"],
   ["blank engine address", { PLATFORM_TEMPORAL_ADDRESS: " " }, "PLATFORM_TEMPORAL_ADDRESS must not be blank"],
-  ["engine address as a URL", { PLATFORM_TEMPORAL_ADDRESS: "https://temporal.internal:7233", PLATFORM_TEMPORAL_TLS: "on" }, "PLATFORM_TEMPORAL_ADDRESS must be host:port, without https:// and without a path"],
+  ["engine address as a URL", { PLATFORM_TEMPORAL_ADDRESS: "https://temporal.internal:7233", PLATFORM_TEMPORAL_TLS: "on" }, "PLATFORM_TEMPORAL_ADDRESS must be host:port with a port from 1 to 65535, without https://, a path or a name before an @"],
   ["engine address without a word on TLS", { PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" }, "PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server"],
   ["sign-in by a gateway in local mode", { PLATFORM_IDENTITY: "gateway", PLATFORM_GATEWAY_SECRET_FILE: `/nowhere/${marker}` }, "PLATFORM_IDENTITY gateway is available only in shared storage mode"],
   ["shared server that does not say who people are", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_IDENTITY is required in shared storage mode: with gateway people work under their own names, with singleUser everybody who reaches the server acts as the same person"],
@@ -111,7 +113,7 @@ test("a web root that is missing or no directory ends the start once, before any
       const dataDirectory = join(parent, `data-${String(index)}`);
       assert.deepEqual(
         { settings, ...await serverProcess({ ...environment, ...settings, PLATFORM_DATA_DIRECTORY: dataDirectory }) },
-        { settings, status: 1, stdout: "", stderr: "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n" },
+        { settings, status: 1, stdout: "", stderr: '{"event":"starting","program":"server","revision":null}\nPLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n' },
       );
       assert.equal(existsSync(dataDirectory), false);
     }));

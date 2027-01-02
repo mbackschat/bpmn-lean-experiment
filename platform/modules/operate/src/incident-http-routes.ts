@@ -300,6 +300,8 @@ function incidentMutationResponse(result: IncidentMutationResult): Response {
       return forbidden();
     case "conflict":
       return conflict();
+    case "cancelUnderway":
+      return errorResponse(409, PublicApiErrorCode.CancelUnderway, "A cancellation of this Process instance has no final result yet, so nothing was stored or sent. Give the action again in a moment if the instance still runs.");
     case "notFound":
       return errorResponse(404, PublicApiErrorCode.NotFound, "The platform knows no such Process instance.");
     case "result": {

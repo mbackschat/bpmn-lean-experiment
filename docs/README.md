@@ -14,7 +14,9 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | Review, verify, write documentation or code, set up a machine | [engineering rules](kernel/ENGINEERING-POLICY.md) and the [contributor setup guide](CONTRIBUTOR-SETUP-GUIDE.md) |
 | Change BPMN import or source preservation | [XML ingestion decision](BPMN-XML-INGESTION-DECISION.md), [interchange admission](INTERCHANGE-ADMISSION-SPEC.md), [preserve-only admission](PRESERVE-ONLY-ADMISSION-SPEC.md) |
 | Change Temporal hosting | [Temporal lifecycle](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md), [Temporal defects ledger](TEMPORAL-DEFECTS-LEDGER.md) |
+| Learn why something is as it is, and what was not chosen | [decision records](adr/README.md) |
 | Work on Product 2 | [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md), [platform implementation map](BPM-PLATFORM-IMPLEMENTATION-MAP.md), [UI design specification](BPM-PLATFORM-UI-DESIGN-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Run the product: what a code, a setting, a log line or a wait means | [operations reference](OPERATIONS-REFERENCE-GUIDE.md), [backup guide](BACKUP-AND-RESTORE-GUIDE.md), [sign-in guide](SIGN-IN-GUIDE.md) |
 | Inspect external source provenance | [SOURCES.md](SOURCES.md) |
 
 ## Registry
@@ -29,6 +31,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [PRACTICAL-CIB7-COVERAGE-TARGET.md](PRACTICAL-CIB7-COVERAGE-TARGET.md) | Owner and contributors; the accepted milestone toward Product 2: per row its outcome with decisive acceptance, prerequisites and state |
 | [THIRD-PARTY-MODEL-CENSUS-LEDGER.md](THIRD-PARTY-MODEL-CENSUS-LEDGER.md) | Owner and the root; the goal's 109-model census: its pinned input, method and each model's classification at the last stage closure |
 | [shape-ledger/README.md](shape-ledger/README.md) | The root and stage S reviewers; the shape completeness ledger: every item of CIB's parser reads, persisted state, jobs and operations, public API and the BPMN schema, classified against the kernel's shape, with its guard |
+| [adr/README.md](adr/README.md) | Everybody who wants to change something; the architecture decision records: each relevant decision of the owner or the root with its reason, the alternatives not taken and its consequences. The records are listed there and not here |
 | [PROJECT-DESIGN.md](PROJECT-DESIGN.md) | Contributors and stakeholders; mission, layering, authority and assurance roles, scope and milestones |
 | [BPMN-CONFORMANCE-TARGET.md](BPMN-CONFORMANCE-TARGET.md) | Semantic contributors and stakeholders; the OMG conformance goal and the normative clauses it requires |
 | [BPMN-REQUIREMENT-LEDGER.md](BPMN-REQUIREMENT-LEDGER.md) | Semantic contributors and stakeholders; reviewed BPMN Process Execution requirements and their dispositions |
@@ -109,8 +112,11 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Platform and engine contributors; repository layout, module ownership, dependency direction, deployment composition and the frontend recommendation preflight |
 | [BPM-PLATFORM-PROPOSAL.md](BPM-PLATFORM-PROPOSAL.md) | Platform contributors and owner; Product 2's contract, engine boundary, surfaces, stack and exclusions |
 | [CIB-SEVEN-MIGRATION-GUIDE.md](CIB-SEVEN-MIGRATION-GUIDE.md) | Whoever deploys a model that ran on CIB Seven; every difference in behaviour of an accepted model and what to check in it |
+| [OPERATIONS-SPEC.md](OPERATIONS-SPEC.md) | Whoever operates Product 2 and the engine; by what they see or plan: what it means, what goes on by itself, what to do and not to do, with the sizes, times and guarantees known today and how long things are kept |
 | [BACKUP-AND-RESTORE-GUIDE.md](BACKUP-AND-RESTORE-GUIDE.md) | Whoever operates Product 2; what to back up, what may be put back together, and what to do after a restore. After a change of its commands for Compose, or of the server's quick start, dispatch the evaluation distribution workflow, which else runs only at a version tag |
 | [SIGN-IN-GUIDE.md](SIGN-IN-GUIDE.md) | Whoever operates Product 2; how people sign in at a web server in front of it, what that server must do, how to check it, and what goes wrong where one line is missing |
+| [OPERATIONS-REFERENCE-GUIDE.md](OPERATIONS-REFERENCE-GUIDE.md) | Whoever operates Product 2; every limit, code, setting, log line and time they can meet, what it means and what to do, and what is removed when. The operations guard keeps it complete |
+| [OPERATIONS-LEFT-OUT-REGISTER.md](OPERATIONS-LEFT-OUT-REGISTER.md) | Contributors and reviewers; the entries of the same sets that the operations reference leaves out, each with its reason |
 | [BPM-PLATFORM-IMPLEMENTATION-MAP.md](BPM-PLATFORM-IMPLEMENTATION-MAP.md) | Product 2 contributors; modules, persistence, HTTP, UI, deployment, browser evidence and platform exclusions |
 | [BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md](BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md) | Platform contributors and owner; navigation, workspace boundaries, collection-to-detail flows and responsive composition |
 | [BPM-PLATFORM-UI-DESIGN-SPEC.md](BPM-PLATFORM-UI-DESIGN-SPEC.md) | Platform contributors and owner; visual language, component patterns and the source-grounded design preflight |

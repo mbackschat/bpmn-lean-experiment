@@ -15,7 +15,7 @@ import type {
   ArtifactPutRequest,
   ArtifactPutResult,
 } from "@bpmn-lean/platform-artifact-store";
-import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   createBpmnEngineGatewayRuntime,
   DefinitionCompilationStatus,
@@ -340,6 +340,7 @@ test("rejects the older definition schema with an actionable reset error", async
 test("returns exact engine rejection diagnostics and performs zero writes", async () => {
   await withRepository(async ({ repository }) => {
     const runtime = createBpmnEngineGatewayRuntime({
+      inPersonsTime: withoutPerson,
       maxSourceBytes: 1_024,
       temporalAddress: "localhost:7233",
       temporalTls: null,

@@ -20,7 +20,7 @@ import type {
   IncidentOperationSubmission,
   InstanceCancellation,
 } from "@bpmn-lean/platform-operate";
-import { decodeIncidentActionResult } from "@bpmn-lean/platform-contracts";
+import { decodeIncidentActionResult, withoutPerson } from "@bpmn-lean/platform-contracts";
 
 import { heldStepBinding, incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -82,6 +82,7 @@ type Stores = Readonly<{ processes: SqliteProcessInstanceRepository; actions: Sq
 
 function service({ processes, actions }: Stores, gateway: Engine, record: (event: IncidentAuditEvent) => void = () => undefined) {
   return new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     reportFailure: () => undefined,
     aggregation: new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: () => undefined }),
     repository: actions,
@@ -206,7 +207,7 @@ test("an instance the platform does not know is told as unknown and not as over,
   });
 });
 
-test("a cancellation beside an open Retry or an open release, in both orders, leaves no answer that is not proven", async () => {
+test("a cancellation beside an open Retry or an open release, leaves no answer that is not proven, and none is taken after it", async () => {
   for (const [name, beside] of [["Retry", retry], ["release", release]] as const) {
     await withStores(async (stores) => {
       const mutations = service(stores, engine({ open: "before" }));
@@ -223,7 +224,7 @@ test("a cancellation beside an open Retry or an open release, in both orders, le
     await withStores(async (stores) => {
       const mutations = service(stores, engine({ cancel: "before" }));
       assert.equal(await told(mutations, "cancel", cancel), "indeterminate", name);
-      assert.equal(await told(mutations, "beside", beside), "committed", name);
+      assert.equal(await told(mutations, "beside", beside), "cancelUnderway", name);
       assert.equal(await told(mutations, "cancel", cancel), "committed", name);
     });
     await withStores(async (stores) => {

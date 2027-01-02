@@ -31,6 +31,8 @@ export function refusalWithoutEntries({ outcome, reason, names }: SemanticRefusa
       return `After this task the Process instance would ${waitWithoutKey(reason)} ${unchanged} Please ${tell.slice(0, -1)} ${keyBeforeWait}.`;
     case CompletionRefusalReason.EntriesExpected:
       return entriesExpectedMessage(names);
+    case CompletionRefusalReason.EndsWithOutputs:
+      return endsWithOutputsMessage("Completing it here again gives the same. An operator can only cancel");
     case CompletionRefusalReason.ValueTooLarge:
       return outcomeMessage(outcome);
   }
@@ -39,6 +41,10 @@ export function refusalWithoutEntries({ outcome, reason, names }: SemanticRefusa
 /** The engine's code names no element, so the text claims none; in a called Process the model may even have a form that this page does not show. */
 export const entriesExpectedMessage = (names: readonly string[] = []): string =>
   `The engine expects a value ${names.length === 0 ? "" : `for ${new Intl.ListFormat("en").format(names)} `}at this point that this page has no field for. ${unchanged} Completing it here again gives the same. An operator can cancel the Process instance under Operations, Process instances. Release the task, so that it does not wait under your name, and tell whoever maintains the process model.`;
+
+/** `helps` is what can be tried, up to the cancellation that is left otherwise. An End Event does not help where the step throws an Error that nothing catches. */
+export const endsWithOutputsMessage = (helps: string): string =>
+  `The task was not completed, because the Process instance would end at a step that has output parameters, which the engine cannot do. ${unchanged} ${helps} the Process instance under Operations, Process instances, which ends its work for good. Release the task, so that it does not wait under your name, and tell whoever maintains the process model that the Process must not end at such a step: mostly an End Event behind it is enough.`;
 
 function outcomeMessage(outcome: SemanticRefusal["outcome"]): string {
   switch (outcome) {

@@ -2,11 +2,12 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import { useEffect, useRef, useState } from "react";
 
 import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
+import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import type { DefinitionApiClient } from "./definitions-api";
 import { LinkedWorkTask } from "./linked-work-task.tsx";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
-import { isRefusedReading } from "./refused-reading.ts";
+import { isLastingAnswer, isRefusedReading } from "./refused-reading.ts";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery } from "./task-detail-reading.ts";
 import {
   createRetainedCompletionOperation,
@@ -112,10 +113,13 @@ export function OpenWorkTask({
           error={claimError ?? linked.error}
           isClaiming={isClaiming}
           onClaim={onClaim}
+          onReadAgain={linked.error === null || isLastingAnswer(linked.error) ? undefined : () => { void linked.refetch(); }}
         />
       ) : (
         <>
           {reading.error === null ? null : <p role="alert" className={styles.error}>{reading.error.message}</p>}
+          {reading.error === null || reading.data !== undefined || isLastingAnswer(reading.error) ? null
+            : <div><Button everyPress variant={ButtonVariant.Secondary} isPending={reading.isFetching} onPress={() => { void reading.refetch(); }}>Read again</Button></div>}
           {reading.isPending ? <p role="status">Loading task detail…</p> : null}
           {detailMismatch ? <p role="status">This task detail is unavailable because its published identity changed.</p> : null}
           {reading.data === undefined || detail === undefined || detailMismatch ? null : (

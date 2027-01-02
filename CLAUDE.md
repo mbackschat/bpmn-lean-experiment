@@ -93,6 +93,10 @@ No surprises (owner, 2026-11-17): disclose to the owner, when found, every costl
 
 A design that extends a state, IL, wire or law type, adds a hook, or changes what state may hold at a commit is adopted only after the [hub census](docs/kernel/ARCHITECTURE-SPEC.md#hub-census) finds no hub. A hub stops the design whatever its hours, and a calibration prices only the design it measured.
 
+### Decision records
+
+A relevant decision, the owner's or the root's, gets its [record](docs/adr/README.md) in the same commit: the reason, the alternatives not taken and the consequences (owner, 2027-01-02). Before changing what a record decided, read it; a decision anew is a new record that supersedes it. The collection says which decisions are relevant.
+
 ### Delivery
 
 Deliver by mechanism track as [PLAN](docs/PLAN.md#mechanism-tracks-then-rows) orders. Report a missed budget to the owner at once with the boundary reached and the next decision; never renew it silently. Decide routine matters yourself. If work drifts into case-by-case fixes, revise the shared mechanism. `PLAN.md` and the kernel status map change only at a milestone or track closure, or at a stop. No work-in-progress or park commit lands on a track's mainline. A finding becomes a guard only for a defect class seen twice or a structural class; never turn a finding into a rule by default. A track or milestone closes only when `node scripts/time-budget-warnings.ts` lists no time-budget warning.
@@ -118,6 +122,8 @@ Keep exactly one current representation of every wire contract; a breaking chang
 Obtain explicit owner approval before adding, removing, upgrading, vendoring or replacing any Lake, Java, Node, pnpm, Temporal, parser, test, build or runtime dependency, for the engine and the platform alike; record version, role, license, provenance and removal cost. Routine npm updates use stable releases at least 14 days old, including transitive dependencies, with strict age enforcement, frozen lockfiles and install scripts disabled unless individually reviewed. An urgent security fix follows the [security update procedure](docs/CONTRIBUTOR-SETUP-GUIDE.md#dependency-security-procedure). Use pnpm, not npm.
 
 ### Product 2
+
+A change that an operator can notice (a limit, a code, a setting, a log line, a wait, what goes on by itself, what has to be done by hand) changes the [specification for operators](docs/OPERATIONS-SPEC.md) and its [tables](docs/OPERATIONS-REFERENCE-GUIDE.md) in the same commit (owner, 2027-01-02: "Keep this spec updated, as operators need to know about all the details").
 
 For a material Product 2 UI/UX surface, inspect CIB Seven's analogous capability first and follow the [UI design specification](docs/BPM-PLATFORM-UI-DESIGN-SPEC.md); never copy code, styling, assets, private data models or product terminology. Before recommending a frontend library, routing approach, state owner or component system, read the [frontend recommendation preflight](docs/ARCHITECTURE.md#frontend-recommendation-preflight). Before PostgreSQL work, follow the [database test selection](docs/kernel/ENGINEERING-POLICY.md#product-2).
 

@@ -2,6 +2,9 @@ name: bpmn-lean-evaluation
 
 x-project-build: &project-build
   context: .
+  args:
+    BPMN_EVALUATION_SOURCE_REVISION: ${BPMN_EVALUATION_SOURCE_REVISION:-unbound}
+    BPMN_EVALUATION_SOURCE_TREE_SHA256: ${BPMN_EVALUATION_SOURCE_TREE_SHA256:-unbound}
   labels:
     org.opencontainers.image.revision: ${BPMN_EVALUATION_SOURCE_REVISION:-unbound}
     io.bpmn-lean.evaluation.source-tree-sha256: ${BPMN_EVALUATION_SOURCE_TREE_SHA256:-unbound}

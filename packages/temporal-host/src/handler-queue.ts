@@ -62,7 +62,7 @@ function textRefusal(text: string): string | null {
   return text.length === 0 ? "must be nonempty" : text.isWellFormed() ? null : "must be well-formed Unicode";
 }
 
-/** Why a Worker cannot serve `engineQueue` as the engine's own, `null` when it can; a client refuses to start work on such a queue. */
+/** Why a Worker cannot serve `engineQueue` as the engine's own, without quoting it, `null` when it can; a client refuses to start work on such a queue. */
 export function engineQueueRefusal(engineQueue: string): string | null {
   const text = textRefusal(engineQueue);
   if (text !== null) return `the engine's Task Queue ${text}`;
@@ -70,7 +70,7 @@ export function engineQueueRefusal(engineQueue: string): string | null {
     return `the engine's Task Queue must take at most ${String(engineQueueBytes)} bytes`;
   }
   if (engineQueue.startsWith(reservedPrefix) || reservedNames.includes(engineQueue)) {
-    return `the engine's Task Queue must not have a name reserved by Temporal: ${engineQueue}`;
+    return "the engine's Task Queue must not have a name reserved by Temporal";
   }
   if (engineQueue.startsWith(`["${waitingMark}",`)) return "the engine's Task Queue must not be that of its waiting Activities";
   if (engineQueue.startsWith(`["${scriptMark}",`)) return "the engine's Task Queue must not be that of its Scripts";

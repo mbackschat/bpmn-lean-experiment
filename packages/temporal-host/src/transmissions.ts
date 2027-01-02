@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
 import { saysExhausted } from "./status-detail.js";
-import { currentReading, isSentOnce, sendLimitEpochMs } from "./send-limit.js";
+import { SendingOverError, currentReading, isSentOnce, sendLimitEpochMs } from "./send-limit.js";
 
 type Interceptor = NonNullable<ConnectionOptions["interceptors"]>[number];
 type Status = Parameters<GrpcRetryOptions["delayFunction"]>[1];
@@ -69,7 +69,7 @@ export class Transmissions {
 }
 
 function requireTimeBefore(epochMs: number): void {
-  if (Date.now() >= epochMs) throw new Error("nothing is sent any more: the caller no longer waits for it");
+  if (Date.now() >= epochMs) throw new SendingOverError("nothing is sent any more: the caller no longer waits for it");
 }
 
 /** The record of the call that is being made, for whoever carries its requests. */
@@ -145,7 +145,7 @@ export const recordingRetries: Interceptor = (options, nextCall) => {
   const end = Math.min(transmissions?.sendBeforeEpochMs ?? Infinity, sendLimitEpochMs());
   requireTimeBefore(end);
   const reading = currentReading();
-  if (reading?.over) throw new Error("nothing is sent any more: the reading is over");
+  if (reading?.over) throw new SendingOverError("nothing is sent any more: the reading is over");
   const once = isSentOnce();
   const defaults = defaultGrpcRetryOptions();
   let delayMs = 0;

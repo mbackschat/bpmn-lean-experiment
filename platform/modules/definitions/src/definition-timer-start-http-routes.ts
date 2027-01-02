@@ -1,6 +1,7 @@
 import {
   PublicApiErrorCode, decodePostTimerStartDoneRequest, decodePutTimerStartRequest, decodeTimerStartChangeResponse, decodeTimerStartResponse,
   decodeTimerStartListResponse, matchDefinitionTimerStartDonePath, definitionTimerStartPath, matchDefinitionTimerStartPath, matchTimerStartsPath, parseWireJson, reportInternalFailure,
+  unansweredRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter, PostTimerStartDoneRequest, PublicApiErrorResponse, PutTimerStartRequest, TimerStartApiErrorCodes } from "@bpmn-lean/platform-contracts";
 
@@ -95,6 +96,13 @@ export class DefinitionTimerStartHttpRoutes {
           : "The engine has lost this version of the process, so its timer cannot be released. Nothing starts by itself until the process is deployed again.");
       case "ended":
         return conflict("This timer has ended and starts nothing more. Nothing was changed.");
+      case "endUnconfirmed": {
+        // No conflict: the same request can succeed as soon as the engine answers, so a program is to send it again.
+        const response = errorResponse(503, PublicApiErrorCode.EngineUnanswered,
+          "This timer had ended when the engine last told of it, and the engine does not answer now, so nobody can say whether it runs again. Nothing was changed. Try again in a moment.");
+        response.headers.set("retry-after", String(unansweredRetrySeconds));
+        return response;
+      }
       case "unconfirmed":
         return conflict(changed.isRegistered
           ? "The engine has not confirmed yet that this timer is held, so it cannot be released. It is asked again until it answers; release the timer then."

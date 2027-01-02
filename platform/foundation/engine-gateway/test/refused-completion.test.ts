@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { engineComputedValueCodes, engineEntriesExpectedCode, engineKeyUnreadableCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineValueTooLargeCodes } from "@bpmn-lean/engine-api";
+import { engineComputedValueCodes, engineEndsWithOutputsCode, engineEntriesExpectedCode, engineKeyUnreadableCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineValueTooLargeCodes } from "@bpmn-lean/engine-api";
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import { BpmnEngineGateway, BpmnProcessWorkGateway, DefinitionStartStatus, type ProcessWorkCompletionValue, type RefusedCompletion } from "@bpmn-lean/platform-engine-gateway";
 
@@ -81,6 +81,21 @@ test("an entry that leads into a loop without an end, which another entry avoids
   assert.equal(await complete("stop", { choice: text("stop") }), "committed");
 });
 
+test("an instance that would end at a step with output parameters, which another entry leads past and no repeat does", async () => {
+  const outputs = '<bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="out">done</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>';
+  const last = '<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${choice == \'last\'}</bpmn:conditionExpression>';
+  const { complete } = await started(`${task()}<bpmn:exclusiveGateway id="Choice" default="Choice_End"/><bpmn:subProcess id="Last">${outputs}<bpmn:startEvent id="In"/><bpmn:endEvent id="Out"/>${flow("In", "Out")}</bpmn:subProcess><bpmn:endEvent id="End"/>
+    ${flow("Start", "Task")}${flow("Task", "Choice")}${flow("Choice", "Last", last)}${flow("Choice", "End")}`);
+  assert.equal(await complete("last", { choice: text("last") }), CompletionRefusalReason.EndsWithOutputs);
+  assert.equal(await complete("again", { choice: text("last") }), CompletionRefusalReason.EndsWithOutputs);
+  assert.equal(await complete("past", { choice: text("other") }), "committed");
+
+  const alone = await started(task("Task", outputs) + flow("Start", "Task"));
+  assert.equal(await alone.complete("any", { choice: text("other") }), CompletionRefusalReason.EndsWithOutputs, "where the task itself is that step no entry helps");
+  const ended = await started(task("Task", outputs) + '<bpmn:endEvent id="End"/>' + flow("Start", "Task") + flow("Task", "End"));
+  assert.equal(await ended.complete("any", {}), "committed", "an End Event behind the step is enough");
+});
+
 test("a completion after which more Timers would wait than the engine keeps", async () => {
   const timers = Array.from({ length: 65 }, (_, index) => `<bpmn:intermediateCatchEvent id="Wait${String(index)}"><bpmn:timerEventDefinition>
     <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
@@ -149,7 +164,7 @@ test("entries that lead to a script that names more text than the engine hands t
 test("the kernel still answers each code of its own that a reason is read from", () => {
   const kernel = new URL("../../../../packages/kernel/src/", import.meta.url).pathname;
   const sources = readdirSync(kernel, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts")).map((file) => readFileSync(join(kernel, file), "utf8")).join("\n");
-  const codes = [engineTaskNotOpenCode, engineEntriesExpectedCode, ...engineValueTooLargeCodes, ...engineTooManyStepsCodes, ...engineComputedValueCodes, ...engineKeyUnreadableCodes].filter((code) => !code.startsWith("host."));
+  const codes = [engineTaskNotOpenCode, engineEntriesExpectedCode, engineEndsWithOutputsCode, ...engineValueTooLargeCodes, ...engineTooManyStepsCodes, ...engineComputedValueCodes, ...engineKeyUnreadableCodes].filter((code) => !code.startsWith("host."));
   assert.ok(codes.length > 8);
   for (const code of codes) assert.ok(sources.includes(`"${code}"`), code);
 });

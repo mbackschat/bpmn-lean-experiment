@@ -1,10 +1,18 @@
 import {
+  EngineDeploymentError,
+  TemporalSettingsError,
   decodeEngineDeployment,
   readEngineDeploymentEnvironment,
   readTemporalTls,
   type EngineDeployment,
   type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
+import { mostPostgresqlConnections } from "@bpmn-lean/platform-postgresql-runtime";
+
+/** A setting the recovery Worker cannot start with. Its message is shown to the operator as it is, so it names the setting and never quotes its value. */
+export class RecoveryWorkerConfigurationError extends Error {
+  override readonly name = "RecoveryWorkerConfigurationError";
+}
 
 const defaults = Object.freeze({
   maxSourceBytes: 1_048_576,
@@ -41,7 +49,7 @@ const defaults = Object.freeze({
 const limits = Object.freeze({
   safe: Number.MAX_SAFE_INTEGER,
   durationMs: 86_400_000,
-  connections: 1_000,
+  connections: mostPostgresqlConnections,
   candidateLimit: 1_000,
   batchSize: 1_000,
   concurrency: 1_000,
@@ -130,7 +138,7 @@ export function readRecoveryWorkerConfig(
       "PLATFORM_TEMPORAL_ADDRESS",
       defaults.temporalAddress,
     ),
-    temporalTls: readTemporalTls(environment, "PLATFORM_TEMPORAL_"),
+    temporalTls: inOwnWords(() => readTemporalTls(environment, "PLATFORM_TEMPORAL_")),
     temporalNamespace: readOptional(
       environment,
       "PLATFORM_TEMPORAL_NAMESPACE",
@@ -249,7 +257,7 @@ export function readRecoveryWorkerConfig(
       limits.projectionItems,
     ),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.
-    engineDeployment: readEngineDeploymentEnvironment(environment),
+    engineDeployment: inOwnWords(() => readEngineDeploymentEnvironment(environment)),
   };
   return snapshotRecoveryWorkerConfig(config);
 }
@@ -259,9 +267,9 @@ export function snapshotRecoveryWorkerConfig(
   value: RecoveryWorkerConfig,
 ): RecoveryWorkerConfig {
   requirePostgresqlUrl(value.postgresqlRuntimeUrl);
-  requireText(value.workerId, "workerId");
+  requireText(value.workerId, "PLATFORM_RECOVERY_WORKER_ID");
   if (new TextEncoder().encode(value.workerId).byteLength > limits.workerIdBytes) {
-    throw new RangeError("workerId exceeds 1024 UTF-8 bytes");
+    throw new RecoveryWorkerConfigurationError("PLATFORM_RECOVERY_WORKER_ID exceeds 1024 UTF-8 bytes");
   }
   for (const [name, maximum] of [
     ["projectionRefreshAfterMs", limits.durationMs],
@@ -292,27 +300,37 @@ export function snapshotRecoveryWorkerConfig(
     requireInteger(value[name], name, maximum);
   }
   if (value.projectionRefreshAfterMs < shortestLookPauseMs) {
-    throw new RangeError(`PLATFORM_PROJECTION_REFRESH_AFTER_MS must be at least ${String(shortestLookPauseMs)}: it is the pause between two looks at Temporal's whole list of running instances`);
+    throw new RecoveryWorkerConfigurationError(`PLATFORM_PROJECTION_REFRESH_AFTER_MS must be at least ${String(shortestLookPauseMs)}: it is the pause between two looks at Temporal's whole list of running instances`);
   }
-  requireText(value.temporalAddress, "temporalAddress");
-  requireText(value.temporalNamespace, "temporalNamespace");
-  requireText(value.temporalTaskQueue, "temporalTaskQueue");
+  requireText(value.temporalAddress, "PLATFORM_TEMPORAL_ADDRESS");
+  requireText(value.temporalNamespace, "PLATFORM_TEMPORAL_NAMESPACE");
+  requireText(value.temporalTaskQueue, "PLATFORM_TEMPORAL_TASK_QUEUE");
   if (value.candidateLimit < value.batchSize) {
-    throw new RangeError("candidateLimit must be greater than or equal to batchSize");
+    throw new RecoveryWorkerConfigurationError("PLATFORM_RECOVERY_CANDIDATE_LIMIT must be at least as high as PLATFORM_RECOVERY_BATCH_SIZE");
   }
   if (value.questionsAtMost < value.readingsAtOnce) {
-    throw new RangeError("PLATFORM_RECOVERY_QUESTIONS_AT_MOST must be at least as high as PLATFORM_RECOVERY_READINGS_AT_ONCE");
+    throw new RecoveryWorkerConfigurationError("PLATFORM_RECOVERY_QUESTIONS_AT_MOST must be at least as high as PLATFORM_RECOVERY_READINGS_AT_ONCE");
   }
   if (value.itemDeadlineMs >= value.leaseDurationMs) {
-    throw new RangeError("itemDeadlineMs must be less than leaseDurationMs");
+    throw new RecoveryWorkerConfigurationError("PLATFORM_RECOVERY_ITEM_DEADLINE_MS must be less than PLATFORM_RECOVERY_LEASE_DURATION_MS");
   }
   return Object.freeze({ ...value, temporalTls: structuredClone(value.temporalTls), engineDeployment: decodeEngineDeployment(structuredClone(value.engineDeployment)) });
+}
+
+/** What `read` answers. Both errors name the setting and quote no value, as an error of this file does. */
+function inOwnWords<Value>(read: () => Value): Value {
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (!(error instanceof EngineDeploymentError || error instanceof TemporalSettingsError)) throw error;
+    throw new RecoveryWorkerConfigurationError(error.message, { cause: error });
+  }
 }
 
 function readRequired(environment: NodeJS.ProcessEnv, name: string): string {
   const value = environment[name];
   if (value === undefined || value.length === 0) {
-    throw new TypeError(`${name} must be a nonempty string`);
+    throw new RecoveryWorkerConfigurationError(`${name} must be a nonempty string`);
   }
   return value;
 }
@@ -323,7 +341,7 @@ function readOptional(
   fallback: string,
 ): string {
   const value = environment[name] ?? fallback;
-  if (value.length === 0) throw new TypeError(`${name} must be a nonempty string`);
+  if (value.length === 0) throw new RecoveryWorkerConfigurationError(`${name} must be a nonempty string`);
   return value;
 }
 
@@ -335,11 +353,11 @@ function readInteger(
 ): number {
   const encoded = environment[name];
   if (encoded === undefined) {
-    if (fallback === undefined) throw new TypeError(`${name} is required`);
+    if (fallback === undefined) throw new RecoveryWorkerConfigurationError(`${name} is required`);
     return fallback;
   }
   if (!/^[1-9][0-9]*$/u.test(encoded)) {
-    throw new RangeError(`${name} must be a positive safe integer`);
+    throw new RecoveryWorkerConfigurationError(`${name} must be a positive safe integer`);
   }
   const value = Number(encoded);
   requireInteger(value, name, maximum);
@@ -348,7 +366,7 @@ function readInteger(
 
 function requireInteger(value: number, name: string, maximum: number): void {
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
-    throw new RangeError(`${name} must be a positive safe integer at most ${maximum}`);
+    throw new RecoveryWorkerConfigurationError(`${name} must be a positive safe integer at most ${maximum}`);
   }
 }
 
@@ -358,7 +376,7 @@ function requireText(value: string, name: string): void {
     value.trim().length === 0 ||
     !value.isWellFormed()
   ) {
-    throw new TypeError(`${name} must be nonempty well-formed Unicode`);
+    throw new RecoveryWorkerConfigurationError(`${name} must be nonempty well-formed Unicode`);
   }
 }
 
@@ -367,10 +385,10 @@ function requirePostgresqlUrl(value: string): void {
   try {
     parsed = new URL(value);
   } catch {
-    throw new TypeError("postgresqlRuntimeUrl must be a valid PostgreSQL URL");
+    throw new RecoveryWorkerConfigurationError("PLATFORM_POSTGRESQL_RUNTIME_URL must be a valid PostgreSQL URL");
   }
   if ((parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") ||
       parsed.hostname.length === 0) {
-    throw new TypeError("postgresqlRuntimeUrl must be a valid PostgreSQL URL");
+    throw new RecoveryWorkerConfigurationError("PLATFORM_POSTGRESQL_RUNTIME_URL must be a valid PostgreSQL URL");
   }
 }

@@ -104,7 +104,8 @@ test("the health file is there once the start succeeded, and names a family from
     assert.equal(seen.some((text) => text.includes(String(first)) || text.includes("timeout")), false);
     await assert.rejects(createRecoveryWorker({ ...config, healthFile }, { ...overrides(async () => undefined), checkReadiness: async () => { throw new Error("not ready"); } }), /not ready/u);
     await assert.rejects(readFile(healthFile), { code: "ENOENT" }, "a start that fails is not healthy");
-    await assert.rejects(createRecoveryWorker({ ...config, healthFile: join(directory, "missing", "health") }, overrides(async () => undefined)), { code: "ENOENT" });
+    await assert.rejects(createRecoveryWorker({ ...config, healthFile: join(directory, "missing", "health") }, overrides(async () => undefined)),
+      { name: "RecoveryWorkerConfigurationError", message: "PLATFORM_RECOVERY_WORKER_HEALTH_FILE names a file that cannot be written (ENOENT)" });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

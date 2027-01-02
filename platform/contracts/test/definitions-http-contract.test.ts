@@ -294,6 +294,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "startUndecided",
     "operatorNeeded",
     "completionUnderway",
+    "cancelUnderway",
     "scheduleIdTaken",
     "scheduleNotInForce",
     "noDiagram",
@@ -332,6 +333,7 @@ test("legacy Definition, Schedule, and Search sets reject every later route code
     PublicApiErrorCode.StartUndecided,
     PublicApiErrorCode.OperatorNeeded,
     PublicApiErrorCode.CompletionUnderway,
+    PublicApiErrorCode.CancelUnderway,
     PublicApiErrorCode.ScheduleIdTaken,
     PublicApiErrorCode.ScheduleNotInForce,
     PublicApiErrorCode.NoDiagram,
@@ -367,7 +369,8 @@ test("a start tells besides that its outcome is open, that the engine keeps fail
   const { StartFailing, StartUndecided, OperatorNeeded, InstanceDeleted } = PublicApiErrorCode;
   assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, StartFailing, StartUndecided, OperatorNeeded, InstanceDeleted]);
   assert.deepEqual(MessageStartApiErrorCodes, [...legacyErrorCodes, StartUndecided, OperatorNeeded, InstanceDeleted]);
-  assert.deepEqual(DefinitionScheduleApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.Forbidden, OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce]);
+  assert.deepEqual(DefinitionScheduleApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.Forbidden, OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce,
+    PublicApiErrorCode.EngineUnanswered, StartUndecided]);
   for (const code of [StartFailing, StartUndecided, OperatorNeeded, InstanceDeleted]) {
     const answer = { error: { code, message: "The outcome is open." } };
     assert.deepEqual(decodePublicApiErrorResponse(answer, DefinitionStartApiErrorCodes), answer);

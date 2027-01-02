@@ -21,6 +21,7 @@ import {
   messageStartSubscribersBoundCode,
   populationCapacity,
   registrationRefusedForGood,
+  sendLimitEpochMs,
   sendingBefore,
   type AssembledFor,
   type DeploymentAnswer,
@@ -189,7 +190,7 @@ async function callsOf(host: EngineHost, { deploymentId, versions }: RegisteredA
   const registered = await host.population.registered(deploymentId);
   if (registered === null) return null;
   return await engineBoundCalls({ deploymentId, versions, program: registered.program as KernelJson }, async (id): Promise<EngineProcessVersion["deployedAs"]> => {
-    const ref = (await engineDeployedVersion(host, id, Infinity))?.registered?.definition.ref;
+    const ref = (await engineDeployedVersion(host, id, sendLimitEpochMs()))?.registered?.definition.ref;
     return ref === undefined ? null : { definitionKey: ref.definitionKey, version: ref.version!, sha256: ref.sha256 };
   });
 }
@@ -272,7 +273,7 @@ function together(failures: readonly EngineFailure[]): EngineFailure {
  * file under the number of `own`; `null` for any other, and for `own` itself, which another sending of it may just have registered.
  */
 async function passedBy({ host, compiled }: Registration, follows: number | null): Promise<number | null> {
-  const newest = follows === null ? undefined : (await engineDeployedVersion(host, follows, Infinity))?.registered?.definition;
+  const newest = follows === null ? undefined : (await engineDeployedVersion(host, follows, sendLimitEpochMs()))?.registered?.definition;
   const { definition } = compiled.compilation;
   if (newest === undefined || newest.ref.definitionKey !== definition.ref.definitionKey || newest.ref.version! < definition.ref.version!) return null;
   return engineDeploymentRequestId(newest) === engineDeploymentRequestId(definition) ? null : newest.ref.version!;

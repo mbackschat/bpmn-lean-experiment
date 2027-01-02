@@ -390,7 +390,7 @@ test("decodes every closed completion result without inventing engine success", 
       engineResult: { kind: "notTaken" },
     },
     { state: "rejected", actionId: "complete-8", taskId, engineResult: { kind: "notTaken", waitsForService: true } },
-    ...(["taskNotOpen", "valueTooLarge", "resultNotStorable", "tooMuchData", "tooMuchForScript", "tooManySteps", "tooManyTimers", "keyMissing", "keyEmpty", "keyNotText"] as const).map((reason) => ({
+    ...(["taskNotOpen", "valueTooLarge", "resultNotStorable", "tooMuchData", "tooMuchForScript", "tooManySteps", "tooManyTimers", "keyMissing", "keyEmpty", "keyNotText", "endsWithOutputs"] as const).map((reason) => ({
       state: "rejected", actionId: "complete-7", taskId, engineResult: { kind: "semantic", outcome: "unsupported", reason },
     } as const)),
     { state: "indeterminate", actionId: "complete-4", taskId },

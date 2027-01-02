@@ -36,6 +36,7 @@ export type IncidentActionApiErrorCode =
   | typeof PublicApiErrorCode.UnsupportedMediaType
   | typeof PublicApiErrorCode.PayloadTooLarge
   | typeof PublicApiErrorCode.Conflict
+  | typeof PublicApiErrorCode.CancelUnderway
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.NotFound
   | typeof PublicApiErrorCode.InstanceDeleted
@@ -48,6 +49,7 @@ export const IncidentActionApiErrorCodes = [
   PublicApiErrorCode.UnsupportedMediaType,
   PublicApiErrorCode.PayloadTooLarge,
   PublicApiErrorCode.Conflict,
+  PublicApiErrorCode.CancelUnderway,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.NotFound,
   PublicApiErrorCode.InstanceDeleted,

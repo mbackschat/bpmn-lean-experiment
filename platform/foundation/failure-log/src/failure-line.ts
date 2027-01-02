@@ -55,6 +55,15 @@ export function writeFactLine(facts: Readonly<Record<string, string | number | n
   }
 }
 
+/**
+ * Writes which release a program runs, as its image was built from it; `null` where nobody said so, as in a build from source.
+ * Programs of different releases must not work together, and only their logs can be compared.
+ */
+export function writeStartLine(program: "server" | "recoveryWorker", environment: NodeJS.ProcessEnv, writeLine?: (line: string) => void): void {
+  const revision = environment.BPMN_RELEASE_REVISION ?? "";
+  writeFactLine({ event: "starting", program, revision: /^[0-9a-f]{40}$/u.test(revision) ? revision : null }, writeLine);
+}
+
 export function writeToStderr(line: string): void {
   process.stderr.write(line);
 }

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { writeFactLine, writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
+import { writeFactLine, writeFailureLine, writeStartLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 
 import { createPlatformServer } from "./composition.js";
 import { readPlatformServerConfig } from "./config.js";
@@ -35,6 +35,7 @@ export async function runPlatformServer(
   overrides: PlatformServerMainOverrides = {},
 ): Promise<void> {
   const config = readPlatformServerConfig(environment);
+  writeStartLine("server", environment, overrides.writeLine);
   tellWithoutOperator(config, overrides.writeLine);
   const runtime = await (overrides.createServer ?? createPlatformServer)(config);
   const lifecycle = overrides.lifecycle ?? process;

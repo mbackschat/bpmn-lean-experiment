@@ -37,7 +37,6 @@ import {
   type EngineStartReadiness,
   type TemporalTls,
 } from "@bpmn-lean/engine-api";
-import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import type {
   ExactPublicSourceIdentity,
   InPersonsTime,
@@ -268,6 +267,8 @@ export const definitionStoredFileUnfitCodes: ReadonlySet<string> = new Set([Engi
 export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
 
 export { engineCallersOf as instanceCallersOf, engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
+
+export { askForPerson, isUnanswered } from "./asked-for-a-person.js";
 
 export { EnginePopulationTrouble, needsOperator as notTakenNeedsOperator, populationTrouble } from "./diagnosed-population.js";
 
@@ -508,8 +509,8 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   profileRelations: ProfileRelations;
   /** What the deployment's Workers serve; a definition needing more is refused before it starts. */
   servedRequirements: EngineServedRequirements;
-  /** Ends the questions about instances that a person waits for. Absent where nobody waits, as in a recovery Worker. */
-  inPersonsTime?: InPersonsTime;
+  /** Ends the questions about instances that a person waits for, `withoutPerson` where nobody does, as in a recovery Worker. */
+  inPersonsTime: InPersonsTime;
   /** Told why the engine host failed a read that the engine answers as unavailable. */
   reportFailure: (error: unknown) => void;
   /** Told each refused completion of a task (`BpmnProcessWorkGateway`). */
@@ -554,9 +555,9 @@ export class BpmnEngineGatewayRuntime {
     });
     if (this.#runtime.host.taskQueue !== options.temporalTaskQueue) throw new TypeError("engineHostRuntime must serve temporalTaskQueue");
     const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };
-    // What begins an instance keeps the whole time of its request, at the end of which it has an answer of its own, and the same request again is safe.
+    // What begins an instance is ended by nobody here: its request has an answer of its own for that, and goes on, since the same request again is safe.
     const context = gatewayContext(options, host, options.profileRelations);
-    const asked = askedForPerson(host, options.inPersonsTime ?? withoutPerson);
+    const asked = askedForPerson(host, options.inPersonsTime);
     this.gateway = new BpmnEngineGateway({ ...options, host });
     this.scheduleHost = new BpmnDefinitionScheduleGateway(context);
     this.timerStarts = new BpmnTimerStartGateway(host);

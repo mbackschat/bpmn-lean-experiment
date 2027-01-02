@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { NotTakenError, PopulationGoneError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import { EnginePopulationTrouble, createBpmnEngineGatewayRuntime, populationTrouble } from "@bpmn-lean/platform-engine-gateway";
 import { EngineSightingKind, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
@@ -19,6 +19,8 @@ test("every call of a population that nobody created says so", async () => {
   const { host } = createMemoryEngineHostRuntime({ created: false });
   const population = diagnosedPopulation(host.population, (error) => { reported.push(error); });
   const gone = diagnosis(FailureDiagnosis.EnginePopulationGone);
+  assert.match(FailureDiagnosis.EnginePopulationGone, /check .* first; .*whether the engine ever registered a definition version of this installation.*; if it did, make no new population.*put back Temporal and the platform's database together, each from its backup, the platform's from the older one, .*"Putting back everything"; if it never did, .*create-population/u,
+    "a new population is no way back for an installation whose Temporal was emptied");
   await assert.rejects(population.deployments(), gone);
   await assert.rejects(population.deployment("request"), gone);
   await assert.rejects(population.command("publish", command), gone);
@@ -46,6 +48,7 @@ test("which population the address leads to is told as it is, a missing one too,
 
 test("the platform's own registration of a version with a population that nobody created says so", async () => {
   const runtime = createBpmnEngineGatewayRuntime({
+    inPersonsTime: withoutPerson,
     ...limits, profileRelations, reportFailure: () => undefined, reportRefusedCompletion: () => undefined,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,

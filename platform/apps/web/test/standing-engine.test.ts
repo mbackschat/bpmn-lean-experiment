@@ -60,7 +60,10 @@ test("an engine that fails at no step and stands all the same says why, since wh
   assert.match(step, /Messages and new starts stand still.*has taken more than 15 minutes\.<\/strong> It began at <time dateTime="2026-12-28T00:00:00\.000Z">.*first stop all engine Workers/u);
   assert.doesNotMatch(step, /<table|own steps below|not known/u);
   assert.match(step, /names the Workflow that did not answer\. Where it tells only that its time ran out, its input names the number of the record/u);
-  assert.match(read(saying({ cause: "gone", since: null })), /Cancel Process included, is never confirmed any more/u);
+  const gone = read(saying({ cause: "gone", since: null }));
+  assert.match(gone, /Cancel Process included, is not confirmed if it changes/u);
+  assert.match(gone, /Check the address, the Namespace and the Task Queue first\..*whether the engine ever took a definition version of this environment.*If it did, make no new engine.*Put back Temporal and the platform(?:'|&#x27;)s database together, each from its backup, the platform(?:'|&#x27;)s from the older one.*Putting back everything.*If it never did.*create-population/u,
+    "a new engine is no way back for an environment whose Temporal was emptied");
   const lost = read(saying({ cause: "shardLost", since: null }));
   assert.match(lost, /Reset that one alone, to its last Workflow Task and without leaving out Updates.*Beyond that, do not end or reset/u);
   assert.doesNotMatch(lost, /first stop all engine Workers|It began/u);

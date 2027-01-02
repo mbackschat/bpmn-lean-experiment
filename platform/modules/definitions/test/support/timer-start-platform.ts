@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
-import { DiagnosedFailure, TimerStartWish } from "@bpmn-lean/platform-contracts";
-import type { DamagedEntry, PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, TimerStartWish, withoutPerson } from "@bpmn-lean/platform-contracts";
+import type { DamagedEntry, InPersonsTime, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService, DefinitionDeploymentService, DefinitionDeploymentStatus, DefinitionStartService, DefinitionTimerStartService,
   SqliteConfirmedProcessInstanceRepository, SqliteDefinitionRepository, SqliteDefinitionTimerStartRepository,
@@ -31,6 +31,9 @@ export function nightly(name: string, timer = "<timeCycle>R/PT1H</timeCycle>", i
 
 export type TimerEngine = ReturnType<typeof timerEngine>;
 
+/** How the connection to Temporal ends a request that nobody answered (gRPC UNAVAILABLE). */
+const connectionLost = (message: string): Error => Object.assign(new Error(message), { code: 14, details: message, metadata: {} });
+
 /** `silent` makes every question about a timer fail, `lost` only its answer after the engine took it. */
 export function timerEngine(clock: { nowMs: number }) {
   const { host } = createMemoryEngineHostRuntime({ taskQueue: "timers", now: () => clock.nowMs });
@@ -41,14 +44,14 @@ export function timerEngine(clock: { nowMs: number }) {
     timers: {
       order: async (definition, startEventId, order) => {
         engine.calls.push(`${order.state} ${definition.ref.definitionKey}/${definition.ref.version}@${order.revision}`);
-        if (engine.silent) throw new Error("the engine is silent");
+        if (engine.silent) throw connectionLost("the engine is silent");
         const answer = await real.order(definition, startEventId, order);
-        if (engine.lost) throw new Error("the answer was lost");
+        if (engine.lost) throw connectionLost("the answer was lost");
         return answer;
       },
       read: async (definition, startEventId) => {
         engine.calls.push(`read ${definition.ref.definitionKey}/${definition.ref.version}`);
-        if (engine.silent) throw new Error("the engine is silent");
+        if (engine.silent) throw connectionLost("the engine is silent");
         return await real.read(definition, startEventId);
       },
     } satisfies DefinitionTimerHost,
@@ -78,7 +81,7 @@ export async function timerInstallation(context: TestContext, clock: { nowMs: nu
       copyFileSync(file, copy);
       return copy;
     },
-    open(file: string, engine: TimerEngine, defaultWish: TimerStartWish = TimerStartWish.Active) {
+    open(file: string, engine: TimerEngine, defaultWish: TimerStartWish = TimerStartWish.Active, inPersonsTime: InPersonsTime = withoutPerson) {
       const definitions = new SqliteDefinitionRepository(file);
       const repository = new SqliteDefinitionTimerStartRepository(file);
       const instances = new SqliteConfirmedProcessInstanceRepository(file);
@@ -91,7 +94,7 @@ export async function timerInstallation(context: TestContext, clock: { nowMs: nu
         if (error instanceof DiagnosedFailure && error.entry !== undefined) damaged.push(error.entry);
       };
       const service = new DefinitionTimerStartService({
-        repository, definitions, host: engine.timers, now: () => clock.nowMs, defaultWish, reportFailure,
+        repository, definitions, host: engine.timers, now: () => clock.nowMs, defaultWish, reportFailure, inPersonsTime,
       });
       const gateway = new BpmnEngineGateway({
         maxSourceBytes: 1_048_576, host: engine.host, profileRelations: () => profile.bpmn.relationships,

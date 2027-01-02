@@ -40,11 +40,16 @@ export class Reading {
 }
 
 /**
- * Runs `work`, which sends nothing from `epochMs` on. The innermost time holds: `Infinity` within work that has one is for
- * what must be sent all the same, and says why where it is written.
+ * Runs `work`, which sends nothing from `epochMs` on, nor from an earlier time of the work it belongs to. `Infinity` within work
+ * that has a time is for what must be sent all the same, and says why where it is written.
  */
 export async function sendingBefore<T>(epochMs: number, work: () => Promise<T>): Promise<T> {
-  return await limits.run(epochMs, work);
+  return await limits.run(epochMs === Infinity ? Infinity : Math.min(epochMs, sendLimitEpochMs()), work);
+}
+
+/** What a request ends with that is not sent, since the time of its work, or the reading it belongs to, is over. */
+export class SendingOverError extends Error {
+  override readonly name = "SendingOverError";
 }
 
 /** The time of the work that is being done, `Infinity` when nobody set one. */

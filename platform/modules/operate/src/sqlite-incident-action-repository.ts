@@ -32,6 +32,7 @@ import {
   snapshotActionResult,
   snapshotAuditEvent,
   subjectColumns,
+  waitsForCancel,
 } from "./incident-values.js";
 import {
   decodeStoredProcessInstanceIdentity,
@@ -82,6 +83,16 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
           : { kind: "conflict" };
       }
       this.#requireRegistration(binding);
+      if (waitsForCancel(binding.interaction.kind)) {
+        const cancellations = this.#database.prepare(`
+          SELECT action_id FROM incident_actions
+          WHERE hosting_process_instance_id = ?
+            AND action_kind IN ('cancelIncidentProcess', 'cancelInstance')
+            AND state IN ('reserved', 'submitting', 'indeterminate')
+          ORDER BY action_id
+        `).all(binding.hostingInstance.processInstanceId).map(({ action_id: actionId }) => requireNonemptyString(actionId, "stored actionId"));
+        if (cancellations.length > 0) return { kind: "cancelUnderway", cancellations };
+      }
       const subject = subjectColumns(binding);
       this.#database.prepare(`
         INSERT INTO incident_actions (

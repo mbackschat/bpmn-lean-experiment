@@ -301,7 +301,7 @@ test("validates the configured public origin once and snapshots route order", as
   for (const publicOrigin of invalidOrigins) {
     assert.throws(
       () => createPlatformHttpServer({ publicOrigin, routes: [], reportInternalFailure: unexpectedInternalFailure }),
-      /publicOrigin/u,
+      /^PlatformConfigurationError: PLATFORM_PUBLIC_ORIGIN must /u,
     );
   }
 

@@ -33,14 +33,16 @@ test("the engine that is found is told with the time since when it is known and 
   assert.doesNotMatch(render(same), /engineRecorded|first deployed version/u, "after the first deployment there is nothing left to compare");
 });
 
+const bothStores = String.raw`Put back Temporal and the platform's database together, each from its backup, the platform's from the older one\.[\s\S]*Putting back everything`.replaceAll("'", "(?:'|&#x27;)");
+
 test("another engine, none and an ended one each say to check the address first, and only a known engine that is gone names the backup", () => {
   assert.match(render({ ...same, look: "other", known: away }), /role="alert"[\s\S]*but another one\. Check the address, the Namespace and the Task Queue\.[\s\S]*<code>engineOther<\/code>[\s\S]*The platform has known its engine since/u);
-  assert.match(render({ ...same, look: "absent", known: away }), /role="alert"[\s\S]*first\. If they are right, the server was emptied or replaced: stop here, make no new engine, and restore Temporal from its backup\./u);
-  assert.match(render({ ...same, look: "ended", known: away }), /role="alert"[\s\S]*has ended in Temporal[\s\S]*check that\s+first\. If it is right, restore Temporal from its backup\./u);
+  assert.match(render({ ...same, look: "absent", known: away }), new RegExp(String.raw`role="alert"[\s\S]*first\. If they are right, the server was emptied or replaced: stop here and make no new engine\. ${bothStores}`, "u"));
+  assert.match(render({ ...same, look: "ended", known: away }), new RegExp(String.raw`role="alert"[\s\S]*has ended in Temporal[\s\S]*check that\s+first\. If it is right, make no new engine\. ${bothStores}`, "u"));
   assert.match(render({ ...fresh, look: "ended", known: null }), /Nothing was deployed yet, so nothing is lost: choose another Task Queue/u);
   for (const look of ["absent", "ended"] as const) {
     const html = render({ ...same, look, known: null });
-    assert.match(html, /role="alert"[\s\S]*restore Temporal from its backup\./u, "versions were deployed, so an engine was there though none is known");
+    assert.match(html, new RegExp(`role="alert"[\\s\\S]*${bothStores}`, "u"), "versions were deployed, so an engine was there though none is known");
     assert.doesNotMatch(html, /create-population/u);
   }
   const none = render({ ...fresh, look: "absent", known: null });

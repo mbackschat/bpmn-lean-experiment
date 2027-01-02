@@ -9,6 +9,7 @@ import { Connection } from "@temporalio/client";
 
 const { Transmissions, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
+const { gaveNoAnswer } = await import(new URL("../dist/no-answer.js", import.meta.url).href) as typeof import("../src/no-answer.ts");
 
 const { sendingBefore, sendingOnce } = await import(new URL("../dist/send-limit.js", import.meta.url).href) as typeof import("../src/send-limit.ts");
 
@@ -27,6 +28,26 @@ test("a request over a real connection that nobody answers is recorded within th
   }
   assert.throws(() => { call.requireWholeAnswer("refused"); }, /may still be taken/u);
   assert.throws(() => { other.requireWholeAnswer("refused"); }, /records no transmissions/u);
+});
+
+test("what Temporal did not answer for now is told from a fault of the program and from a refusal that waiting does not end", async () => {
+  const connection = Connection.lazy({ address: "127.0.0.1:1", interceptors: [recordingRetries] });
+  const failing = async (work: () => Promise<unknown>): Promise<unknown> => await work().then(() => assert.fail("it was answered"), (error: unknown) => error);
+  const asked = () => connection.withDeadline(Date.now() + 300, () => connection.workflowService.getSystemInfo({}));
+  const wrapped = (error: unknown): Error => new Error("wrapped", { cause: error });
+  const status = (code: number, details = ""): Error => Object.assign(new Error("status"), { code, details, metadata: {} });
+  try {
+    const away = await failing(asked);
+    const over = await failing(() => sendingBefore(Date.now() - 1, asked));
+    // Beside those that end by themselves, all that the SDK sends again, and what the state of a Workflow or of the Namespace forbids for now.
+    const passing = [1, 2, 4, 8, 9, 10, 11, 14, 15].map((code) => status(code));
+    const unanswered = [away, over, ...passing, status(13, "Received RST_STREAM with code 2")];
+    assert.deepEqual([...unanswered, ...unanswered.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 24 }, () => true));
+  } finally {
+    await connection.close();
+  }
+  const others = [new TypeError("a fault"), new Error("refused"), ...[3, 5, 7, 12, 13, 16].map((code) => status(code)), "thrown", null];
+  assert.deepEqual([...others, ...others.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 20 }, () => false));
 });
 
 /** A length-delimited field of a protobuf message. */
@@ -170,13 +191,14 @@ test("a request that its call comes to only after its time is not sent", async (
   }
 });
 
-test("work with a time bounds every request that it comes to, a call's own time only shortens it, and the innermost holds", async (context) => {
+test("work with a time bounds every request that it comes to, a call's own time only shortens it, as does a time within it, and only what must be sent all the same has none", async (context) => {
   context.mock.method(Math, "random", () => 0);
   const now = Date.now();
   const [work, call] = [now + 60_000, now + 30_000];
   const endOf = async (limitEpochMs: number, own?: number) =>
     (await sendingBefore(limitEpochMs, () => requestOf(new Transmissions(own)))).deadlines[0];
   assert.deepEqual([await endOf(work), await endOf(work, call), await endOf(call, work)], [work, call, call]);
+  assert.deepEqual([await sendingBefore(call, () => endOf(work)), await sendingBefore(work, () => endOf(call))], [call, call]);
   assert.equal(await sendingBefore(now, () => endOf(Infinity)), undefined);
   const connection = Connection.lazy({ address: "127.0.0.1:1", interceptors: [recordingRetries] });
   try {

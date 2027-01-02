@@ -26,7 +26,7 @@ export class RequestTime {
 
   readonly inPersonsTime: InPersonsTime = async (work, late) => {
     const leftMs = (this.#requests.getStore()?.untilMs ?? Infinity) - performance.now();
-    const going = work();
+    const going = work(Date.now() + leftMs);
     if (leftMs === Infinity) return await going;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const over = new Promise<typeof isLate>((resolve) => { timer = setTimeout(() => { resolve(isLate); }, Math.max(0, leftMs)); });

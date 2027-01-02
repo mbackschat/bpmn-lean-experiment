@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
+import { askForPerson, isUnanswered } from "@bpmn-lean/platform-engine-gateway";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -43,6 +45,7 @@ import {
   DefinitionScheduleNotFoundError,
   DefinitionScheduleNotInForceError,
   DefinitionScheduleState,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleValidationError,
   definitionScheduleIdTaken,
   definitionScheduleUnconfirmed,
@@ -53,6 +56,7 @@ import { toPublicDefinition } from "./definition-public-values.js";
 import { unlessKeptBack } from "./engine-population-words.js";
 import type {
   DefinitionSchedule,
+  DefinitionScheduleHost,
   DefinitionScheduleHostRequest,
   DefinitionScheduleHostResult,
   DefinitionScheduleOccurrences,
@@ -85,14 +89,62 @@ class ScheduleRemovedError extends DefinitionScheduleConflictError {
   }
 }
 
+/** That the person's time was over before the engine told what is stored, which the work goes on with. */
+const late = Symbol("late");
+
 /** Coordinates durable definition schedules without exposing host identities. */
 export class DefinitionScheduleService {
   readonly #dependencies: DefinitionScheduleServiceDependencies;
   readonly #reportFailure: FailureReport;
+  readonly #inPersonsTime: InPersonsTime;
+  /** The failures with which a call of the engine ended, as against those of what is stored: whether it only gave no answer for now. */
+  readonly #callFailures = new WeakMap<Error, boolean>();
 
   constructor(dependencies: DefinitionScheduleServiceDependencies) {
-    this.#dependencies = dependencies;
+    this.#dependencies = { ...dependencies, host: notingFailures(dependencies.host, this.#callFailures) };
     this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
+    this.#inPersonsTime = dependencies.inPersonsTime;
+  }
+
+  /** What the engine answers before anything is stored. Once the person is told that it did not, the request goes no further, so nothing is planned later. */
+  async #asked<Answer>(question: () => Promise<Answer>): Promise<Answer> {
+    try {
+      return await askForPerson(this.#inPersonsTime, question);
+    } catch (error: unknown) {
+      if (error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.EngineQuestionUnanswered) throw new DefinitionScheduleUnansweredError(null);
+      throw error instanceof Error && this.#callFailures.get(error) === true ? new DefinitionScheduleUnansweredError(null, { cause: error }) : error;
+    }
+  }
+
+  /**
+   * What `work` brings the stored row to, for as long as the person waits; it goes on after that, since what is stored stays wanted. Where a call
+   * of the engine gave no answer or failed otherwise, `tell` says what a row tells that has its outcome by now, and any other one is thrown as
+   * stored without an outcome, whichever call failed: it can still take effect. Others may have cancelled it or taken it away
+   * meanwhile, so it is told as it is stored then.
+   */
+  async #inTime<Told>(stored: DefinitionScheduleRecord, work: () => Promise<Told>, tell: (record: DefinitionScheduleRecord) => Told): Promise<Told> {
+    let isLate = false;
+    let cause: Error | undefined;
+    const told = await this.#inPersonsTime<Told | typeof late>(async () => {
+      try {
+        return await work();
+      } catch (error: unknown) {
+        if (isLate && !(error instanceof DefinitionScheduleConflictError || error instanceof DefinitionScheduleNotInForceError)) this.#reportFailure(error);
+        if (!(error instanceof Error && this.#callFailures.has(error))) throw error;
+        cause = error;
+        return late;
+      }
+    }, () => {
+      isLate = true;
+      return late;
+    });
+    if (told !== late) return told;
+    const current = await this.#dependencies.schedules.get(stored.reference);
+    const isTakenAway = current?.dueAt !== stored.dueAt;
+    if (!isTakenAway && !isTerminalSchedule(current.state)) throw new DefinitionScheduleUnansweredError(current, cause === undefined ? {} : { cause });
+    if (cause !== undefined) this.#reportFailure(cause);
+    if (isTakenAway) throw new ScheduleRemovedError(stored.reference);
+    return tell(current);
   }
 
   /**
@@ -119,7 +171,7 @@ export class DefinitionScheduleService {
     if (previous !== null) {
       // A reserved row keeps the occurrence it was made for, whatever the engine compiles the document to now.
       requireSameScheduleIntent(previous, loaded.definition, previous.timerStart, dueAt);
-      return { created: false, schedule: await this.#told(previous, loaded.bytes) };
+      return { created: false, schedule: await this.#toldInTime(previous, loaded.bytes) };
     }
     const timerStart = await this.#validateDefinition(loaded);
     const current = await this.#dependencies.schedules.get(reference);
@@ -134,7 +186,7 @@ export class DefinitionScheduleService {
       ? await this.#reserveOrFind(reference, loaded, timerStart, dueAt)
       : { inserted: false, record: current };
     requireSameScheduleIntent(reservation.record, loaded.definition, timerStart, dueAt);
-    const schedule = await this.#told(reservation.record, loaded.bytes);
+    const schedule = await this.#toldInTime(reservation.record, loaded.bytes);
     return { created: reservation.inserted && schedule.status !== DefinitionScheduleState.Cancelled, schedule };
   }
 
@@ -172,11 +224,17 @@ export class DefinitionScheduleService {
   /** What a reading tells of the row, `null` once another request took it away. That the engine does not have it as stored is an answer here, so that it hides no other row. */
   async #read(record: DefinitionScheduleRecord): Promise<DefinitionSchedule | null> {
     try {
-      return await unlessRemoved(this.#told(record));
+      return await unlessRemoved(this.#toldInTime(record));
     } catch (error: unknown) {
+      // Who only reads gave no wish that could be told as stored, so a failure that no waiting ends is told as that.
+      if (error instanceof DefinitionScheduleUnansweredError && error.cause instanceof Error && this.#callFailures.get(error.cause) === false) throw error.cause;
       if (!(error instanceof DefinitionScheduleNotInForceError)) throw error;
       return projectDefinitionScheduleNotInForce(error);
     }
+  }
+
+  async #toldInTime(record: DefinitionScheduleRecord, knownBytes?: Uint8Array): Promise<DefinitionSchedule> {
+    return await this.#inTime(record, () => this.#told(record, knownBytes), projectDefinitionSchedule);
   }
 
   /** Reconciles the row and tells it as it is then, also when nobody can tell its outcome any more. */
@@ -214,7 +272,7 @@ export class DefinitionScheduleService {
     const selected = cloneScheduleReference(reference);
     requireScheduleReference(selected);
     const requested = await this.#dependencies.schedules.requestCancellation(selected);
-    return requested === null ? null : await this.#settleCancellation(requested);
+    return requested === null ? null : await unlessRemoved(this.#inTime(requested, () => this.#settleCancellation(requested), cancellationTold));
   }
 
   /**
@@ -234,26 +292,7 @@ export class DefinitionScheduleService {
       const current = await this.#dependencies.schedules.get(requested.reference);
       return current?.dueAt === requested.dueAt ? await this.#settleCancellation(current) : null;
     }
-    if (record?.dueAt !== requested.dueAt) return null;
-    switch (record.state) {
-      case DefinitionScheduleState.Cancelled:
-        return projectDefinitionSchedule(record);
-      case DefinitionScheduleState.Started:
-      case DefinitionScheduleState.Refused:
-      case DefinitionScheduleState.Missed:
-        throw new DefinitionScheduleConflictError(
-          `schedule action already reached ${record.state}`,
-          DefinitionScheduleConflict.PastCancelling,
-          record.reference.scheduleId,
-        );
-      case DefinitionScheduleState.Cancelling:
-        // Only a firing the engine has not answered yet leaves cancellation undecided; the action won the race.
-        throw new DefinitionScheduleConflictError("schedule action already fired", DefinitionScheduleConflict.PastCancelling, record.reference.scheduleId);
-      default:
-        throw new DefinitionScheduleIntegrityError(
-          `cancellation reconciliation stopped in ${record.state}`,
-        );
-    }
+    return record?.dueAt === requested.dueAt ? cancellationTold(record) : null;
   }
 
   /** Takes away a row of unknown outcome with the Schedule its cancellation may have created; `false` when the row is another by now. */
@@ -363,7 +402,7 @@ export class DefinitionScheduleService {
     from: string,
     limit: number,
   ): Promise<ReadonlyArray<Readonly<{ dueAt: string; processInstanceId: string }>>> {
-    const result = await this.#dependencies.host.occurrences({
+    const result = await this.#asked(() => this.#dependencies.host.occurrences({
       bytes: Uint8Array.from(loaded.bytes),
       sourceOverlay: loaded.sourceOverlay,
       resources: loaded.resources,
@@ -371,7 +410,7 @@ export class DefinitionScheduleService {
       timerStart: { ...timerStart },
       from,
       limit,
-    });
+    }));
     switch (result.kind) {
       case "listed":
         return result.occurrences;
@@ -407,7 +446,7 @@ export class DefinitionScheduleService {
   async #validateDefinition(
     loaded: LoadedDefinition,
   ): Promise<DefinitionScheduledTimerStart> {
-    const result = await this.#dependencies.host.validateDefinition({
+    const result = await this.#asked(() => this.#dependencies.host.validateDefinition({
       bytes: Uint8Array.from(loaded.bytes),
       sourceOverlay: loaded.sourceOverlay,
       resources: loaded.resources,
@@ -415,7 +454,7 @@ export class DefinitionScheduleService {
       expectedSha256: loaded.definition.source.sha256,
       semanticProfile: loaded.definition.semanticProfile,
       expectedProcessId: loaded.definition.processId,
-    });
+    }));
     if (result.status === "rejected") {
       throw new DefinitionScheduleIntegrityError(result.evidence);
     }
@@ -744,6 +783,50 @@ export class DefinitionScheduleService {
     if (current === null) throw new ScheduleRemovedError(reference);
     return current;
   }
+}
+
+/** What whoever cancelled the row is told of it once it is reconciled. */
+function cancellationTold(record: DefinitionScheduleRecord): DefinitionSchedule {
+  switch (record.state) {
+    case DefinitionScheduleState.Cancelled:
+      return projectDefinitionSchedule(record);
+    case DefinitionScheduleState.Started:
+    case DefinitionScheduleState.Refused:
+    case DefinitionScheduleState.Missed:
+      throw new DefinitionScheduleConflictError(
+        `schedule action already reached ${record.state}`,
+        DefinitionScheduleConflict.PastCancelling,
+        record.reference.scheduleId,
+      );
+    case DefinitionScheduleState.Cancelling:
+      // Only a firing the engine has not answered yet leaves cancellation undecided; the action won the race.
+      throw new DefinitionScheduleConflictError("schedule action already fired", DefinitionScheduleConflict.PastCancelling, record.reference.scheduleId);
+    default:
+      throw new DefinitionScheduleIntegrityError(
+        `cancellation reconciliation stopped in ${record.state}`,
+      );
+  }
+}
+
+/** `host`, which notes the failure of each call in `failures`, as `true` where the engine gave no answer for now. Waiting ends no fault of the program and no refusal. */
+function notingFailures(host: DefinitionScheduleHost, failures: WeakMap<Error, boolean>): DefinitionScheduleHost {
+  const noting = <Asked, Answer>(call: (asked: Asked) => Promise<Answer>) => async (asked: Asked): Promise<Answer> => {
+    try {
+      return await call(asked);
+    } catch (error: unknown) {
+      if (error instanceof Error) failures.set(error, isUnanswered(error));
+      throw error;
+    }
+  };
+  return {
+    validateDefinition: noting((asked) => host.validateDefinition(asked)),
+    occurrences: noting((asked) => host.occurrences(asked)),
+    createOrCompare: noting((asked) => host.createOrCompare(asked)),
+    inspect: noting((asked) => host.inspect(asked)),
+    pause: noting((asked) => host.pause(asked)),
+    hold: noting((asked) => host.hold(asked)),
+    delete: noting((asked) => host.delete(asked)),
+  };
 }
 
 /** What `answer` tells, or `null` when another request took its schedule away meanwhile. */

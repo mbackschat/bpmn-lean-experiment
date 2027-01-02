@@ -22,7 +22,7 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
 const personNotReadYet = "It is for one person, and the platform has not read it since the update. It does so by itself: change no model and cancel nothing for it";
 
 /** Whoever reads the list may operate instances, since nobody else is told these tasks. */
-const taskRemedy = "Nobody can claim or complete them here. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances. For the instances to come, tell whoever maintains the process model what stands under Reason.";
+const taskRemedy = "The platform has no way to claim or complete them, for a person or for a program. Where Reason does not say that it goes by itself, wait until the Process leaves the step by itself, where its model lets it, as by a Timer. Otherwise only cancelling the Process instance is left, under Operations, Process instances. That ends for good what it still had to do, with every instance it called; what its services did is not taken back, and a new instance begins from the start. Until the process model is changed, every further instance that comes to the step waits there as well: tell whoever maintains it what stands under Reason.";
 
 export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly PublicUnsupportedTask[] }>) {
   return <UnsupportedEntries entries={entries} reasonOf={({ entry: { reason }, beforeUpdate }) => beforeUpdate === true && reason === UnsupportedTaskReason.Assignee ? personNotReadYet : taskReasons[reason]} heading={unshownHeadings.tasks} remedy={taskRemedy} />;

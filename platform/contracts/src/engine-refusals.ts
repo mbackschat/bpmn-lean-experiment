@@ -1,8 +1,8 @@
 import { readOwn, requireExactKeys, requireNonemptyString, requireObject } from "./decoder-primitives.js";
 import { CompletionRefusalReason } from "./work-tasks.js";
 
-/** The reasons of a refused completion that anything else the engine refuses can have as well; the two others speak of the task that was completed. */
-export type EngineRefusalReason = Exclude<CompletionRefusalReason, CompletionRefusalReason.TaskNotOpen | CompletionRefusalReason.EntriesExpected>;
+/** The reasons of a refused completion that anything else the engine refuses can have as well; the three others speak of the task that was completed. */
+export type EngineRefusalReason = Exclude<CompletionRefusalReason, CompletionRefusalReason.TaskNotOpen | CompletionRefusalReason.EntriesExpected | CompletionRefusalReason.EndsWithOutputs>;
 
 /**
  * Why the engine refused what it was sent, which then did nothing. Without a `reason` the model cannot take what was sent, or cannot

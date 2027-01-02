@@ -1,11 +1,14 @@
 import { endWhenHung } from "@bpmn-lean/platform-engine-gateway";
+import { writeStartLine } from "@bpmn-lean/platform-failure-log";
 
 import { createRecoveryWorker } from "./composition.js";
 import { readRecoveryWorkerConfig } from "./config.js";
 import { reportRecoveryWorkerFailure } from "./runtime.js";
 
 async function run(): Promise<void> {
-  const runtime = await createRecoveryWorker(readRecoveryWorkerConfig());
+  const config = readRecoveryWorkerConfig();
+  writeStartLine("recoveryWorker", process.env);
+  const runtime = await createRecoveryWorker(config);
   // At the shipped 30 s its leases have run out by the time it ends, so whoever comes next takes their items at once.
   endWhenHung({ name: "Recovery Worker", repeated: "What it had taken is taken again." });
   let shutdown: Promise<void> | null = null;

@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { IncidentAuditEventFactory, IncidentAuditSearchService, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { decodePublicIncidentSnapshot, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncidentSnapshot, incidentAuditSubjectColumns, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import {
   BpmnEngineGateway,
@@ -124,25 +124,28 @@ for (const kind of ["retryIncident", "cancelIncidentProcess"] as const) {
   test(`of two operators on one generation the second ${kind} is rejected, also when the step has failed again before it arrives`, async () => {
     await withPlatform(async (platform) => {
       await platform.fail();
-      const second = Promise.withResolvers<void>();
-      const waiting = Promise.withResolvers<void>();
+      // Both are stored before either reaches the engine, the Retry first: none is taken once a cancellation is under way.
+      const holds = (["first", "second"] as const).map((actionId) => ({ actionId, came: Promise.withResolvers<void>(), goes: Promise.withResolvers<void>() }));
+      const [first, second] = holds as [typeof holds[number], typeof holds[number]];
       platform.intercept(async (request, submit) => {
-        if (request.stimulus.commandId === "second") {
-          waiting.resolve();
-          await second.promise;
-        }
+        const held = holds.find(({ actionId }) => actionId === request.stimulus.commandId)!;
+        held.came.resolve();
+        await held.goes.promise;
         return submit(request);
       });
+      const early = platform.act("first", retry(1));
+      await first.came.promise;
       const late = platform.act("second", kind === "retryIncident" ? retry(1) : cancel(1), { actorId: "other-operator" });
-      await waiting.promise;
-      assert.equal(await platform.act("first", retry(1)), "committed");
+      await second.came.promise;
+      first.goes.resolve();
+      assert.equal(await early, "committed");
       await platform.fail();
-      second.resolve();
+      second.goes.resolve();
       assert.equal(await late, "rejected");
       assert.deepEqual(await platform.openGenerations(), [2]);
       assert.deepEqual(await platform.recorded(), [
-        ["second", kind, 1, "reserved"],
         ["first", "retryIncident", 1, "reserved"],
+        ["second", kind, 1, "reserved"],
         ["first", "retryIncident", 1, "committed"],
         ["second", kind, 1, "rejected"],
       ]);
@@ -323,6 +326,7 @@ async function startPlatform(directory: string, source: Uint8Array) {
     const outbox = new IncidentActionAuditOutboxService(actions, { record: async (item) => { deliveries += held === undefined ? 0 : 1; return await audit.record(item); } });
     const aggregation = new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: (failure) => assert.fail(failure) });
     const mutations = new IncidentMutationService({
+      inPersonsTime: withoutPerson,
       reportFailure: (error) => { log({ route: "Incidents", method: "POST", path: "/api/v1/incidents", error }); },
       aggregation, repository: actions, gateway, outbox,
       auditEvents: new IncidentAuditEventFactory({

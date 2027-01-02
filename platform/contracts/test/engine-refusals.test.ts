@@ -8,9 +8,9 @@ test("a refusal has an outcome and a code, and a reason where one of a completio
     assert.deepEqual(decodeEngineRefusal(refusal, "refusal"), refusal);
   }
   for (const wrong of [undefined, null, "why", { outcome: "committed", code: null }, { outcome: "rejected", code: null, reason: "taskNotOpen" },
-    { outcome: "rejected", code: null, reason: "entriesExpected" }, { outcome: "rejected", code: null, reason: undefined }, { outcome: "rejected", code: "" },
+    { outcome: "rejected", code: null, reason: "entriesExpected" }, { outcome: "rolledBack", code: null, reason: "endsWithOutputs" }, { outcome: "rejected", code: null, reason: undefined }, { outcome: "rejected", code: "" },
     { outcome: "rejected" }, { outcome: "rejected", code: null, evidence: "private" }]) {
     assert.throws(() => decodeEngineRefusal(wrong, "refusal"), (error: unknown) => error instanceof TypeError && error.message.startsWith("refusal"));
   }
-  assert.deepEqual(Object.values(CompletionRefusalReason).filter((reason) => !isEngineRefusalReason(reason)), ["taskNotOpen", "entriesExpected"]);
+  assert.deepEqual(Object.values(CompletionRefusalReason).filter((reason) => !isEngineRefusalReason(reason)), ["taskNotOpen", "entriesExpected", "endsWithOutputs"]);
 });

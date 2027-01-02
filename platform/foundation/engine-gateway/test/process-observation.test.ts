@@ -24,6 +24,7 @@ import {
   decodeUntakenStepsReading, decodeWaitingStepsReading,
   decodePublicEffectIncident,
   decodePublicWorkTaskId,
+  withoutPerson,
 } from "@bpmn-lean/platform-contracts";
 import { engineInstanceTooLargeCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import type { MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
@@ -426,6 +427,7 @@ test("a deployment that serves no Messages answers correlated Messages as unavai
 test("a runtime whose engine host cannot be reached answers unavailable and tells its owner why", async () => {
   const told: unknown[] = [];
   const runtime = createBpmnEngineGatewayRuntime({
+    inPersonsTime: withoutPerson,
     ...limits, profileRelations,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "127.0.0.1:1", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "unreachable", temporalConnectTimeoutMs: 100,

@@ -254,10 +254,13 @@ async function executeQuery<Row extends PostgresqlRow>(
   };
 }
 
+/** As many connections one process may hold. */
+export const mostPostgresqlConnections = 64;
+
 function validateOptions(options: PostgresqlRuntimeOptions): void {
   validateNonemptyString(options, "connectionString");
   validateNonemptyString(options, "applicationName");
-  validateBoundedInteger(options, "maxConnections", 64);
+  validateBoundedInteger(options, "maxConnections", mostPostgresqlConnections);
   validateBoundedInteger(options, "connectionTimeoutMs", 2_147_483_647);
   validateBoundedInteger(options, "idleTimeoutMs", 2_147_483_647);
   validateBoundedInteger(options, "queryTimeoutMs", 2_147_483_647);

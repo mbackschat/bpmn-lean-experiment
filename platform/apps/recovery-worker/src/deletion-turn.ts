@@ -35,8 +35,9 @@ const endsEarlierMs = 1_000;
 const [leastLeftMs, mostLeftMs] = [1_000, 5_000] as const;
 /** How many of those that were held back may be picked again after one turn, which is more than are decided on in it. */
 const askedAgainAtOnce = 500;
-/** How long one that could not even be set aside is left out, as long as one that could waits at first, and how many of them at most. */
-const [leftOutForMs, leftOutAtMost] = [600_000, 10] as const;
+/** How long one that could not even be set aside is left out, as long as one that could waits at first. */
+const leftOutForMs = 600_000;
+const leftOutAtMost = 10;
 /** How many of a part that failed are tried together next. One that fails alone is left out. */
 const smallerPart = 10;
 /** How long the time is kept for which Temporal keeps an ended Run. */

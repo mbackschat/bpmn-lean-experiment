@@ -6,6 +6,8 @@ import {
   matchDefinitionSchedulesPath,
   PublicApiErrorCode,
   reportInternalFailure,
+  unansweredRetrySeconds,
+  undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionSchedule as PublicDefinitionSchedule,
@@ -22,6 +24,7 @@ import {
   DefinitionScheduleConflictError,
   DefinitionScheduleNotInForceError,
   DefinitionScheduleState,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleValidationError,
   definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
@@ -134,6 +137,22 @@ function conflictWords({ conflict, scheduleId }: DefinitionScheduleConflictError
   }
 }
 
+/**
+ * What whoever sent a request is told that the engine did not answer: of a wish that is stored, that its end is open, and of one that is not, that nothing
+ * was planned. A reading of planned starts says nothing of changes, since it takes up what is open of them.
+ */
+function unansweredResponse(method: string, isOfDates: boolean, { record }: DefinitionScheduleUnansweredError): Response {
+  if (record !== null && method !== "GET") {
+    const open = record.state === DefinitionScheduleState.Cancelling
+      ? `The cancellation of the planned start "${record.reference.scheduleId}" is stored, but the engine has not answered yet, so the start may still begin its instance at its date. Cancel it again in a moment: that tells how it stands, and does nothing twice.`
+      : `The planned start "${record.reference.scheduleId}" is stored, but the engine has not answered yet, so nobody can say whether the engine has it. Do not count on its date until it is told as scheduled. Send the same request again in a moment, with the same ID and date: it tells how it stands, and plans nothing twice.`;
+    return errorResponse(503, PublicApiErrorCode.StartUndecided, open, { "retry-after": String(undecidedStartRetrySeconds) });
+  }
+  const what = method !== "GET" ? "nobody can say whether it has this date. Nothing was planned by this request. Try again in a moment, with the same ID."
+    : isOfDates ? "the dates cannot be told. Nothing was changed. Try again in a moment." : "nobody can say how what is planned stands. Try again in a moment.";
+  return errorResponse(503, PublicApiErrorCode.EngineUnanswered, `The engine does not answer at the moment, so ${what}`, { "retry-after": String(unansweredRetrySeconds) });
+}
+
 /** Fetch-compatible definition scheduling boundary with no Temporal representation. */
 export class DefinitionScheduleHttpRoutes {
   readonly #schedules: ScheduleOperations;
@@ -175,11 +194,11 @@ export class DefinitionScheduleHttpRoutes {
     try {
       return await this.#handleRoute(route, request, url);
     } catch (error: unknown) {
-      return this.#errorResponse(request, error);
+      return this.#errorResponse(request, route, error);
     }
   }
 
-  #errorResponse(request: Request, error: unknown): Response {
+  #errorResponse(request: Request, route: DefinitionScheduleRoute, error: unknown): Response {
     if (error instanceof HttpRequestFailure) {
       return errorResponse(error.status, error.code, error.message);
     }
@@ -198,12 +217,12 @@ export class DefinitionScheduleHttpRoutes {
     if (error instanceof DefinitionScheduleValidationError) {
       return errorResponse(422, PublicApiErrorCode.InvalidRequest, error.message);
     }
-    reportInternalFailure(
-      this.#reportInternalFailure,
-      "DefinitionScheduleHttpRoutes",
-      request,
-      error instanceof StartKeptBackError ? error.cause : error,
-    );
+    const report = (failure: unknown): void => { reportInternalFailure(this.#reportInternalFailure, "DefinitionScheduleHttpRoutes", request, failure); };
+    if (error instanceof DefinitionScheduleUnansweredError) {
+      if (error.cause !== undefined) report(error.cause);
+      return unansweredResponse(request.method, route.kind === DefinitionScheduleRouteKind.Occurrences, error);
+    }
+    report(error instanceof StartKeptBackError ? error.cause : error);
     return error instanceof StartKeptBackError
       ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error))
       : internalFailure(error);

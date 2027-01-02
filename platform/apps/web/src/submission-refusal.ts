@@ -7,6 +7,7 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, readonly number[]
   notFound: [404],
   methodNotAllowed: [405],
   completionUnderway: [409],
+  cancelUnderway: [409],
   conflict: [409],
   instanceDeleted: [410],
   versionNotRestorable: [409],
