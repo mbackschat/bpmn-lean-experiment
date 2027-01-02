@@ -530,14 +530,14 @@ Drop each of these seven that the answer names with `DROP INDEX CONCURRENTLY`, a
 
 A database from before migration 0052 lacks the column of the last two, so these two statements fail there. The update builds both, and if that takes too long, it ends at migration 0060 with all before it carried out. An update that ended there goes on the same way: run the statements, now with the platform stopped, and then the update again.
 
-### Messages sent by their names
+### Messages and Signals sent by their names
 
-With migration 0061 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). The migration adds one empty table with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
+With migration 0061 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). An operator or a program of the operations group can send a Signal to everybody who waits for it ([`PUT /api/v1/signals/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#signals-sent-by-their-names)). The migration adds one empty table for both with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
 
-- A Message that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
-- The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages whose sending told no answer.
-- The table grows by one row for each Message and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages and of variables, business keys and who sent them, and no value.
-- The service failures in the log have one more family, `sentMessage`.
+- A Message or a Signal that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
+- The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages and Signals whose sending told no answer.
+- The table grows by one row for each Message and Signal and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages, Signals and variables, business keys and who sent them, and no value.
+- The service failures in the log have two more families, `sentMessage` and `sentSignal`.
 
 ### Deploying and planning need the operations group
 
@@ -573,6 +573,16 @@ A model whose start Event has `camunda:initiator="starter"` now finds [the name 
 A shared server can now take from a web server in front of it who sends each request, so that people work under their own names. The [sign-in guide](../../../docs/SIGN-IN-GUIDE.md) says how to set that up, how to check it, and in which order an installation changes to it. No migration belongs to it.
 
 - **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
+
+### How long ended instances are kept
+
+The page of each version now says how long its model lets [ended instances](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names) be kept. Nothing is deleted yet. Migration 0063 belongs to it. It adds one table about the stored versions and changes no other. Stop all servers and recovery Workers, as always.
+
+- **Ask everybody to reload the pages that are still open from before the update.** Such a page cannot read the answer to a deployment any more. It shows an error although the version is stored, and whoever tries again has two versions.
+- The recovery Workers read the file of every stored version once after the update. Until then the page says that nobody has read it yet. It goes on saying that the files cannot be read where the engine refuses them as it is set up now; those are tried again once a day.
+- **Look at the versions whose page says that their days were not understood.** They were accepted under the profile `bpmn-2.0.2` with a value such as `P1Y`. Write whole days into the file, such as `P365D`, and deploy it again, so that new instances have days. Those of the old version will stay.
+- **Look at the versions with days too,** above all at `0`, which means that an instance may go as soon as it has ended, and at 180, which many models carry only because CIB Seven demands a value. The days of a stored version cannot be changed later: another number needs a new version, and the instances of the old one keep theirs.
+- The answers to a deployment and of `GET /api/v1/definitions/{processId}/versions/{version}/notices` have the new field `historyDays`, and the notices `reader.historyDaysNotUnderstood`, `reader.historyDaysNameNotRead` and `reader.historyDaysOfOtherProcess` are new. A program that refuses what it does not know has to learn them first.
 
 ## Tests
 

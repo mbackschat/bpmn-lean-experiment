@@ -17,6 +17,8 @@ import {
   DefinitionsRecoveryFamily,
   PostgresqlConfirmedRegistrationRecoveryStep,
   PostgresqlEngineRegistrationRecoveryStep,
+  MissingHistoryDays,
+  PostgresqlHistoryDaysRecoveryStep,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRecoveryStep,
@@ -51,12 +53,15 @@ import {
   InstanceSearchService,
   EngineRetention,
   SentMessageRecovery,
+  SentSignalRecovery,
+  stepOfEveryKind,
   takingUp,
   enginePopulationLines,
   PostgresqlEnginePopulationRepository,
   PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
   PostgresqlSentMessageRepository,
+  PostgresqlSentSignalRepository,
   PostgresqlInstanceHistory,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
@@ -343,9 +348,11 @@ function createDomainRecoveryBindings(
     reportDamaged: (failure) => reportFailure(RecoveryWorkerFamily.OperateInstanceSearch, failure),
     takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
-  const sentMessages = new SentMessageRecovery({
-    repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention: new EngineRetention(engine.processOperations),
-  });
+  const retention = new EngineRetention(engine.processOperations);
+  const sentCommands = [
+    new SentMessageRecovery({ repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention }),
+    new SentSignalRecovery({ repository: new PostgresqlSentSignalRepository(database), sender: engine.signals, retention }),
+  ];
   const instanceLook = new InstanceLookService({
     repository: new PostgresqlInstanceLookRepository(database),
     ...listRequests.look,
@@ -379,6 +386,10 @@ function createDomainRecoveryBindings(
     defaultWish: TimerStartWish.Held,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
   }));
+  const historyDays = new PostgresqlHistoryDaysRecoveryStep({ runtime: database, artifacts, compiler: engine.gateway });
+  const missingHistoryDays = new MissingHistoryDays({
+    runtime: database, now: () => performance.now(), reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsHistoryDays, error),
+  });
   const directStart = new PostgresqlDirectStartRecoveryStep({
     runtime: database,
     host: directStartHost,
@@ -489,6 +500,19 @@ function createDomainRecoveryBindings(
       config.candidateLimit,
       timerStarts.neededBy.bind(timerStarts),
     ),
+    definitionsBinding(
+      RecoveryWorkerFamily.DefinitionsHistoryDays,
+      DefinitionsRecoveryFamily.HistoryDays,
+      {
+        listCandidateKeys: async (family, limit) => {
+          await missingHistoryDays.addWhenDue();
+          return await definitionsCandidates.listCandidateKeys(family, limit);
+        },
+      },
+      historyDays.prepare.bind(historyDays),
+      config.candidateLimit,
+      null,
+    ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
       neededBy: null,
@@ -542,7 +566,7 @@ function createDomainRecoveryBindings(
         OperatePostgresqlRecoveryFamily.SentMessages,
         config.candidateLimit,
       ),
-      handle: async (_lease, context) => await handleStepOfMany(sentMessages, context),
+      handle: async (_lease, context) => await handleStepOfMany({ step: async (deadlineEpochMs) => await stepOfEveryKind(sentCommands, deadlineEpochMs) }, context),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,
@@ -604,7 +628,7 @@ function createDomainRecoveryBindings(
 function definitionsBinding(
   family: RecoveryWorkerFamily,
   sourceFamily: DefinitionsRecoveryFamily,
-  source: PostgresqlDefinitionsRecoveryCandidateSource,
+  source: Pick<PostgresqlDefinitionsRecoveryCandidateSource, "listCandidateKeys">,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
   neededBy: RecoveryFamilyBinding["neededBy"],

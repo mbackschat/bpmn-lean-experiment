@@ -1,13 +1,21 @@
-import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
-import { readOwn, requireArray, requireExactKeys, requireListKeys, requireNonemptyString, requireNullableNonemptyString, requireObject, requireString } from "./decoder-primitives.js";
+import { readOwn, requireExactKeys, requireNonemptyString, requireObject, requireString } from "./decoder-primitives.js";
 import type { UnnamedEntries } from "./decoder-primitives.js";
-import { InvalidBusinessKeyError, requireBusinessKey, requireVariableBindings } from "./definition-start-command.js";
-import { LegacyPublicApiErrorCodes, PublicApiErrorCode } from "./definitions.js";
+import { InvalidBusinessKeyError, requireBusinessKey } from "./definition-start-command.js";
 import { decodeEngineRefusal } from "./engine-refusals.js";
 import type { EngineRefusal } from "./engine-refusals.js";
 import type { VariableBinding } from "./execution-publications.js";
+import {
+  decodeMessageInstance, decodeSentHead, decodeSentPage, isFinalSendResult, isSendText, refusedSend, requireSendBindings, requireSendMembers, requireSendName, sendAgainSeconds, sendPaths,
+} from "./sent-commands.js";
+import type { MessageInstance, OpenSendResult, SentPlace } from "./sent-commands.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
+
+export {
+  InvalidSendRequestError as InvalidSendMessageRequestError, SendApiErrorCodes as SentMessageApiErrorCodes, listedNameLength as listedMessageNameLength,
+  maximumSendIdentifierLength as maximumMessageCommandIdLength, sendAgainSeconds as sentMessageRetrySeconds, sentPageSize as sentMessagesPageSize,
+} from "./sent-commands.js";
+export type { SentPlace as SentMessagePlace } from "./sent-commands.js";
 
 /**
  * Whom a Message may reach. `waiting`: an instance that waits for it. `start`: a process that begins with it, which looks at no waiting
@@ -39,12 +47,6 @@ export type SendMessageRequest = Readonly<{
 /** The most bytes of a request. */
 export const sendMessageRequestByteLimit = 64 * 1_024;
 
-/** How many characters the identifier of a sent Message has at most. */
-export const maximumMessageCommandIdLength = 255;
-
-/** The instance that waited or was started, and the one that no other called, which has a page of its own, `null` where the engine did not tell it in time. */
-export type MessageInstance = Readonly<{ processInstanceId: string; hostingProcessInstanceId: string | null }>;
-
 /**
  * What became of a Message. Nothing changed in an instance under any kind but `delivered`, `started`, `undecided` and
  * `mayHaveBeenDelivered`.
@@ -65,12 +67,9 @@ export type MessageResult =
   | Readonly<{ kind: "instanceSilent" | "mayHaveBeenDelivered"; instance: MessageInstance | null }>
   | Readonly<{ kind: "refused"; instance: MessageInstance | null; refusal: EngineRefusal }>
   | Readonly<{ kind: "engineUnable"; code: string }>
-  // Those after which the same request is sent again stand apart, so that the type of the final ones can leave them out.
-  | Readonly<{ kind: "undecided" }>
-  | Readonly<{ kind: "notTaken" | "operatorNeeded"; code: string }>;
+  | OpenSendResult;
 
-/** A result after which the same request is never sent again: it is answered with this for as long as the platform keeps it. */
-export type FinalMessageResult = Exclude<MessageResult, { kind: "undecided" | "notTaken" | "operatorNeeded" }>;
+export type FinalMessageResult = Exclude<MessageResult, OpenSendResult>;
 
 /** The answer to a sent Message and to the question for it, under every status that `sentMessageAnswer` gives. `sentAt` is when the platform first took it. */
 export type SentMessage = Readonly<{
@@ -81,23 +80,11 @@ export type SentMessage = Readonly<{
   result: MessageResult;
 }>;
 
-/** A Message's place among those sent last, which the next page goes on from. */
-export type SentMessagePlace = Readonly<Pick<SentMessage, "sentAt" | "commandId">>;
-
 /** One of the Messages sent last, with the person who sent it. Of a name that is longer than `listedMessageNameLength` characters only these are given, and "\u2026". One without an answer is `undecided`. */
 export type ListedMessage = SentMessage & Readonly<{ sentBy: string; businessKey: string | null }>;
 
 /** The Messages sent last, the last one first. `unnamed` counts those of this page whose record cannot be read, and `next` is `null` where no older ones are. */
-export type PublicSentMessages = Readonly<{ messages: readonly ListedMessage[]; next: SentMessagePlace | null }> & UnnamedEntries;
-
-export const sentMessagesPageSize = 50;
-export const listedMessageNameLength = 200;
-
-/** Besides the ordinary codes: `conflict` for an identifier that belongs to another Message or person, `forbidden` for a person who may not send this. */
-export const SentMessageApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.Forbidden] as const;
-
-/** The pause before the same request is sent again, in seconds: the `Retry-After` of an answer that names one. */
-export const sentMessageRetrySeconds = 5;
+export type PublicSentMessages = Readonly<{ messages: readonly ListedMessage[]; next: SentPlace | null }> & UnnamedEntries;
 
 /**
  * The HTTP status of a Message's answer, whose body is a `SentMessage` under each of them. Only a Message that did something has one of
@@ -120,7 +107,7 @@ export function sentMessageAnswer(result: MessageResult): Readonly<{ status: 200
       return { status: 422 };
     case "undecided":
     case "notTaken":
-      return { status: 503, retryAfterSeconds: sentMessageRetrySeconds };
+      return { status: 503, retryAfterSeconds: sendAgainSeconds };
     case "operatorNeeded":
     case "mayHaveBeenDelivered":
       return { status: 503 };
@@ -128,12 +115,7 @@ export function sentMessageAnswer(result: MessageResult): Readonly<{ status: 200
 }
 
 export function isFinalMessageResult(result: MessageResult): result is FinalMessageResult {
-  return result.kind !== "undecided" && result.kind !== "notTaken" && result.kind !== "operatorNeeded";
-}
-
-/** A request that nothing was sent for. Its message is a sentence for whoever wrote the sender, and quotes no value. */
-export class InvalidSendMessageRequestError extends TypeError {
-  override readonly name = "InvalidSendMessageRequestError";
+  return isFinalSendResult<FinalMessageResult>(result);
 }
 
 const members = ["name", "receivers", "businessKey", "processInstanceId", "match", "matchLocal", "variables"];
@@ -153,35 +135,32 @@ const cibMembers: Readonly<Record<string, string>> = {
   variablesInResultEnabled: "The platform has no such member: leave it out, and read the variables on the page of the instance.",
 };
 
-/** Reads a request as it was given. What it refuses, `InvalidSendMessageRequestError` tells in a sentence. */
+/** Reads a request as it was given. What it refuses, `InvalidSendRequestError` tells in a sentence. */
 export function decodeSendMessageRequest(value: unknown): SendMessageRequest {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw refusedRequest("The body must be one JSON object.");
-  for (const key of Object.keys(value)) {
-    if (members.includes(key)) continue;
-    const { [key]: instead } = Object.hasOwn(cibMembers, key) ? cibMembers : {};
-    throw refusedRequest(`The member "${key.slice(0, 100)}" is not known. ${instead ?? `A Message takes the members ${JSON.stringify(members)}.`}`);
-  }
-  const request = value as Readonly<Record<string, unknown>>;
+  const request = requireSendMembers(value, "Message", members, cibMembers);
   const given = (member: string): boolean => Object.hasOwn(request, member);
-  const { name, receivers } = request;
-  if (!isNameable(name)) throw refusedRequest('"name" must be the name of the Message, as the model gives it.');
-  if (!isReceivers(receivers)) throw refusedRequest('"receivers" must be "waitingOrStart", "waiting" or "start".');
+  const { receivers } = request;
+  const name = requireSendName(request.name, "Message");
+  if (!isReceivers(receivers)) throw refusedSend('"receivers" must be "waitingOrStart", "waiting" or "start".');
   const businessKey = given("businessKey") ? { businessKey: readBusinessKey(request.businessKey) } : {};
   if (given("processInstanceId")) {
-    if (!isText(request.processInstanceId)) throw refusedRequest('"processInstanceId" must be the identifier of an instance.');
-    if (receivers !== "waiting") throw refusedRequest('"processInstanceId" is taken only where "receivers" is "waiting", so that no process starts in place of that instance.');
+    if (!isSendText(request.processInstanceId)) throw refusedSend('"processInstanceId" must be the identifier of an instance.');
+    if (receivers !== "waiting") throw refusedSend('"processInstanceId" is taken only where "receivers" is "waiting", so that no process starts in place of that instance.');
   }
   const lists: Record<string, readonly VariableBinding[]> = {};
   for (const member of ["match", "matchLocal", "variables"] as const) {
     if (!given(member)) continue;
     const isMatched = member !== "variables";
-    if (isMatched && receivers === "start") throw refusedRequest(`"${member}" is not taken where "receivers" is "start": it looks for an instance that waits.`);
-    lists[member] = bindings(member, request[member], isMatched);
+    if (isMatched && receivers === "start") throw refusedSend(`"${member}" is not taken where "receivers" is "start": it looks for an instance that waits.`);
+    const list = requireSendBindings(member, request[member]);
+    const texts = isMatched ? list.findIndex(({ value: { kind } }) => kind === "stringList") : -1;
+    if (texts >= 0) throw refusedSend(`${member}[${texts}] is a list of texts, by which no instance is found. Match on a text, a whole number, yes or no, or nothing.`);
+    lists[member] = list;
   }
   return {
     name, receivers,
     ...businessKey,
-    ...isText(request.processInstanceId) ? { processInstanceId: request.processInstanceId } : {},
+    ...isSendText(request.processInstanceId) ? { processInstanceId: request.processInstanceId } : {},
     ...lists,
   };
 }
@@ -200,19 +179,12 @@ export function decodeSentMessage(value: unknown): SentMessage {
 
 export function decodePublicSentMessages(value: unknown): PublicSentMessages {
   const label = "the sent Messages";
-  requireObject(value, label);
-  const unnamed = requireListKeys(value, label, ["messages", "next"]);
-  const messages = requireArray(readOwn(value, "messages"), `${label}.messages`).map((each, index): ListedMessage => {
-    const one = `${label}.messages[${index}]`;
-    requireObject(each, one);
+  const { listed, ...rest } = decodeSentPage(value, label, "messages", (each, one): ListedMessage => {
     requireExactKeys(each, one, [...messageMembers, "businessKey", "sentBy"]);
     const businessKey = readOwn(each, "businessKey");
     return { ...readMessage(each, one), sentBy: requireNonemptyString(readOwn(each, "sentBy"), `${one}.sentBy`), businessKey: businessKey === null ? null : requireString(businessKey, `${one}.businessKey`) };
   });
-  if (messages.length + (unnamed.unnamed ?? 0) > sentMessagesPageSize) throw new UndecodableValueError(`${label} are more than a page holds`);
-  if (messages.some(({ sentAt }, index) => index > 0 && messages[index - 1]!.sentAt < sentAt)) throw new UndecodableValueError(`${label} must begin with the one sent last`);
-  const next = readOwn(value, "next");
-  return { messages, ...unnamed, next: next === null ? null : decodePlace(next, `${label}.next`) };
+  return { messages: listed, ...rest };
 }
 
 const messageMembers = ["commandId", "name", "receivers", "result", "sentAt"];
@@ -220,13 +192,7 @@ const messageMembers = ["commandId", "name", "receivers", "result", "sentAt"];
 function readMessage(value: object, label: string): SentMessage {
   const receivers = readOwn(value, "receivers");
   if (!isReceivers(receivers)) throw new UndecodableValueError(`${label}.receivers is not public`);
-  return {
-    commandId: requireNonemptyString(readOwn(value, "commandId"), `${label}.commandId`),
-    sentAt: decodeCanonicalUtcInstant(readOwn(value, "sentAt"), `${label}.sentAt`),
-    name: requireNonemptyString(readOwn(value, "name"), `${label}.name`),
-    receivers,
-    result: decodeMessageResult(readOwn(value, "result")),
-  };
+  return { ...decodeSentHead(value, label), receivers, result: decodeMessageResult(readOwn(value, "result")) };
 }
 
 export function decodeMessageResult(value: unknown): MessageResult {
@@ -234,7 +200,7 @@ export function decodeMessageResult(value: unknown): MessageResult {
   requireObject(value, label);
   const kind = readOwn(value, "kind");
   const exactly = (...keys: readonly string[]): void => { requireExactKeys(value, label, ["kind", ...keys]); };
-  const instance = (): MessageInstance => decodeInstance(readOwn(value, "instance"), `${label}.instance`);
+  const instance = (): MessageInstance => decodeMessageInstance(readOwn(value, "instance"), `${label}.instance`);
   const instanceOrNone = (): MessageInstance | null => readOwn(value, "instance") === null ? null : instance();
   switch (kind) {
     case "delivered":
@@ -270,97 +236,17 @@ export function decodeMessageResult(value: unknown): MessageResult {
   }
 }
 
-function decodePlace(value: unknown, label: string): SentMessagePlace {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["commandId", "sentAt"]);
-  return { sentAt: decodeCanonicalUtcInstant(readOwn(value, "sentAt"), `${label}.sentAt`), commandId: requireNonemptyString(readOwn(value, "commandId"), `${label}.commandId`) };
-}
-
-const sentMessagesRoute = "/api/v1/messages";
-
-/** The address of the Messages sent last, or of those before the place that a page named as its `next`. */
-export function sentMessagesPath(before?: SentMessagePlace): string {
-  return before === undefined ? sentMessagesRoute : `${sentMessagesRoute}?before=${encodeURIComponent(before.sentAt)},${encodeURIComponent(before.commandId)}`;
-}
-
-/** `null` for another address. Any query but one place is an `InvalidSendMessageRequestError`. */
-export function matchSentMessagesPath(pathname: string, search: string): Readonly<{ before: SentMessagePlace | null }> | null {
-  if (pathname !== sentMessagesRoute) return null;
-  if (search === "") return { before: null };
-  const [, sentAt, commandId] = /^\?before=([^,&]*),([^,&]*)$/u.exec(search) ?? [];
-  try {
-    return { before: { sentAt: decodeCanonicalUtcInstant(decodeURIComponent(sentAt ?? ""), "before"), commandId: requireCommandId(decodeURIComponent(commandId ?? "")) } };
-  } catch {
-    throw refusedRequest('The list takes "before" alone, with the time and the identifier that a page named as its "next".');
-  }
-}
-
-const sentMessageRoute = /^\/api\/v1\/messages\/([^/]*)$/u;
-
-/** The address of the one Message that `commandId` names: a `PUT` sends it, and a `GET` asks what became of it. */
-export function sentMessagePath(commandId: string): string {
-  return `/api/v1/messages/${encodeURIComponent(requireCommandId(commandId))}`;
-}
-
-export function matchSentMessagePath(pathname: string): Readonly<{ commandId: string }> | null {
-  const match = sentMessageRoute.exec(pathname);
-  if (match === null) return null;
-  try {
-    return { commandId: requireCommandId(decodeURIComponent(match[1] ?? "")) };
-  } catch (cause: unknown) {
-    throw cause instanceof InvalidSendMessageRequestError ? cause : refusedRequest("The identifier in the address is no valid URI encoding.");
-  }
-}
-
-function requireCommandId(value: string): string {
-  if (!isNameable(value) || [...value].length > maximumMessageCommandIdLength) {
-    throw refusedRequest(`The identifier in the address must have 1 to ${maximumMessageCommandIdLength} characters, none of them NUL. Choose another one.`);
-  }
-  return value;
-}
-
-function bindings(member: string, value: unknown, isMatched: boolean): readonly VariableBinding[] {
-  try {
-    requireVariableBindings(value, member);
-  } catch (error: unknown) {
-    if (!(error instanceof UndecodableValueError)) throw error;
-    throw refusedRequest(`"${member}" must be a list of names and values in the strictly ascending order of the names: ${error.message}.`);
-  }
-  const list = isMatched ? value.findIndex((binding) => binding.value.kind === "stringList") : -1;
-  if (list >= 0) throw refusedRequest(`${member}[${list}] is a list of texts, by which no instance is found. Match on a text, a whole number, yes or no, or nothing.`);
-  return value;
-}
-
-function decodeInstance(value: unknown, label: string): MessageInstance {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["hostingProcessInstanceId", "processInstanceId"]);
-  return {
-    processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
-    hostingProcessInstanceId: requireNullableNonemptyString(readOwn(value, "hostingProcessInstanceId"), `${label}.hostingProcessInstanceId`),
-  };
-}
-
 function isReceivers(value: unknown): value is MessageReceivers {
   return messageReceivers.some((each) => each === value);
-}
-
-function isText(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.isWellFormed();
-}
-
-/** No model names a Message with a NUL, and no number of a payment has one. */
-function isNameable(value: unknown): value is string {
-  return isText(value) && !value.includes("\0");
 }
 
 function readBusinessKey(value: unknown): string {
   try {
     return requireBusinessKey(value);
   } catch (error: unknown) {
-    throw error instanceof InvalidBusinessKeyError ? refusedRequest(error.message) : error;
+    throw error instanceof InvalidBusinessKeyError ? refusedSend(error.message) : error;
   }
 }
 
-function refusedRequest(sentence: string): InvalidSendMessageRequestError {
-  return new InvalidSendMessageRequestError(sentence);
-}
+/** The address of the Messages sent last, or of those before the place that a page named as its `next`, and that of the one that an identifier names: a `PUT` sends it, and a `GET` asks what became of it. */
+export const { list: sentMessagesPath, matchList: matchSentMessagesPath, one: sentMessagePath, matchOne: matchSentMessagePath } = sendPaths("/api/v1/messages");

@@ -1,15 +1,13 @@
 /** The page Operations, Messages: what one press sends, who may send to whom, what is told, and the list of the Messages sent last. */
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { ListedMessage, MessageResult, PublicSentMessages, SendMessageRequest, SentMessage, SentMessagePlace } from "@bpmn-lean/platform-contracts";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createElement, isValidElement } from "react";
+import { createElement } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build } from "vite";
 
 import { DefinitionApiError } from "../src/definitions-api.ts";
 import { noEntries } from "../src/message-entries.ts";
@@ -19,10 +17,10 @@ import { createQueryClient } from "../src/query-client.ts";
 import { MessageUnansweredError } from "../src/sent-messages-api.ts";
 import { useMessageForm } from "../src/use-message-form.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
+import { loadPart, propsOf } from "./page-part.ts";
 
 type PanelProps = Parameters<typeof import("../src/messages-panel.tsx").MessagesPanel>[0];
 type ListProps = Parameters<typeof import("../src/sent-messages-list.tsx").SentMessagesList>[0];
-const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit", "@tanstack/react-query", "@tanstack/react-router"] as const;
 const { MessagesPanel } = await loadPart<{ MessagesPanel: ComponentType<PanelProps> }>("messages-panel.tsx");
 const { SentMessagesList } = await loadPart<{ SentMessagesList: ComponentType<ListProps> }>("sent-messages-list.tsx");
 
@@ -304,26 +302,3 @@ test("an empty list says so, and a person who is no operator any more is asked f
   assert.ok(list.text().includes("Only the operations group sees which Messages were sent."));
   assert.equal(again, 1);
 });
-
-function propsOf(node: ReactNode): readonly object[] {
-  return Array.isArray(node) ? node.flatMap(propsOf) : isValidElement<Readonly<{ children?: ReactNode }>>(node) ? [node.props, ...propsOf(node.props.children)] : [];
-}
-
-async function loadPart<Part>(file: string): Promise<Part> {
-  const built = await build({
-    configFile: false, logLevel: "silent",
-    build: {
-      minify: false, ssr: fileURLToPath(new URL(`../src/${file}`, import.meta.url)), target: "esnext", write: false,
-      rollupOptions: { external: (id) => id.endsWith("/definitions-api.ts") || dependencies.includes(id as typeof dependencies[number]) },
-    },
-  });
-  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected build result of the page's part.");
-  const chunk = built.output.find((entry) => entry.type === "chunk");
-  if (chunk === undefined) throw new Error("The bundle of the page's part is missing.");
-  // The part knows an error of the platform by its class, which is this test's own one only if both take it from the source.
-  let runnable = chunk.code.replaceAll(/["'][^"'\n]*\/definitions-api\.ts["']/gu, JSON.stringify(import.meta.resolve("../src/definitions-api.ts")));
-  for (const dependency of dependencies) for (const quote of ["'", '"']) {
-    runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
-  }
-  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Part;
-}

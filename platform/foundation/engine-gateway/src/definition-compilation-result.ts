@@ -25,6 +25,7 @@ export function platformCompilationResult(result: EngineDeployableCompilation): 
         source: platformSource(result.source),
         diagnostics: [],
         notices: [...result.notices, ...contentNotices(result)],
+        historyDays: result.historyTimeToLive,
         definition: platformIdentity(result.definition),
         startCapabilities: mapped.capabilities,
         timerStartSchedule: timerStartSchedule(result.capabilities),

@@ -16,8 +16,8 @@ import type {
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
-import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess, PublicMessageName } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess, PublicMessageName, VersionHistoryDays } from "@bpmn-lean/platform-contracts";
 import type { RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
@@ -34,6 +34,7 @@ import {
 import type {
   DecisionElsewhere,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   DefinitionDeploymentRequest,
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
@@ -53,7 +54,7 @@ import {
   equalSourceOverlayIdentity,
 } from "./definition-values.js";
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
-import { readRetainedDecisionFile, readRetainedDefinitionArtifacts, readRetainedSourceBytes } from "./definition-artifacts.js";
+import { readRetainedDecisionFile, readRetainedDefinition, readRetainedDefinitionArtifacts, readRetainedSourceBytes } from "./definition-artifacts.js";
 import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
 import { readCalledDefinition, readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
@@ -100,7 +101,7 @@ type HumanTaskCatalogProjector = Readonly<{
 export class DefinitionDeploymentService {
   readonly #compiler: DefinitionCompiler & DefinitionVersionRegistrar;
   readonly #artifacts: ExactArtifactStore;
-  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository;
+  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository & DefinitionHistoryDaysRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
   readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
@@ -113,7 +114,7 @@ export class DefinitionDeploymentService {
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
     artifacts: ExactArtifactStore,
-    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository,
+    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository & DefinitionHistoryDaysRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
     timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
@@ -236,7 +237,7 @@ export class DefinitionDeploymentService {
         let definition: DefinitionMetadata | null = null;
         if (plan.restore !== null) {
           const place = { processId, version: plan.restore };
-          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore, timerStart, processes) ?? await this.#repository.get(place);
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore, timerStart, processes, compilation.historyDays) ?? await this.#repository.get(place);
           // Stored under that number already, by a request whose answer was lost or by another server: it is answered again.
           if (definition === null || !sameContent(contentOf(definition, await this.#repository.decisionFiles(place)), content)) {
             if (asVersion !== null) throw new DefinitionNotRestorableError(place);
@@ -244,11 +245,11 @@ export class DefinitionDeploymentService {
           }
         }
         while (definition === null && unrecorded !== null) {
-          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded, timerStart, processes);
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded, timerStart, processes, compilation.historyDays);
           // Another server took the number in the meantime.
           if (definition === null) unrecorded = await unrecordedAfter(unrecorded);
         }
-        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart, processes);
+        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart, processes, compilation.historyDays);
         const { registration, registered } = await this.#registerStored(definition, beganEpochMs + this.#answeredByMs)
           .catch((error: unknown) => { throw withFailureOfCalled(error, pending, failures); });
         if (registration.state === "refused") {
@@ -263,6 +264,7 @@ export class DefinitionDeploymentService {
           diagnostics: [],
           notices: [...modelNotices(compilation), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut], ...callNotices(registered), ...heldBackNotices(processId, called, pending, registered)],
+          historyDays: compilation.historyDays,
           timerStart: followedTimer,
           callersBehind: await this.#callersBehind(processId, registered),
           definition: cloneDefinitionMetadata(definition),
@@ -406,24 +408,39 @@ export class DefinitionDeploymentService {
    * was deployed; `null` for a version not stored. All of them come from reading the files, so whether the engine still accepts
    * the version is not asked. `isRegisteredOtherwise` says that the engine holds it with another program than the files give now, so
    * that its instances need not do what the notices say. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
-   * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
+   * change of its reader, its profiles or its limits, and where a stored file is missing or damaged, which is reported: trying again does not
+   * change that, while a failure to answer is thrown. `historyDays` is told in each case. It is what the store has of the version, by
+   * which its ended instances are to go. Local mode keeps none and tells what the file says now.
    */
-  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; isRegisteredOtherwise?: true; messageNames?: readonly PublicMessageName[] }> | null> {
+  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; historyDays: VersionHistoryDays; isRegisteredOtherwise?: true; messageNames?: readonly PublicMessageName[] }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
-    const reading = await this.#readRetained(definition, definition.version);
-    if (reading === null) return { notices: null };
+    const stored = await this.#storedHistoryDays(reference);
+    const reading = await this.#readRetained(definition, definition.version).catch((error: unknown) => {
+      if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
+      this.#reportFailure(error);
+      return null;
+    });
+    const historyDays = stored ?? reading?.historyDays ?? { kind: "notRead" };
+    if (reading === null) return { notices: null, historyDays };
     const { messageNames } = reading;
-    return { notices: modelNotices(reading), ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(messageNames.length === 0 ? {} : { messageNames }) };
+    return { notices: modelNotices(reading), historyDays, ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(messageNames.length === 0 ? {} : { messageNames }) };
+  }
+
+  /** Damage in them keeps back none of the notices, and a version whose days nobody can tell is as one that nobody has read: its instances stay. */
+  async #storedHistoryDays(reference: DefinitionReference): Promise<VersionHistoryDays | null> {
+    try {
+      return await this.#repository.historyDays(reference);
+    } catch (error: unknown) {
+      if (!(error instanceof UndecodableValueError)) throw error;
+      this.#reportFailure(error);
+      return { kind: "notRead" };
+    }
   }
 
   /** What the engine tells of a stored version from its retained files, `null` where it cannot read them as it is set up now. */
   async #readRetained(definition: DefinitionMetadata, asRegistered?: number): Promise<DefinitionNoticesReading | null> {
-    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
-    const { semanticProfile, source } = definition;
-    return await this.#compiler.readDefinitionNotices({
-      bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
-    }, asRegistered);
+    return await readRetainedDefinition(this.#compiler, this.#artifacts, this.#repository, definition, asRegistered);
   }
 
   /** The processes of the file of a stored version, from the file itself. */

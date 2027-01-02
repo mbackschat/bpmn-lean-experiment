@@ -73,6 +73,17 @@ test("the notices of a source and its tasks are read whatever admission says, an
   assert.equal(await gateway().readDefinitionNotices(request(refused, "unknown")), null);
 });
 
+test("a compilation and the later reading tell the days of history that the engine read, whatever admission says of the value", async () => {
+  const request = (value: string, isExecutable = true) => ({ bytes: new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+id="D" targetNamespace="urn:t"><process id="P" isExecutable="${String(isExecutable)}" camunda:historyTimeToLive="${value}"><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`),
+  resources: [], sourceId: "s", semanticProfile: "days", expectedSha256: undefined });
+  const reading = new BpmnEngineGateway({ ...limits, host: testHost(), profileRelations: (profile) => profile === "days" ? ["CIB-AGR-0034"] : null });
+  const compiled = await reading.compileDefinition(request("P5D"));
+  assert.ok(compiled.status === DefinitionCompilationStatus.Accepted, JSON.stringify(compiled));
+  assert.deepEqual(compiled.historyDays, { kind: "days", days: 5 });
+  assert.deepEqual((await reading.readDefinitionNotices(request("P1Y", false)))?.historyDays, { kind: "notUnderstood", text: "P1Y" });
+});
+
 test("an accepted compilation carries the engine's notices, in order and unchanged", async () => {
   const compiled = await compileBpmnDefinition({
     bytes: await scenarioBytes("user-task-preserved-notation/process.bpmn"),

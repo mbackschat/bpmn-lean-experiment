@@ -234,9 +234,9 @@ if (baseUrl === undefined) {
     repository.allocateNext = async (...given) => {
       const definition = await allocate(...given);
       allocated.push(`${definition.processId}/${definition.version}`);
-      // Its names refer to the number, which PostgreSQL then lets nobody change.
-      await runtime.query({
-        text: "DELETE FROM bpmn_platform.definition_processes WHERE process_id = $1 AND version = 1", values: [Buffer.from("Damaged_Process", "utf8")],
+      // Its names and its days of history refer to the number, which PostgreSQL then lets nobody change.
+      for (const table of ["definition_processes", "definition_history_days"]) await runtime.query({
+        text: `DELETE FROM bpmn_platform.${table} WHERE process_id = $1 AND version = 1`, values: [Buffer.from("Damaged_Process", "utf8")],
       });
       await runtime.query({
         text: `
@@ -256,6 +256,7 @@ if (baseUrl === undefined) {
         source: { ...metadata(sourceId).source, id: sourceId },
         diagnostics: [],
         notices: [],
+        historyDays: { kind: "none" },
         timerStartSchedule: null,
         userTasks: [],
         resources: [],
@@ -496,6 +497,7 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.definition_engine_registrations,
         bpmn_platform.definition_engine_deployments,
         bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_history_days,
         bpmn_platform.definition_reached_processes,
         bpmn_platform.definition_newest_processes,
         bpmn_platform.definition_processes,

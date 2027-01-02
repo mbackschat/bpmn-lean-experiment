@@ -35,6 +35,7 @@ import {
 import type {
   DefinitionMetadata,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
@@ -410,14 +411,14 @@ function createFixture(
   initialVariableCalls: unknown[];
 }> {
   let repositoryGets = 0;
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository & DefinitionHistoryDaysRepository = {
     storedNumbers: async () => { throw new Error("deployment is outside this fixture"); },
     allocateAt: async () => { throw new Error("deployment is outside this fixture"); },
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
       throw new Error("deployment is outside this fixture");
     },
     listLatest: async () => [],
-    decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
+    decisionFiles: async () => [], historyDays: async () => null, decisionsElsewhere: async () => [], listVersions: async () => [],
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => true,
     ...noCalls,
@@ -533,6 +534,7 @@ function createFixture(
       source: { ...storedDefinition.source },
       diagnostics: [],
       notices: [],
+      historyDays: { kind: "none" },
       timerStartSchedule: null,
       userTasks: [],
       resources: [],

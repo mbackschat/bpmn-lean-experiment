@@ -105,9 +105,11 @@ import {
   SqliteEnginePopulationRepository,
   SqliteInstanceReleaseRepository,
   SqliteSentMessageRepository,
+  SqliteSentSignalRepository,
   EngineRetention,
   openAskedAfterMs,
   SentMessageRecovery,
+  SentSignalRecovery,
   SqliteInstanceSearchRepository,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
@@ -160,7 +162,7 @@ import { localStore } from "./local-store-damage.js";
 import { requireSoundLocalStores } from "./local-store-epochs.js";
 import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
-import { createSentMessageRoutes } from "./sent-messages.js";
+import { createSentCommandRoutes } from "./sent-commands.js";
 import { createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
@@ -179,7 +181,7 @@ import {
 } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
-/** How long one step for the Messages without an answer may take; it begins no question in the second half. */
+/** How long one step for the Messages or the Signals without an answer may take; it begins no question in the second half. */
 const messageStepMs = 20_000;
 /**
  * The shares of a request's time in which local mode reads on in a history, 20 of 30 seconds, and in which the engine may
@@ -214,7 +216,7 @@ export type PlatformServerCompositionOverrides = Readonly<{
   businessKeyRoundEveryMs?: number;
   /** How often local mode asks the engine for what it has not taken; `engineRoundEveryMs` when absent. */
   engineRoundEveryMs?: number;
-  /** How often local mode asks for the Messages without an answer whose turn has come; `openAskedAfterMs` when absent. */
+  /** How often local mode asks for the Messages and the Signals without an answer whose turn has come; `openAskedAfterMs` when absent. */
   messageRoundEveryMs?: number;
 }>;
 
@@ -586,8 +588,9 @@ async function createLocalPlatformServer(
       reportInternalFailure,
     });
     const sentMessageRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteSentMessageRepository(file, now));
-    const sentMessageRoutes = createSentMessageRoutes({
-      repository: sentMessageRepository, engine: engineRuntime, actors, authorization: operationsAuthorization, answerLimitMs, reportServiceFailure, reportInternalFailure,
+    const sentSignalRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteSentSignalRepository(file, now));
+    const sentCommandRoutes = createSentCommandRoutes({
+      messages: sentMessageRepository, signals: sentSignalRepository, engine: engineRuntime, actors, authorization: operationsAuthorization, answerLimitMs, reportServiceFailure, reportInternalFailure,
     });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
       actors,
@@ -784,7 +787,7 @@ async function createLocalPlatformServer(
         (request) => processInstanceRoutes.handle(request),
         (request) => publicationRoutes.handle(request),
         (request) => correlatedMessageRoutes.handle(request),
-        (request) => sentMessageRoutes.handle(request),
+        (request) => sentCommandRoutes.handle(request),
         (request) => scheduleRoutes.handle(request),
         (request) => timerStartRoutes.handle(request),
         (request) => definitionRoutes.handle(request),
@@ -802,16 +805,20 @@ async function createLocalPlatformServer(
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
     });
     resources.push(startRounds(async (closing) => { await businessKeys.round(closing); }, keyRoundEveryMs, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
-    const openMessages = new SentMessageRecovery({
-      repository: sentMessageRepository, sender: engineRuntime.messages, retention: new EngineRetention(engineRuntime.processOperations),
-    });
-    resources.push(startRounds(async (closing) => {
-      for (let again = true; again && !closing();) {
-        const step = await openMessages.step(Date.now() + messageStepMs);
-        if (step.failure !== null) reportServiceFailure(ServiceFailureFamily.SentMessage, step.failure.error);
-        again = step.again;
-      }
-    }, messageRoundEveryMs, (error) => reportServiceFailure(ServiceFailureFamily.SentMessage, error)));
+    const retention = new EngineRetention(engineRuntime.processOperations);
+    // Each in rounds of its own, so that neither kind waits for the other.
+    for (const [recovery, family] of [
+      [new SentMessageRecovery({ repository: sentMessageRepository, sender: engineRuntime.messages, retention }), ServiceFailureFamily.SentMessage],
+      [new SentSignalRecovery({ repository: sentSignalRepository, sender: engineRuntime.signals, retention }), ServiceFailureFamily.SentSignal],
+    ] as const) {
+      resources.push(startRounds(async (closing) => {
+        for (let again = true; again && !closing();) {
+          const step = await recovery.step(Date.now() + messageStepMs);
+          if (step.failure !== null) reportServiceFailure(family, step.failure.error);
+          again = step.again;
+        }
+      }, messageRoundEveryMs, (error) => reportServiceFailure(family, error)));
+    }
     resources.push(startTimerRounds({
       timers: timerStarts,
       due: timerStartRepository,

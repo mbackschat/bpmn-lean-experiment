@@ -1,6 +1,7 @@
 import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
+  unreadHistoryDaysRestMs,
 } from "@bpmn-lean/platform-definitions";
 import type { ActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import type {
@@ -43,6 +44,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   DefinitionsSchedule: "definitions.schedule",
   DefinitionsMessageStart: "definitions.message-start",
   DefinitionsTimerStart: "definitions.timer-start",
+  DefinitionsHistoryDays: "definitions.history-days",
   OperateIncidentAction: "operate.incident-action",
   OperateIncidentAudit: "operate.incident-audit",
   OperateStepStatistics: "operate.step-statistics",
@@ -67,6 +69,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.DefinitionsSchedule,
   RecoveryWorkerFamily.DefinitionsMessageStart,
   RecoveryWorkerFamily.DefinitionsTimerStart,
+  RecoveryWorkerFamily.DefinitionsHistoryDays,
   RecoveryWorkerFamily.OperateIncidentAction,
   RecoveryWorkerFamily.OperateIncidentAudit,
   RecoveryWorkerFamily.OperateStepStatistics,
@@ -102,8 +105,8 @@ function pace(
 }
 
 /**
- * The longest pause of an item in the families where more than the item waits for it. The five minutes of the others would let the
- * action history fall behind, hide the instances that the engine began, or make both lists old.
+ * The longest pause of an item in the families for which the five minutes of the others are wrong. Where more than the item waits for it,
+ * they would let the action history fall behind, hide the instances that the engine began, or make both lists old.
  */
 const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   // One item is all that the family has.
@@ -113,6 +116,8 @@ const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   [RecoveryWorkerFamily.OperateInstanceSearch]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.OperateSentMessages]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.InstancesLook]: longestFamilyPauseMs,
+  // Nobody waits for it, since the instances of a version that nobody has read stay. A file on which the reader fails each time would otherwise be read every five minutes for good.
+  [RecoveryWorkerFamily.DefinitionsHistoryDays]: unreadHistoryDaysRestMs,
 };
 
 export type RecoveryFamilyBinding = Readonly<{
@@ -277,7 +282,7 @@ export async function handleEnginePopulation(population: Pick<EnginePopulationSe
 }
 
 /**
- * Takes the search for instances without a record, or the questions for Messages without an answer, one step further. The family's next poll
+ * Takes the search for instances without a record, or the questions for Messages and Signals without an answer, one step further. The family's next poll
  * goes on while more of it is due, also after a failure that the step tells does not hold up the rest.
  */
 export async function handleStepOfMany(work: Pick<InstanceSearchService | SentMessageRecovery, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {

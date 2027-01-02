@@ -5,6 +5,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import styles from "./failing-instances.module.css";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { NamedInstance, isSignalShown } from "./named-instance.tsx";
+import { SignalAgain } from "./signal-again.tsx";
 
 /**
  * From four fifths on the page warns. At 200 further waiting instances a day that is about eight days before the engine
@@ -68,11 +69,7 @@ export function CutSignalsSection({ view, openInstance }: Readonly<{ view: Faili
         A waiting instance that was left out still waits. But a Process that the Signal starts may not have begun, and nothing begins it later:
         start it yourself if its work is needed and it has a start of its own beside the Signal.
       </p>
-      <p>
-        These pages cannot send a Signal: only an instance that comes to the sending step does. Starting the Process of
-        such an instance again therefore helps only where all its steps may happen twice. The Signal then reaches the next ones, about 1,000 at
-        most again. A Process that it starts, or a step that reacts to it each time, then begins once more as well.
-      </p>
+      <SignalAgain />
       <DataTable
         aria-label={heading}
         columns={columnsFor(openInstance)}

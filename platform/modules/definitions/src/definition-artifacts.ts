@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ArtifactConflictError } from "@bpmn-lean/platform-artifact-store";
-import type { DefinitionResourceSelection, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionCompiler, DefinitionNoticesReading, DefinitionResourceSelection, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import type { DefinitionMetadata, DefinitionReference, DefinitionRepository, ExactArtifactStore, StoredDecisionFile } from "./contracts.js";
 
@@ -43,6 +43,21 @@ export async function readRetainedDefinitionArtifacts(
     resources.push({ name: file.name, sha256: file.sha256, bytes: await readRetainedDecisionFile(artifacts, definition, file) });
   }
   return { ...source, resources };
+}
+
+/** What the engine tells of a stored version from its retained files, `null` where it cannot read them as it is set up now. */
+export async function readRetainedDefinition(
+  compiler: Pick<DefinitionCompiler, "readDefinitionNotices">,
+  artifacts: ExactArtifactStore,
+  definitions: Pick<DefinitionRepository, "decisionFiles">,
+  definition: DefinitionMetadata,
+  asRegistered?: number,
+): Promise<DefinitionNoticesReading | null> {
+  const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(artifacts, definitions, definition);
+  const { semanticProfile, source } = definition;
+  return await compiler.readDefinitionNotices({
+    bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
+  }, asRegistered);
 }
 
 /** The exact bytes of a version's DMN file. */

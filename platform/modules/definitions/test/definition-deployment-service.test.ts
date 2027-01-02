@@ -124,6 +124,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
       },
       diagnostics: [],
       notices: [ignoredArrow],
+      historyDays: { kind: "none" },
       timerStartSchedule: null,
       userTasks: [],
       resources: [],

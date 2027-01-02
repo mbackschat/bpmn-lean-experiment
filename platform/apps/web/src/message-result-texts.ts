@@ -1,19 +1,14 @@
-import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal, MessageInstance, MessageReceivers, MessageResult, SentMessage } from "@bpmn-lean/platform-contracts";
 
-import { messageRefusalText } from "./correlated-message-refusal.ts";
-
-/** How a result is shown: `open` is no failure, and asks for patience or for a person. */
-export type MessageResultTone = "done" | "nothingChanged" | "open";
-
-export type MessageResultText = Readonly<{ title: string; tone: MessageResultTone; text: string }>;
+import { openResultText, refusalText } from "./send-result-texts.ts";
+import type { SendResultText } from "./send-result-texts.ts";
 
 const instanceName = (instance: MessageInstance | null, otherwise: string): string => instance === null ? otherwise : `Process instance ${instance.processInstanceId}`;
 
 const lookFirst = "Very rarely the instance has received the Message all the same, so look at it before you send the Message again.";
 
 /** What became of a Message and what the person who reads it can do next. Each text stands below the form and in the list alike. */
-export function messageResultText({ receivers, result }: Pick<SentMessage, "receivers" | "result">): MessageResultText {
+export function messageResultText({ receivers, result }: Pick<SentMessage, "receivers" | "result">): SendResultText {
   switch (result.kind) {
     case "delivered":
       return { title: "Delivered", tone: "done", text: `${instanceName(result.instance, "")} waited for the Message and has gone on with it.${signals(result)}` };
@@ -44,14 +39,9 @@ export function messageResultText({ receivers, result }: Pick<SentMessage, "rece
     case "refused":
       return { title: "Refused by the engine", tone: "nothingChanged", text: `Nothing changed${result.instance === null ? "" : `, and ${instanceName(result.instance, "")} still waits`}. ${refusal(result.refusal)} The same entries get the same answer.` };
     case "undecided":
-      return {
-        title: "Not decided yet", tone: "open",
-        text: "This is no failure: nobody knows yet whether the Message was delivered. The platform asks the engine for the answer, but does not send the Message again by itself. So if this stays, whoever sent it has to send the same again: a person in the same tab of the browser, a program under the same identifier. Then it stays the same Message and is not delivered twice.",
-      };
     case "notTaken":
-      return { title: "Not taken yet", tone: "open", text: "This is no failure: the engine had no room for the Message at that moment, and nothing changed. Send the same again after a while. It stays the same Message and is not delivered twice." };
     case "operatorNeeded":
-      return { title: "Waits for whoever runs the platform", tone: "open", text: `The engine cannot decide on the Message before somebody helps it. Tell whoever runs the platform the code ${result.code}. Once they say that it goes on, send the same again: it stays the same Message and is not delivered twice.` };
+      return openResultText("Message", result);
     case "mayHaveBeenDelivered":
       return {
         title: "Nobody knows whether it was delivered", tone: "open",
@@ -91,13 +81,8 @@ function unable(code: string): string {
 }
 
 function refusal(refused: EngineRefusal): string {
-  const code = refused.code === null ? "" : ` The engine's code is ${refused.code}.`;
   if (refused.code === contentRequiredCode) {
-    return `The step stores the Message as a whole, and the platform can only hand over values by their names. Tell whoever maintains the process model to remove the data output of that step.${code}`;
+    return `The step stores the Message as a whole, and the platform can only hand over values by their names. Tell whoever maintains the process model to remove the data output of that step. The engine's code is ${refused.code}.`;
   }
-  switch (refused.reason) {
-    case CompletionRefusalReason.ValueTooLarge: return `One of the values to hand over is longer than the engine stores. Enter a shorter one.${code}`;
-    case CompletionRefusalReason.TooMuchData: return `With the values to hand over the instance would hold or pass on more data at once than the engine can take. Hand over less, and if that does not help, tell whoever maintains the process model.${code}`;
-    default: return `${messageRefusalText(refused)}${code}`;
-  }
+  return refusalText("Message", refused);
 }

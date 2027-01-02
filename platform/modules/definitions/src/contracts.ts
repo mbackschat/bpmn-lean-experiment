@@ -20,6 +20,8 @@ import type {
   EngineRefusal,
   TimerStartWish,
   PublicationDefinitionIdentity,
+  StatedHistoryDays,
+  VersionHistoryDays,
 } from "@bpmn-lean/platform-contracts";
 
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
@@ -130,6 +132,7 @@ export type DeployedDefinitionDeployment = Readonly<{
   source: DefinitionSourceIdentity;
   diagnostics: readonly [];
   notices: ReadonlyArray<DefinitionNotice>;
+  historyDays: StatedHistoryDays;
   definition: DefinitionMetadata;
   /** The version's timer after the engine was asked; `null` for a version without one. */
   timerStart: PublicTimerStart | null;
@@ -245,6 +248,8 @@ export interface DefinitionRepository {
     timerStart?: NewTimerStart,
     /** Absent for a version of one process that calls none of another file. */
     processes?: StoredProcesses,
+    /** Of the version's file; without them it counts as not read. */
+    historyDays?: StatedHistoryDays,
   ): Promise<DefinitionMetadata>;
   /** Both lists tell which version cannot be read to `passOver` and go on, and fail without it. */
   listLatest(passOver?: PassOver): Promise<ReadonlyArray<DefinitionMetadata>>;
@@ -347,6 +352,11 @@ export type CallerInForce = StoredCaller & Readonly<{ isBehind: boolean }>;
 /** A place in the order of the callers in force: those behind first, then by name. */
 export type CallerPlace = Readonly<{ processId: string; isBehind: boolean }>;
 
+export interface DefinitionHistoryDaysRepository {
+  /** What is stored of the days of history of a version, `notRead` where a shared store has nothing of it; `null` in local mode alone, which keeps none since it deletes nothing. */
+  historyDays(reference: DefinitionReference): Promise<VersionHistoryDays | null>;
+}
+
 /**
  * What registered versions call. A version from before the store kept it calls nothing, and is in an answer once a later caller calls
  * it. Only calls out of a file count as calls of a process.
@@ -397,6 +407,7 @@ export interface DefinitionNumberRepository {
     version: number,
     timerStart?: NewTimerStart,
     processes?: StoredProcesses,
+    historyDays?: StatedHistoryDays,
   ): Promise<DefinitionMetadata | null>;
 }
 

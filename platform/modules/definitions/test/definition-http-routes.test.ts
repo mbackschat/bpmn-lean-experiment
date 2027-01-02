@@ -37,6 +37,7 @@ import {
 import type {
   DefinitionMetadata,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
@@ -185,6 +186,7 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
       sourceOverlay: null,
     },
     notices: [ignoredArrow],
+    historyDays: { kind: "none" },
     timerStart: null,
   });
 });
@@ -612,6 +614,7 @@ function createFixture(
         source,
         diagnostics: [],
         notices: [ignoredArrow],
+    historyDays: { kind: "none" },
         timerStartSchedule: null,
         userTasks: [],
         resources: [],
@@ -636,7 +639,7 @@ function createFixture(
   const definitions: DefinitionMetadata[] = [];
   const versionListProcessIds: string[] = [];
   const answered = new Set<string>();
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository & DefinitionHistoryDaysRepository = {
     storedNumbers: async (requested) => ({ all: new Set(definitions.filter(({ processId: stored }) => stored === requested).map(({ version }) => version)), refused: new Set() }),
     allocateAt: async () => { throw new Error("nothing is lost in this fixture"); },
     allocateNext: async (metadata: NewDefinitionMetadata) => {
@@ -669,6 +672,7 @@ function createFixture(
     ) ?? null,
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => definitions.length > 0,
+    historyDays: async () => null,
     ...noCalls,
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&

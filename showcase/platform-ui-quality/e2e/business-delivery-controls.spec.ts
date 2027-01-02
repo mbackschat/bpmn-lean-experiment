@@ -106,7 +106,7 @@ test("a lost version is named above the button, fits the form and is restored un
   const sent: string[] = [];
   await page.route("**/api/v1/definitions?*", async (route) => {
     sent.push(new URL(route.request().url()).searchParams.get("asVersion") ?? "none");
-    await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } });
+    await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], historyDays: { kind: "none" }, timerStart: null } });
   });
   await openDefinitions(page);
   await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();
@@ -135,7 +135,7 @@ test("source overlay validation and failed deployment retain the complete draft 
       await pending.promise;
       await route.fulfill({ status: 503, json: { error: { code: "internalFailure", message: "Overlay deployment unavailable. Try again." } } });
     } else {
-      await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], timerStart: null } });
+      await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [], historyDays: { kind: "none" }, timerStart: null } });
     }
   });
   await openDefinitions(page);

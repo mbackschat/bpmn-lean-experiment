@@ -5,13 +5,14 @@ import { useId, useRef } from "react";
 import type { FormEvent } from "react";
 
 import { MessageResultNote } from "./message-result.tsx";
-import { MessageValues } from "./message-values.tsx";
-import styles from "./messages-panel.module.css";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind, noVersion } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
+import { SendButtons, SendStatus } from "./send-controls.tsx";
+import styles from "./sending.module.css";
 import type { SentMessagesApi } from "./sent-messages-api.ts";
 import { SentMessagesList, sentMessagesKey } from "./sent-messages-list.tsx";
+import { SentValues } from "./sent-values.tsx";
 import type { OperatorRight } from "./signed-in-person.ts";
 import { typedEntries } from "./typed-entries.ts";
 import { useMessageForm } from "./use-message-form.ts";
@@ -45,7 +46,6 @@ const keyHelp: Readonly<Record<MessageReceivers | "open", string>> = {
 /** Sends a Message by its name, as a program does, and shows the operators those that were sent last. */
 export function MessagesPanel({ api, requests, operator, isActive, sendTo, onSendToTaken = () => undefined, onOpenInstance }: MessagesPanelProps) {
   const queryClient = useQueryClient();
-  const sendButton = useRef<HTMLButtonElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const form = useMessageForm({
     api, requests, operator, sendTo,
@@ -96,27 +96,15 @@ export function MessagesPanel({ api, requests, operator, isActive, sendTo, onSen
           <p id={`${help}key`}>{keyHelp[entries.receivers ?? "open"]}</p>
           {entries.receivers === "start" ? entries.match.length === 0 || operator.isOperator !== true ? null
             : <p className={styles.unused} role="status">The values that the instance must have are not used with this choice, since a process that begins has none yet.</p> : (
-            <MessageValues title="Values the instance must have" help="Optional. Only an instance that has all of them receives the Message, so that it does not reach another one. A whole number and a text with the same digits are not the same."
+            <SentValues title="Values the instance must have" help="Optional. Only an instance that has all of them receives the Message, so that it does not reach another one. A whole number and a text with the same digits are not the same."
               add="Add a value to compare" entries={entries.match} isDisabled={isBusy} onChange={(match) => { change({ match }); }} />
           )}
-          <MessageValues title="Values to hand over" help="Optional. Whoever receives the Message gets them as its own, and a value of the same name is replaced."
+          <SentValues title="Values to hand over" help="Optional. Whoever receives the Message gets them as its own, and a value of the same name is replaced."
             add="Add a value to hand over" entries={entries.variables} isDisabled={isBusy} onChange={(variables) => { change({ variables }); }} />
-          <div className={styles.actions}>
-            <Button ref={sendButton} type="submit" isPending={busy === "send"} isDisabled={busy === "ask" || form.isWaitingForRight} {...(form.isSent ? { "aria-disabled": true } : {})}>{busy === "send" ? "Sending…" : "Send"}</Button>
-            {form.isSent ? <Button variant={ButtonVariant.Secondary} onPress={() => {
-              form.allowAgain();
-              // This button goes, and the focus is not to go with it.
-              sendButton.current?.focus();
-            }}>Send the same once more…</Button> : null}
-          </div>
+          <SendButtons sending={form} />
         </form>
-        <div role="status" className={styles.told}>
-          {form.isStillAsking ? <p className={styles.open}>It is not known yet what became of the Message, which is no failure. The page is asking again.</p> : null}
-          {busy === "ask" ? <p>Asking what became of the Message…</p> : null}
-          {told === null || !("message" in told) ? null : <MessageResultNote message={told.message} onOpenInstance={onOpenInstance} />}
-          {form.isSent ? <p>These entries were sent, so “Send” takes them no second time. Change something for another Message, or choose “Send the same once more…” and then “Send” if it is meant to arrive twice.</p> : null}
-        </div>
-        {told === null || !("failure" in told) ? null : <p className={styles.failure} role="alert">{told.failure}</p>}
+        <SendStatus noun="Message" sending={form} failure={told !== null && "failure" in told ? told.failure : null}
+          note={told === null || !("message" in told) ? null : <MessageResultNote message={told.message} onOpenInstance={onOpenInstance} />} />
         <OpenRequestNotice requests={requests} kind={OpenRequestKind.SentMessage} definition={noVersion} afterwards={nameField} onAsk={(id) => { void form.ask(id); }} />
       </section>
       {operator.isOperator === true ? <SentMessagesList api={api} isActive={isActive} operator={operator} onOpenInstance={onOpenInstance} />

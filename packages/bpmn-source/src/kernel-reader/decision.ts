@@ -20,7 +20,7 @@ import { readMessage } from "../moddle-adapter.js";
 import dmnModdle from "./dmn-1.3-moddle.json" with { type: "json" };
 import { requireDepth } from "./depth.js";
 import { inputEntry, inputExpression, outputEntry } from "./feel.js";
-import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
+import { historyTimeToLive } from "./history-time-to-live.js";
 import { ReadRefusal, ReadRefusalCode, shortened } from "./model.js";
 import { declaredSourceEncoding, decodeUtf8, sha256Of } from "./source.js";
 import type { DecisionSource, KernelSource } from "./source.js";
@@ -269,10 +269,10 @@ function decision(ctx: ReadContext, element: ElementRecord): KernelJson {
   // CIB keys a decision definition by its id (`DmnDecisionImpl#getKey`); the XSD requires a name, which may be empty.
   const id = requiredId(element, "a decision");
   if (textOf(element, "name") === null) schema(element, "a decision without a name");
-  const historyTimeToLive = camundaAttribute(ctx, element, "historyTimeToLive");
+  const kept = historyTimeToLive(camundaAttribute(ctx, element, "historyTimeToLive"));
   // CIB checks it on every decision of a deployed file, named by a task or not (`DecisionDefinitionHandler.java:49`).
-  if (historyTimeToLive !== null && !historyTimeToLiveAccepted(historyTimeToLive)) {
-    ctx.refusedTimesToLive.push(`decision "${shortened(id)}": historyTimeToLive "${shortened(historyTimeToLive)}"`);
+  if (kept.kind === "notUnderstood") {
+    ctx.refusedTimesToLive.push(`decision "${shortened(id)}": historyTimeToLive "${shortened(kept.text)}"`);
   }
   // The version is a population's to stamp.
   return { id, logic: logic(ctx, element), requires: children(element, "informationRequirement").flatMap(requiredDecision), version: null,

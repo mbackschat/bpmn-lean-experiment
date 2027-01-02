@@ -10,6 +10,7 @@ import {
   compileBpmnDefinition,
   engineHostRefusal,
   engineRequestLoopCode,
+  readDefinitionNotices,
   type EngineTimerSchedule,
 } from "@bpmn-lean/engine-api";
 
@@ -34,6 +35,21 @@ test("an accepted compilation carries the reader's notices, in order and unchang
     { code: "reader.dataArrowIgnored", element: "Review", detail: "DataObjectReference_1" },
     { code: "reader.dataArrowIgnored", element: "Review", detail: "DataObjectReference_2" },
   ]);
+});
+
+test("the compilation and the later reading of a source publish what its Process says of the days of history", async () => {
+  const stated = (attribute: string): Uint8Array => new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t"><process id="P" isExecutable="true"${attribute}><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`);
+  for (const [attribute, expected] of [
+    [` camunda:historyTimeToLive="P180D"`, { kind: "days", days: 180 }], ["", { kind: "none" }], [` camunda:historyTimeToLive="P1Y"`, { kind: "notUnderstood", text: "P1Y" }],
+  ] as const) {
+    // The one profile that admits an unreadable value, which the CIB profiles refuse (CIB-LIM-0081).
+    const request = { bytes: stated(attribute), sourceId: "s", profile: { id: "bpmn-2.0.2", relations: ["CIB-AGR-0034"] }, limits };
+    const [compiled, read] = [await compileBpmnDefinition(request), await readDefinitionNotices(request)];
+    assert.ok("historyTimeToLive" in compiled && "compiled" in read, JSON.stringify(compiled));
+    assert.deepEqual([compiled.historyTimeToLive, read.compiled.compilation.historyTimeToLive], [expected, expected]);
+    assert.deepEqual(compiled.notices, expected.kind === "notUnderstood" ? [{ code: "reader.historyDaysNotUnderstood", element: "P", detail: `"P1Y"` }] : []);
+  }
 });
 
 test("an admitted definition publishes its identity, its host requirements and a none start", async () => {
