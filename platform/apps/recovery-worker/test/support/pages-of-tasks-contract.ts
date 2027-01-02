@@ -1,5 +1,6 @@
 /** What the pages of the open tasks keep of what the whole list protected, over SQLite and over the real database. */
 import assert from "node:assert/strict";
+import { setTimeout as pause } from "node:timers/promises";
 
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
@@ -50,6 +51,9 @@ function listened(runtime: PostgresqlRuntime): Readonly<{ over: PostgresqlRuntim
   const sent: PostgresqlQuery[] = [];
   return { sent, over: { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime };
 }
+
+/** The statement that asks for everything done with instances since they were read, and not only for what was done after a number. */
+const goesThroughAllOwed = (text: string): boolean => text.includes("reading_owed") && text.includes("later_actions") && !text.includes("$1");
 
 export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
   "the pages together have every task once in the order of the list, however many a page has: first what the person holds, then what is free": async (runtime) => {
@@ -123,7 +127,7 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     await p.start("a", "b", "c");
     await p.turn();
     const { over, sent } = listened(runtime);
-    const servers = [1, 2].map(() => tasksFor(over, maxAgeMs, ada, { sharedForMs: 600_000, shownTasks: 10 }).list);
+    const servers = [1, 2].map(() => tasksFor(over, maxAgeMs, ada, { sharedForMs: 600_000, doneSharedForMs: 600_000, shownTasks: 10 }).list);
     const all = async () => await Promise.all(servers.map(async (list) => await list.read(WorkTaskList.Inbox)));
     await all();
     sent.length = 0;
@@ -140,6 +144,61 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     await cancel(runtime, "a");
     await p.work.recordObservation("b", "closed");
     for (const page of await all()) assert.deepEqual([named(page), causes(page), page.next], [[], { notReadYet: 1, taskCompleted: 1 }, null]);
+    // The next reading of an instance knows what was done with it, also where that is newer than what the servers share.
+    await p.store(await p.prepare(Buffer.from("c")));
+    for (const page of await all()) assert.deepEqual([named(page), causes(page)], [["c/1"], { notReadYet: 1 }]);
+    assert.deepEqual(sent.filter(({ text }) => goesThroughAllOwed(text)), [], "nobody went through all that is owed a reading for these looks");
+  },
+
+  "what was done since the readings is read for everybody at once, and a look adds what came after it: it neither misses an action nor waits while that reading fails or hangs": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "c", "d");
+    await p.turn();
+    const complete = async (id: string) => {
+      await claim(p, "ada", id);
+      await completeAs(p.work, { ...completionBinding(`complete-${id}`), actorId: "ada", task: reviewOf(id) }, "committed");
+    };
+    await complete("a");
+    let meanwhile: (() => Promise<void>) | null = null;
+    let times = 0;
+    const over = {
+      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
+        if (goesThroughAllOwed(query.text)) {
+          times += 1;
+          await meanwhile?.();
+        }
+        return await runtime.query<Row>(query);
+      },
+    } as unknown as PostgresqlRuntime;
+    // Every look finds the shared one old and has it read anew for those after it.
+    const more = { sharedForMs: 600_000, doneSharedForMs: 1, shownTasks: 10 };
+    const servers = [1, 2].map(() => tasksFor(over, maxAgeMs, ada, more));
+    const told = async () => await Promise.all(servers.map(async ({ list }) => {
+      await pause(2);
+      const page = await list.read(WorkTaskList.Inbox);
+      return [named(page), causes(page)];
+    }));
+    const twice = <Told>(one: Told) => [one, one];
+    assert.deepEqual(await told(), twice([["b/1", "c/1", "d/1"], { taskCompleted: 1 }]));
+
+    meanwhile = async () => { throw new Error("the time of the statement is over"); };
+    await complete("b");
+    assert.deepEqual(await told(), twice([["c/1", "d/1"], { taskCompleted: 2 }]));
+    const answer = Promise.withResolvers<void>();
+    meanwhile = async () => { await answer.promise; };
+    await Promise.all(servers.map(async ({ list }) => { await list.settled(); }));
+    await complete("c");
+    for (let looks = 0; looks < 3; looks += 1) assert.deepEqual(await told(), twice([["d/1"], { taskCompleted: 3 }]));
+    await cancel(runtime, "d");
+    assert.deepEqual(await told(), twice([[], { notReadYet: 1, taskCompleted: 3 }]));
+    answer.resolve();
+    await Promise.all(servers.map(async ({ list }) => { await list.settled(); }));
+
+    // Who begins while that fails is told so, since without it nobody can say what is missing.
+    meanwhile = async () => { throw new Error("the time of the statement is over"); };
+    times = 0;
+    await assert.rejects(tasksFor(over, maxAgeMs, ada, more).list.read(WorkTaskList.Inbox), WorkSnapshotUnavailableError);
+    assert.equal(times, 1);
   },
 
   "a server reads what everybody shares before anybody looks, and waits for it only so long": async (runtime) => {

@@ -137,11 +137,14 @@ export const latelyActedOnSql = (() => {
 /**
  * A SELECT of the actions committed for any instance after the numbers `heads`, parameters or values in SQL. It is for whoever holds a copy
  * of the readings for a few seconds, with the numbers that its statement saw: the stored numbers may be those of newer readings by now.
+ *
+ * None is missed that became visible later with a lower number: whoever takes a number locks the one row it comes from until the commit, so the
+ * numbers become visible in their order. They are a range whose ends PostgreSQL learns only while it runs, for the reason of `anyKeySql`.
  */
 export function actionsSinceSql(heads: Readonly<{ work: string; operate: string }>): string {
   const since = (source: string, head: string) => `
     SELECT later.hosting_process_instance_id AS process_instance_id, ${action} FROM bpmn_platform.committed_instance_actions AS later
-    WHERE later.source = '${source}' AND later.ordinal > ${head}::bigint
+    WHERE later.source = '${source}' AND later.ordinal BETWEEN (SELECT ${head}::bigint + 1) AND (SELECT ${String(Number.MAX_SAFE_INTEGER)}::bigint)
   `;
   return `${since("work", heads.work)} UNION ALL ${since("operate", heads.operate)}`;
 }

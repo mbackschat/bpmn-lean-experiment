@@ -17,7 +17,7 @@ import type { OpenTaskPage, PostgresqlOpenTaskPagesOptions } from "./postgresql-
 import { storedKey } from "./postgresql-work-snapshot-reader.js";
 import { decodePostgresqlRegistration } from "./postgresql-work-values.js";
 import { searchedTask } from "./task-business-keys.js";
-import { encodeTaskPlace, WorkTaskList } from "./task-order.js";
+import { encodeTaskPlace, TaskPart, WorkTaskList } from "./task-order.js";
 import type { TaskPlace } from "./task-order.js";
 import { leftOutTasks } from "./work-repository-values.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
@@ -33,6 +33,8 @@ export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOp
   reportUnread(failure: DiagnosedFailure): void;
   /** For how long after it ended one reading of what holds for the whole list serves everybody, before a look has it read anew. Without it each look reads it. */
   sharedForMs?: SharedFor;
+  /** For how long one reading of what was done since the readings serves everybody who shares the rest, `doneSharedForMs` without this. */
+  doneSharedForMs?: number;
   /** For so long a repeated look at a search takes the tasks that it found, `searchedForMs` without this. */
   searchedForMs?: number;
 }>;
@@ -48,6 +50,9 @@ const searchedForMs = 30_000;
  * waits, and nobody is told how the instances stood long ago.
  */
 const servedMeanwhileForMs = 10_000;
+
+/** An instance that was read in this time still counts as one that was not, and nothing else waits for it: each look adds what was done since. */
+const doneSharedForMs = 1_000;
 
 /** So many searches are remembered, each for one person and one page. Whoever's search is forgotten gets a new one. */
 const rememberedSearches = 1_000;
@@ -77,8 +82,8 @@ type WholeList = Readonly<{
 const tables = { registrations: "bpmn_platform.work_processes", part: "bpmn_platform.work_instance_readings" } as const;
 
 /**
- * A page of the open tasks with all that the list tells beside them. The tasks are of this very moment, and so is what was done with instances
- * since they were read. What else holds for the whole list is the same for everybody, changes slowly and is shared for some seconds.
+ * A page of the open tasks with all that the list tells beside them. The tasks are of this very moment, and nothing is missing of what was done
+ * with instances since they were read. What else holds for the whole list is the same for everybody, changes slowly and is shared for some seconds.
  *
  * The page is read before what was done since: a task that somebody completes between the two is then told as missing although it is shown,
  * and never missing without a word.
@@ -98,10 +103,11 @@ export class PostgresqlWorkTaskList {
 
   constructor(options: PostgresqlWorkTaskListOptions) {
     const { runtime, maxAgeMs, sharedForMs } = options;
+    const actedOnSharing = sharedForMs === undefined ? undefined : { sharedForMs: options.doneSharedForMs ?? doneSharedForMs, meanwhileForMs: servedMeanwhileForMs };
     this.#options = options;
     this.#pages = new PostgresqlOpenTaskPages({ ...options, report: (key, failure) => { this.#reportOfPage(key, failure); } });
     const reportFailure = (cause: unknown) => { options.reportUnread(new DiagnosedFailure(FailureDiagnosis.ListNumberUncounted, { cause })); };
-    this.#facts = new PostgresqlListFacts({ ...tables, runtime, maxAgeMs, reportFailure });
+    this.#facts = new PostgresqlListFacts({ ...tables, runtime, maxAgeMs, actedOnSharing, reportFailure });
     this.#lost = new LostRecords({ runtime, reportFailure, registrations: tables.registrations, control: "bpmn_platform.work_snapshot_control" });
     this.#shared = sharedForMs === undefined ? null : new SharedReading(async () => await this.#readWhole(), sharedForMs, undefined, servedMeanwhileForMs);
   }
@@ -110,7 +116,7 @@ export class PostgresqlWorkTaskList {
   async prepare(longestMs: number): Promise<void> {
     if (this.#shared === null) return;
     const waiting = new AbortController();
-    await Promise.race([this.#shared.look().catch(() => undefined), pause(longestMs, undefined, { signal: waiting.signal }).catch(() => undefined)]);
+    await Promise.race([Promise.all([this.#shared.look().catch(() => undefined), this.#facts.prepare()]), pause(longestMs, undefined, { signal: waiting.signal }).catch(() => undefined)]);
     waiting.abort();
   }
 
@@ -118,10 +124,11 @@ export class PostgresqlWorkTaskList {
   async read(list: WorkTaskList, after: TaskPlace | null = null, search?: WorkTaskSearch): Promise<WorkTaskPage> {
     // Before anything is read for somebody who may not have it.
     if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
+    if (after !== null && (after.part === TaskPart.Claimed) !== (list === WorkTaskList.Claimed)) throw new TypeError("the place is one of another list");
     const whole = await this.#whole();
     const actor = this.#options.actors.resolveActor();
-    const page = search === undefined ? await this.#pages.read(actor, list, after) : await this.#search(actor, list, after, search);
-    const acted = await this.#facts.actedOn();
+    const page = await orUnavailable(async () => search === undefined ? await this.#pages.read(actor, list, after) : await this.#search(actor, list, after, search));
+    const acted = await orUnavailable(async () => await this.#facts.actedOn());
     const { facts, lostRecords } = whole;
     const causes = [
       ...(facts.notReadYet === 0 ? [] : [{ cause: UnreadCause.NotReadYet, processInstances: facts.notReadYet, sinceEpochMs: facts.observedAfterEpochMs }]), ...acted.causes,
@@ -201,7 +208,7 @@ export class PostgresqlWorkTaskList {
   }
 
   async #readWhole(): Promise<WholeList> {
-    try {
+    return await orUnavailable(async () => {
       const facts = await this.#facts.read();
       if (facts === null) throw new NothingReadYetError();
       const [lostRecords, { rows }] = [this.#lost.look(), await this.#options.runtime.query({ text: noticesSql })];
@@ -240,9 +247,7 @@ export class PostgresqlWorkTaskList {
       for (const [key, failure] of damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
       this.#reported = new Set(damaged.keys());
       return { facts, lostRecords, notices, hasMoreNotices: rows.length > countedInstances, unread, unnamedSinceEpochMs };
-    } catch (error: unknown) {
-      throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
-    }
+    });
   }
 
   /** Once for each instance, since everybody who looks at the page finds it again. */
@@ -250,6 +255,15 @@ export class PostgresqlWorkTaskList {
     if (this.#reportedOfPages.has(key) || this.#reported.has(`instance ${key}`)) return;
     this.#reportedOfPages.add(key);
     this.#options.reportUnread(failure);
+  }
+}
+
+/** What `read` gives. What fails in it is told as a list that cannot be read now, and not as an error of the server. */
+async function orUnavailable<Value>(read: () => Promise<Value>): Promise<Value> {
+  try {
+    return await read();
+  } catch (error: unknown) {
+    throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
   }
 }
 

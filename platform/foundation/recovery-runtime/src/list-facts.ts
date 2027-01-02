@@ -1,10 +1,11 @@
 import { currentListSizes, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, PublicAgedReadings } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 import { HeldReading } from "./held-reading.js";
 import { joinByKeySql } from "./join-by-key.js";
-import { anyKeySql, committedSinceReadSql, decodeLaterActions, endsInstance, laterActionsValueSql, onlyCompletesTasks } from "./later-actions.js";
+import { actionsSinceSql, anyKeySql, committedSinceReadSql, decodeLaterActions, endsInstance, laterActionsValueSql, onlyCompletesTasks } from "./later-actions.js";
 import { isReadSql, latestTimeSql, nowSql } from "./reading-clock.js";
 
 /** The tables of the module whose list it is: the registrations, and what the last reading of each instance told for this list. */
@@ -33,6 +34,15 @@ export type ActedOn = Readonly<{
   causes: readonly Readonly<{ cause: typeof UnreadCause.NotReadYet | typeof UnreadCause.TaskCompleted; processInstances: number; sinceEpochMs: number }>[];
 }>;
 
+/** What one instance that owes a reading adds to `ActedOn`, by its stored key. */
+type ActedInstances = ReadonlyMap<string, Readonly<{ isEnded: boolean; cause: ActedOn["causes"][number]["cause"]; freshAtEpochMs: number }>>;
+
+/** What was done with all instances since they were read, and the numbers of the last actions that the statement could see. */
+type SharedActedOn = Readonly<{ heads: readonly [work: unknown, operate: unknown]; instances: ActedInstances; told: ActedOn }>;
+
+/** For how long after it ended one reading of what was done serves every look, and for how much longer while the next one runs or fails. */
+export type ActedOnSharing = Readonly<{ sharedForMs: number; meanwhileForMs: number }>;
+
 /** While the looks at the engine's list stand still every open instance is old, and only reading through all of them tells how old. So often that is done, and no look waits for it. */
 const wholeEveryMs = 30_000;
 
@@ -47,9 +57,13 @@ export class PostgresqlListFacts {
   readonly #whole: HeldReading<WholeAge>;
   /** How many instances are open, which only a list with old ones says. */
   readonly #open: HeldReading<number>;
+  readonly #acted: SharedReading<SharedActedOn> | null;
 
-  constructor(private readonly options: ListTables & Readonly<{ runtime: Pick<PostgresqlRuntime, "query">; maxAgeMs: number; reportFailure: (error: unknown) => void }>) {
-    const { runtime, maxAgeMs, registrations, reportFailure } = options;
+  /** Without `actedOnSharing` each look goes through all that is owed a reading. */
+  constructor(private readonly options: ListTables & Readonly<{ runtime: Pick<PostgresqlRuntime, "query">; maxAgeMs: number; actedOnSharing?: ActedOnSharing | undefined; reportFailure: (error: unknown) => void }>) {
+    const { runtime, maxAgeMs, registrations, actedOnSharing, reportFailure } = options;
+    this.#acted = actedOnSharing === undefined ? null
+      : new SharedReading(async () => await this.#readActedOn(), actedOnSharing.sharedForMs, undefined, actedOnSharing.meanwhileForMs);
     this.#whole = new HeldReading({
       read: async () => {
         const { rows: [row] } = await runtime.query({ text: wholeSql(options), values: [maxAgeMs] });
@@ -102,25 +116,56 @@ export class PostgresqlListFacts {
     };
   }
 
-  /** What was done with instances since they were read. It changes with every task that somebody completes, so it is asked with each look. */
+  /**
+   * What was done with instances since they were read, nothing of it missing at the time of this look. To go through all that is owed a reading costs
+   * the more the further the Workers are behind, so one reading of that serves every look for a moment, and each look asks only for what came after
+   * the numbers that the reading saw. An instance that was read in that moment is told for so much longer, which says too much and never too little.
+   */
   async actedOn(): Promise<ActedOn> {
-    const { rows } = await this.options.runtime.query({ text: actedOnSql(this.options) });
-    const ended = new Set<string>();
-    const since = new Map<typeof UnreadCause.NotReadYet | typeof UnreadCause.TaskCompleted, number[]>();
-    for (const row of rows) {
-      const later = decodeLaterActions(row.later_actions);
-      if (later.length === 0) continue;
-      if (endsInstance(later)) ended.add(Buffer.from(row.process_instance_id as Uint8Array).toString());
-      const cause = onlyCompletesTasks(later) ? UnreadCause.TaskCompleted : UnreadCause.NotReadYet;
-      since.set(cause, [...since.get(cause) ?? [], Number(row.fresh_at_epoch_ms)]);
-    }
-    return { ended, causes: [...since].map(([cause, times]) => ({ cause, processInstances: times.length, sinceEpochMs: times.reduce((first, epochMs) => Math.min(first, epochMs)) })) };
+    if (this.#acted === null) return (await this.#readActedOn()).told;
+    const { value: { heads, instances, told }, isEarlier } = await this.#acted.look();
+    if (!isEarlier) return told;
+    const { rows } = await this.options.runtime.query({ text: actedOnSql(this.options, actedOnAfterSql), values: heads });
+    const later = actedInstances(rows);
+    return later.size === 0 ? told : actedOnOf(new Map([...instances, ...later]));
+  }
+
+  /** Reads what the looks share of `actedOn` before anybody looks. What fails is told to the first look. */
+  async prepare(): Promise<void> {
+    await this.#acted?.look().catch(() => undefined);
+  }
+
+  async #readActedOn(): Promise<SharedActedOn> {
+    const { rows } = await this.options.runtime.query({ text: sharedActedOnSql(this.options) });
+    const instances = actedInstances(rows);
+    return { heads: [rows[0]!.work_action_head, rows[0]!.operate_action_head], instances, told: actedOnOf(instances) };
   }
 
   /** Waits for what is being read beside the looks. */
   async settled(): Promise<void> {
     await Promise.all([this.#whole.settled(), this.#open.settled()]);
   }
+}
+
+function actedInstances(rows: readonly PostgresqlRow[]): ActedInstances {
+  const instances = new Map<string, Readonly<{ isEnded: boolean; cause: ActedOn["causes"][number]["cause"]; freshAtEpochMs: number }>>();
+  for (const row of rows) {
+    const later = decodeLaterActions(row.later_actions);
+    if (later.length === 0) continue;
+    instances.set(Buffer.from(row.process_instance_id as Uint8Array).toString(), {
+      isEnded: endsInstance(later), cause: onlyCompletesTasks(later) ? UnreadCause.TaskCompleted : UnreadCause.NotReadYet, freshAtEpochMs: Number(row.fresh_at_epoch_ms),
+    });
+  }
+  return instances;
+}
+
+function actedOnOf(instances: ActedInstances): ActedOn {
+  const causes = new Map<ActedOn["causes"][number]["cause"], ActedOn["causes"][number]>();
+  for (const { cause, freshAtEpochMs } of instances.values()) {
+    const { processInstances, sinceEpochMs } = causes.get(cause) ?? { processInstances: 0, sinceEpochMs: freshAtEpochMs };
+    causes.set(cause, { cause, processInstances: processInstances + 1, sinceEpochMs: Math.min(sinceEpochMs, freshAtEpochMs) });
+  }
+  return { ended: new Set([...instances].flatMap(([key, { isEnded }]) => isEnded ? [key] : [])), causes: [...causes.values()] };
 }
 
 type WholeAge = Readonly<{ aged: number; oldestEpochMs: number | null; lastListedEpochMs: number | null }>;
@@ -207,10 +252,22 @@ const lackedSql = ({ registrations, part }: ListTables): string => {
   return [neverAnswered, ofTimeToCome, notReadYet, ...notUsed].map((select) => `SELECT * FROM (${select}) AS lacked`).reduce((all, select) => `${all} UNION ALL ${select}`);
 };
 
-const actedOnSql = (tables: ListTables): string => `
+/** What was done since its reading with each of the instances that the SELECT `owed` names as `candidate_key`. */
+const actedOnSql = (tables: ListTables, owed: string): string => `
   SELECT owed.candidate_key AS process_instance_id, ${laterActionsValueSql("reading")} AS later_actions, fresh.fresh_at_epoch_ms
-  FROM (${committedSinceReadSql(countedInstances + 1)}) AS owed
+  FROM (${owed}) AS owed
   ${joinByKeySql(readings, "reading", "reading.process_instance_id = owed.candidate_key")}
   ${joinByKeySql("bpmn_platform.fresh_readings", "fresh", "fresh.process_instance_id = owed.candidate_key")}
   WHERE fresh.fresh_at_epoch_ms IS NOT NULL AND ${isListed(tables)}
+`;
+
+/** The same of all instances, with the numbers that this statement saw, also where nothing was done with any. */
+const sharedActedOnSql = (tables: ListTables): string => `
+  SELECT heads.work_action_head, heads.operate_action_head, acted.process_instance_id, acted.later_actions, acted.fresh_at_epoch_ms
+  FROM bpmn_platform.instance_action_heads AS heads LEFT JOIN (${actedOnSql(tables, committedSinceReadSql(countedInstances + 1))} OFFSET 0) AS acted ON true
+`;
+
+/** The instances with which something was done after the numbers `$1` and `$2`. */
+const actedOnAfterSql = `
+  SELECT DISTINCT later.process_instance_id AS candidate_key FROM (${actionsSinceSql({ work: "$1", operate: "$2" })}) AS later LIMIT ${String(countedInstances + 1)}
 `;

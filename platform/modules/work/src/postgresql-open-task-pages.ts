@@ -64,10 +64,9 @@ export class PostgresqlOpenTaskPages {
 
   /**
    * The page of `list` after `after`, the first one without it, and with `words` of its tasks that have all of these. Whoever asks has decided before
-   * that the actor may have the list at all.
+   * that the actor may have the list at all and that the place is one of it.
    */
   async read(actor: ActorContext, list: WorkTaskList, after: TaskPlace | null, words: readonly string[] = []): Promise<OpenTaskPage> {
-    if (after !== null && (after.part === TaskPart.Claimed) !== (list === WorkTaskList.Claimed)) throw new TypeError("the place is one of another list");
     const { shownTasks, countedTasks, authorization, runtime } = this.options;
     const scopes = authorization.scopesOf(actor);
     const read = emptyPage();

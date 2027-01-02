@@ -7,11 +7,13 @@ import type { IncidentAuditActionKind } from "@bpmn-lean/platform-contracts";
 import { PostgresqlIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import type { IncidentActionBinding } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { WorkTaskList } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { incidentAudit } from "../../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { completeReview, emptyTables, failedEffect, heldStep, openLists, operateOn, retryOf } from "../../support/open-lists.ts";
 import type { OpenList, Outcome } from "../../support/open-lists.ts";
+import { tasksFor } from "../../support/pages-beside-whole-list.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -73,6 +75,32 @@ if (baseUrl === undefined) {
       await setTimeout(20);
     }
   }
+
+  test("a page of the tasks misses no commit that has its number but is not visible yet, as the one with the next number waits for it: every server goes on from a number before both", { timeout: 20_000 }, async () => {
+    await start("first", "open", "second");
+    await turn();
+    const ada = { id: "ada", groups: ["reviewers"] };
+    const servers = [1, 2].map(() => tasksFor(runtime, 60_000, ada, { sharedForMs: 600_000, doneSharedForMs: 600_000, shownTasks: 10 }).list);
+    const told = async () => await Promise.all(servers.map(async (list) => {
+      const { value } = await list.read(WorkTaskList.Inbox);
+      return [value.tasks.map(({ hostingInstance }) => hostingInstance.processInstanceId), value.unread?.causes.map(({ processInstances }) => processInstances) ?? []];
+    }));
+    const twice = <Told>(one: Told) => [one, one];
+    assert.deepEqual(await told(), twice([["first", "open", "second"], []]));
+    const { database, reached, goOn } = pausedAfter("INSERT INTO bpmn_platform.work_audit_outbox", "committed");
+    const first = complete("first", "committed", database);
+    await reached;
+    let isSecondThrough = false;
+    const second = complete("second", "committed").then(() => { isSecondThrough = true; });
+    await somebodyWaitsForALock();
+    // A server that begins here notes the number before the first one, which it cannot see.
+    servers.push(tasksFor(runtime, 60_000, ada, { sharedForMs: 600_000, doneSharedForMs: 600_000, shownTasks: 10 }).list);
+    for (const [tasks, missing] of await told()) assert.deepEqual([tasks, missing], [["first", "open", "second"], []]);
+    assert.equal(isSecondThrough, false, "no higher number becomes visible before a lower one");
+    goOn();
+    await Promise.all([first, second]);
+    for (const [tasks, missing] of await told()) assert.deepEqual([tasks, missing], [["open"], [2]]);
+  });
 
   for (const [index, finish, outbox] of [[0, retry, "operate_incident_action_audit_outbox"], [1, complete, "work_audit_outbox"]] as const) {
     const list = lists()[index];
