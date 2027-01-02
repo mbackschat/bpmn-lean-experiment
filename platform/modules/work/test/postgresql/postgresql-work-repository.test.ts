@@ -213,6 +213,27 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("two repeats of one claim that both find no entry yet record it once", { timeout: 20_000 }, async () => {
+    await runtime.query({ text: emptyWork });
+    const repository = new PostgresqlWorkRepository(runtime);
+    await repository.recordConfirmedProcessInstance(publication);
+    const claim = claimInput("claim", "actor", 0, "claim");
+    assert.equal((await repository.claimTask(claim)).kind, "claimed");
+    const meeting = missingReadBarrier(runtime, "work_audit_outbox");
+    assert.deepEqual(
+      (await Promise.all([
+        new PostgresqlWorkRepository(meeting).claimTask(claim),
+        new PostgresqlWorkRepository(meeting).claimTask(claim),
+      ])).map(({ kind }) => kind),
+      ["idempotent", "idempotent"],
+    );
+    assert.deepEqual(
+      (await repository.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.action.outcome]),
+      [[1, "claimed"], [2, "idempotent"]],
+    );
+    assert.equal(await readAuditSourceHead(runtime), 2);
+  });
+
   test("identical claims that meet on the claim and its action do not deadlock", { timeout: 20_000 }, async () => {
     await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
@@ -454,7 +475,7 @@ async function someoneWaitsForALock(runtime: PostgresqlRuntime): Promise<void> {
 
 function missingReadBarrier(
   runtime: PostgresqlRuntime,
-  relation: "work_actions" | "work_completions",
+  relation: "work_actions" | "work_audit_outbox" | "work_completions",
 ): PostgresqlRuntime {
   let arrivals = 0;
   let release: (() => void) | undefined;
