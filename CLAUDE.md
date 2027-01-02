@@ -119,6 +119,8 @@ Obtain explicit owner approval before adding, removing, upgrading, vendoring or 
 
 ### Product 2
 
+A change that an operator can notice (a limit, a code, a setting, a log line, a wait, what goes on by itself, what has to be done by hand) changes the [specification for operators](docs/OPERATIONS-SPEC.md) and its [tables](docs/OPERATIONS-REFERENCE-GUIDE.md) in the same commit (owner, 2027-01-02: "Keep this spec updated, as operators need to know about all the details").
+
 For a material Product 2 UI/UX surface, inspect CIB Seven's analogous capability first and follow the [UI design specification](docs/BPM-PLATFORM-UI-DESIGN-SPEC.md); never copy code, styling, assets, private data models or product terminology. Before recommending a frontend library, routing approach, state owner or component system, read the [frontend recommendation preflight](docs/ARCHITECTURE.md#frontend-recommendation-preflight). Before PostgreSQL work, follow the [database test selection](docs/kernel/ENGINEERING-POLICY.md#product-2).
 
 ## Reference and source discipline

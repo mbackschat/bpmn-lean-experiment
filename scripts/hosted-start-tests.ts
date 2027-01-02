@@ -16,7 +16,7 @@ export const RULE_TESTS: readonly string[] = [
   ...scripts(`source-hygiene harness-source-policy temporal-package-boundary platform-product-boundary moddle-boundary
     kernel-guards kernel-guards-host kernel-guards-boundary kernel-guards-pairing kernel-guards-refusal kernel-guards-admission
     kernel-guards-justified kernel-guards-kept-double kernel-pairing-history kernel-shape-history kernel-root kernel-structure
-    status-map-refusal-codes markdown-links pre-release-architecture register-dashboard verification-entrypoint
+    status-map-refusal-codes markdown-links pre-release-architecture operations-reference register-dashboard verification-entrypoint
     github-actions-runner-policy profile-register-selection kernel-field-deferrals build-coverage pre-push-selection
     job-time-budget test-selection-coverage hosted-start
     capability-catalog-disclosures capsule-roundtrip cib-observation-fidelity cibseven-overlay-placement
