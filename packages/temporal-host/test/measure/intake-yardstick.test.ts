@@ -32,6 +32,8 @@ interface Course {
   /** These stand still from second 30 to `backS`, without it for good. */
   readonly stand?: readonly number[]; readonly backS?: number;
   readonly silent?: Silent;
+  /** So many Messages come to the silent one, a second apart; otherwise one every ten seconds. */
+  readonly toSilent?: number;
   /** One more Worker begins at this second. */
   readonly joinsS?: number;
   /** So many more instances wait with the key of each Message and do not accept it; in every `each`-th Message alone. */
@@ -313,7 +315,7 @@ async function course(context: TestContext, name: string, its: Course) {
     await until(s * 1_000);
     if (s < sendS) begins(`instance-${String(at + aheadS * perSecond)}`, at + aheadS * perSecond);
     if (s >= 0 && s < sendS) send(`m-${String(at)}`, `instance-${String(at)}`, at);
-    if (silent !== undefined && s >= 30 && s < sendS && s % 10 === 0) send(`to-silent-${String(at)}`, "silent-0", 0);
+    if (silent !== undefined && s >= 30 && s < (its.toSilent === undefined ? sendS : 30 + its.toSilent) && s % (its.toSilent === undefined ? 10 : 1) === 0) send(`to-silent-${String(at)}`, "silent-0", 0);
     if (curedS === null && its.joinsS !== undefined && s > its.joinsS && openNow() <= open[29]! + 5) curedS = s;
   }
   await mark(endS);
@@ -326,7 +328,7 @@ async function course(context: TestContext, name: string, its: Course) {
   const finished = endedAt.filter((ms) => ms >= 110_000 && ms < 230_000).length / 2;
   const falls = [110, 170, 230].every((s) => open[s]! <= open[29]! + 5 || open[s]! < open[s - 60]!);
   const result = { way, workers, perMinute: perSecond * 60, line1: falls, line2: old === 0, line3: finished >= 0.95 * perSecond * 60, open, old, finishedAMinute: finished, usePercent: { before: percent(0, 29), to110: percent(50, 110), to170: percent(110, 170), to230: percent(170, 230) },
-    ms: { all: [share(healthy(0, sendS), 0.5), share(healthy(0, sendS), 0.95), share(healthy(0, sendS), 1)], from110: [share(healthy(110, 230), 0.5), share(healthy(110, 230), 0.95)] }, kinds, curedS, tasks: farm.tasks, questions: farm.questions, ...farm.counts, attempts: farm.attempts.get("silent-0") ?? 0,
+    ms: { all: [share(healthy(0, sendS), 0.5), share(healthy(0, sendS), 0.95), share(healthy(0, sendS), 1)], from110: [share(healthy(110, 230), 0.5), share(healthy(110, 230), 0.95)] }, kinds, curedS, ...its.toSilent === undefined ? {} : { silentEndedS: told.filter((one) => one.isSilent).map(({ endedMs }) => Number.isFinite(endedMs) ? Math.round(endedMs / 1_000) : "open") }, tasks: farm.tasks, questions: farm.questions, ...farm.counts, attempts: farm.attempts.get("silent-0") ?? 0,
     twice: [...taken.values()].filter((count) => count > 1).length };
   context.diagnostic(`RESULT ${name} ${JSON.stringify(result)}`);
   assert.equal(result.twice, 0);
@@ -341,6 +343,7 @@ for (const way of ways) {
     const cases: Readonly<Record<string, Partial<Course>>> = { whole: {}, "all stand": { stand: all, backS: 50 }, "one stands": { stand: [0], backS: 50 }, "one hangs": { stand: [0] }, "silent fails": { silent: "fails" }, "silent blocks": { silent: "blocks" } };
     for (const [what, more] of Object.entries(cases)) test(`${of}, ${what}`, async (context) => { await course(context, `${of}, ${what}`.replaceAll(/[ ,]+/gu, "-"), { way, workers, perSecond, ...more }); });
   }
+  test(`${way} 300 on 1, three Messages in the line of a silent key`, async (context) => { await course(context, `line-${way}`, { way, workers: 1, perSecond: 5, silent: "fails", toSilent: 3, sendS: 60, endS: 2_400 }); });
   for (const each of [1, 10]) {
     const turns = Number(process.env[`TURNS_${String(each)}`] ?? 1);
     test(`need ${way}, two rivals in each ${String(each)}`, async (context) => { await course(context, `need-rivals-${way}-${String(each)}`, { way, workers: 1, perSecond: 5, turnMs: 1, rivals: 2, each, sendS: 60, endS: 60 }); });
