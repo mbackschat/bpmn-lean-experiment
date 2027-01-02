@@ -395,7 +395,7 @@ export function NoticesOfVersion({ answer: { notices, isRegisteredOtherwise } }:
   if (notices !== null) {
     return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices notices={notices} /></>;
   }
-  return <div className={styles.notices}><p>This version&apos;s files cannot be read, so nobody can tell what of the model the engine ignores. Either the engine is set up otherwise than when they were deployed, or a stored file is missing or damaged. Asking again does not change that. Deploy the files again: the answer says why, or you get a version whose files can be read.</p></div>;
+  return <div className={styles.notices}><p>This version&apos;s files cannot be read, so nobody can tell what of the model the engine ignores. Either the engine is set up otherwise than when they were deployed, or a stored file is missing or damaged. Asking again does not change that. Deploy the files again: the answer says why, or you get a version whose files can be read. If it fails without a reason, a stored file may be damaged, and deploying the same files does not repair it. Then tell an operator of the platform the process and the version.</p></div>;
 }
 
 /** Of a version whose start by hand is refused as `host.deployment.programChanged`, before anybody tries it. */
@@ -499,7 +499,7 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "reader.historyDaysNotUnderstood":
       return <>Process <code>{element}</code>: the value <code>{detail}</code> of <code>camunda:historyTimeToLive</code> was not understood. Instances of this version are never deleted. Write whole days, such as <code>P365D</code>, and deploy the file again. Instances that were started before stay with this version.</>;
     case "reader.historyDaysNameNotRead":
-      return <>Process <code>{element}</code>: <code>{detail}</code> is not read, because its namespace is another than CIB Seven&apos;s. Instances of this version are never deleted. Write the days as <code>camunda:historyTimeToLive</code>, with the prefix for <code>http://camunda.org/schema/1.0/bpmn</code>, and deploy the file again. Instances that were started before stay with this version.</>;
+      return <>Process <code>{element}</code>: <code>{detail}</code> is not read, because its namespace is another than CIB Seven&apos;s. Only <code>camunda:historyTimeToLive</code> counts, with the prefix for <code>http://camunda.org/schema/1.0/bpmn</code>. Without it, instances of this version are never deleted. If its days are not the ones you want, write them there and deploy the file again. Instances that were started before stay with this version.</>;
     case "reader.historyDaysOfOtherProcess":
       return <>Only the days of Process <code>{element}</code> count for ended instances of this version, which is named after it. The file gives other Processes days too, and these count nowhere: <code>{detail}</code>. For a Process to have days of its own, deploy it in a file of its own.</>;
     default:
