@@ -139,6 +139,24 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     for (const page of await all()) assert.deepEqual([named(page), causes(page), page.next], [[], { notReadYet: 1, taskCompleted: 1 }, null]);
   },
 
+  "who asks is decided for each look, also where the rest of the reading is shared: whoever left a group sees nothing of it any more": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "named");
+    await p.turn();
+    await claim(p, "ada", "a");
+    let person: Readonly<{ id: string; groups: readonly string[] }> = { ...ada, groups: ["reviewers", "operators"] };
+    const { list } = tasksFor(runtime, maxAgeMs, person, { sharedForMs: 600_000, shownTasks: 10, actors: { resolveActor: () => person } });
+    assert.deepEqual(named(await list.read(WorkTaskList.Inbox)), ["a/1", "b/1"]);
+    assert.equal((await list.read(WorkTaskList.Claimed)).value.tasks.length, 2);
+    person = ada;
+    assert.deepEqual(named(await list.read(WorkTaskList.Inbox)), ["a/1", "b/1"]);
+    await assert.rejects(list.read(WorkTaskList.Claimed), ClaimsForbiddenError);
+    person = { ...ada, groups: [] };
+    assert.deepEqual(named(await list.read(WorkTaskList.Inbox)), []);
+    person = anna;
+    assert.deepEqual(named(await list.read(WorkTaskList.Inbox)), ["named/1"]);
+  },
+
   "an instance that somebody cancelled has no task in the list, and the page reads on behind many of them": async (runtime) => {
     const p = openLists(runtime);
     const ids = Array.from({ length: 30 }, (_, index) => `i-${String(index).padStart(2, "0")}`);
