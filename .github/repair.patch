@@ -1,0 +1,43 @@
+diff --git a/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts b/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
+index f47eab386b..5493e9987a 100644
+--- a/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
++++ b/platform/foundation/recovery-runtime/src/postgresql-instance-readings.ts
+@@ -73,7 +73,7 @@ const lackingSinceSql = (shown: string, reading: string): string => `CASE WHEN $
+ END`;
+ 
+ /** Whether the instance of `column` is open, as a value and no join, so that PostgreSQL looks it up by its key for each row that it is asked for. */
+-const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
++export const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
+ 
+ /** Finds a row while a look at the list is due. One that began at a time to come counts as none, or a clock put back would stop the looks. */
+ export const instanceLookDueSql = `
+@@ -659,7 +659,7 @@ export function longestUnreadSql(family: string, now: string = nowSql): string {
+   return `
+     SELECT reading.process_instance_id AS candidate_key
+     FROM ${readingsTable} AS reading
+-    WHERE EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = reading.process_instance_id)
++    WHERE ${isOpenSql("reading.process_instance_id")}
+       AND NOT EXISTS (
+         SELECT 1 FROM bpmn_platform.recovery_leases AS lease
+         WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id
+diff --git a/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts b/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts
+index 1c93220f9b..1d135eba87 100644
+--- a/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts
++++ b/platform/modules/operate/src/postgresql-operate-recovery-candidates.ts
+@@ -1,6 +1,6 @@
+ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+-import { columnKey, isHistoryDueSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
++import { columnKey, isHistoryDueSql, isOpenSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+ import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
+ 
+ import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
+@@ -106,7 +106,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
+         WITH offered (process_instance_id, place) AS (
+           SELECT acted.process_instance_id, 2 * row_number() OVER (ORDER BY acted.behind, acted.process_instance_id) - 1
+           FROM (${latelyActedOnSql}) AS acted
+-          WHERE EXISTS (SELECT 1 FROM bpmn_platform.open_instances AS open WHERE open.process_instance_id = acted.process_instance_id)
++          WHERE ${isOpenSql("acted.process_instance_id")}
+           UNION ALL
+           SELECT wish.process_instance_id, 2 * row_number() OVER (ORDER BY wish.asked_at_epoch_ms, wish.process_instance_id)
+           FROM ${readingWishesTable} AS wish
