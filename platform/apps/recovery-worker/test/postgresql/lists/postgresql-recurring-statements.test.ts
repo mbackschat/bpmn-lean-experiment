@@ -67,8 +67,11 @@ if (baseUrl === undefined) {
     await runtime.query({ text: `UPDATE ${p}.instance_readings SET read_at_epoch_ms = read_at_epoch_ms + ${String(byMs)} WHERE process_instance_id = 'open-0'` });
   };
 
-  /** Runs the Worker until each family has asked twice, and returns the most pages that each of its statements read. */
-  const pagesRead = async (action: number, open: number): Promise<ReadonlyMap<string, number>> => {
+  /**
+   * Runs the Worker until each family has asked twice and each statement of `earlier` has come again, and returns the most pages that each of its
+   * statements read. One that did not come again would be held to nothing.
+   */
+  const pagesRead = async (action: number, open: number, earlier: ReadonlyMap<string, number> = new Map()): Promise<ReadonlyMap<string, number>> => {
     await moveSource(3_600_000);
     await runtime.transaction(async (session) => {
       for (const text of [
@@ -80,8 +83,12 @@ if (baseUrl === undefined) {
           VALUES (${String(action)}, 'event-${String(action)}', 'action-${String(action)}', 'committed', '{}', true, 'open-2', true)`,
         `INSERT INTO ${p}.work_audit_source_head (singleton, head) VALUES (true, ${String(action)}) ON CONFLICT (singleton) DO UPDATE SET head = excluded.head`,
         `TRUNCATE ${p}.recovery_leases`,
-        // The numbers of the ended instances are made again only after ten minutes, and both rounds are to be held to them.
+        // The numbers of the ended instances are made again only after ten minutes, and the action history is compared again only after a day.
         `DELETE FROM ${p}.operate_history_deletion_count`,
+        `DELETE FROM ${p}.action_history_checks`,
+        `DELETE FROM ${p}.action_history_damage`,
+        // It has something to compare.
+        `UPDATE ${p}.audit_work_sink_head SET head = ${String(action)}`,
       ]) await session.query({ text });
     });
     for (const table of [...tables, "recovery_leases", "operate_reading_wishes", "work_audit_outbox"]) for (const text of ["VACUUM", "ANALYZE"]) await runtime.query({ text: `${text} ${p}.${table}` });
@@ -121,9 +128,10 @@ if (baseUrl === undefined) {
       report: ({ family }) => { batches.set(family, (batches.get(family) ?? 0) + 1); },
     });
     let ended: unknown = null;
+    const missing = (): readonly string[] => [...earlier.keys()].filter((text) => !most.has(text));
     worker.run().catch((error: unknown) => { ended = error; });
-    for (const until = Date.now() + 60_000; recoveryWorkerFamilies.some((family) => (batches.get(family) ?? 0) < 2);) {
-      assert.ok(ended === null && Date.now() < until, `the Worker asked ${JSON.stringify([...batches])} times and ended with ${String(ended)}`);
+    for (const until = Date.now() + 60_000; recoveryWorkerFamilies.some((family) => (batches.get(family) ?? 0) < 2) || missing().length > 0;) {
+      assert.ok(ended === null && Date.now() < until, `the Worker asked ${JSON.stringify([...batches])} times, ended with ${String(ended)} and did not send again what it sent beside fewer instances:\n${missing().join("\n")}`);
       await pause(50);
     }
     await worker.close();
@@ -135,9 +143,9 @@ if (baseUrl === undefined) {
     await seedInPortions({ first: 1, last: few - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
     const before = await pagesRead(1, few);
     await seedInPortions({ first: few, last: many - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
-    const after = await pagesRead(2, many);
+    const after = await pagesRead(2, many, before);
     for (const [what, part] of [["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"],
-      ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"]] as const) {
+      ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`]] as const) {
       for (const pages of [before, after]) assert.ok([...pages.keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
     }
     const grown = [...after].filter(([text, pages]) => pages > (before.get(text) ?? 0) * 1.5 + 20);
