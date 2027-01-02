@@ -1,9 +1,10 @@
-/** How the decision to delete ended instances joins what the three modules answer. What they answer is asked over the real database elsewhere. */
+/** How the decision to delete ended instances, and then their clearing, join what the three modules answer. What they answer is asked over the real database elsewhere. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PostgresqlQuery, PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { clearDeletions } from "../dist/deletion-clearing.js";
 import { decideDeletions } from "../dist/deletion-decision.js";
 
 const key = (name: string): string => Buffer.from(name).toString("hex");
@@ -93,4 +94,14 @@ test("an instance is marked in all three records or in none, one that cannot go 
   assert.ok(sent.slice(-2).every(({ text }) => text.includes("GREATEST(settled_losses + $1, 0)")), "a number that is too low stops nobody");
   assert.ok(sent.every(({ text }, index) => index >= sent.length - 2 || !text.includes("snapshot_control")));
   assert.equal(sent.length, 15, "whatever the number of instances");
+});
+
+test("of the instances that are partly cleared, the one that was decided on first has a fifth of each transaction for itself, however many others there are", async () => {
+  for (const [others, each] of [[2, 1_000 / 2], [11, Math.floor(5_000 / 11)]] as const) {
+    const [first, ...rest] = Array.from({ length: others + 1 }, (_, index) => `begun-${String(index)}`);
+    const { session, sent } = answering(isOn, [/AS is_begun/u, [first!, ...rest].map((name) => ({ key: key(name), is_begun: true, is_due: true, behind_ms: "0" }))]);
+    await clearDeletions(session, { only: null, onPicked: () => undefined, retentionMs: null });
+    const shares = sent.filter(({ text }) => text.includes("DELETE FROM bpmn_platform.operate_flow_node_occurrences WHERE")).map(({ values }) => [names(values?.[0]), values?.[1]]);
+    assert.deepEqual(shares, [[[first], 1_000], [rest, each]]);
+  }
 });

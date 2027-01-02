@@ -20,7 +20,11 @@ type Session = Pick<PostgresqlSession, "query">;
 
 /** The most that one transaction removes. An ordinary instance has some eighty rows. */
 const clearedAtOnce = { instances: 50, rows: 5_000, bytes: 16_777_216 } as const;
-/** The part of it that fewer than `begunAtMost` begun instances may take, so that those with very many rows hold up no others. */
+/**
+ * The part of it for the begun instance that was decided on first, which one with very many rows is sooner or later, and the same for the others while fewer than
+ * `begunAtMost` are begun. Those with very many rows so hold up no others. And up to fifty ordinary ones that just did not fit into the last transaction take
+ * nothing from the first: with one share for all, 300,000 rows would take up to 3,118 transactions and not 301, depending on the size of the others (calculated, 2027-01-02).
+ */
 const shareOfBegun = 1 / 5;
 /** From so many begun instances on they alone are cleared, so that their number does not grow. */
 const begunAtMost = 10;
@@ -99,10 +103,15 @@ export async function clearDeletions(session: Session, { only, except, onPicked,
   };
   let left = 0;
   if (begun.length > 0) {
-    const part = begun.length < begunAtMost ? new Budget(shareOfBegun) : budget;
-    const before = { rows: part.rows, bytes: part.bytes };
-    const finished = await clearRows(session, begun.map(({ key }) => key), part, retentionMs);
-    if (part !== budget) budget.take({ rows: before.rows - part.rows, bytes: before.bytes - part.bytes });
+    const clearPart = async (keys: readonly string[], part: Budget) => {
+      const before = { rows: part.rows, bytes: part.bytes };
+      const done = keys.length === 0 ? [] : await clearRows(session, keys, part, retentionMs);
+      if (part !== budget) budget.take({ rows: before.rows - part.rows, bytes: before.bytes - part.bytes });
+      return done;
+    };
+    const keys = begun.map(({ key }) => key);
+    const first = await clearPart(keys.slice(0, 1), new Budget(shareOfBegun));
+    const finished = [...first, ...await clearPart(keys.slice(1), begun.length < begunAtMost ? new Budget(shareOfBegun) : budget)];
     left = begun.length - finished.length;
     await finish(finished);
   }
