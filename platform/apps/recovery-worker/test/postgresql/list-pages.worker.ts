@@ -12,7 +12,7 @@ import type { RecoveryCandidatePage, RecoveryHandlerContext, RecoveryHandlerOutc
 import { readingFamily } from "../support/open-lists.ts";
 import { groupOf, readingOver } from "./list-pages.engine.ts";
 
-export type WorkerTask = Readonly<{ connectionString: string; readsOnlyNamed: boolean }>;
+export type WorkerTask = Readonly<{ connectionString: string; readsOnlyNamed: boolean; number: number }>;
 export type WorkerReport = Readonly<{ isReady?: true; stored: number; notStored: number; waits: readonly number[]; failures: readonly string[] }>;
 /** Instances that end at their next reading, instances to be read, and the end of it all. */
 export type WorkerMessage = Readonly<{ ends?: readonly string[]; named?: readonly string[]; stop?: true }>;
@@ -20,7 +20,7 @@ export type WorkerMessage = Readonly<{ ends?: readonly string[]; named?: readonl
 const task = JSON.parse(process.argv[2]!) as WorkerTask;
 // As the product's recovery Worker has it (`config.ts`).
 const database = createPostgresqlRuntime({
-  connectionString: task.connectionString, applicationName: "pages-worker", maxConnections: 16, connectionTimeoutMs: 5_000, idleTimeoutMs: 30_000, queryTimeoutMs: 5_000,
+  connectionString: task.connectionString, applicationName: `pages-worker-${String(task.number)}`, maxConnections: 16, connectionTimeoutMs: 5_000, idleTimeoutMs: 30_000, queryTimeoutMs: 5_000,
   statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000,
 });
 const steps = new Map<string, number>();
@@ -80,7 +80,7 @@ process.on("message", ({ ends = [], named: more = [], stop: isOver }: WorkerMess
 });
 
 const loop = new RecoveryLoop(new CountingStore(database), {
-  family: readingFamily, workerId: new TextEncoder().encode("pages-worker"), batchSize: 100, concurrency: 4, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000,
+  family: readingFamily, workerId: new TextEncoder().encode(`pages-worker-${String(task.number)}`), batchSize: 100, concurrency: 4, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000,
   pollingDelayMs: 250, createLeaseToken: randomUUID, handlesLeftBehind: true, shares, handle,
   reportFailure: (error) => { failures.push((error instanceof Error ? `${error.name}: ${error.message}${error.cause instanceof Error ? ` (${error.cause.message})` : ""}` : String(error)).slice(0, 300)); },
 });

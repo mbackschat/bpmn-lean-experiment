@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -18,7 +19,9 @@ export type Kind = keyof typeof kinds;
 /** `next`: one task of each instance is done and another one comes. `same`: nothing of the tasks is another than before. `many`: as `next`, and eight at once. */
 export type How = "next" | "same" | "many";
 export type Round = Readonly<{ kind: Kind; how: How }>;
-export type RoundReport = Readonly<{ isReady?: true; filled?: number; times: readonly number[]; tookMs: number; cpuMs: number; failure?: string }>;
+/** So many instances made a step, and the engine's list tells it. */
+export type Told = Readonly<{ instances: number; steps: number }>;
+export type RoundReport = Readonly<{ isReady?: true; connectionString?: string; filled?: number; times: readonly number[]; tookMs: number; cpuMs: number; failure?: string }>;
 
 const [label, openText] = process.argv.slice(2);
 const open = Number(openText);
@@ -54,7 +57,26 @@ const { rows: [counted] } = await runtime.query({ text: "SELECT (SELECT count(*)
 assert.deepEqual([Number(counted!.open_ones), Number(counted!.tasks)], [wanted, open + Object.values(kinds).reduce((sum, [tasks, many]) => sum + tasks * many, 0)], "THE FILL IS WRONG, nothing was measured");
 assert.deepEqual(lists.reported, []);
 
-process.on("message", (message: Round | Readonly<{ stop: true }>) => {
+async function tellOfSteps({ instances, steps: made }: Told): Promise<void> {
+  const beganAt = Date.now() - 500;
+  await runtime.query({
+    text: `INSERT INTO bpmn_platform.instance_look AS stored (began_at_epoch_ms, rests_until_epoch_ms) VALUES ($1::bigint, $1::bigint + 600000)
+      ON CONFLICT (singleton) DO UPDATE SET began_at_epoch_ms = excluded.began_at_epoch_ms, rests_until_epoch_ms = excluded.rests_until_epoch_ms, unshown_since_epoch_ms = NULL`,
+    values: [beganAt],
+  });
+  const look = new PostgresqlInstanceLookRepository(runtime);
+  for (let first = 1; first <= instances; first += 1_000) {
+    const now = Date.now();
+    await look.writePage(beganAt, {
+      beganAtEpochMs: now, endedAtEpochMs: now + 1,
+      listed: Array.from({ length: Math.min(1_000, instances + 1 - first) }, (_, index) => ({ processInstanceId: `open-${String(first + index)}`, mark: `run:${String(made)}`, listedAtEpochMs: now })),
+    });
+  }
+  const { rows: [due] } = await runtime.query({ text: "SELECT count(*) AS count FROM bpmn_platform.instance_readings WHERE due_at_epoch_ms IS NOT NULL" });
+  assert.equal(Number(due!.count), instances, "other instances are due than those of which the list told");
+}
+
+process.on("message", (message: Round | Told | Readonly<{ stop: true }>) => {
   void (async () => {
     if ("stop" in message) {
       await runtime.close();
@@ -63,6 +85,11 @@ process.on("message", (message: Round | Readonly<{ stop: true }>) => {
     }
     const times: number[] = [];
     try {
+      if ("instances" in message) {
+        await tellOfSteps(message);
+        tell({});
+        return;
+      }
       const ids = [...idsOf(message.kind)];
       if (message.how !== "same") for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1);
       for (const id of ids) lists.engine.stepsMade(id, steps.get(id) ?? 1);
@@ -81,4 +108,4 @@ process.on("message", (message: Round | Readonly<{ stop: true }>) => {
     }
   })();
 });
-tell({ isReady: true, filled: wanted });
+tell({ isReady: true, filled: wanted, connectionString: database.connectionString });

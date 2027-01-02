@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { cpus } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -22,7 +22,7 @@ import { completeReview, reviewOf } from "../support/open-lists.ts";
 import { comparePagesWithWholeList } from "../support/pages-beside-whole-list.ts";
 import { copyInstance, copyStored, tablesOfOne } from "../support/statement-plans.ts";
 import { groupOf, readingOver, templates } from "./list-pages.engine.ts";
-import type { How, Kind, Round, RoundReport } from "./list-pages.reading.ts";
+import type { How, Kind, Round, RoundReport, Told } from "./list-pages.reading.ts";
 import { operations } from "./list-pages.server.ts";
 import type { Look, Person, Purpose, ServerReport, ServerTask } from "./list-pages.server.ts";
 import type { WorkerMessage, WorkerReport, WorkerTask } from "./list-pages.worker.ts";
@@ -36,6 +36,8 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL!;
 /** So many instances each template stands for. */
 const each = open / templates;
 const [readingsASecond, maxAgeMs] = [80, 60_000];
+/** One has four places, and each of them is taken for about 80 ms by a reading whose answer takes 60 ms. So one Worker stores at most about 50 a second. */
+const recoveryWorkers = 3;
 
 const label = `${kind} ${String(open)} open`;
 const tell = (text: string) => { console.log(`READING ${label}: ${text}`); };
@@ -248,31 +250,63 @@ async function claim(actionId: string, person: string, hosting: string, activati
   return (await writing.work.claimTask({ ...input, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } })).kind;
 }
 
+/** Recovery Workers as processes of their own, each of which tells every second what it did. */
+async function startWorkers(connectionString: string, many: number, readsOnlyNamed: boolean, onReport: (report: WorkerReport, index: number) => void, file = fileURLToPath(new URL("list-pages.worker.ts", import.meta.url))) {
+  const own = await Promise.all(Array.from({ length: many }, async (_, index) => {
+    const worker = fork(file, [JSON.stringify({ connectionString, readsOnlyNamed, number: index + 1 } satisfies WorkerTask)]);
+    children.add(worker);
+    const gone = new Promise<void>((resolve) => { worker.once("exit", () => { children.delete(worker); resolve(); }); });
+    await new Promise<void>((resolve, reject) => {
+      worker.on("message", (report: WorkerReport) => {
+        onReport(report, index);
+        if (report.isReady === true) resolve();
+      });
+      void gone.then(() => { reject(new Error("a recovery Worker ended before it began")); });
+    });
+    return { worker, gone };
+  }));
+  const tellEach = (messageOf: (index: number) => WorkerMessage): void => { for (const [index, { worker }] of own.entries()) worker.send(messageOf(index)); };
+  return {
+    tellEach, tell: (message: WorkerMessage) => { tellEach(() => message); },
+    end: async (name: string): Promise<void> => {
+      for (const { worker } of own) if (worker.connected) worker.send({ stop: true } satisfies WorkerMessage);
+      const timer = setTimeout(() => { for (const { worker } of own) worker.kill("SIGKILL"); unexpected.push(`${name}: a recovery Worker did not stop by itself`); }, 20_000);
+      await Promise.all(own.map(async ({ gone }) => { await gone; }));
+      clearTimeout(timer);
+    },
+  };
+}
+
+/** Instances whose first task is open and nobody has, in an order by chance. They lie where neither the front of the list comes nor `nextScattered`. */
+async function freeTasks(): Promise<readonly string[]> {
+  const ids = Array.from({ length: Math.floor(open * 0.2) }, (_, index) => idAt(Math.floor(open * 0.75) + index * 7_919 % Math.floor(open * 0.2)));
+  const { rows } = await patient.query({
+    text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.work_open_tasks WHERE process_instance_id = ANY ($1::bytea[]) AND activation = 1 AND holder IS NULL", values: [ids.map((id) => Buffer.from(id))],
+  });
+  const isFree = new Set(rows.map(({ id }) => String(id)));
+  return ids.filter((id) => isFree.has(id));
+}
+
 type Load = Readonly<{ stop: () => Promise<Readonly<{ stored: number; seconds: number }>> }>;
 let isStandingStill = false;
 /**
- * The recovery Worker of the product with 80 readings a second. `isWhole`: 33 a second are of instances at the front of the list, of which every other one ends and the rest
- * go on to their next task, as many new ones begin as end, 30 a second make a step anywhere, and 5 tasks a second are claimed. Without it the Worker reads 80 instances a second
- * that the trial names, and looks at nothing else that is due.
+ * The recovery Workers of the product with 80 readings a second. `isWhole`: 33 a second are of instances at the front of the list, of which every other one ends and the rest
+ * go on to their next task, as many new ones begin as end, 30 a second make a step anywhere, and 5 tasks a second are claimed. Without it the Workers read 80 instances a second
+ * that the trial names, and look at nothing else that is due.
  */
 async function startLoad(name: string, isWhole: boolean): Promise<Load> {
-  const worker = child("list-pages.worker.ts", { connectionString: target.connectionString, readsOnlyNamed: !isWhole } satisfies WorkerTask);
-  const send = (message: WorkerMessage): void => { worker.send(message); };
   let [stored, notStored] = [0, 0];
   const [waits, failures]: [number[], string[]] = [[], []];
-  const gone = new Promise<void>((resolve) => { worker.once("exit", () => { resolve(); }); });
-  await new Promise<void>((resolve, reject) => {
-    worker.on("message", (report: WorkerReport) => {
-      [stored, notStored] = [stored + report.stored, notStored + report.notStored];
-      waits.push(...report.waits);
-      failures.push(...report.failures);
-      if (report.isReady === true) resolve();
-    });
-    void gone.then(() => { reject(new Error("the recovery Worker ended before it began")); });
+  const workers = await startWorkers(target.connectionString, recoveryWorkers, !isWhole, (report) => {
+    [stored, notStored] = [stored + report.stored, notStored + report.notStored];
+    waits.push(...report.waits);
+    failures.push(...report.failures);
   });
+  const free = isWhole ? await freeTasks() : [];
   isLoading = true;
   const began = Date.now();
-  let [latestMs, claims, refused] = [0, 0, 0];
+  let [latestMs, claims] = [0, 0];
+  const refused = new Map<string, number>();
   const working = (async () => {
     let [lookedAt, sent, done, started] = [0, 0, 0, 0];
     for (let tick = 1; isLoading; tick += 1) {
@@ -282,7 +316,7 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
       if (isWhole) {
         const first = Array.from({ length: Math.floor(seconds * 33) - done }, () => idAt(front += 1));
         const ends = first.filter((_, index) => (done + index) % 2 === 0);
-        send({ ends });
+        workers.tell({ ends });
         const fresh = Array.from({ length: Math.floor(seconds * 16.5) - started }, () => idAt(open + (begun += 1)));
         for (const id of fresh) await writing.start(id);
         const others = nextScattered(Math.max(0, Math.floor(seconds * readingsASecond) - sent - first.length - fresh.length));
@@ -290,12 +324,13 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
         await tellOfSteps([...new Set([...first, ...others])]);
         [done, started, sent] = [done + first.length, started + fresh.length, sent + first.length + fresh.length + others.length];
         for (const due = Math.floor(seconds * 5); claims < due; claims += 1) {
-          const outcome = await claim(`claim-${name}-${String(claims)}`, `person-${String(claims % 200)}`, idAt(Math.floor(open * 0.1) + claims * 13 % Math.floor(open * 0.1)), 1);
-          if (outcome !== "claimed") refused += 1;
+          const outcome = await claim(`claim-${name}-${String(claims)}`, `person-${String(claims % 200)}`, free[claims]!, 1);
+          if (outcome !== "claimed") refused.set(outcome, (refused.get(outcome) ?? 0) + 1);
         }
       } else {
         const named = nextScattered(Math.floor(seconds * readingsASecond) - sent);
-        send({ named });
+        // Each instance always by the same Worker, as only that one knows its step.
+        workers.tellEach((index) => ({ named: named.filter((id) => Number(id.split("-")[1]) % recoveryWorkers === index) }));
         sent += named.length;
       }
       latestMs = Math.max(latestMs, performance.now() - before);
@@ -308,11 +343,10 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
       const seconds = (Date.now() - began) / 1_000;
       isLoading = false;
       await working;
-      send({ stop: true });
-      const timer = setTimeout(() => { worker.kill("SIGKILL"); unexpected.push(`${name}: the recovery Worker did not stop by itself`); }, 20_000);
-      await gone;
-      clearTimeout(timer);
-      tell(`${name}: ${(stored / seconds).toFixed(1)} readings a second were stored, ${String(notStored)} attempts stored nothing, from told to stored ${shown(waits)}; ${String(claims)} claims, ${String(refused)} of them refused; the work came at most ${latestMs.toFixed(0)} ms at a time`);
+      await workers.end(name);
+      const refusals = [...refused.values()].reduce((sum, times) => sum + times, 0);
+      if (refusals > 0) unexpected.push(`${name}: ${String(refusals)} of ${String(claims)} claims of free tasks were refused: ${JSON.stringify(Object.fromEntries(refused))}`);
+      tell(`${name}, ${String(recoveryWorkers)} recovery Workers: ${(stored / seconds).toFixed(1)} readings a second were stored, ${String(notStored)} attempts stored nothing, from told to stored ${shown(waits)}; ${String(claims)} claims, ${String(refusals)} of them refused; the work came at most ${latestMs.toFixed(0)} ms at a time`);
       for (const failure of new Set(failures)) tell(`${name}: the recovery Worker told ${String(failures.filter((other) => other === failure).length)} times: ${failure}`);
       if (stored < 0.9 * readingsASecond * seconds) unexpected.push(`${name}: THE WORK WAS NOT THERE, ${String(stored)} readings in ${seconds.toFixed(0)} s`);
       if (failures.length > stored / 100) unexpected.push(`${name}: ${String(failures.length)} failures of the recovery Worker`);
@@ -406,6 +440,12 @@ async function crowd(seconds: number): Promise<void> {
   for (const failure of lists.reported) unexpected.push(`the large instance: ${String(failure)}`);
 }
 
+/** So many instances of the list nothing was heard of for longer than it may be old, by the stored rows and not by the product's view. The look at the engine's list stands still. */
+const notHeardOf = async (): Promise<number> => await count(`
+  SELECT count(*) AS count FROM bpmn_platform.work_processes AS process JOIN bpmn_platform.instance_readings AS reading USING (process_instance_id) JOIN bpmn_platform.work_instance_readings AS part USING (process_instance_id)
+  WHERE process.observation IN ('active', 'indeterminate') AND part.unread_cause IS NULL
+    AND COALESCE(reading.behind_since_epoch_ms, GREATEST(reading.read_at_epoch_ms, reading.listed_at_epoch_ms)) < extract(epoch FROM clock_timestamp()) * 1000 - ${String(maxAgeMs)}`);
+
 /** Servers from their start until all is counted, once while the engine's list goes on and once while it has stood still for ten minutes. */
 async function starts(many: number): Promise<void> {
   const load = await startLoad("starts", false);
@@ -413,20 +453,28 @@ async function starts(many: number): Promise<void> {
   isStandingStill = true;
   await pause(1_000);
   await patient.query({ text: "UPDATE bpmn_platform.instance_look SET began_at_epoch_ms = began_at_epoch_ms - 600000, rests_until_epoch_ms = rests_until_epoch_ms - 600000" });
+  const [beforeIt, from] = [await notHeardOf(), Date.now()];
   const standing = await serve({ how: "starts", people, starts: many, seconds: 120 });
+  const expected = [beforeIt, await notHeardOf()];
+  // Meanwhile some are read and others become old, each at the pace of the load.
+  const moved = Math.ceil((Date.now() - from) / 1_000 + 1) * 2 * readingsASecond;
   isStandingStill = false;
   await keepLook();
   await load.stop();
   const all = [...inOrder.starts, ...standing.starts];
   if (inOrder.starts.length < many || standing.starts.length < many) unexpected.push("starts: not every start was measured");
   if (all.some((one) => one.lost !== lost)) unexpected.push(`starts: another number of lost records than ${String(lost)}: ${all.map((one) => one.lost).toString()}`);
-  if (standing.starts.some(({ aged }) => aged < open / 2)) unexpected.push(`starts: not most instances were told as old: ${standing.starts.map(({ aged }) => aged).toString()}`);
+  const agedTold = standing.starts.map(({ aged }) => aged);
+  tell(`starts: told as old ${agedTold.toString()}; by the stored rows ${expected.toString()} before and after, of ${String(open)}`);
+  if (agedTold.some((aged) => aged === 0 || aged < Math.min(...expected) - moved || aged > Math.max(...expected) + moved)) unexpected.push(`starts: ${agedTold.toString()} instances were told as old, by the stored rows ${expected.toString()}`);
   const lostMs = all.map((one) => one.lostMs);
   bar("b8, the first count of the lost records within 1 s, each of them", isWithin(lostMs, 1_000) && Math.max(...lostMs) <= 1_000, shown(lostMs));
   const agesMs = standing.starts.map((one) => one.agesMs);
   bar("b7, the full reading of all ages within 1 s, each of them", isWithin(agesMs, 1_000) && Math.max(...agesMs) <= 1_000, shown(agesMs));
   const waited = all.map(({ firstLookMs, ownMs }) => firstLookMs - ownMs);
-  bar("b9, the first look waits for neither", all.length > 0 && Math.max(...waited) <= 50 && all.every(({ saysNotCounted }) => saysNotCounted),
+  const pagesMs = all.map(({ pageMs }) => pageMs);
+  tell(`starts: the page of a server's first look ${shown(pagesMs)}`);
+  bar("b9, the first look waits for neither, and its page keeps its 20 ms", all.length > 0 && Math.max(...waited) <= 50 && isWithin(pagesMs, 20) && all.every(({ saysNotCounted }) => saysNotCounted),
     `it took ${shown(all.map(({ firstLookMs }) => firstLookMs))}, beyond its own statements ${shown(waited)}; ${String(all.filter(({ saysNotCounted }) => saysNotCounted).length)} of ${String(all.length)} said that the lost records are not counted yet`);
 }
 
@@ -477,20 +525,22 @@ async function readingBeside(opened: number, rounds: number): Promise<void> {
   assert.ok(before !== undefined, "LIST_PAGES_BEFORE names the checkout of the release before the pages");
   const own = "platform/apps/recovery-worker/test/postgresql/list-pages.reading.ts";
   const sides = [["before", join(before, own)], ["pages", fileURLToPath(new URL("list-pages.reading.ts", import.meta.url))]] as const;
-  const ask = async (asked: ChildProcess, round: Round | null): Promise<RoundReport> => await new Promise<RoundReport>((resolve, reject) => {
+  const ask = async (asked: ChildProcess, round: Round | Told | null): Promise<RoundReport> => await new Promise<RoundReport>((resolve, reject) => {
     const onExit = (code: number | null) => { reject(new Error(`the side of a reading ended with ${String(code)}`)); };
     asked.once("exit", onExit);
     asked.once("message", (report: RoundReport) => { asked.off("exit", onExit); if (report.failure === undefined) resolve(report); else reject(new Error(report.failure)); });
     if (round !== null) asked.send(round);
   });
   const started = new Map<string, ChildProcess>();
+  const databases = new Map<string, string>();
   for (const [side, file] of sides) {
     const forked = fork(file, [`reading-${side}`, String(opened)], { cwd: side === "before" ? before : process.cwd() });
     children.add(forked);
     forked.once("exit", () => { children.delete(forked); });
     started.set(side, forked);
     // One after the other, as both fill a database.
-    const { filled } = await ask(forked, null);
+    const { filled, connectionString } = await ask(forked, null);
+    databases.set(side, connectionString!);
     tell(`reading, ${side}: filled with ${String(filled)} open, counted`);
   }
   const ratios: Readonly<{ name: string; ratio: number; hasBar: boolean }>[] = [];
@@ -515,7 +565,44 @@ async function readingBeside(opened: number, rounds: number): Promise<void> {
   }
   const held = ratios.filter(({ hasBar }) => hasBar);
   bar("b10, a reading takes at most 1.5 times as long as before the pages", held.length === 4 && held.every(({ ratio }) => ratio <= 1.5), held.map(({ name, ratio }) => `${name} ${ratio.toFixed(2)}`).join("; "));
+  // At last, as the Worker gives each instance one task, those with a hundred too.
+  const [dueAtOnce, paceSeconds] = [Math.min(opened - 1, 20_000), isTry ? 15 : 30];
+  let steps = 1;
+  for (const many of [1, recoveryWorkers]) {
+    const rates = new Map<string, number[]>(sides.map(([side]) => [side, []]));
+    for (const round of [0, 1]) {
+      for (const [side, file] of round === 0 ? sides : sides.toReversed()) {
+        if (side === sides[round]![0]) steps += 1;
+        await ask(started.get(side)!, { instances: dueAtOnce, steps });
+        rates.get(side)!.push(await paceOf(databases.get(side)!, many, paceSeconds, join(dirname(file), "list-pages.worker.ts")));
+      }
+    }
+    const mean = (side: string): number => rates.get(side)!.reduce((sum, rate) => sum + rate, 0) / rates.get(side)!.length;
+    const eachTakesMs = (side: string): string => (4_000 * many / mean(side)).toFixed(0);
+    tell(`pace, ${String(many)} recovery Worker${many === 1 ? "" : "s"} with ${String(dueAtOnce)} due: before the pages ${mean("before").toFixed(1)} readings a second (${rates.get("before")!.map((rate) => rate.toFixed(1)).toString()}), a place is taken for ${eachTakesMs("before")} ms; with them ${mean("pages").toFixed(1)} (${rates.get("pages")!.map((rate) => rate.toFixed(1)).toString()}), ${eachTakesMs("pages")} ms`);
+    bar(`b12, ${String(many)} recovery Worker${many === 1 ? " stores" : "s store"} at least 9/10 as many readings as before the pages`, mean("pages") >= 0.9 * mean("before"), `${(mean("pages") / mean("before")).toFixed(2)} times as many`);
+  }
   for (const forked of started.values()) forked.send({ stop: true });
+}
+
+/** How many readings `many` Workers store in a second while more is due than they can read, each from one of its reports to another. */
+async function paceOf(connectionString: string, many: number, seconds: number, file: string): Promise<number> {
+  const counted = Array.from({ length: many }, (): { from: number; to: number; stored: number } => ({ from: 0, to: 0, stored: 0 }));
+  const failures: string[] = [];
+  let [warmFrom, isOver] = [Infinity, false];
+  const workers = await startWorkers(connectionString, many, false, (report, index) => {
+    failures.push(...report.failures);
+    const own = counted[index]!;
+    const now = Date.now();
+    if (own.from === 0) { if (now >= warmFrom) own.from = now; }
+    else if (!isOver) [own.to, own.stored] = [now, own.stored + report.stored];
+  }, file);
+  warmFrom = Date.now() + 3_000;
+  await pause(3_000 + seconds * 1_000);
+  isOver = true;
+  await workers.end("pace");
+  if (failures.length > 0) unexpected.push(`pace: ${String(failures.length)} failures of the recovery Workers, the first: ${failures[0]!}`);
+  return counted.reduce((sum, { from, to, stored }) => sum + stored * 1_000 / (to - from), 0);
 }
 
 // ---- The course of the trial

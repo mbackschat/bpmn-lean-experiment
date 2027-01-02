@@ -23,6 +23,8 @@ export const groupOf = (id: string): string => {
   if (template === "r0") return "group-rare";
   if (template === "crowd") return "group-crowd";
   const number = Number(template!.slice(1));
+  // Those of the reading beside the release before have no template, and there all tasks are for the first group.
+  if (Number.isNaN(number)) return "group-0";
   return number < templates / 3 ? "group-0" : `group-${String(number - templates / 3 + 1)}`;
 };
 
