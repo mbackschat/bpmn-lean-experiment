@@ -735,19 +735,33 @@ export type InstancePart = Readonly<{
   cause: RecoveryCause;
   /** Whether the answer could be used. */
   isWhole: boolean;
-  /** Locks the module's registration and says whether the answer may still be stored; one from before a commit may not. */
+  /** The part is locked and stored after the history, since others wait for its registration: every claim of a task takes that lock, too. */
+  isLast?: true;
+  /**
+   * Locks the module's registration and says whether the answer may still be stored; one from before a commit may not. The last part always
+   * may, since the others are stored by then, and leaves out what somebody did after the engine was asked.
+   */
   lock(session: PostgresqlSession, actionHeads: ActionHeads): Promise<boolean>;
   store(session: PostgresqlSession, readAtEpochMs: number): Promise<void>;
 }>;
 
 /**
  * Stores a reading with all its parts in the caller's transaction, or nothing of it, `false`, where one of them is out of date: it then stays due.
- * The registrations are locked first and in the order of `parts`, as whoever commits an action locks them.
+ * The registrations are locked first and in the order of `parts`, as whoever commits an action locks them. `advance` stores the history in
+ * between, which can take long, before those parts that are `isLast`.
  */
-export async function storeReading(session: PostgresqlSession, reading: Omit<InstanceReadingRecord, "incomplete">, parts: readonly InstancePart[], isWhole: boolean): Promise<boolean> {
-  for (const part of parts) if (!await part.lock(session, reading.actionHeads)) return false;
+export async function storeReading(
+  session: PostgresqlSession, reading: Omit<InstanceReadingRecord, "incomplete">, parts: readonly InstancePart[], isWhole: boolean, advance?: () => Promise<void>,
+): Promise<boolean> {
+  const first = parts.filter(({ isLast }) => isLast !== true);
+  for (const part of first) if (!await part.lock(session, reading.actionHeads)) return false;
   await recordReading(session, { ...reading, incomplete: !isWhole });
-  for (const part of parts) await part.store(session, reading.readAtEpochMs);
+  for (const part of first) await part.store(session, reading.readAtEpochMs);
+  await advance?.();
+  for (const part of parts) if (part.isLast === true) {
+    if (!await part.lock(session, reading.actionHeads)) throw new TypeError("the last part of a reading is stored with the others");
+    await part.store(session, reading.readAtEpochMs);
+  }
   return true;
 }
 

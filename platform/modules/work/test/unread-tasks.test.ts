@@ -6,7 +6,7 @@ import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPoli
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
-import { noForms } from "./support/stored-open-tasks.ts";
+import { noForms, noKeys } from "./support/stored-open-tasks.ts";
 import { publication } from "./support/work-repository-contract.ts";
 
 type SystemWorkSnapshot = Awaited<ReturnType<PostgresqlWorkSnapshotReader["read"]>>["value"];
@@ -40,7 +40,7 @@ test("everybody learns that instances are missing, only the operations group lea
 });
 
 test("an instance the engine does not know is over only where its end is known, and one with damaged stored rows names the damage", async () => {
-  const openTasks = new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms });
+  const openTasks = new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms, ...noKeys });
   const registration = { instance: hostingInstance, locator: "locator" as never, observation: "active" } as const;
   for (const [status, isKnownEnd, isWhole] of [["unknown", true, true], ["unknown", false, false], ["closed", false, true]] as const) {
     const part = await openTasks.prepare(registration, { status }, isKnownEnd);

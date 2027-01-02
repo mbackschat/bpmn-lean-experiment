@@ -17,7 +17,7 @@ import { PostgresqlOpenTasks, PostgresqlWorkRepository } from "@bpmn-lean/platfo
 
 import { beginReading, emptyReadings, lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { noForms } from "../../../../modules/work/test/support/stored-open-tasks.ts";
+import { noForms, noKeys } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { createSharedReplica, engineAnswering, requestJson } from "./shared-server-test-support.ts";
 
@@ -257,7 +257,7 @@ if (baseUrl === undefined) {
   }
 
   async function readInstances(ids: readonly string[]): Promise<void> {
-    const [openIncidents, openTasks] = [new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 }), new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms })];
+    const [openIncidents, openTasks] = [new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 }), new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms, ...noKeys })];
     for (const id of ids) {
       await (await beginReading(runtime, id, async () => {
         const [hosting, workRegistration] = [await openIncidents.registered(runtime, id), await openTasks.registered(runtime, id)];

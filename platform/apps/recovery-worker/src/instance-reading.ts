@@ -7,7 +7,7 @@ import {
   answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, withActivitiesSql,
 } from "@bpmn-lean/platform-recovery-runtime";
-import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease } from "@bpmn-lean/platform-recovery-runtime";
+import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryGivenUp, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
 
 /**
@@ -215,14 +215,17 @@ export class InstanceReading {
       apply: async (session) => {
         // Temporal tells of an end and of an unknown instance by itself.
         if (byWorker) await endSilence(session, family);
-        const isStored = await storeReading(session, {
+        const history: { givenUp: RecoveryGivenUp | null } = { givenUp: null };
+        await storeReading(session, {
           processInstanceId, readAtEpochMs: before.nowEpochMs, mark: answer.mark === null || answer.running ? answer.mark : endedMark, listedMark: before.listedMark,
           lookAgainAtEpochMs, actionHeads: before.actionHeads,
-        }, parts, isWhole);
-        if (!isStored || stored === null) return;
-        const { progress, givenUp } = await advance?.(session) ?? { progress: "whole", givenUp: null };
-        await recordHistory(session, processInstanceId, before, progress);
-        return givenUp ?? undefined;
+        }, parts, isWhole, async () => {
+          if (stored === null) return;
+          const advanced = await advance?.(session) ?? { progress: "whole", givenUp: null };
+          history.givenUp = advanced.givenUp;
+          await recordHistory(session, processInstanceId, before, advanced.progress);
+        });
+        return history.givenUp ?? undefined;
       },
       ifFailed: async (session, failure) => {
         await noteUnsettled(session, FailureDiagnosis.InstanceReadingFails, failure === "refusedValues" ? unsettledAttemptsAtFault : undefined);

@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 
 import { publicUnreadInstances } from "@bpmn-lean/platform-contracts";
+import { instanceCallersWithin } from "@bpmn-lean/platform-engine-gateway";
 import type { BpmnProcessReadingGateway } from "@bpmn-lean/platform-engine-gateway";
 import {
   PostgresqlExecutionProjectionReader, PostgresqlInstanceHistory, PostgresqlOperateRecoveryCandidateSource,
-  PostgresqlIncidentActionRepository, PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository,
+  PostgresqlIncidentActionRepository, PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository, readPostgresqlBusinessKeys,
 } from "@bpmn-lean/platform-operate";
 import type { BoundIncidentAction, EnginePopulationFinding, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -55,7 +56,7 @@ function everLater(): () => number {
 
 /**
  * Both lists over `runtime`. Every instance has one incident and one task, those named `held…` a held step too, and those named `parallel…`
- * the three tasks of a review. The state of one named `silent…`, `past…` or `unknown…` is what its name says until the test gives it another.
+ * the three tasks of a review, and the model gives the task of those named `named…` to Anna. The state of one named `silent…`, `past…` or `unknown…` is what its name says until the test gives it another.
  */
 export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number = everLater()) {
   const operate = new PostgresqlProcessInstanceRepository(runtime);
@@ -103,6 +104,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
             status: "open", unsupportedTasks: [],
             openUserTasks: (state === "reviewed" ? [] : state === "crowded" ? Array.from({ length: maxEntries + 1 }, (_, index) => index + 1) : id.startsWith("parallel") ? [1, 2, 3] : [1]).map((activation) => ({
               id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } },
+              ...(id.startsWith("named") ? { namedPerson: "anna" } : {}),
             })),
           },
           incidents: {
@@ -141,6 +143,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
         },
         readCalledDefinition: async () => null,
       },
+      readBusinessKeys: readPostgresqlBusinessKeys,
+      callersWithin: instanceCallersWithin,
     }),
     monotonicMs,
   });
@@ -279,7 +283,7 @@ export async function operateOn(runtime: PostgresqlRuntime, binding: IncidentAct
   assert.equal((await repository.recordOutcome(binding, result, incidentAudit(binding, outcome))).kind, "recorded");
 }
 
-export const reviewOf = (id: string): WorkTaskReference => ({ hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation: 1 } });
+export const reviewOf = (id: string, activation = 1): WorkTaskReference => ({ hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation } });
 
 /** Claims the first task of the instance, completes it and records what the engine answered. */
 export async function completeReview(runtime: PostgresqlRuntime, id: string, outcome: Outcome): Promise<void> {
@@ -288,8 +292,14 @@ export async function completeReview(runtime: PostgresqlRuntime, id: string, out
   const own = <Event extends object>(event: Event) => ({ ...event, ...task });
   const { audit: { claimed, idempotent, conflict }, ...claim } = claimInput(`claim-${id}`, "ada", 0, `claim-${id}`);
   await repository.claimTask({ ...claim, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } });
-  const binding: WorkCompletionBinding = { ...completionBinding(`complete-${id}`), actorId: "ada", task };
-  assert.equal((await repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+  await completeAs(repository, { ...completionBinding(`complete-${id}`), actorId: "ada", task }, outcome);
+}
+
+/** Sends the completion of a claimed task and records what the engine answered. */
+export async function completeAs(repository: PostgresqlWorkRepository, binding: WorkCompletionBinding, outcome: Outcome, named: Readonly<{ namedPerson?: string }> = {}): Promise<void> {
+  const { kind } = await repository.reserveCompletion({ binding, ...named, audit: completionAudit(binding, "reserved") });
+  // The engine may still be working on what was sent for this claim before.
+  if (kind !== "reserved") return;
   await repository.beginCompletionSubmission(binding.actionId, binding);
   assert.equal((await repository.recordCompletionOutcome({
     binding, audit: completionAudit(binding, outcome),

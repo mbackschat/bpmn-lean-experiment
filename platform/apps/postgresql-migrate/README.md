@@ -592,6 +592,13 @@ The page Incidents now tells the operations group [how many ended instances are 
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time. For a million of them that took 5 minutes and added about 6 GB to PostgreSQL's write-ahead log (hosted runner with 4 processors, 2027-01-02). Plan for it where the log is archived or sent to a replica.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
 
+### Open tasks and who holds them
+
+Migration 0067 stores beside each open task who may see it, who holds it, where it stands in the list and what a search looks at, so that the list of open tasks can be read page by page. It fills nothing in: every open instance counts as not read yet.
+
+- **Until the recovery Workers have read an instance anew, its tasks are missing in the lists,** and each list says how many instances were not read yet. With very many open instances that takes long, so plan the update for a time at which nobody works. A task itself, its claim and its completion stay reachable by its address.
+- **Stop every server and recovery Worker of the version before, as always.** A server that goes on running would claim and free tasks without writing beside them who holds them, until the next reading of the instance. A recovery Worker that goes on running can store no open task any more.
+
 ## Tests
 
 The ordinary package loop is database-free:

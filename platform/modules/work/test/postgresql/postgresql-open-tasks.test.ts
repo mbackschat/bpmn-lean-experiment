@@ -10,6 +10,7 @@ import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkS
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
+import { claimInput, releaseInput } from "../support/work-repository-contract.ts";
 import { beginTaskReading, emptyWork, noForms, storeOpenTasks } from "../support/stored-open-tasks.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -124,16 +125,15 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("an answer from before the registration changed or from before a later reading changes nothing", async () => {
+  test("an answer from before a later reading changes nothing, and one from before the end of its instance only takes out what was stored", async () => {
     await repository.recordConfirmedProcessInstance(publication("a"));
     const names = async () => (await reader().read()).value.tasks.map(({ task }) => task.id.elementId);
     const answer = (elementId: string) => ({ status: "open", openUserTasks: [openTask("a", elementId, 1)], unsupportedTasks: [] }) as const;
     const early = await beginTaskReading(runtime, "a", answer("Early"));
     await repository.recordObservation("a", "active");
     await early();
-    // Without a look or a reading there is no list at all yet.
     await lookAtList(runtime);
-    assert.deepEqual(await names(), [], "the registration was not known as active when it was asked for");
+    assert.deepEqual(await names(), ["Early"], "somebody else who finds the instance active changes nothing of its tasks");
     const slow = await beginTaskReading(runtime, "a", answer("Slow"));
     await runtime.query({ text: "SELECT pg_sleep(0.005)" });
     await storeOpenTasks(runtime, "a", [openTask("a", "Second", 1)]);
@@ -143,6 +143,37 @@ if (baseUrl === undefined) {
     await repository.recordObservation("a", "closed");
     await late();
     assert.deepEqual([await names(), (await repository.getProcessRegistration("a"))?.observation], [[], "closed"], "closed is final");
+    assert.deepEqual((await runtime.query({ text: "SELECT 1 FROM bpmn_platform.work_open_tasks" })).rows, []);
+  });
+
+  test("whichever of a claim and a reading of its instance is stored first, the holder stands beside the task, and neither waits for the other for ever", { timeout: 30_000 }, async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `met-${String(index)}`);
+    for (const id of ids) {
+      await repository.recordConfirmedProcessInstance(publication(id));
+      await storeOpenTasks(runtime, id, [openTask(id, "Review", 1)]);
+    }
+    const holders = async () => (await runtime.query({
+      text: `
+        SELECT convert_from(task.process_instance_id, 'UTF8') AS id, convert_from(task.holder, 'UTF8') AS stored, convert_from(claim.actor_id, 'UTF8') AS claimed
+        FROM bpmn_platform.work_open_tasks AS task LEFT JOIN bpmn_platform.work_claims AS claim
+          ON claim.hosting_process_instance_id = task.process_instance_id AND claim.element_id = task.element_id AND claim.activation = task.activation
+        WHERE task.element_id = 'Review' ORDER BY task.place
+      `,
+    })).rows.map(Object.values);
+    // Ada claims, somebody frees it, and Ben claims.
+    for (const [round, actor] of (["ada", null, "ben"] as const).entries()) {
+      const readings = await Promise.all(ids.map(async (id) => await beginTaskReading(runtime, id, { status: "open", openUserTasks: [openTask(id, "Review", 1), openTask(id, `Later_${String(round)}`, 1)], unsupportedTasks: [] })));
+      await Promise.all(ids.flatMap((id, index) => {
+        const action = `${id}-${String(round)}`;
+        const task = { hostingProcessInstanceId: id, taskId: openTask(id, "Review", 1).id };
+        const own = <Events extends object>(events: Events) => Object.fromEntries(Object.entries(events).map(([name, event]) => [name, { ...event, ...task }])) as Events;
+        const claim = claimInput(action, actor ?? "ada", round, action);
+        const release = releaseInput(action, "ada", 1, action);
+        const act = async () => actor !== null ? await repository.claimTask({ ...claim, task, audit: own(claim.audit) }) : await repository.releaseTask({ ...release, task, audit: own(release.audit) });
+        return index % 2 === 0 ? [act(), readings[index]!()] : [readings[index]!(), act()];
+      }));
+      assert.deepEqual(await holders(), ids.map((id) => [id, actor, actor]));
+    }
   });
 }
 

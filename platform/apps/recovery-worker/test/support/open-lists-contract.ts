@@ -4,11 +4,14 @@ import assert from "node:assert/strict";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
-import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import { readShownTask, WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import type { WorkTaskReference } from "@bpmn-lean/platform-work";
 
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { completeReview, failedEffect, heldStep, maxAgeMs, openLists, operateOn, retryOf, reviewOf, waitingSteps } from "./open-lists.ts";
+import { claimInput, completionBinding, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { completeAs, completeReview, failedEffect, heldStep, maxAgeMs, openLists, operateOn, retryOf, reviewOf, waitingSteps } from "./open-lists.ts";
 import type { OpenList, OpenLists } from "./open-lists.ts";
 
 const minute = 60_000;
@@ -686,5 +689,78 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await p.work.recordConfirmedProcessInstance(processPublication("lost"));
     assert.deepEqual(await p.turn(), ["lost"], "it is due by itself once it is recorded again");
     assert.deepEqual((await work.read()).told, ["a", "b", "lost"]);
+  },
+
+  "whatever order people act, readings are stored and instances end in, beside each stored task stands who holds it, and no task of an ended instance is left": async (runtime) => {
+    const p = openLists(runtime);
+    const ids = ["named-1", "named-2", "parallel-1", "parallel-2", "plain"];
+    await p.start(...ids);
+    let seed = 20_270_102;
+    const pick = <Of>(of: readonly Of[]): Of => { seed = (seed * 48_271) % 2_147_483_647; return of[seed % of.length]!; };
+    const underWay: RecoveryHandlerOutcome[] = [];
+    const counted = { claim: 0, release: 0, complete: 0, ask: 0, store: 0, end: 0 };
+    const [held, ended] = [new Set<string>(), new Set<string>()];
+    const claimOf = async (task: WorkTaskReference) => {
+      const { rows: [row] } = await runtime.query({
+        text: "SELECT claim_generation, actor_id FROM bpmn_platform.work_claims WHERE hosting_process_instance_id = $1 AND task_process_instance_id = $1 AND element_id = $2 AND activation = $3",
+        values: [Buffer.from(task.hostingProcessInstanceId), Buffer.from(task.taskId.elementId), task.taskId.activation],
+      });
+      const generation = row === undefined ? 0 : Number(row.claim_generation);
+      const isNamed = task.hostingProcessInstanceId.startsWith("named") && generation === 0;
+      return isNamed ? { generation: 1, holder: "anna" } : { generation, holder: row?.actor_id == null ? null : Buffer.from(row.actor_id as Uint8Array).toString() };
+    };
+    for (let step = 0; step < 400; step += 1) {
+      const id = pick(ids);
+      const task = reviewOf(id, id.startsWith("parallel") ? pick([1, 2, 3]) : 1);
+      const named = id.startsWith("named") ? { namedPerson: "anna" } : {};
+      const { generation, holder } = await claimOf(task);
+      const own = <Event extends object>(events: Readonly<Record<string, Event>>) => Object.fromEntries(Object.entries(events).map(([name, event]) => [name, { ...event, ...task }]));
+      const kind = pick(["claim", "claim", "release", "complete", "ask", "ask", "store", "store", step > 300 && id !== "named-2" && id !== "parallel-2" ? "end" : "claim"] as const);
+      const action = `${kind}-${String(step)}`;
+      if (kind === "claim") {
+        const input = claimInput(action, pick(["ada", "anna", "ben"]), generation, action);
+        await p.work.claimTask({ ...input, ...named, task, audit: own(input.audit) as typeof input.audit });
+      } else if (kind === "release" && holder !== null) {
+        const input = releaseInput(action, holder, generation, action);
+        await p.work.releaseTask({ ...input, ...named, task, audit: own(input.audit) as typeof input.audit });
+      } else if (kind === "complete" && holder !== null) {
+        await completeAs(p.work, { ...completionBinding(action), actorId: holder, claimGeneration: generation, task }, pick(["committed", "rejected", "indeterminate"]), named);
+      } else if (kind === "ask") {
+        if (!ended.has(id)) p.engine.states.set(id, pick(["running", "running", "running", "reviewed", "unreadableTasks"]));
+        underWay.push(await p.prepare(Buffer.from(id)));
+      } else if (kind === "store" && underWay.length > 0) await p.store(underWay.splice(seed % underWay.length, 1)[0]!);
+      else if (kind === "end") {
+        // Whoever asks for one task may find the end out before the recovery Worker does.
+        if (pick([true, false])) await p.work.recordObservation(id, "closed");
+        p.engine.states.set(id, "closed");
+        underWay.push(await p.prepare(Buffer.from(id)));
+        ended.add(id);
+      }
+      else continue;
+      counted[kind] += 1;
+
+      const { rows } = await runtime.query({ text: "SELECT task.*, registration.observation FROM bpmn_platform.work_open_tasks AS task JOIN bpmn_platform.work_processes AS registration USING (process_instance_id)" });
+      for (const row of rows) {
+        const stored = reviewOf(Buffer.from(row.process_instance_id as Uint8Array).toString(), Number(row.activation));
+        const { holder: wanted } = await claimOf(stored);
+        const told = row.holder === null ? null : Buffer.from(row.holder as Uint8Array).toString();
+        assert.equal(told, wanted, `${action}: ${JSON.stringify(stored)}`);
+        assert.equal(typeof readShownTask(row), "object");
+        if (told !== null && row.observation !== "closed") held.add(told);
+      }
+    }
+    for (const reading of underWay) await p.store(reading);
+    assert.equal(ended.size, 3);
+    for (const id of ids) if (!ended.has(id)) {
+      p.engine.states.set(id, "running");
+      await p.store(await p.prepare(Buffer.from(id)));
+    }
+    // What only the registration knew of an end goes with the next look.
+    await p.look();
+    const { rows } = await runtime.query({ text: "SELECT process_instance_id FROM bpmn_platform.work_open_tasks" });
+    const left = new Set(rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString()));
+    assert.deepEqual([...left].toSorted(), ids.filter((id) => !ended.has(id)));
+    assert.ok(Object.values(counted).every((times) => times > 0), JSON.stringify(counted));
+    assert.deepEqual([...held].toSorted(), ["ada", "anna", "ben"]);
   },
 };

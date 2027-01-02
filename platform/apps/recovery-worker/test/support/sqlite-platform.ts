@@ -57,6 +57,7 @@ const earlier = `
   CREATE TABLE bpmn_platform.operate_step_totals (
     process_id, definition_version, source_sha256, element_id, open_count, completed_count, cancelled_count, PRIMARY KEY (process_id, definition_version, source_sha256, element_id)
   );
+  CREATE TABLE bpmn_platform.operate_business_keys (hosting_process_instance_id, process_instance_id, process_id, business_key, PRIMARY KEY (hosting_process_instance_id, process_instance_id));
   CREATE TABLE bpmn_platform.operate_reading_wishes (process_instance_id PRIMARY KEY, asked_at_epoch_ms);
   CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);
@@ -67,7 +68,7 @@ const earlier = `
 
 const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
-  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
@@ -105,6 +106,10 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   const added = (await readdir(operateMigrations)).find((name) => name.startsWith("0053_"))!;
   database.exec(inSqlite(/^ALTER TABLE bpmn_platform\.operate_instance_readings\n  ADD COLUMN [\s\S]*?;$/mu.exec(await readFile(new URL(added, operateMigrations), "utf8"))![0]));
 
+  // Of the columns beside the tasks the names alone, as the tables from before the readings have them.
+  const pages = await readFile(new URL(files.find((name) => name.startsWith("0067_"))!, migrations), "utf8");
+  for (const [, column] of pages.matchAll(/^  ADD COLUMN ([a-z_]+) /gmu)) database.exec(`ALTER TABLE bpmn_platform.work_open_tasks ADD COLUMN ${column!}`);
+
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     const parameters: Record<string, SQLInputValue> = {};
     const columns: string[] = [];
@@ -121,7 +126,10 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
       for (const row of arrays[0]!.keys()) {
         database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
-      statement = statement.replace(/unnest\([^)]*\)/u, "temp.given").replace(/= ANY \(\$\d+[^)]*\)/u, "IN (SELECT c0 FROM temp.given)");
+      // Nor does it know a subquery that looks at the rows before it, so each key is looked for among the pairs.
+      statement = statement.replace(/SELECT kept\.\* FROM (unnest\([^)]*\)) AS asked \(hosting, own\)\s+CROSS JOIN LATERAL \(\s*(SELECT[\s\S]*?)\s+WHERE[\s\S]*?\) AS kept/u,
+        "$2 WHERE (hosting_process_instance_id, process_instance_id) IN (SELECT asked.* FROM $1 AS asked)")
+        .replace(/unnest\([^)]*\)/u, "temp.given").replace(/= ANY \(\$\d+[^)]*\)/u, "IN (SELECT c0 FROM temp.given)");
     }
     const prepared = database.prepare(statement);
     if (!/^\s*(?:SELECT|WITH)|RETURNING/u.test(statement) || /^\s*WITH[\s\S]*\bUPDATE bpmn/u.test(statement)) return { rows: [], rowCount: Number(prepared.run(parameters).changes) };

@@ -20,9 +20,11 @@ import type {
   WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  ActorContext,
   ActorResolver,
   OperationsAuthorizationPolicy,
   TaskAuthorizationDecision,
+  TaskAuthorizationFacts,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -183,28 +185,41 @@ export function projectVisibleSystemWorkTask(
   return isTaskVisible(decideTask(item, actors, authorization)) ? { ...item, publicTask: publicWorkTask(item, actors, authorization) } : null;
 }
 
-/** The task without what is private of its instance, as a copy, since many persons share what `item` is of. */
-function publicWorkTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): PublicWorkTask {
-  const { task: { namedPerson: _private, ...task }, registration, structuredTask } = item;
-  const { claimGeneration, claim } = holdingOf(item);
-  const isLost = claim?.actorId === actors.resolveActor().id && !isTaskClaimable(decideTask(item, actors, authorization, null));
+/** What a task tells to whoever may see it: all but the claim and what follows from who looks. It has nothing that is private of its instance. */
+export function shownWorkTask(
+  { task: { namedPerson: _private, ...task }, registration, structuredTask }: Pick<SystemWorkTask, "registration" | "structuredTask" | "task">,
+): Pick<PublicWorkTask, "catalogPresentation" | "hostingInstance" | "task"> {
   return {
-    task: structuredClone(task),
-    hostingInstance: structuredClone(registration.instance),
-    claimGeneration,
-    claim: structuredClone(claim),
-    claimableByCurrentActor: isTaskClaimable(decideTask(item, actors, authorization)),
-    ...(isLost ? { lostByRelease: true } : {}),
+    task, hostingInstance: registration.instance,
     ...(structuredTask === null ? {} : { catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } }),
   };
 }
 
-function decideTask(
-  item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy, claimActorId = holdingOf(item).claim?.actorId ?? null,
-): TaskAuthorizationDecision {
+/** What a task tells of its claim to who looks, by whom its model names and who has claimed it. */
+export function claimShownTo(
+  actor: ActorContext, authorization: TaskAuthorizationPolicy, { candidateGroupId, namedPersonId }: Pick<TaskAuthorizationFacts, "candidateGroupId" | "namedPersonId">, storedClaim: WorkClaimSnapshot,
+): Pick<PublicWorkTask, "claim" | "claimableByCurrentActor" | "claimGeneration" | "lostByRelease"> {
+  const { claimGeneration, claim } = claimInForce(storedClaim, namedPersonId);
+  const decide = (claimActorId: string | null) => authorization.decideTask(actor, { candidateGroupId, namedPersonId, claimActorId });
+  return {
+    claimGeneration, claim: claim === null ? null : { actorId: claim.actorId, generation: claim.generation },
+    claimableByCurrentActor: isTaskClaimable(decide(claim?.actorId ?? null)),
+    ...(claim?.actorId === actor.id && !isTaskClaimable(decide(null)) ? { lostByRelease: true } : {}),
+  };
+}
+
+/** The task for who looks, as a copy, since many persons share what `item` is of. */
+function publicWorkTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): PublicWorkTask {
+  return {
+    ...structuredClone(shownWorkTask(item)),
+    ...claimShownTo(actors.resolveActor(), authorization, { candidateGroupId: candidateGroupOf(item.task), namedPersonId: item.task.namedPerson }, item.storedClaim),
+  };
+}
+
+function decideTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): TaskAuthorizationDecision {
   return authorization.decideTask(actors.resolveActor(), {
     candidateGroupId: candidateGroupOf(item.task),
-    claimActorId,
+    claimActorId: holdingOf(item).claim?.actorId ?? null,
     namedPersonId: item.task.namedPerson,
   });
 }
@@ -348,12 +363,13 @@ function ownValue(value: unknown, name: string): unknown {
   return Reflect.get(value, name);
 }
 
-function priorityOf({ structuredTask }: SystemWorkTask): number {
+/** A task without a form stands in the middle. */
+export function priorityOf({ structuredTask }: Pick<SystemWorkTask, "structuredTask">): number {
   return structuredTask?.taskDefinition.worklistPriority ?? 50;
 }
 
 /** The later of two tasks of one element comes behind the earlier one. */
-function compareWithinInstance(left: SystemWorkTask, right: SystemWorkTask): number {
+export function compareWithinInstance(left: Pick<SystemWorkTask, "task">, right: Pick<SystemWorkTask, "task">): number {
   return compareUnicodeScalarStrings(left.task.id.processInstanceId, right.task.id.processInstanceId) ||
     compareUnicodeScalarStrings(left.task.id.elementId, right.task.id.elementId) ||
     left.task.id.activation - right.task.id.activation;

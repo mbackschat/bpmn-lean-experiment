@@ -34,6 +34,7 @@ import {
 import {
   createBpmnEngineGatewayRuntime,
   engineDeploymentRuntimeOptions,
+  instanceCallersWithin,
   messageStartPublicationCommandId,
   definitionStartProcessInstanceId,
   messageStartPublicationProcessInstanceId,
@@ -69,6 +70,7 @@ import {
   PostgresqlOpenIncidents,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
+  readPostgresqlBusinessKeys,
 } from "@bpmn-lean/platform-operate";
 import { DiagnosedFailure, FailureDiagnosis, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import { writeFactLine } from "@bpmn-lean/platform-failure-log";
@@ -444,6 +446,8 @@ function createDomainRecoveryBindings(
         readCalledDefinition: async (hosting, called) => await readCalledDefinitionToKeep(definitions, hosting, called),
       },
       maxTasks: config.maxWorkTasksPerProcess,
+      readBusinessKeys: readPostgresqlBusinessKeys,
+      callersWithin: instanceCallersWithin,
     }),
     history: new PostgresqlInstanceHistory({
       gateway: engine.processExecution, population: enginePopulation, reportFailure: (error) => reportFailure(RecoveryWorkerFamily.InstancesReading, error),

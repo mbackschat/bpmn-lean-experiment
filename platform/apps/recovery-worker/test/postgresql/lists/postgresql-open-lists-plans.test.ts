@@ -10,6 +10,7 @@ import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/pl
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { recordLook } from "../../../../../foundation/recovery-runtime/test/support/record-look.ts";
+import { noKeys } from "../../../../../modules/work/test/support/stored-open-tasks.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
 import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
 import type { PlanNode } from "../../support/statement-plans.ts";
@@ -73,7 +74,7 @@ if (baseUrl === undefined) {
       const due = await new InstanceReading({
         database: over, family: readingFamily, engine: { read: async () => assert.fail("nobody is asked") }, candidateLimit: 1_000, history: p.history, candidates: p.candidates, reportFailure: () => assert.fail("nothing is reported"),
         incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 1 }),
-        tasks: new PostgresqlOpenTasks({ maxTasks: 1, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null } }),
+        tasks: new PostgresqlOpenTasks({ ...noKeys, maxTasks: 1, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null } }),
       }).listDue();
       assert.deepEqual(due.map((key) => Buffer.from(key).toString()), [actedOn]);
     }],

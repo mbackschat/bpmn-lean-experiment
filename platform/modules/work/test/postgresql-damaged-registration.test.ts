@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
 
-import { noForms } from "./support/stored-open-tasks.ts";
+import { noForms, noKeys } from "./support/stored-open-tasks.ts";
 import { publication } from "./support/work-repository-contract.ts";
 
 const instance = { ...publication.instance, processInstanceId: "one" };
@@ -12,7 +12,7 @@ const identity = JSON.stringify(instance);
 const sound = { process_instance_id: Buffer.from("one"), public_instance_json: identity, work_locator: Buffer.from("locator"), observation: "active" };
 
 test("a registration with any damage is told as damaged, and one that is sound is given", async () => {
-  const tasks = new PostgresqlOpenTasks({ maxTasks: 1, catalogs: noForms });
+  const tasks = new PostgresqlOpenTasks({ maxTasks: 1, catalogs: noForms, ...noKeys });
   const registered = async (row: object) => await tasks.registered({ query: async () => ({ rows: [row] }) } as never, "one");
   assert.deepEqual(await registered(sound), { instance, locator: "locator", observation: "active" });
   const [unreadable, contradicting] = ["WorkRepositoryStoredValueError", "WorkRepositoryIntegrityError"];
@@ -43,5 +43,5 @@ test("a mistake while an identity is decoded is not told as damage", async (t) =
   const mistake = new RangeError("a mistake in a decoder");
   t.mock.method(JSON, "stringify", () => { throw mistake; });
   const session = { query: async () => ({ rows: [sound] }) } as never;
-  await assert.rejects(new PostgresqlOpenTasks({ maxTasks: 1, catalogs: noForms }).registered(session, "one"), mistake);
+  await assert.rejects(new PostgresqlOpenTasks({ maxTasks: 1, catalogs: noForms, ...noKeys }).registered(session, "one"), mistake);
 });

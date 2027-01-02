@@ -25,7 +25,7 @@ import type {
   WorkReleaseTransitionResult,
   WorkTaskReference,
 } from "./work-contracts.js";
-import { removeFinishedTask } from "./postgresql-finished-tasks.js";
+import { removeFinishedTask, removeTasksOfClosed } from "./postgresql-finished-tasks.js";
 import {
   applyPostgresqlWorkAuditAcknowledgement,
 } from "./postgresql-work-audit-recovery-storage.js";
@@ -488,6 +488,7 @@ export class PostgresqlWorkRepository {
         if (changed.rowCount !== 1) {
           throw new WorkRepositoryIntegrityError("completion refers to an unknown registration");
         }
+        await removeTasksOfClosed(session, binding.task.hostingProcessInstanceId);
       }
       await writeOutbox(session, audit);
       return { kind: "recorded", action: { binding, state: result.state, result } };

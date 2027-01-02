@@ -1,0 +1,65 @@
+-- The lists of open tasks read one page by an index instead of all open instances. For that each stored task has beside it all that decides who
+-- may see it, where it stands and what a search looks at, and the text in which it is shown. The reading of its instance writes these columns and
+-- compares every one of them each time; holder alone is also written with the claim, in the same transaction.
+
+-- Nothing is filled from what is stored. Every open instance counts as not read yet and is read anew, which the lists say of each.
+TRUNCATE bpmn_platform.work_instance_readings CASCADE;
+UPDATE bpmn_platform.work_processes SET has_part = false WHERE has_part AND observation IN ('active', 'indeterminate');
+
+ALTER TABLE bpmn_platform.work_open_tasks
+  -- The group that the model names, and no byte where it names none.
+  ADD COLUMN group_id bytea NOT NULL,
+  -- Who holds the task, by the claim or because the model names them and nobody freed it yet. The claim itself stays the truth.
+  ADD COLUMN holder bytea CHECK (octet_length(holder) > 0),
+  ADD COLUMN named_person bytea CHECK (octet_length(named_person) > 0),
+  -- 100 less the priority, so that all columns of the order go up.
+  ADD COLUMN rank smallint NOT NULL CHECK (rank BETWEEN 0 AND 100),
+  -- Whether enough tasks of the same instance and group come before it for it to stand behind those of other instances.
+  ADD COLUMN stands_back boolean NOT NULL,
+  -- The number of the instance in the order of registration.
+  ADD COLUMN place bigint NOT NULL CHECK (place BETWEEN 1 AND 9007199254740991),
+  -- All that a search looks at, in the form in which it compares, but for who holds the task; and whether a business key is missing in it, as it could not be read.
+  ADD COLUMN search_text text NOT NULL,
+  ADD COLUMN lacks_keys boolean NOT NULL,
+  -- The task as everybody gets it, but for the claim. The form is the number of the code that wrote it, and a text of another form is not used.
+  -- The checksum also covers the key, the group and the named person, by which a server decides who may see it.
+  ADD COLUMN shown_json text NOT NULL CHECK (length(shown_json) > 0),
+  ADD COLUMN shown_form integer NOT NULL CHECK (shown_form > 0),
+  ADD COLUMN shown_hash bytea NOT NULL CHECK (octet_length(shown_hash) = 32);
+
+-- The tasks that nobody holds, of each group in the order in which they are to be worked on, and the held ones of each person in the same order.
+CREATE INDEX work_open_tasks_free_idx
+  ON bpmn_platform.work_open_tasks (group_id, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (process_instance_id)
+  WHERE holder IS NULL;
+CREATE INDEX work_open_tasks_held_idx
+  ON bpmn_platform.work_open_tasks (holder, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (process_instance_id, group_id, named_person)
+  WHERE holder IS NOT NULL;
+
+-- PostgreSQL clears up and analyzes a table by itself only after a fifth and a tenth of its rows changed. The count of a page is only cheap while
+-- it knows the rows as cleared, and tasks come and go all the time (as migration 0056 did for the readings).
+ALTER TABLE bpmn_platform.work_open_tasks SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.01, autovacuum_vacuum_insert_scale_factor = 0.01);
+
+ANALYZE bpmn_platform.work_processes;
+
+ALTER TABLE bpmn_platform_meta.schema_epoch
+  DROP CONSTRAINT schema_epoch_epoch_check;
+
+DO $migration$
+DECLARE
+  updated_rows integer;
+  retained_rows integer;
+BEGIN
+  UPDATE bpmn_platform_meta.schema_epoch
+  SET epoch = 67
+  WHERE singleton = true AND epoch = 66;
+  GET DIAGNOSTICS updated_rows = ROW_COUNT;
+  SELECT count(*) INTO retained_rows
+  FROM bpmn_platform_meta.schema_epoch;
+  IF updated_rows <> 1 OR retained_rows <> 1 THEN
+    RAISE EXCEPTION 'unexpected schema epoch before migration 0067';
+  END IF;
+END
+$migration$;
+
+ALTER TABLE bpmn_platform_meta.schema_epoch
+  ADD CONSTRAINT schema_epoch_epoch_check CHECK (epoch = 67);

@@ -146,6 +146,11 @@ export async function mayHaveBeenSent(
   return open.rows.length !== 0;
 }
 
+/**
+ * Writes the claim, and who holds the task into its stored row, by which the lists find it. This is the only place that changes either, so a claim,
+ * a release, a freeing and a completion cannot forget the second. The registration is locked after the claim, as a completion does: a reading of
+ * the instance stores its tasks under that lock, and would else store the task as a free one beside a claim that it could not see.
+ */
 export async function writeClaim(
   session: PostgresqlSession,
   task: WorkTaskReference,
@@ -165,6 +170,22 @@ export async function writeClaim(
     ],
   });
   if (result.rowCount !== 1) throw new WorkRepositoryIntegrityError("claim update lost its row");
+  await lockRegistration(session, task.hostingProcessInstanceId);
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.work_open_tasks SET holder = $5
+      WHERE process_instance_id = $1 AND task_process_instance_id = $2 AND element_id = $3 AND activation = $4
+    `,
+    values: [...taskSqlValues(task), actorId === null ? null : text(actorId, "actorId")],
+  });
+}
+
+/** Holds off every reading of the instance until the transaction ends. */
+export async function lockRegistration(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: "SELECT 1 FROM bpmn_platform.work_processes WHERE process_instance_id = $1 FOR UPDATE",
+    values: [text(processInstanceId, "processInstanceId")],
+  });
 }
 
 export async function insertAction(

@@ -12,6 +12,7 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { WorkTaskReference } from "./work-contracts.js";
+import { lockRegistration } from "./postgresql-work-storage.js";
 import { encodePostgresqlWorkText, taskSqlValues } from "./postgresql-work-values.js";
 import { decodeStoredAuditEvent, sameJson } from "./work-repository-values.js";
 
@@ -33,13 +34,10 @@ export function finishedTask(eventJson: unknown): WorkTaskReference | null {
 
 /**
  * Takes the task out of the stored list. The lock is the one a reading of the instance is stored under, so the reading is
- * either stored before, and loses the task here, or finds the event of this transaction afterwards.
+ * either stored before, and loses the task here, or finds the event of this transaction afterwards and leaves the task out.
  */
 export async function removeFinishedTask(session: PostgresqlSession, task: WorkTaskReference): Promise<void> {
-  await session.query({
-    text: "SELECT 1 FROM bpmn_platform.work_processes WHERE process_instance_id = $1 FOR UPDATE",
-    values: [encodePostgresqlWorkText(task.hostingProcessInstanceId, "hostingProcessInstanceId")],
-  });
+  await lockRegistration(session, task.hostingProcessInstanceId);
   await session.query({
     text: `
       DELETE FROM bpmn_platform.work_open_tasks
@@ -49,10 +47,17 @@ export async function removeFinishedTask(session: PostgresqlSession, task: WorkT
   });
 }
 
-/** Whether one of `tasks` was completed after the number `head`. The caller holds the lock of the instance's registration. */
-export async function wasFinishedSince(session: PostgresqlSession, head: number, tasks: readonly WorkTaskReference[]): Promise<boolean> {
-  if (tasks.length === 0) return false;
+/** Takes all tasks of an instance out of the stored list whose registration the caller closes, since no reading will. */
+export async function removeTasksOfClosed(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: "DELETE FROM bpmn_platform.work_open_tasks WHERE process_instance_id = $1", values: [encodePostgresqlWorkText(processInstanceId, "processInstanceId")],
+  });
+}
+
+/** Those of `tasks` that were not completed after the number `head`. The caller holds the lock of the instance's registration. */
+export async function withoutFinishedSince<Item>(session: PostgresqlSession, head: number, items: readonly Item[], taskOf: (item: Item) => WorkTaskReference): Promise<readonly Item[]> {
+  if (items.length === 0) return items;
   const { rows } = await session.query({ text: finishedSinceSql("$1"), values: [head] });
   const finished = rows.map(({ event_json: json }) => finishedTask(json));
-  return tasks.some((task) => finished.some((other) => sameJson(task, other)));
+  return finished.length === 0 ? items : items.filter((item) => !finished.some((other) => sameJson(taskOf(item), other)));
 }

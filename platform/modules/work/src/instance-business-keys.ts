@@ -30,8 +30,7 @@ export class InstanceBusinessKeys {
 
   constructor(private readonly options: Readonly<{
     reader: BusinessKeyReader;
-    /** The instances that `processInstanceId` was reached through, its caller first and the hosting one last. */
-    callersWithin(hostingProcessInstanceId: string, processInstanceId: string): readonly string[];
+    callersWithin: CallersWithin;
     reportFailure(failure: DiagnosedFailure): void;
   }>) {}
 
@@ -92,9 +91,7 @@ export class InstanceBusinessKeys {
   }
 
   #reached(entry: HostedInstance): readonly HostedInstance[] {
-    const { hostingProcessInstanceId, processInstanceId } = entry;
-    return [processInstanceId, ...this.options.callersWithin(hostingProcessInstanceId, processInstanceId), hostingProcessInstanceId]
-      .map((reached) => ({ hostingProcessInstanceId, processInstanceId: reached }));
+    return reachedThrough(entry, this.options.callersWithin);
   }
 
   /** The keys of `asked`, each instance read once, `null` where none can be read. */
@@ -120,6 +117,35 @@ export class InstanceBusinessKeys {
       return null;
     }
   }
+}
+
+/** What is stored beside an entry of its keys: the two that its row shows, the texts of all that a search looks at, and whether one of these could not be read. */
+export type StoredEntryKeys = Readonly<{ shown: PublicEntryBusinessKeys | undefined; texts: readonly string[]; isWhole: boolean }>;
+
+/**
+ * The keys of each of `entries` for a list that stores them beside its rows. Unlike a search it fails where the keys cannot be asked for, since
+ * it runs within the transaction that stores the rows.
+ */
+export async function readStoredKeys(entries: readonly HostedInstance[], reader: BusinessKeyReader, callersWithin: CallersWithin): Promise<readonly StoredEntryKeys[]> {
+  const reached = entries.map((entry) => reachedThrough(entry, callersWithin));
+  const instances = new Map(reached.flat().map((instance) => [keyOf(instance), instance] as const));
+  if (instances.size === 0) return [];
+  const { keys, damaged } = await reader.readBusinessKeys([...instances.values()]);
+  const found: FoundKeys = new Map(keys.map(({ processId, businessKey, ...instance }) => [keyOf(instance), { processId, businessKey }] as const));
+  return entries.map((entry, index) => {
+    const { own, original } = keysOf(entry, found);
+    const keysOfReached = reached[index]!.map((instance) => found.get(keyOf(instance)));
+    return { shown: named(own, [], original), texts: keysOfReached.flatMap(textsOf), isWhole: damaged === 0 || !keysOfReached.includes(undefined) };
+  });
+}
+
+/** The instances that a called one was reached through, its caller first and the hosting one last. */
+export type CallersWithin = (hostingProcessInstanceId: string, processInstanceId: string) => readonly string[];
+
+/** The instance of the entry itself and all that it was reached through. */
+function reachedThrough({ hostingProcessInstanceId, processInstanceId }: HostedInstance, callersWithin: CallersWithin): readonly HostedInstance[] {
+  return [...new Set([processInstanceId, ...callersWithin(hostingProcessInstanceId, processInstanceId), hostingProcessInstanceId])]
+    .map((reached) => ({ hostingProcessInstanceId, processInstanceId: reached }));
 }
 
 const hostOf = ({ hostingProcessInstanceId }: HostedInstance): HostedInstance => ({ hostingProcessInstanceId, processInstanceId: hostingProcessInstanceId });

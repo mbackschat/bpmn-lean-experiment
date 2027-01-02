@@ -18,11 +18,14 @@ export const emptyWork = `
 
 export const noForms: PostgresqlOpenTasksOptions["catalogs"] = { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null };
 
+/** For tasks of which no instance has a business key. */
+export const noKeys: Pick<PostgresqlOpenTasksOptions, "callersWithin" | "readBusinessKeys"> = { readBusinessKeys: async () => ({ keys: [], damaged: 0 }), callersWithin: () => [] };
+
 /** Asks an engine that gives `answer` about a registered instance, and returns what stores that. */
 export async function beginTaskReading(
-  runtime: PostgresqlRuntime, processInstanceId: string, answer: OpenWorkAnswer, { catalogs = noForms, maxTasks = 10 }: Partial<PostgresqlOpenTasksOptions> = {},
+  runtime: PostgresqlRuntime, processInstanceId: string, answer: OpenWorkAnswer, { catalogs = noForms, maxTasks = 10, ...keys }: Partial<PostgresqlOpenTasksOptions> = {},
 ): Promise<() => Promise<void>> {
-  const open = new PostgresqlOpenTasks({ catalogs, maxTasks });
+  const open = new PostgresqlOpenTasks({ ...noKeys, catalogs, maxTasks, ...keys });
   return await beginReading(runtime, processInstanceId, async () => {
     const registration = await open.registered(runtime, processInstanceId);
     if (registration === null || "damage" in registration) return assert.fail(`${processInstanceId} is not registered`);

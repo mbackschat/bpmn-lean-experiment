@@ -50,6 +50,13 @@ export const tablesOfOne = [
   "operate_process_instances", "work_processes", "instance_readings", "work_instance_readings", "work_open_tasks", "operate_instance_readings", "operate_open_incidents",
 ] as const;
 
+/** The checksum of a copied task, whose group and named person are those of its source. */
+const copiedHashSql = (source: string, prefix: string): string => {
+  const text = (column: string) => `to_json(replace(convert_from(${column}, 'UTF8'), '${source}', '${prefix}' || number))::text`;
+  return `sha256(convert_to('[' || ${text("process_instance_id")} || ',' || ${text("task_process_instance_id")} || ',' || ${text("element_id")} || ',' || activation || ',' || ${text("group_id")}
+    || ',' || COALESCE(${text("named_person")}, 'null') || ']' || replace(shown_json, '${source}', '${prefix}' || number), 'UTF8'))`;
+};
+
 /**
  * Stores what is stored of the instance `source` for those with the numbers `first` to `last` in place of its own as well, since reading each of them
  * would take minutes. Their places in the population come `behind` so many others, and `tables` are those of which something is stored of it.
@@ -69,7 +76,9 @@ export async function copyInstance(runtime: PostgresqlRuntime, source: `${string
           bytea: `CASE WHEN position('${source}'::bytea IN ${String(name)}) > 0 THEN convert_to(replace(convert_from(${String(name)}, 'UTF8'), '${source}', '${prefix}' || number), 'UTF8') ELSE ${String(name)} END`,
           text: `replace(${String(name)}, '${source}', '${prefix}' || number)`,
         };
-        return [String(name), name === "population_ordinal" ? `population_ordinal + number + ${String(behind)}` : own[String(type)] ?? String(name)] as const;
+        // The checksum covers the key of the task and who may see it, as the reading calculates it.
+        if (name === "shown_hash") return [name, copiedHashSql(source, prefix)] as const;
+        return [String(name), name === "population_ordinal" || name === "place" ? `${name} + number + ${String(behind)}` : own[String(type)] ?? String(name)] as const;
       });
       assert.ok(columns.length > 0, table);
       await session.query({
@@ -93,8 +102,15 @@ export async function copyStored(from: PostgresqlRuntime, to: PostgresqlRuntime,
       const { rows } = await from.query({ text: `SELECT to_jsonb(stored)::text AS row FROM bpmn_platform.${table} AS stored` });
       assert.ok(rows.length > 0, table);
       await session.query({ text: `DELETE FROM bpmn_platform.${table}` });
+      // PostgreSQL calculates some columns itself and takes no value for them.
+      const { rows: given } = await session.query({
+        text: "SELECT column_name::text AS name FROM information_schema.columns WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_generated = 'NEVER' ORDER BY ordinal_position", values: [table],
+      });
+      const columns = given.map(({ name }) => String(name)).toString();
       for (const { row } of rows) {
-        await session.query({ text: `INSERT INTO bpmn_platform.${table} OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::bpmn_platform.${table}, $1::jsonb)`, values: [row] });
+        await session.query({
+          text: `INSERT INTO bpmn_platform.${table} (${columns}) OVERRIDING SYSTEM VALUE SELECT ${columns} FROM jsonb_populate_record(NULL::bpmn_platform.${table}, $1::jsonb)`, values: [row],
+        });
       }
       const { rows: numbered } = await session.query({
         text: "SELECT column_name::text AS name FROM information_schema.columns WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_identity = 'YES'", values: [table],

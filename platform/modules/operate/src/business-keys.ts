@@ -55,7 +55,7 @@ export async function storePostgresqlBusinessKeys(session: PostgresqlSession, ke
  * between the primary key and the whole table by its estimates, and the table also holds the keys of every instance that has ended.
  * The limit keeps the inner query apart, so that each instance is looked up by itself, however large the table is.
  */
-export async function readPostgresqlBusinessKeys(runtime: PostgresqlRuntime, instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
+export async function readPostgresqlBusinessKeys(runtime: Pick<PostgresqlRuntime, "query">, instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
   const { rows } = await runtime.query({
     text: `
       SELECT kept.* FROM unnest($1::bytea[], $2::bytea[]) AS asked (hosting, own)
