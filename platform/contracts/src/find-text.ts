@@ -32,6 +32,19 @@ export function findTextWords(find: string): readonly string[] {
   return comparable(find.trim()).split(/\s+/u);
 }
 
+/** The line break between the texts is white space, which no word of a search has, so none is found across two texts. */
+const betweenTexts = "\n";
+
+/** The texts of an entry as one that is stored beside it, where the same words are found that `missingWords` finds in `texts`. */
+export function storedFindText(texts: FoundTexts): string {
+  return texts.flatMap((text) => text === null || text === undefined ? [] : [storable(comparable(text))]).join(betweenTexts);
+}
+
+/** The words of a search as they are compared with a text of `storedFindText`. */
+export function storedFindWords(find: string): readonly string[] {
+  return findTextWords(find).map(storable);
+}
+
 /** Those of `words` that occur in none of `texts`. */
 export function missingWords(words: readonly string[], texts: FoundTexts): readonly string[] {
   const searched = texts.flatMap((text) => text === null || text === undefined ? [] : [comparable(text)]);
@@ -40,4 +53,9 @@ export function missingWords(words: readonly string[], texts: FoundTexts): reado
 
 function comparable(text: string): string {
   return text.normalize("NFC").toLowerCase();
+}
+
+/** PostgreSQL takes neither the character of code 0 in a text nor half of a pair, and an identity or a business key can have the first. */
+function storable(text: string): string {
+  return text.toWellFormed().replaceAll("\0", "\uFFFD");
 }
