@@ -88,7 +88,8 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
 
 /**
  * The longest pause of an item in the families for which the five minutes of the others are wrong. Where more than the item waits for it,
- * they would let the action history fall behind, hide the instances that the engine began, or make both lists old.
+ * they would let the action history fall behind, hide the instances that the engine began, make both lists old, or hold back the repairs of an
+ * instance that answers again.
  */
 const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   // One item is all that the family has.
@@ -98,6 +99,8 @@ const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   [RecoveryWorkerFamily.OperateInstanceSearch]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.OperateSentMessages]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.InstancesLook]: longestFamilyPauseMs,
+  // While three Retries or Releases of an instance are without an answer, its others are not sent, and they learn only from those three that it answers again.
+  [RecoveryWorkerFamily.OperateIncidentAction]: 60_000,
   // Nobody waits for it, since the instances of a version that nobody has read stay. A file on which the reader fails each time would otherwise be read every five minutes for good.
   [RecoveryWorkerFamily.DefinitionsHistoryDays]: unreadHistoryDaysRestMs,
 };

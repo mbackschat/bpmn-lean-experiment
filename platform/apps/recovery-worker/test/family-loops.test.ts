@@ -334,7 +334,7 @@ test("every family tells each item it gives up for good in one line, with the re
   }
 });
 
-test("an item that fails again and again waits five minutes at most, less where the whole family waits for it, and a day where nobody does", async () => {
+test("an item that fails again and again waits five minutes at most, less where others wait for it, and a day where nobody does", async () => {
   const options = loopOptions();
   const pauses = new Map<string, number>();
   for (const family of recoveryWorkerFamilies) {
@@ -356,6 +356,7 @@ test("an item that fails again and again waits five minutes at most, less where 
   const others = [...pauses].filter(([, pauseMs]) => pauseMs !== 300_000);
   assert.equal(pauses.size, recoveryWorkerFamilies.length);
   assert.deepEqual(new Map(others), new Map<string, number>([
+    [RecoveryWorkerFamily.OperateIncidentAction, 60_000],
     [RecoveryWorkerFamily.OperateIncidentAudit, 5_000], [RecoveryWorkerFamily.WorkAudit, 5_000],
     [RecoveryWorkerFamily.OperateEnginePopulation, 5_000], [RecoveryWorkerFamily.OperateInstanceSearch, 5_000], [RecoveryWorkerFamily.OperateSentMessages, 5_000],
     [RecoveryWorkerFamily.InstancesLook, 5_000], [RecoveryWorkerFamily.DefinitionsHistoryDays, 86_400_000],

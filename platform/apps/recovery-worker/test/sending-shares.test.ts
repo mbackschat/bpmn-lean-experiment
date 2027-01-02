@@ -58,12 +58,15 @@ class Sendings {
   }
 }
 
-/** The family's loop as the Worker makes it, over the lists that the database would give. */
-function loopOf(family: SendingFamily, sendings: Sendings, handle: (id: number, context: RecoveryHandlerContext, lease: RecoveryLease) => Promise<RecoveryHandlerOutcome>) {
+/** The family's loop as the Worker makes it, over the lists that the database would give. What `isHeldBack` names is not listed before its first sending. */
+function loopOf(
+  family: SendingFamily, sendings: Sendings, handle: (id: number, context: RecoveryHandlerContext, lease: RecoveryLease) => Promise<RecoveryHandlerOutcome>,
+  isHeldBack: (id: number) => boolean = () => false,
+) {
   const { store, open } = sendings;
   const page = (keys: readonly Uint8Array[]) => keys as unknown as RecoveryCandidatePage;
   const shares = sendingShares({
-    listUntried: async () => page([...open].map(keyOf).filter((key) => store.isNew(key)).slice(0, config.candidateLimit)),
+    listUntried: async () => page([...open].filter((id) => !isHeldBack(id)).map(keyOf).filter((key) => store.isNew(key)).slice(0, config.candidateLimit)),
     listUnanswered: async () => page(store.unsettled().slice(0, 32)),
   }, config);
   const nothing = { neededBy: null, listCandidateKeys: async () => page([]), handle: async () => assert.fail("nothing is listed") };
@@ -152,6 +155,23 @@ test("a Retry and a Cancel behind a silent Retry of the same instance are sent a
   const waited = [[2, 1_000], [3, 2_000]].map(([id, at]) => sendings.sentAt.get(id!)! - at!);
   context.diagnostic(`sent after ${waited.map((ms) => `${String(ms)} ms`).toString()}`);
   assert.ok(waited.every((ms) => ms <= 500), waited.toString());
+});
+
+test("a Retry that the limit of its instance holds back is sent within about a minute once the instance answers", async (context) => {
+  stoppedClock(context);
+  const sendings = new Sendings();
+  // Three are silent until their pauses would have grown to five minutes, and one is given meanwhile.
+  const [givenAt, answersFrom] = [590_000, 600_000];
+  for (const id of [1, 2, 3]) sendings.open.add(id);
+  setTimeout(() => { sendings.open.add(4); }, givenAt);
+  const isHeldBack = (id: number) => id === 4 && [1, 2, 3].every((other) => sendings.open.has(other));
+  await runUntil(context, [loopOf(
+    RecoveryWorkerFamily.OperateIncidentAction, sendings, async (id) => await sendings.send(id, Date.now() >= answersFrom ? answerMs : null), isHeldBack,
+  )], 950_000, () => sendings.settledAt.size === 4, 100);
+  const waitedMs = (sendings.sentAt.get(4) ?? Infinity) - answersFrom;
+  context.diagnostic(`sent ${String(waitedMs)} ms after the instance answered again`);
+  // The pause, and before it the attempt that began just before the instance answered.
+  assert.ok(waitedMs > 0 && waitedMs <= 60_000 + silentMs + 1_000, `${String(waitedMs)} ms`);
 });
 
 test("what a Worker that was killed had under way is settled once by another one", async (context) => {
