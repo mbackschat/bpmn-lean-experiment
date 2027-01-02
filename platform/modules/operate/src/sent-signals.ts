@@ -55,7 +55,7 @@ function signalOf({ commandId, sentAt, name, result }: SentSignal): SentSignal {
 
 /** A page of Signals of which each named all that failed could have 20 million bytes, so the others are read with one Signal. */
 function listed(result: SignalResult): SignalResult {
-  return result.kind === "broadcast" ? { ...result, firstFailed: result.firstFailed.slice(0, listedFailedReceivers) } : result;
+  return result.kind === "broadcast" ? { ...result, failedReceivers: result.failedReceivers.slice(0, listedFailedReceivers) } : result;
 }
 
 export class SentSignalRecovery extends SentCommandRecovery<null, FinalSignalResult> {

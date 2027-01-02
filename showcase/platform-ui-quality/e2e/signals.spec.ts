@@ -20,11 +20,11 @@ test("an operator is asked before a Signal goes to everybody, with the focus on 
       commandId: decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!), sentAt: "2027-01-02T10:00:00.000Z", name: request.name,
       result: {
         kind: "broadcast", delivered: 1_000, started: 1, noLongerWaiting: 0, failed: 21, cutShort: false, startsNotAsked: 0,
-        firstFailed: [{ instance: { processInstanceId: "credit-7", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal: { outcome: "rolledBack", code: null } },
+        failedReceivers: [{ instance: { processInstanceId: "credit-7", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal: { outcome: "rolledBack", code: null } },
           ...Array.from({ length: 20 }, (_, number) => ({ instance: null, startEventId: `Start_of_the_regulatory_reconciliation_${String(number)}`, refusal: { outcome: "rolledBack", code: null } }) as const)],
       },
     } as const;
-    kept.unshift({ ...signal, result: { ...signal.result, firstFailed: signal.result.firstFailed.slice(0, 20) }, sentBy: "demo-user" });
+    kept.unshift({ ...signal, result: { ...signal.result, failedReceivers: signal.result.failedReceivers.slice(0, 20) }, sentBy: "demo-user" });
     return route.fulfill({ status: 200, json: signal });
   });
   await page.goto("/#/operations?tab=messages");

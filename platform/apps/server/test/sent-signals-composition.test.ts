@@ -22,7 +22,7 @@ const task = (id: string) => `<bpmn:userTask id="${id}" camunda:candidateGroups=
 /** Begins with it. */
 const catalogue = model("Catalogue", `<bpmn:startEvent id="Start">${trigger}</bpmn:startEvent>${task("Print")}<bpmn:endEvent id="End"/>${flow("a", "Start", "Print")}${flow("b", "Print", "End")}`);
 
-const reached = (delivered: number, started: number): SignalResult => ({ kind: "broadcast", delivered, started, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 });
+const reached = (delivered: number, started: number): SignalResult => ({ kind: "broadcast", delivered, started, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 });
 const prices: SendSignalRequest = { name: "price list changed", variables: [{ name: "percent", value: { kind: "integer", value: 3 } }] };
 
 function using({ dataDirectory, send, deploy, close }: SilenceableServer) {

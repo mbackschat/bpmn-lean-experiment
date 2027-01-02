@@ -9,9 +9,9 @@ import { failedReceiverText, signalResultText } from "../src/signal-result-texts
 
 type Broadcast = Extract<SignalResult, { kind: "broadcast" }>;
 const broadcast = (over: Partial<Broadcast> = {}): Broadcast =>
-  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0, ...over });
+  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0, ...over });
 const failing = (failed: number): Partial<Broadcast> =>
-  ({ failed, firstFailed: Array.from({ length: Math.min(failed, 20) }, () => ({ instance: null, startEventId: "Start", refusal: { outcome: "rejected", code: null } })) });
+  ({ failed, failedReceivers: Array.from({ length: Math.min(failed, 20) }, () => ({ instance: null, startEventId: "Start", refusal: { outcome: "rejected", code: null } })) });
 /** Each kind once; a new one is missing here until somebody words it. */
 const results: Readonly<Record<SignalResult["kind"], SignalResult>> = {
   broadcast: broadcast({ delivered: 2, started: 1 }), tooManyReceivers: { kind: "tooManyReceivers" }, instanceSilent: { kind: "instanceSilent" },

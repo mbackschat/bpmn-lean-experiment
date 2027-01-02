@@ -43,10 +43,10 @@ test("a member that would keep the Signal to fewer receivers is never dropped in
   assert.match(told("surprise"), /"surprise".*A Signal takes the members \["name","variables"\]/u);
 });
 
-const reached = { kind: "broadcast", delivered: 2, started: 1, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 } as const;
+const reached = { kind: "broadcast", delivered: 2, started: 1, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 } as const;
 const failures = {
   ...reached, failed: 2, cutShort: true,
-  firstFailed: [{ instance: { processInstanceId: "called", hostingProcessInstanceId: null }, startEventId: null, refusal }, { instance: null, startEventId: "Start", refusal }],
+  failedReceivers: [{ instance: { processInstanceId: "called", hostingProcessInstanceId: null }, startEventId: null, refusal }, { instance: null, startEventId: "Start", refusal }],
 } as const;
 const results: readonly (readonly [SignalResult, number, number | null, final: boolean])[] = [
   [reached, 200, null, true],
@@ -75,13 +75,13 @@ test("every answer is read back whole, and one that contradicts itself is none",
     assert.deepEqual(decodeSentSignal({ ...sent, result }), { ...sent, result });
     assert.throws(() => decodeSentSignal({ ...sent, result: { ...result, more: 1 } }), TypeError);
   }
-  const [failed] = failures.firstFailed;
-  for (const result of [{ ...reached, delivered: -1 }, { ...reached, failed: 1 }, { ...failures, failed: 1 }, { ...reached, failed: 21, firstFailed: Array.from({ length: 19 }, () => failed) },
-    { ...reached, failed: 21, firstFailed: Array.from({ length: 22 }, () => failed) },
-    { ...reached, failed: 1, firstFailed: [{ ...failed, startEventId: "Start" }] }, { ...reached, failed: 1, firstFailed: [{ ...failed, instance: null }] }, { ...reached, cutShort: 1 }]) {
+  const [failed] = failures.failedReceivers;
+  for (const result of [{ ...reached, delivered: -1 }, { ...reached, failed: 1 }, { ...failures, failed: 1 }, { ...reached, failed: 21, failedReceivers: Array.from({ length: 19 }, () => failed) },
+    { ...reached, failed: 21, failedReceivers: Array.from({ length: 22 }, () => failed) },
+    { ...reached, failed: 1, failedReceivers: [{ ...failed, startEventId: "Start" }] }, { ...reached, failed: 1, failedReceivers: [{ ...failed, instance: null }] }, { ...reached, cutShort: 1 }]) {
     assert.throws(() => decodeSentSignal({ ...sent, result }), TypeError, JSON.stringify(result).slice(0, 200));
   }
-  const many = (named: number) => ({ ...reached, failed: 1_000, firstFailed: Array.from({ length: named }, () => failed) });
+  const many = (named: number) => ({ ...reached, failed: 1_000, failedReceivers: Array.from({ length: named }, () => failed) });
   for (const named of [20, 620, 1_000]) assert.deepEqual(decodeSentSignal({ ...sent, result: many(named) }), { ...sent, result: many(named) }, "it names all, or those for whom it has room");
   const listed = (named: number) => ({ signals: [{ ...sent, result: many(named), sentBy: "shop" }], next: null });
   assert.deepEqual(decodePublicSentSignals(listed(20)), listed(20));

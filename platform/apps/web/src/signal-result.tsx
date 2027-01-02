@@ -26,11 +26,11 @@ export type FailedReceiversProps = Readonly<{ result: Broadcast; readWhole?: Rea
 
 /** At first as many as a list names, and all others at a press. */
 export function FailedReceivers({ result, readWhole, onOpenInstance }: FailedReceiversProps) {
-  const [whole, setWhole] = useState<Broadcast | null>(readWhole === undefined || result.failed === result.firstFailed.length ? result : null);
+  const [whole, setWhole] = useState<Broadcast | null>(readWhole === undefined || result.failed === result.failedReceivers.length ? result : null);
   const [isAll, setAll] = useState(false);
   const [isReading, setReading] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const named = (whole ?? result).firstFailed;
+  const named = (whole ?? result).failedReceivers;
   const unnamed = whole === null ? 0 : result.failed - named.length;
 
   async function press(): Promise<void> {

@@ -68,7 +68,7 @@ export class BpmnSignalGateway {
         const count = (kind: EngineFanOutEntry["kind"]) => entries.filter((entry) => entry.kind === kind).length;
         return {
           kind: "broadcast", delivered: count("delivered"), started: count("started"), noLongerWaiting: count("skipped"), failed: failed.length,
-          firstFailed: await this.#withHosts(namedFailed(failed)),
+          failedReceivers: await this.#withHosts(namedFailed(failed)),
           cutShort: failed.some(({ code }) => engineFanOutCutCodes.includes(code)), startsNotAsked: lostDeployments?.count ?? 0,
         };
       }

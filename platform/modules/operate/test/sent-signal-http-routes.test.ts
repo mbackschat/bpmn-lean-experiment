@@ -8,7 +8,7 @@ import { SentSignalHttpRoutes } from "@bpmn-lean/platform-operate";
 import type { SendSignalAnswer } from "@bpmn-lean/platform-operate";
 
 const signal = (result: SignalResult): SentSignal => ({ commandId: "prices", sentAt: "2027-01-02T10:00:00.000Z", name: "price list changed", result });
-const reached = { kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 } as const;
+const reached = { kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 } as const;
 
 function routes(answer: SendSignalAnswer) {
   const sent: unknown[] = [];

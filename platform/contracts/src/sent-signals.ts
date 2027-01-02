@@ -38,7 +38,7 @@ export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
  *
  * `broadcast`: done and stored by the engine, which counts with its receivers those whom their own Signals reached. Nobody at all is such an
  * end too: a Signal is kept for nobody, and that none was there proves not that none waited. `noLongerWaiting` went on or ended before it came
- * to them, `failed` stayed as they were, and each of the others moved all the same. `firstFailed` names all of them for whom
+ * to them, `failed` stayed as they were, and each of the others moved all the same. `failedReceivers` names all of them for whom
  * `failedReceiversByteLimit` has room, in the list of Signals only `listedFailedReceivers`, so those not named are the difference to `failed`. `cutShort`: a command reaches 1,000 at most, and
  * fewer where the identifiers are long or many fail, and these were more, or became more with the Signals of its receivers, so others were left
  * out, whom the engine neither counts nor names. `startsNotAsked`
@@ -48,7 +48,7 @@ export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
  */
 export type SignalResult =
   | Readonly<{
-      kind: "broadcast"; delivered: number; started: number; noLongerWaiting: number; failed: number; firstFailed: readonly FailedReceiver[]; cutShort: boolean; startsNotAsked: number;
+      kind: "broadcast"; delivered: number; started: number; noLongerWaiting: number; failed: number; failedReceivers: readonly FailedReceiver[]; cutShort: boolean; startsNotAsked: number;
     }>
   | Readonly<{ kind: "tooManyReceivers" | "instanceSilent" | "mayHaveBeenDelivered" }>
   | Readonly<{ kind: "refused"; refusal: EngineRefusal }>
@@ -132,7 +132,7 @@ export function decodePublicSentSignals(value: unknown): PublicSentSignals {
   const { listed, ...rest } = decodeSentPage(value, "the sent Signals", "signals", (each, one): ListedSignal => {
     requireExactKeys(each, one, [...signalMembers, "sentBy"]);
     const signal = readSignal(each, one);
-    if (signal.result.kind === "broadcast" && signal.result.firstFailed.length > listedFailedReceivers) throw new UndecodableValueError(`${one} names more than a list does`);
+    if (signal.result.kind === "broadcast" && signal.result.failedReceivers.length > listedFailedReceivers) throw new UndecodableValueError(`${one} names more than a list does`);
     return { ...signal, sentBy: requireNonemptyString(readOwn(each, "sentBy"), `${one}.sentBy`) };
   });
   return { signals: listed, ...rest };
@@ -151,13 +151,13 @@ export function decodeSignalResult(value: unknown): SignalResult {
   const exactly = (...keys: readonly string[]): void => { requireExactKeys(value, label, ["kind", ...keys]); };
   switch (kind) {
     case "broadcast": {
-      exactly(...counts, "firstFailed", "cutShort");
+      exactly(...counts, "failedReceivers", "cutShort");
       const [delivered = 0, started = 0, noLongerWaiting = 0, failed = 0, startsNotAsked = 0] = counts.map((member) => requireCount(readOwn(value, member), `${label}.${member}`));
-      const firstFailed = requireArray(readOwn(value, "firstFailed"), `${label}.firstFailed`).map((each, index) => decodeFailedReceiver(each, `${label}.firstFailed[${index}]`));
-      if (firstFailed.length > failed || firstFailed.length < Math.min(failed, listedFailedReceivers)) throw new UndecodableValueError(`${label}.firstFailed does not name the first of ${failed}`);
+      const failedReceivers = requireArray(readOwn(value, "failedReceivers"), `${label}.failedReceivers`).map((each, index) => decodeFailedReceiver(each, `${label}.failedReceivers[${index}]`));
+      if (failedReceivers.length > failed || failedReceivers.length < Math.min(failed, listedFailedReceivers)) throw new UndecodableValueError(`${label}.failedReceivers names more or fewer than an answer does of ${failed}`);
       const cutShort = readOwn(value, "cutShort");
       if (typeof cutShort !== "boolean") throw new UndecodableValueError(`${label}.cutShort must be a boolean`);
-      return { kind, delivered, started, noLongerWaiting, failed, firstFailed, cutShort, startsNotAsked };
+      return { kind, delivered, started, noLongerWaiting, failed, failedReceivers, cutShort, startsNotAsked };
     }
     case "tooManyReceivers":
     case "instanceSilent":

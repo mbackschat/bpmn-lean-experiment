@@ -33,7 +33,7 @@ const { SignalQuestion } = await loadPart<{ SignalQuestion: (props: QuestionProp
 const sentAt = "2027-01-02T10:00:00.000Z";
 type Broadcast = Extract<SignalResult, { kind: "broadcast" }>;
 const broadcast = (over: Partial<Broadcast> = {}): Broadcast =>
-  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0, ...over });
+  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0, ...over });
 const signal = (commandId: string, name: string, result: SignalResult): SentSignal => ({ commandId, sentAt, name, result });
 
 /** The form in a page, in front of a platform that gives the next of `answers`, and reaches two where none is left. */
@@ -97,7 +97,7 @@ test("no press sends a Signal: it asks first, and only the answer to that questi
 
 test("a Signal that reached nobody can be sent again at once, and one that may have reached somebody cannot", async (t) => {
   const { page, answers, enter, press, confirm, counts } = formPage(t);
-  for (const [result, isSent] of [[broadcast(), false], [broadcast({ failed: 1, firstFailed: [{ instance: null, startEventId: "Start", refusal: { outcome: "rolledBack", code: null } }], cutShort: true }), false], [{ kind: "tooManyReceivers" }, false], [broadcast({ started: 1 }), true], [{ kind: "mayHaveBeenDelivered" }, true]] as const) {
+  for (const [result, isSent] of [[broadcast(), false], [broadcast({ failed: 1, failedReceivers: [{ instance: null, startEventId: "Start", refusal: { outcome: "rolledBack", code: null } }], cutShort: true }), false], [{ kind: "tooManyReceivers" }, false], [broadcast({ started: 1 }), true], [{ kind: "mayHaveBeenDelivered" }, true]] as const) {
     enter(JSON.stringify(result));
     answers.push(result);
     press();
@@ -227,7 +227,7 @@ test("the list shows every Signal that was sent, and names who did not take it",
   const refusal = { outcome: "rolledBack", code: null } as const;
   const failing = broadcast({
     delivered: 1, failed: 2,
-    firstFailed: [{ instance: { processInstanceId: "credit", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal }, { instance: null, startEventId: "Price_Start", refusal }],
+    failedReceivers: [{ instance: { processInstanceId: "credit", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal }, { instance: null, startEventId: "Price_Start", refusal }],
   });
   const answer: PublicSentSignals = { signals: [{ ...signal("s1", "price list changed", failing), sentBy: "shop" }], next: null };
   const page = pageOf(() => SentSignalsList({ api: { find: never, list: async () => answer }, isActive: true, operator: { isOperator: true, askAgain: () => undefined }, onOpenInstance: () => undefined }),
@@ -247,7 +247,7 @@ test("the list shows every Signal that was sent, and names who did not take it",
 test("all who did not take a Signal are shown at a press, read anew where the list names the first alone", async (t) => {
   const { markup } = visibleBrowser(t);
   const failing = (named: number): Broadcast => broadcast({
-    failed: 1_000, firstFailed: Array.from({ length: named }, (_, number) => ({ instance: null, startEventId: `Start_${String(number)}`, refusal: { outcome: "rolledBack", code: null } })),
+    failed: 1_000, failedReceivers: Array.from({ length: named }, (_, number) => ({ instance: null, startEventId: `Start_${String(number)}`, refusal: { outcome: "rolledBack", code: null } })),
   });
   const shown = (given: FailedProps) => {
     const page = pageOf(() => FailedReceivers(given));
@@ -284,7 +284,7 @@ test("all who did not take a Signal are shown at a press, read anew where the li
     assert.match(listed.html(), told);
   }
   assert.doesNotMatch(listed.html(), /cannot be named|role="alert"/u);
-  assert.doesNotMatch(shown({ result: broadcast({ failed: 1, firstFailed: failing(1).firstFailed }) }).html(), /Show all/u);
+  assert.doesNotMatch(shown({ result: broadcast({ failed: 1, failedReceivers: failing(1).failedReceivers }) }).html(), /Show all/u);
 });
 
 test("the client asks the Signals' own addresses and takes no other Signal's answer", async () => {

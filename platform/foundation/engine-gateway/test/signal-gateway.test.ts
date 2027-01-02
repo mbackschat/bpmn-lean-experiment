@@ -54,7 +54,7 @@ async function engineWith(...deployed: readonly (keyof typeof models)[]) {
 }
 
 const broadcast = (over: Partial<Extract<SignalResult, { kind: "broadcast" }>> = {}) =>
-  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0, ...over });
+  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0, ...over });
 
 test("a Signal reaches all who wait and every process that begins with it, and its repeat reaches nobody again", async () => {
   const { send, start, settled } = await engineWith("waits", "starts");
@@ -85,11 +85,11 @@ test("one that fails is named and holds up no other, a called one with the insta
   const result = await send("s");
   assert.ok(typeof result === "object" && result.kind === "broadcast", JSON.stringify(result));
   assert.deepEqual([result.delivered, result.failed, result.cutShort], [1, 2, false]);
-  assert.deepEqual(result.firstFailed.map(({ instance }) => instance?.hostingProcessInstanceId).sort(), ["a", "caller"]);
-  const called = result.firstFailed.find(({ instance }) => instance?.hostingProcessInstanceId === "caller");
+  assert.deepEqual(result.failedReceivers.map(({ instance }) => instance?.hostingProcessInstanceId).sort(), ["a", "caller"]);
+  const called = result.failedReceivers.find(({ instance }) => instance?.hostingProcessInstanceId === "caller");
   assert.notEqual(called?.instance?.processInstanceId, "caller");
-  assert.ok(result.firstFailed.every(({ refusal }) => refusal.code !== null));
-  assert.deepEqual(await send("again"), broadcast({ failed: 2, firstFailed: result.firstFailed }), "they wait on");
+  assert.ok(result.failedReceivers.every(({ refusal }) => refusal.code !== null));
+  assert.deepEqual(await send("again"), broadcast({ failed: 2, failedReceivers: result.failedReceivers }), "they wait on");
 });
 
 test("an answer that settles nothing or reached nobody says what would help", async () => {
@@ -107,11 +107,11 @@ test("an answer that settles nothing or reached nobody says what would help", as
   for (const code of fanOutCutCodes) {
     const entries = [{ kind: "skipped", target: { processInstanceId: "gone", elementId: "Catch", activation: 1 } }, start(0, code)];
     const result = await resolved({ kind: "fanOut", entries }, { lostDeployments: { count: 2, first: 1 } });
-    assert.deepEqual(result, broadcast({ noLongerWaiting: 1, failed: 1, cutShort: true, startsNotAsked: 2, firstFailed: [{ instance: null, startEventId: "Start_0000", refusal: { outcome: "unsupported", code } }] }));
+    assert.deepEqual(result, broadcast({ noLongerWaiting: 1, failed: 1, cutShort: true, startsNotAsked: 2, failedReceivers: [{ instance: null, startEventId: "Start_0000", refusal: { outcome: "unsupported", code } }] }));
   }
   const many = await resolved({ kind: "fanOut", entries: Array.from({ length: 1_000 }, (_, number) => start(number, "x")) });
   assert.ok(typeof many === "object" && many.kind === "broadcast");
-  assert.deepEqual([many.failed, many.firstFailed.length, many.cutShort], [1_000, 1_000, false]);
+  assert.deepEqual([many.failed, many.failedReceivers.length, many.cutShort], [1_000, 1_000, false]);
 
   const throwing = (error: Error) => answering({ command: async () => { throw error; } })("s");
   assert.deepEqual(await throwing(new NotTakenError("host.capacity.queue")), { kind: "notTaken", code: "host.capacity.queue" });
@@ -153,15 +153,15 @@ test("everybody is named whom the engine's own answer can name, however long the
       processes: { ...host.processes, describe: async () => null },
     }).send("s", { name: "shift-closed" }, (error) => { throw error; });
     assert.ok(sent.kind === "answered" && sent.result.kind === "broadcast", what);
-    assert.deepEqual([sent.result.failed, sent.result.firstFailed.length], [entries.length, entries.length], what);
-    assert.ok(Buffer.byteLength(JSON.stringify(sent.result.firstFailed)) <= failedReceiversByteLimit, what);
+    assert.deepEqual([sent.result.failed, sent.result.failedReceivers.length], [entries.length, entries.length], what);
+    assert.ok(Buffer.byteLength(JSON.stringify(sent.result.failedReceivers)) <= failedReceiversByteLimit, what);
   }
 
   for (let number = 0; number < 160; number += 1) await start("fails", numbered(number, 1_024));
   const result = await send("s");
   assert.ok(typeof result === "object" && result.kind === "broadcast", JSON.stringify(result).slice(0, 300));
   assert.equal(result.cutShort, true, "its own answer is full, and it says so");
-  assert.ok(result.failed > 150 && result.firstFailed.length === result.failed, `${String(result.firstFailed.length)} of ${String(result.failed)}`);
+  assert.ok(result.failed > 150 && result.failedReceivers.length === result.failed, `${String(result.failedReceivers.length)} of ${String(result.failed)}`);
 });
 
 test("all who did not take a Signal are named, as far as an answer has room, and the callers of called ones are asked for with a limit", async (t) => {
@@ -182,20 +182,20 @@ test("all who did not take a Signal are named, as far as an answer has room, and
   };
   const numbered = (length: number) => Array.from({ length }, (_, number) => String(number).padStart(4, "0"));
   const all = await sending(numbered(1_000));
-  assert.deepEqual(all.firstFailed.map(({ instance }) => instance), numbered(1_000).map(own));
+  assert.deepEqual(all.failedReceivers.map(({ instance }) => instance), numbered(1_000).map(own));
   assert.deepEqual(describe.asked, [], "one that somebody started has its own page");
 
   // More than the engine ever answers.
   const long = await sending(numbered(1_000).map((number) => number.padStart(200, "x")));
-  const size = Buffer.byteLength(JSON.stringify(long.firstFailed));
+  const size = Buffer.byteLength(JSON.stringify(long.failedReceivers));
   assert.equal(long.failed, 1_000);
-  assert.ok(size <= failedReceiversByteLimit && size > failedReceiversByteLimit - 1_024 && long.firstFailed.length < 1_000, `${String(long.firstFailed.length)} in ${String(size)} bytes`);
-  assert.equal((await sending(numbered(30).map((number) => number.padStart(20_000, "x")))).firstFailed.length, 20, "the list needs so many");
+  assert.ok(size <= failedReceiversByteLimit && size > failedReceiversByteLimit - 1_024 && long.failedReceivers.length < 1_000, `${String(long.failedReceivers.length)} in ${String(size)} bytes`);
+  assert.equal((await sending(numbered(30).map((number) => number.padStart(20_000, "x")))).failedReceivers.length, 20, "the list needs so many");
 
   const calledBy = (caller: string, activation: number) => `call:${String(caller.length)}:${caller}:4:Call:${String(activation)}`;
   const called = numbered(1_000).map((number, index) => calledBy(`order-${String(Math.floor(index / 2))}`, index + 1));
   const silent = await sending(called);
-  assert.ok(silent.firstFailed.every(({ instance }) => instance?.hostingProcessInstanceId === null), "nobody says who called them");
+  assert.ok(silent.failedReceivers.every(({ instance }) => instance?.hostingProcessInstanceId === null), "nobody says who called them");
   assert.deepEqual([describe.asked.length, describe.most], [1_500, 10], "each of them, and each of their 500 callers once");
 
   describe.asked.length = 0;
@@ -210,7 +210,7 @@ test("all who did not take a Signal are named, as far as an answer has room, and
     t.mock.timers.tick(500);
     await new Promise(setImmediate);
   }
-  assert.equal((await hanging).firstFailed.length, 1_000, "they are named all the same");
+  assert.equal((await hanging).failedReceivers.length, 1_000, "they are named all the same");
   assert.ok(passedMs <= 8_000 && describe.asked.length <= 40, `${String(describe.asked.length)} questions in ${String(passedMs)} ms`);
 });
 
