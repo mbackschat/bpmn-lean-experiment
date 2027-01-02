@@ -316,6 +316,7 @@ function composeSharedPlatformServer(
     host: engine.timerStarts,
     now: Date.now,
     defaultWish: config.timerStartDefault,
+    inPersonsTime: requestTime.inPersonsTime,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.TimerStart, error),
   });
   const definitionService = new DefinitionDeploymentService(
@@ -358,6 +359,7 @@ function composeSharedPlatformServer(
     now: Date.now,
     confirmedInstances,
     locators: engine.processWork,
+    inPersonsTime: requestTime.inPersonsTime,
   });
   const messageStartService = new MessageStartPublicationService({
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.MessageStart, error),

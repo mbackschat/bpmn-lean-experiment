@@ -265,7 +265,7 @@ export class WorkHttpRoutes {
         return completionResponse(serviceResult.result);
       case "completionUnderway":
         return errorResponse(409, PublicApiErrorCode.CompletionUnderway,
-          "An earlier completion of this task is on its way, and it is not known yet whether the engine took it. This one was not stored, and nothing of it was sent. The earlier one goes on by itself; sent again under its own action ID, it tells how it ended.");
+          "An earlier completion of this task is on its way, and it is not known yet whether the engine took it. This one was not stored, and nothing of it was sent. The earlier one goes on by itself, at the latest after the platform's next start; sent again under its own action ID, it tells how it ended.");
       case "conflict":
         return conflict();
       case "notFound":

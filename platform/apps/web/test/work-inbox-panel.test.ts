@@ -28,6 +28,7 @@ import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
 import { workTaskRowId } from "../src/work-task-row.ts";
+import { WorkApiError } from "../src/work-tasks-api.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 
 const stylesSource = await readFile(
@@ -779,7 +780,7 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
   assert.deepEqual(calls, [calls[0], calls[0]]);
 
   const html = renderPage(resolution.view, detail);
-  assert.match(html, />The completion was sent, and it is not known yet whether the engine took it\. The platform goes on by itself\. Ask again how it stands: nothing is done twice\.</u);
+  assert.match(html, />The completion was sent, and it is not known yet whether the engine took it\. The platform goes on by itself, at the latest after its next start\. Ask again how it stands: nothing is done twice\.</u);
   assert.match(html, />Ask again</u);
   assert.doesNotMatch(html, /indeterminate|Retry/u);
   assert.match(html, /approved/u);
@@ -957,6 +958,45 @@ test("a task that is opened while its page cannot be loaded keeps the way back t
   client.clear();
 });
 
+test("a task that could not be read at all offers to read it again, in the list's place and under a link", async () => {
+  const detail = claimedBooleanDetail();
+  const unread = new WorkApiError(503, "workSnapshotUnavailable", "This task cannot be read at the moment.");
+  const gone = new WorkApiError(404, "notFound", "The Work task was not found.");
+  for (const [listed, cause] of [[detail.workTask, unread], [null, unread], [detail.workTask, gone], [null, gone]] as const) {
+    const client = createQueryClient();
+    let readings = 0;
+    const page = pageOf(() => (OpenWorkTask as (props: OpenWorkTaskProps) => ReactElement<WorkTaskPageProps>)({
+      api: { getTask: async () => { readings += 1; if (readings === 1) throw cause; return detail; }, complete: async () => assert.fail("nothing is sent") },
+      createActionId: () => "completion", rowId: workTaskRowId(detail.workTask), listed, claimError: null, isClaiming: false, earlierMayComplete: false,
+      onEarlierMayComplete: () => undefined, onClaim: () => undefined, onBack: () => undefined, onCompleted: () => undefined,
+    }), (children) => createElement(QueryClientProvider, { client, children }));
+    const settle = async (): Promise<void> => {
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await page.settle();
+      } while (client.isFetching() > 0);
+      page.draw();
+    };
+    await settle();
+    assert.equal(readings, 1);
+    const again = elements(page.result).find((props) => props["onReadAgain"] !== undefined || props["children"] === "Read again");
+    if (cause === gone) {
+      assert.equal(again, undefined, "a task that is gone is gone however often it is read");
+      page.leave();
+      client.clear();
+      continue;
+    }
+    assert.ok(again !== undefined, "nothing reads it again");
+    (again["onReadAgain"] as (() => void) | undefined ?? again["onPress"] as () => void)();
+    await settle();
+    assert.ok(readings > 1);
+    assert.ok(elements(page.result).some((props) => "onComplete" in props), "the form is shown");
+    assert.ok(!elements(page.result).some((props) => props["children"] === "Read again"));
+    page.leave();
+    client.clear();
+  }
+});
+
 test("an open completion closes the way back and goes again as it was sent, and one that is taken closes the page", async (t) => {
   visibleBrowser(t);
   const detail = claimedBooleanDetail();
@@ -1037,7 +1077,7 @@ test("whoever lost the claim while the form was open keeps the form, claims agai
   client.clear();
 });
 
-function elements(node: ReactNode): readonly object[] {
+function elements(node: ReactNode): readonly Readonly<Record<string, unknown>>[] {
   return Array.isArray(node) ? node.flatMap(elements) : isValidElement<Readonly<{ children?: ReactNode }>>(node) ? [node.props, ...elements(node.props.children)] : [];
 }
 

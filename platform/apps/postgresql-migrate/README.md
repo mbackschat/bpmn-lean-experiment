@@ -388,7 +388,7 @@ The Incidents page now names the steps whose service is called again and again [
 
 ### Starts without an answer in time
 
-`PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
+`PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 24 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` after 30 seconds before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
 
 `GET` of a Message start whose `PUT` the same server still works on is answered 503 `startUndecided` too. It was 404 `notFound`. With several servers, a 404 can still come from one that does not know of the `PUT`: send the same `PUT` again.
 
@@ -398,6 +398,15 @@ While the engine does not answer for an instance, opening, claiming, giving back
 
 - **How a program learns the end of a 202.** Send the same request again under the same identifier, as often as you like: it is never carried out twice. The answer stays 202 while the end is open, and is 200 once it is known, also where the engine refused it: `state` tells which.
 - **A second completion of a task whose first one is not decided** is refused with the code `completionUnderway`, with the status 409 as before, where it was `conflict`. Nothing of it was stored or sent. Do not take a new `actionId` for the same completion: the one of the first tells how it ended. A strict reader of the former answer refuses the code.
+
+### Other requests while Temporal does not answer
+
+While Temporal itself gives no answer, the requests below are answered at the latest 24 seconds after they came in, in words of their own. Before, they were 500 `internalFailure` after 30 seconds, whose message left open whether anything had happened. No migration belongs to it.
+
+- **The failing instances**, `GET /api/v1/failing-instances`: 503 `engineUnanswered` with `Retry-After`, where nobody can say whether there are any. A strict reader of the former answers refuses the code.
+- **Holding or resuming a timer**, `PUT …/versions/{version}/timer-start`: 200 with the timer and `pending` `true`, as where the engine refuses a connection. What is wanted is stored, and the platform orders it from the engine until that confirms it. A deployment of a version with a timer is 201 with such a timer, where it was that 500 although the version was deployed.
+- **Planned starts**, under `…/versions/{version}/schedules` and `…/schedule-occurrences`: 503 with `Retry-After` and one of two codes that are new there. `engineUnanswered` means that nothing was planned, or that nothing could be read. `startUndecided` means that the planned start or its cancellation is stored and the engine has not confirmed it: the same request again tells how it stands and does nothing twice. The same two answers replace 500 `internalFailure` where the call of the engine failed, as while nobody can connect to Temporal. A strict reader of the former answers refuses both codes.
+- **A correlated Message**, `PUT …/versions/{version}/correlated-messages/publications/{commandId}`: 503 `engineUnanswered` with `Retry-After`, as before, and now after those 24 seconds.
 
 ### Completions of an instance that waits for a service
 

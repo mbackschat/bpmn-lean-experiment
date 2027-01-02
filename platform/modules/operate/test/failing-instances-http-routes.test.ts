@@ -35,12 +35,14 @@ function platform(reading: () => Promise<FailingInstancesReading>, known: Readon
     reportInternalFailure: internal.reporter,
     ...(sharedForMs === undefined ? {} : { sharedForMs }),
   });
+  let retryAfter: string | null = null;
   const ask = async (init?: RequestInit, url = address) => {
     const response = await routes.handle(new Request(url, init));
     assert.ok(response !== null);
+    retryAfter = response.headers.get("retry-after");
     return { status: response.status, body: await response.json() as unknown };
   };
-  return { ask, reports: internal.reports };
+  return { ask, reports: internal.reports, retryAfter: () => retryAfter };
 }
 
 test("the operations group reads the instances the longest waiting first, a start as such, and the unnamed ones as a number", async () => {
@@ -177,15 +179,16 @@ test("the pages that ask within the time share one question to the engine, and a
   assert.deepEqual([await unnamed(), asked], [0, 1], "what the platform knows of an instance is of now");
   nowMs += 1;
   isAway = true;
-  assert.deepEqual([(await ask()).status, asked], [500, 2]);
+  assert.deepEqual([(await ask()).status, asked], [503, 2]);
   isAway = false;
   assert.deepEqual([(await ask()).status, asked], [200, 3]);
 });
 
 test("an engine that cannot be asked is no empty list, and its cause goes to the internal report alone", async () => {
-  const { ask, reports } = platform(async () => { throw new Error("private engine detail"); });
-  assert.deepEqual(await ask(), { status: 500, body: { error: { code: "internalFailure", message: "The failing instances could not be read." } } });
-  assert.equal(reports.length, 1);
+  const { ask, reports, retryAfter } = platform(async () => { throw new Error("private engine detail"); });
+  assert.deepEqual(await ask(), { status: 503, body: { error: { code: "engineUnanswered",
+    message: "The engine does not tell at the moment which steps it fails to carry out, so nobody can say whether there are any. Nothing was changed. Try again in a moment." } } });
+  assert.deepEqual([reports.length, retryAfter()], [1, "5"]);
 });
 
 test("the route takes a plain GET alone", async () => {

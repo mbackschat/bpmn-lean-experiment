@@ -2,6 +2,7 @@ import type { PublicCalledProcess, PublicEmptyCompletion, PublicFormValue, Publi
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
 import { failureSentence } from "./failure-sentence.ts";
+import { isLastingAnswer } from "./refused-reading.ts";
 import { workTaskRowId } from "./work-task-row.ts";
 import styles from "./work-inbox.module.css";
 import type { WorkApiClient } from "./work-tasks-api.ts";
@@ -86,14 +87,16 @@ function hasForm({ task: { metadata }, catalogPresentation }: PublicWorkTask): b
 /**
  * Claims a task unless nobody can complete it here, which its detail tells and the list does not. Where that holds only for
  * the moment, or the detail cannot be read, the first press says so and the next one claims; `told` keeps the rows of which
- * it was said. A claim behind a failed reading would wait for the same silent engine once more before the person hears of it.
+ * it was said and that were not claimed since. A claim behind a failed reading would wait for the same silent engine once more before the person hears of it.
  */
 export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "claim">, task: PublicWorkTask, actionId: string, told: Set<string>): Promise<WorkClaimResult> {
   const row = workTaskRowId(task);
   const name = task.task.name ?? task.task.id.elementId;
   const detail = hasForm(task) || told.has(row) ? null : await api.getTask(task.task.id).catch((error: unknown) => {
+    const said = `${name} is not claimed yet. ${failureSentence(error)}`;
+    if (isLastingAnswer(error)) throw new Error(said, { cause: error });
     told.add(row);
-    throw new Error(`${name} is not claimed yet. ${failureSentence(error)} To claim it without reading it, choose Claim again.`, { cause: error });
+    throw new Error(`${said} To claim it without reading it, choose Claim again.`, { cause: error });
   });
   switch (detail?.emptyCompletion?.kind) {
     case "refused":
@@ -106,7 +109,9 @@ export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "
     case "calledVersionUnknown":
     case "notKnown":
   }
-  return await api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration });
+  const claimed = await api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration });
+  told.delete(row);
+  return claimed;
 }
 
 function computedText(names: readonly string[]): string {

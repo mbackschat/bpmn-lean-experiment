@@ -24,6 +24,8 @@ export { ChainState, EndedUnreadableError, FailingReason as EngineFailingReason,
 
 /** For a test over a connection to an address where no Temporal is: the SDK repeats a refused request ten times over about twenty seconds (measured 2026-12-31). */
 export { sendingOnce } from "@bpmn-lean/temporal-host/host";
+/** For a test of how long the questions of somebody may be sent. */
+export { sendLimitEpochMs, sendingBefore } from "@bpmn-lean/temporal-host/host";
 
 /**
  * A Schedule host that keeps what it was asked to do and fires an action only when its test says so (`fire`), through
