@@ -170,9 +170,12 @@ export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByR
  * twice as many at most (`RecoveryPlaces`), and `attemptsAtMost` in any case.
  */
 export type RecoveryShares = Readonly<{
-  /** The items that come first and may have every place. Half of the places take those that became due last, so that what is new does not wait behind many that get no answer. */
+  /**
+   * The items that come first and may have every place. Those of a page that became due last and those that have waited longest take turns, so
+   * that neither what is new waits behind many that get no answer, nor what is old while more and more comes in.
+   */
   listNews: () => Promise<RecoveryCandidatePage>;
-  /** The items whose last attempt settled nothing, which the other lists may leave out. One is tried at a time, beside the places. */
+  /** The items whose last attempt settled nothing, which the other lists may leave out. One is tried at a time, beside the places, and more in free places once one of them was answered. */
   listUnsettled: () => Promise<RecoveryCandidatePage>;
   /** The others. One of four claims is for them in turns, and those of one list hold `places` at most while others are due. */
   listOthers: readonly Readonly<{ list: () => Promise<RecoveryCandidatePage>; places: number }>[];

@@ -13,8 +13,12 @@ const turns = { ofWished: 0, ofOthers: 2 };
 /** How old a page that was the whole list may get before it is asked for again although some of it is left: what is new is not in it. */
 const refreshAfterMs = 500;
 
-/** How long a claim waits for a list. One by its indexes takes a few milliseconds; while one takes longer the other lists go on. */
-const patienceMs = 100;
+/**
+ * How long a claim waits for a list of which nothing is left: one by its indexes takes a few milliseconds, and while one takes longer the
+ * others go on. Where another list has items at hand the wait is shorter, or six lists that are all slow, as beside a backup, would leave no
+ * time for the claims.
+ */
+const patienceMs = { atRest: 100, whileOthersWait: 20 };
 
 /** One of so many attempts that are allowed may be for an item that had no answer last time, or such items would fill a small number for good. */
 const attemptsForEachUnsettled = 4;
@@ -56,6 +60,10 @@ export class RecoveryShareClaims {
   /** How many claims were made in the ordinary places. */
   #claims = 0;
   #turnOfOthers = 0;
+  #wasLatest = false;
+  #wasUnsettled = false;
+  /** The items under way, as text. */
+  readonly #underWay = new Set<string>();
   /** The items still asked for after a reading, as text, with the time of it, the one read last at the end. */
   #askedAgain: ReadonlyMap<string, number> = new Map();
   #lastTaken = "";
@@ -66,26 +74,24 @@ export class RecoveryShareClaims {
     this.#shares = shares;
     this.places = new RecoveryPlaces(shares.attemptsAtMost);
     this.#ordinary = { places: options.concurrency };
-    const listOf = (list: RecoveryShares["listNews"]) => new SharedList(store, options, list, shares.pageSize);
+    const looks: LookOptions = { ...options, underWay: this.#underWay, patienceMs: () => this.#pages().some(({ hasItems }) => hasItems) ? patienceMs.whileOthersWait : patienceMs.atRest };
+    const listOf = (list: RecoveryShares["listNews"]) => new SharedList(store, { ...options, ...looks }, list, shares.pageSize);
     this.#news = listOf(shares.listNews);
     this.#unsettled = listOf(shares.listUnsettled);
     this.#others = shares.listOthers.map(({ list, places }) => ({ list: listOf(list), places }));
-    this.#wished = new ListLook(options);
-    this.#atRest = new ListLook(options);
+    this.#wished = new ListLook(looks);
+    this.#atRest = new ListLook(looks);
   }
 
   /** Why a list cannot be read or taken from at the moment, `null` where all can. A failed look for what is asked for or at rest is reported only. */
   get failure(): RecoveryCause {
-    return [this.#news, this.#unsettled, ...this.#others.map(({ list }) => list)].map(({ failure }) => failure).find((failure) => failure !== null) ?? null;
+    return this.#pages().map(({ failure }) => failure).find((failure) => failure !== null) ?? null;
   }
 
   /** Leases the next item. */
   async next(): Promise<ShareClaim | NoClaim> {
-    const allowed = Math.max(1, Math.floor(this.#shares.attemptsAtMost / attemptsForEachUnsettled));
-    if (this.places.underWayOf(this.#unsettled) < allowed && this.places.hasRoom(this.#beside, performance.now())) {
-      const claimed = this.#begin(this.#beside, this.#unsettled, await this.#unsettled.claim());
-      if (claimed !== null) return claimed;
-    }
+    const beside = await this.#claimBeside();
+    if (beside !== null) return beside;
     if (!this.places.hasRoom(this.#ordinary, performance.now())) return NoClaim.NoRoom;
     const turn = this.#claims % claimsInRound;
     const claimed = (turn === turns.ofWished ? await this.#claimWished(true) : null)
@@ -94,6 +100,8 @@ export class RecoveryShareClaims {
       ?? (turn === turns.ofWished ? null : await this.#claimWished(false))
       ?? await this.#claimOther(true)
       ?? await this.#claimOther(false)
+      // After an outage of the engine most of what is due can be items that had no answer, and one at a time would take far longer than all places.
+      ?? (this.places.isAnswered(this.#unsettled, performance.now()) === true ? await this.#claimUnsettled(this.#ordinary) : null)
       ?? await this.#claimAtRest();
     if (claimed === null) return NoClaim.NothingDue;
     this.#claims += 1;
@@ -101,9 +109,56 @@ export class RecoveryShareClaims {
     return claimed;
   }
 
+  /**
+   * Notes the end of the attempt of `claim`, and says whether an item that had no answer may come next although nothing else is due: one of
+   * them was answered.
+   */
+  end({ lease, attempt }: ShareClaim, isAnswered: boolean): boolean {
+    this.places.end(attempt, isAnswered);
+    this.#underWay.delete(keyText(lease.itemKey));
+    return isAnswered && attempt.kind === this.#unsettled;
+  }
+
+  /** From the items that had no answer, and in turns with them from the news that are due longest while those get none either. */
+  async #claimBeside(): Promise<ShareClaim | null> {
+    const ofLongest = async () => this.#isLongestSilent() ? await this.#claimSilent(this.#beside, this.#news) : null;
+    const ofUnsettled = async () => await this.#claimUnsettled(this.#beside);
+    const [first, second] = this.#wasUnsettled ? [ofLongest, ofUnsettled] : [ofUnsettled, ofLongest];
+    const claimed = await first() ?? await second();
+    if (claimed !== null) this.#wasUnsettled = claimed.attempt.kind === this.#unsettled;
+    return claimed;
+  }
+
+  async #claimUnsettled(group: PlaceGroup): Promise<ShareClaim | null> {
+    return await this.#claimSilent(group, this.#unsettled);
+  }
+
+  async #claimSilent(group: PlaceGroup, list: SharedList): Promise<ShareClaim | null> {
+    const allowed = Math.max(1, Math.floor(this.#shares.attemptsAtMost / attemptsForEachUnsettled));
+    if (this.places.underWayOf(list) >= allowed || !this.places.hasRoom(group, performance.now())) return null;
+    return this.#begin(group, list, await list.claim());
+  }
+
+  /** While the latest get answers, and not where the engine is slow or silent for all. */
+  #isLongestSilent(): boolean {
+    const nowMs = performance.now();
+    return this.places.isAnswered(this.#news, nowMs) === false && this.places.isAnswered(latest, nowMs) === true;
+  }
+
+  /**
+   * The latest and the longest due take turns, and neither holds more than its half of the places. By the places alone every claim would go to
+   * the latest where an attempt is over before the next claim. Where many fell silent together, those are soon the longest due and would hold
+   * their half until each was tried, and all that the other half has no time for would wait behind them. So they leave the places to the others then.
+   */
   async #claimNews(): Promise<ShareClaim | null> {
-    const isLatest = this.places.inPlace(latest, performance.now()) < Math.floor(this.#options.concurrency / 2);
-    return this.#begin(this.#ordinary, isLatest ? latest : this.#news, await this.#news.claim(isLatest));
+    const { concurrency } = this.#options;
+    const ofLatest = Math.floor(concurrency / 2);
+    const nowMs = performance.now();
+    const isLatest = this.#isLongestSilent()
+      || (this.places.inPlace(latest, nowMs) < ofLatest && (!this.#wasLatest || this.places.inPlace(this.#news, nowMs) >= concurrency - ofLatest));
+    const claimed = this.#begin(this.#ordinary, isLatest ? latest : this.#news, await this.#news.claim(isLatest));
+    if (claimed !== null) this.#wasLatest = isLatest;
+    return claimed;
   }
 
   /** From the lists beside the news in turns, from each only as many as it has places for if `isBounded`. */
@@ -129,13 +184,13 @@ export class RecoveryShareClaims {
    * whose turn it was, or the item asked for first would take every turn for as long as it is asked for.
    */
   async #claimWished(isTurn: boolean): Promise<ShareClaim | null> {
-    const lease = await this.#claimNamed(this.#wished, this.#shares.listWished, async (keys) => {
+    const lease = await this.#claimNamed(this.#wished, this.#shares.listWished, async (keys, taken) => {
       const wished = new Set(keys.map(keyText));
       this.#askedAgain = new Map([...this.#askedAgain].filter(([key]) => wished.has(key)));
       const readBefore = [...this.#askedAgain.keys()];
       const turn = (key: Uint8Array) => readBefore.indexOf(keyText(key));
       const mayCome = (key: string) => performance.now() - (this.#askedAgain.get(key) ?? -Infinity) >= this.#options.pollingDelayMs || (isTurn && key !== this.#lastTaken);
-      const next = keys.filter((key) => mayCome(keyText(key))).toSorted((left, right) => turn(left) - turn(right));
+      const next = keys.filter((key) => !taken.has(keyText(key)) && mayCome(keyText(key))).toSorted((left, right) => turn(left) - turn(right));
       return next.length === 0 ? null : await (await RecoveryQueue.openAsked(this.#store, this.#options, next)).claimUntried();
     });
     if (lease === null) return null;
@@ -153,11 +208,11 @@ export class RecoveryShareClaims {
   }
 
   /** Takes one of the items that a list names, which is then asked anew for the next one. */
-  async #claimNamed(look: ListLook<readonly Uint8Array[]>, list: RecoveryShares["listWished"], claim: (keys: readonly Uint8Array[]) => Promise<RecoveryLease | null>): Promise<RecoveryLease | null> {
+  async #claimNamed(look: ListLook<readonly Uint8Array[]>, list: RecoveryShares["listWished"], claim: (keys: readonly Uint8Array[], taken: ReadonlySet<string>) => Promise<RecoveryLease | null>): Promise<RecoveryLease | null> {
     const found = await look.find(list);
     if (found === null) return null;
     try {
-      const lease = await claim(found.value);
+      const lease = await claim(found.value, found.taken);
       look.worked();
       return lease;
     } catch (error: unknown) {
@@ -168,41 +223,68 @@ export class RecoveryShareClaims {
 
   /** Waits for the looks that are under way, so that none goes on once the loop has ended. */
   async ended(): Promise<void> {
-    for (const list of [this.#news, this.#unsettled, ...this.#others.map(({ list: other }) => other), this.#wished, this.#atRest]) await list.ended();
+    for (const look of this.#looks()) await look.ended();
   }
 
   #begin(group: PlaceGroup, kind: unknown, lease: RecoveryLease | null): ShareClaim | null {
-    return lease === null ? null : { lease, attempt: this.places.begin(group, kind, performance.now()) };
+    if (lease === null) return null;
+    const key = keyText(lease.itemKey);
+    this.#underWay.add(key);
+    for (const look of this.#looks()) look.took(key);
+    return { lease, attempt: this.places.begin(group, kind, performance.now()) };
+  }
+
+  #pages(): readonly SharedList[] {
+    return [this.#news, this.#unsettled, ...this.#others.map(({ list }) => list)];
+  }
+
+  #looks(): readonly Pick<ListLook<unknown>, "took" | "ended">[] {
+    return [...this.#pages(), this.#wished, this.#atRest];
   }
 }
 
 /** What the claims for the news that became due last are counted under. */
 const latest = Symbol("the latest news");
 
+type LookOptions = Pick<ShareClaimOptions, "retryDelayMs" | "reportFailure" | "onFailure"> & Readonly<{
+  underWay: ReadonlySet<string>;
+  /** How long a caller waits for a look that it began. */
+  patienceMs: () => number;
+}>;
+
+/** What a look found, and the items that were under way when it began or taken since, which it may still name though they were read meanwhile. */
+type Found<Value> = Readonly<{ value: Value; taken: ReadonlySet<string> }>;
+
 /**
  * One list as it is looked at. A look that is slow or fails keeps only its own list waiting: whoever takes items waits for it briefly and then goes on, and
  * what it found is there for a later call. After a failure comes a pause, which grows while the list goes on to fail.
  */
-class ListLook<Found> {
+class ListLook<Value> {
   failure: RecoveryCause = null;
   #inARow = 0;
   #againAtMs = -Infinity;
   #underWay: Promise<void> | null = null;
-  #found: { value: Found } | null = null;
+  #found: Found<Value> | null = null;
+  #taken = new Set<string>();
 
-  constructor(private readonly options: Pick<ShareClaimOptions, "retryDelayMs" | "reportFailure" | "onFailure">) {}
+  constructor(private readonly options: LookOptions) {}
 
   /** Whether a look was begun whose result nobody has taken. */
   get isOpen(): boolean {
     return this.#underWay !== null || this.#found !== null;
   }
 
-  /** What the list has now, `null` where nobody knows yet. */
-  async find(look: () => Promise<Found>): Promise<{ value: Found } | null> {
+  took(key: string): void {
+    if (this.isOpen) this.#taken.add(key);
+  }
+
+  /** What the list has now, `null` where nobody knows yet. Whoever still has items of it does not wait. */
+  async find(look: (taken: ReadonlySet<string>) => Promise<Value>, waits = true): Promise<Found<Value> | null> {
     if (!this.isOpen) {
       if (performance.now() < this.#againAtMs) return null;
-      this.#underWay = look().then((value) => { this.#found = { value }; }, async (error: unknown) => { await this.failed(error); }).finally(() => { this.#underWay = null; });
-      await atMost(this.#underWay, patienceMs);
+      const taken = this.#taken = new Set(this.options.underWay);
+      this.#underWay = look(taken).then((value) => { this.#found = { value, taken }; }, async (error: unknown) => { await this.failed(error); }).finally(() => { this.#underWay = null; });
+      if (waits) await atMost(this.#underWay, this.options.patienceMs());
     }
     const found = this.#found;
     this.#found = null;
@@ -239,13 +321,14 @@ type Page = Readonly<{ queue: RecoveryQueue | null; isFull: boolean }>;
 class SharedList {
   readonly #look: ListLook<Page>;
   #page: Page = { queue: null, isFull: false };
+  /** When the last look ended. Counted from its beginning, a slow one would be followed by the next at once. */
   #listedAtMs = -Infinity;
   /** Whether any item of the page was taken. */
   #gave = false;
 
   constructor(
     private readonly store: RecoveryLeaseStore,
-    private readonly options: ShareClaimOptions,
+    private readonly options: ShareClaimOptions & LookOptions,
     private readonly list: RecoveryShares["listNews"],
     private readonly pageSize: number,
   ) {
@@ -256,6 +339,15 @@ class SharedList {
     return this.#look.failure;
   }
 
+  /** Whether items of the page are left. */
+  get hasItems(): boolean {
+    return this.#page.queue !== null;
+  }
+
+  took(key: string): void {
+    this.#look.took(key);
+  }
+
   async claim(isLatest = false): Promise<RecoveryLease | null> {
     // A full page that is used up is followed by the next one at once.
     return await this.#claimFromPage(isLatest) ?? (this.#isToBeAskedFor() ? await this.#claimFromPage(isLatest) : null);
@@ -263,8 +355,11 @@ class SharedList {
 
   async #claimFromPage(isLatest: boolean): Promise<RecoveryLease | null> {
     if (this.#look.isOpen || this.#isToBeAskedFor()) {
-      const found = await this.#look.find(async () => await this.#read());
-      if (found !== null) [this.#page, this.#gave] = [found.value, false];
+      const found = await this.#look.find(async (taken) => await this.#read(taken), !this.hasItems);
+      if (found !== null) {
+        found.value.queue?.leaveOut(found.taken);
+        [this.#page, this.#gave] = [found.value, false];
+      }
     }
     const { queue } = this.#page;
     if (queue === null) return null;
@@ -285,11 +380,15 @@ class SharedList {
     await this.#look.ended();
   }
 
-  async #read(): Promise<Page> {
-    this.#listedAtMs = performance.now();
-    const keys = await this.list();
-    if (keys.length === 0) this.#look.worked();
-    return { queue: keys.length === 0 ? null : await RecoveryQueue.open(this.store, this.options, keys), isFull: keys.length >= this.pageSize };
+  async #read(taken: ReadonlySet<string>): Promise<Page> {
+    try {
+      const listed = await this.list();
+      const keys = listed.filter((key) => !taken.has(keyText(key)));
+      if (keys.length === 0) this.#look.worked();
+      return { queue: keys.length === 0 ? null : await RecoveryQueue.open(this.store, this.options, keys), isFull: listed.length >= this.pageSize };
+    } finally {
+      this.#listedAtMs = performance.now();
+    }
   }
 
   /** A full page is used up first, as the next one goes on behind it. One that gave nothing is no reason to ask again at once. */

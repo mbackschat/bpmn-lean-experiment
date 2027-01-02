@@ -31,6 +31,22 @@ test("while none is answered one more begins each second, so that silent ones do
   assert.deepEqual(begunAt, [1_500, 2_500, 3_500, 4_500]);
 });
 
+test("the next one begins at once after the last was answered, though as many count as may, and after an older one it does not", () => {
+  const places = new RecoveryPlaces(100);
+  const group = ordinary();
+  fill(places, group, 0);
+  const older = fill(places, group, 500).at(-1)!;
+  const [last] = fill(places, group, 1_500);
+  assert.equal(places.hasRoom(group, 1_600), false);
+  places.end(last!, true);
+  const [next] = fill(places, group, 1_600);
+  assert.ok(next !== undefined);
+  places.end(older, false);
+  const other = places.begin(group, "item", 1_650);
+  places.end(other, false);
+  assert.equal(places.hasRoom(group, 1_700), false, "one without an answer makes no room");
+});
+
 test("an attempt counts no longer once two that began after it were answered, and not before", () => {
   const places = new RecoveryPlaces(100);
   const group = ordinary();
@@ -44,6 +60,22 @@ test("an attempt counts no longer once two that began after it were answered, an
   // The four silent ones were overtaken twice now, so all the places are to be had.
   assert.equal(fill(places, group, 1_100).length, 4);
   for (const one of silent) places.end(one, false);
+});
+
+test("whether items of a kind get answers is told by the one that began last and ended or is late, not by an older one that ends later", () => {
+  const places = new RecoveryPlaces(100);
+  const group = ordinary();
+  const [older, newer] = [places.begin(group, "item", 0), places.begin(group, "item", 5_000)];
+  const other = places.begin(group, "other", 6_000);
+  assert.deepEqual([places.isAnswered("item", 499), places.isAnswered("item", 500), places.isAnswered("none", 500)], [null, false, null]);
+  places.end(newer, true);
+  places.end(other, false);
+  places.end(older, false);
+  assert.deepEqual([places.isAnswered("item", 7_000), places.isAnswered("other", 7_000)], [true, false]);
+  const last = places.begin(group, "item", 7_000);
+  assert.deepEqual([places.isAnswered("item", 7_499), places.isAnswered("item", 7_500)], [true, false]);
+  places.end(last, true);
+  assert.equal(places.isAnswered("item", 15_000), true);
 });
 
 test("an engine that answers slowly and in order is never asked more than twice as many questions as there are places", () => {

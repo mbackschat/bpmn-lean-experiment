@@ -139,11 +139,11 @@ The family of the readings takes no batches. Its places are shared by six lists,
 
 | List | Its share |
 |---|---|
-| the instances of which [something new is told](#readings-of-the-open-instances) | comes first and may have every place. Half of the places take what became due last, so that it does not wait behind many without an answer |
+| the instances of which [something new is told](#readings-of-the-open-instances) | comes first and may have every place. Of its claims every other one takes what became due last of its page of up to 1,000, so that it does not wait behind many without an answer, and the others take what has waited longest. Either holds half of the places at most. While the longest waiting get no answers and the latest do, the latest have all places and the longest waiting are asked beside them |
 | what somebody acted on or [looks at](#instances-somebody-looks-at), and the turn where it did not go on for two seconds | one of four claims |
 | what is to be read again after an update, a restored Temporal or a clock that was put back | every other one of the one claim in four for the lists beside the news, and half of the places at most while others are due |
 | a [history that is still to be read on](#the-history-in-a-reading) | the other ones of these claims, and a quarter of the places |
-| the instances whose last question had no answer, once their pause is over | one at a time, beside the places |
+| the instances whose last question had no answer, once their pause is over | one at a time, beside the places, and once one of them was answered also the places that nothing else fills |
 | [the turn through all instances](#the-turn-through-all-instances) | when nothing else is due |
 
 So at least half of the claims stay with the instances of which something new is told. That is half of the claims and not of the time. Each Worker keeps the shares by itself, over all its places. A question without an answer leaves its place after half a second and goes on; [the guide of the Worker](../platform/apps/recovery-worker/README.md) says how many may then be under way. It counts no longer once two questions that began later were answered. By that order, and not by a time, the Worker tells an engine that is slow for all, which it must not ask more and more, from one that is silent about some instances.

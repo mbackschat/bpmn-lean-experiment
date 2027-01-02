@@ -4,7 +4,7 @@ const lateAfterMs = 500;
 const countedForEachPlace = 2;
 /** After how many answers to later attempts one counts no longer: the engine answers then, and only this one it does not. */
 const overtakenBy = 2;
-/** How long after the last one another attempt may begin though as many count as may. */
+/** How long after the last one another attempt may begin though as many count as may. Once that one is answered it is no wait, as then no more are under way. */
 const oneMoreAfterMs = 1_000;
 
 /** Attempts that share places. */
@@ -26,7 +26,11 @@ export type AttemptUnderWay = Readonly<{ group: PlaceGroup; kind: unknown; began
 export class RecoveryPlaces {
   /** In the order in which they began, with the number of answers to later ones. */
   readonly #underWay = new Map<AttemptUnderWay, number>();
+  /** When the attempt of each group began that began last, or `-Infinity` once that one was answered. */
   readonly #lastBeganAtMs = new Map<PlaceGroup, number>();
+  /** When the attempt of each kind began that began last of those that were answered, and of those that ended without an answer. */
+  readonly #answered = new Map<unknown, number>();
+  readonly #unanswered = new Map<unknown, number>();
   readonly #atMost: number;
 
   /** `atMost` holds for the attempts of all groups together. */
@@ -53,8 +57,22 @@ export class RecoveryPlaces {
         if (one === ended) break;
         this.#underWay.set(one, answers + 1);
       }
+      if ([...this.#underWay.keys()].findLast(({ group }) => group === ended.group) === ended) this.#lastBeganAtMs.set(ended.group, -Infinity);
     }
     this.#underWay.delete(ended);
+    const last = isAnswered ? this.#answered : this.#unanswered;
+    last.set(ended.kind, Math.max(ended.beganAtMs, last.get(ended.kind) ?? -Infinity));
+  }
+
+  /**
+   * Whether the items of `kind` get answers by now, `null` where none was tried. The attempt that began last tells it, once it has ended or is late: one that
+   * began before it tells nothing newer when it ends.
+   */
+  isAnswered(kind: unknown, nowMs: number): boolean | null {
+    const answered = this.#answered.get(kind) ?? -Infinity;
+    const late = [...this.#underWay.keys()].filter((one) => one.kind === kind && isLate(one, nowMs)).map(({ beganAtMs }) => beganAtMs);
+    const unanswered = Math.max(this.#unanswered.get(kind) ?? -Infinity, ...late);
+    return answered === -Infinity && unanswered === -Infinity ? null : answered >= unanswered;
   }
 
   /** How many of `kind` are under way, late ones too. */

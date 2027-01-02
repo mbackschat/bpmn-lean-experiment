@@ -28,8 +28,8 @@ const activityPauseMs = { shortest: 20_000, longest: 60_000, forEachInstance: 12
 const turnPace = { pauseMs: 250, pauseForEachReadingMs: 5, atOnce: 4, overdueAfterMs: 2_000 };
 /** How many instances the turn offers for one claim. The first may be under way elsewhere. */
 const offeredInTurn = 8;
-/** How many instances whose last question had no answer one look finds. They are asked one at a time. */
-const unsettledAtOnce = 8;
+/** How many instances whose last question had no answer one look finds. After an outage of the engine they fill all places, and looks are 250 ms apart. */
+const unsettledAtOnce = 32;
 /** What the last reading counts for in the mean time that one takes. */
 const lastReadingShare = 0.2;
 

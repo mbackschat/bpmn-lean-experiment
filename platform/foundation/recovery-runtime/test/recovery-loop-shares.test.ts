@@ -42,15 +42,15 @@ function loopOver(
 
 type Report = Readonly<{ at: number; run: RecoveryLoopRun; storeFailure: unknown; familyFailure: unknown }>;
 
-/** Lets the loop run for `ms` of stopped time and then ends it. */
-async function runFor(context: TestContext, loop: RecoveryLoop, ms: number): Promise<readonly Report[]> {
+/** Lets the loop run for `ms` of stopped time, in steps of `stepMs`, and then ends it. */
+async function runFor(context: TestContext, loop: RecoveryLoop, ms: number, stepMs = 10): Promise<readonly Report[]> {
   const controller = new AbortController();
   const began = Date.now();
   const reports: Report[] = [];
   setTimeout(() => { controller.abort(); }, ms);
   await movedOnUntilOver(context, loop.runUntilAborted(controller.signal, (run, storeFailure, familyFailure) => {
     reports.push({ at: Date.now() - began, run, storeFailure: storeFailure?.error ?? null, familyFailure: familyFailure?.error ?? null });
-  }), 10);
+  }), stepMs);
   return reports;
 }
 
@@ -88,12 +88,112 @@ test("one of four claims is for what somebody asks for and one for the lists bes
   assert.deepEqual(kindsRead, range(0, 16).map((index) => ["wished", "news", index % 8 === 2 ? "again" : "histories", "news"][index % 4]));
 });
 
-test("half of the places take the news that became due last, and the others what has waited longest", async (context) => {
+test("the places take in turns the news that became due last and what has waited longest", async (context) => {
   stoppedClock(context);
   const read: number[] = [];
   const { loop } = loopOver({ news: () => range(1, 100) }, async (id) => { read.push(id); await after(100); return complete; });
   await runFor(context, loop, 50);
-  assert.deepEqual(read, [100, 99, 1, 2]);
+  assert.deepEqual(read, [100, 1, 99, 2]);
+});
+
+test("what has waited longest holds no more than half of the places, however long each of it takes", async (context) => {
+  stoppedClock(context);
+  let [slow, most] = [0, 0];
+  // The later ones are more than are read in this time.
+  const { loop } = loopOver({ news: () => [...range(1, 200), ...range(1_000, 300)] }, async (id) => {
+    if (id < 1_000) most = Math.max(most, slow += 1);
+    await after(id < 1_000 ? 450 : 20);
+    if (id < 1_000) slow -= 1;
+    return complete;
+  }, { pageSize: 500 });
+  await runFor(context, loop, 1_000);
+  assert.equal(most, 2);
+});
+
+test("the news that have waited longest are read though as many come in as are claimed and no attempt lasts until the next claim", async (context) => {
+  stoppedClock(context);
+  class SlowClaims extends ClockedStore {
+    override async claimFirst(input: Parameters<ClockedStore["claimFirst"]>[0]) { await after(30); return await super.claimFirst(input); }
+  }
+  const store = new SlowClaims();
+  const due = new Set(range(1, 300));
+  let next = 1_000;
+  const tell = () => { due.add(next += 1); if (next < 3_000) setTimeout(tell, 30); };
+  setTimeout(tell, 30);
+  const { loop } = loopOver({ news: () => [...due].filter((id) => store.isNew(keyOf(id))) }, async (id) => { await after(20); due.delete(id); return complete; }, { store });
+  await runFor(context, loop, 40_000);
+  assert.deepEqual([...due].filter((id) => id <= 300), []);
+});
+
+/** `count` items whose last attempt settled nothing and that are due again. */
+async function unsettledStore(count: number): Promise<ClockedStore> {
+  const store = new ClockedStore();
+  for (const id of range(1, count)) {
+    await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [keyOf(id)] });
+    await store.retry((await store.claimFirst({ family: "ordinary-test", itemKeys: [keyOf(id)], firstAttempt: false } as never))!, { retryDelayMs: 0 });
+  }
+  return store;
+}
+
+test("after an outage of ten minutes all that was due is read as soon as by batches, though most of it had a failed question", async (context) => {
+  stoppedClock(context);
+  const [count, healedAt] = [900, 600_000];
+  // The first answer ends the pauses of all, as the readings do with the end of a silence.
+  const store = new class extends ClockedStore {
+    override async retry(lease: Parameters<ClockedStore["retry"]>[0], { retryDelayMs }: Parameters<ClockedStore["retry"]>[1]) {
+      return await super.retry(lease, { retryDelayMs: Date.now() >= healedAt ? retryDelayMs : Math.min(retryDelayMs, healedAt + 100 - Date.now()) });
+    }
+  }();
+  const [due, failed, asked] = [new Set(range(1, count)), new Set<number>(), { now: 0, most: 0 }];
+  let lastReadAt = 0;
+  const { loop } = loopOver({ news: () => [...due].filter((id) => store.isNew(keyOf(id))), unsettled: () => store.unsettled().map(idOf).slice(0, 32) }, async (id) => {
+    const isSilent = Date.now() < healedAt;
+    asked.most = Math.max(asked.most, asked.now += 1);
+    await after(isSilent ? 7_500 : 100);
+    asked.now -= 1;
+    if (isSilent) { failed.add(id); return unsettled; }
+    due.delete(id);
+    lastReadAt = Date.now();
+    return complete;
+  }, { store });
+  await runFor(context, loop, healedAt + 120_000, 100);
+  context.diagnostic(`${String(failed.size)} had a failed question, the last was read after ${String(lastReadAt - healedAt)} ms, at most ${String(asked.most)} at once`);
+  assert.ok(failed.size > 600);
+  assert.equal(due.size, 0);
+  // The batches that the readings had before needed 56 seconds.
+  assert.ok(lastReadAt - healedAt <= 56_000, `the last one was read after ${String(lastReadAt - healedAt)} ms`);
+  assert.ok(asked.most <= 24, `${String(asked.most)} at once`);
+});
+
+test("items that had no answer follow one another without a rest while they get theirs, also with no more attempts than places and beside slow lists", async (context) => {
+  stoppedClock(context);
+  for (const lookMs of [0, 90]) {
+    const store = await unsettledStore(200);
+    let [underWay, most, read, lastReadAt] = [0, 0, 0, 0];
+    const began = Date.now();
+    const empty = async () => { if (lookMs > 0) await after(lookMs); return []; };
+    const { loop } = loopOver({ news: empty, again: empty, histories: empty, unsettled: () => store.unsettled().map(idOf).slice(0, 32) }, async () => {
+      most = Math.max(most, underWay += 1);
+      await after(30);
+      underWay -= 1;
+      read += 1;
+      lastReadAt = Date.now() - began;
+      return complete;
+    }, { store, attemptsAtMost: 4 });
+    await runFor(context, loop, 12_000);
+    context.diagnostic(`lists that take ${String(lookMs)} ms: the last was read after ${String(lastReadAt)} ms`);
+    assert.deepEqual([read, most], [200, 1], `lists that take ${String(lookMs)} ms`);
+  }
+});
+
+test("an engine that answers nobody is asked about the items that had no answer beside the places alone", async (context) => {
+  stoppedClock(context);
+  const store = await unsettledStore(200);
+  let [underWay, most] = [0, 0];
+  const { loop } = loopOver({ unsettled: () => store.unsettled().map(idOf).slice(0, 32) }, async () => { most = Math.max(most, underWay += 1); await after(7_500); underWay -= 1; return unsettled; }, { store });
+  await runFor(context, loop, 30_000);
+  context.diagnostic(`${String(most)} at once`);
+  assert.ok(most <= 9, `${String(most)} at once`);
 });
 
 test("the lists beside the news hold no more than their places while news are due, and all of them otherwise", async (context) => {
@@ -140,6 +240,37 @@ test("items that fall silent together do not hide that the others get their answ
   assert.ok(waited.at(-1)! <= 3_000, `the longest waited ${String(waited.at(-1))} ms`);
   assert.ok(most <= 80, `${String(most)} attempts at once`);
 });
+
+for (const [load, perTick, mostMs] of [["more steps than half of the places can read", 14, 3_000], ["more steps than all places can read", 24, null]] as const) {
+  test(`what is told while many silent items are due longest does not wait until each of those was tried: ${load}`, async (context) => {
+    stoppedClock(context);
+    const store = new ClockedStore();
+    const silent = 300;
+    const toldAt = new Map<number, number>(range(1, silent).map((id) => [id, 0]));
+    const [waited, tried, endsAt] = [[] as number[], new Set<number>(), 40_000];
+    const { loop } = loopOver({ news: () => [...toldAt.keys()].filter((id) => store.isNew(keyOf(id))), unsettled: () => store.unsettled().map(idOf).slice(0, 32) }, async (id) => {
+      if (id <= silent) { tried.add(id); await after(7_500); return unsettled; }
+      await after(100);
+      if (Date.now() <= endsAt) waited.push(Date.now() - toldAt.get(id)!);
+      toldAt.delete(id);
+      return complete;
+    }, { store });
+    let next = 1_000;
+    // A page of the engine's list tells several at a time.
+    const tell = () => { for (let count = 0; count < perTick; count += 1) toldAt.set(next += 1, Date.now()); setTimeout(tell, 500); };
+    setTimeout(tell, 500);
+    // The loop waits for its silent attempts once it is stopped, and that is no wait of the others.
+    let waiting: readonly number[] = [];
+    setTimeout(() => { waiting = [...toldAt].filter(([id]) => id > silent).map(([, at]) => endsAt - at); }, endsAt);
+    await runFor(context, loop, endsAt);
+    const longest = Math.max(...waited, ...waiting);
+    context.diagnostic(`${String(waited.length)} read, the longest waited ${String(longest)} ms; ${String(tried.size)} silent ones were tried`);
+    if (mostMs !== null) assert.ok(longest <= mostMs, `the longest waited ${String(longest)} ms`);
+    // Four places read 40 a second where none is silent.
+    else assert.ok(waited.length >= 40 * 40 * 6 / 7, `${String(waited.length)} were read`);
+    assert.ok(tried.size >= 30, `only ${String(tried.size)} silent ones were tried`);
+  });
+}
 
 test("an engine that answers late to everything loses no answer and is asked about nine at once at most", async (context) => {
   stoppedClock(context);
@@ -234,6 +365,85 @@ for (const broken of kinds) {
     }
   });
 }
+
+for (const slow of ["news", "histories", "wished", "rows of the news"] as const) {
+  test(`an item that was read while a slow list was looked at is not read again, and the looks have a rest between them: ${slow}`, async (context) => {
+    stoppedClock(context);
+    for (const lookMs of [150, 300, 600]) {
+      const store = new class extends ClockedStore {
+        override async enqueueCandidates(input: Parameters<ClockedStore["enqueueCandidates"]>[0]) {
+          if (slow === "rows of the news") await after(lookMs);
+          return await super.enqueueCandidates(input);
+        }
+      }();
+      const [due, asked] = [new Set<number>(), new Map<number, number>()];
+      const looks: { began: number; ended: number }[] = [];
+      let next = 0;
+      const tell = () => { due.add(next += 1); if (next < 600) setTimeout(tell, 30); };
+      setTimeout(tell, 30);
+      const isNew = (id: number) => store.isNew(keyOf(id));
+      const slowly = async (found: readonly number[]) => {
+        const began = Date.now();
+        await after(lookMs);
+        looks.push({ began, ended: Date.now() });
+        return found;
+      };
+      const lists: Partial<Record<Kind, Listed>> = {
+        news: { "news": async () => await slowly([...due].filter(isNew)), "histories": () => [], "wished": () => [...due].filter(isNew), "rows of the news": () => [...due].filter(isNew) }[slow],
+        // Neither of these two leaves out what is under way.
+        ...(slow === "histories" || slow === "wished" ? { [slow]: async () => await slowly([...due]) } : {}),
+      };
+      const { loop } = loopOver(lists, async (id) => { asked.set(id, (asked.get(id) ?? 0) + 1); await after(60); due.delete(id); return complete; }, { store });
+      await runFor(context, loop, 25_000);
+      const how = `${slow}, ${String(lookMs)} ms`;
+      assert.equal(asked.size, 600, how);
+      assert.deepEqual([...asked].filter(([, times]) => times > 1), [], how);
+      if (slow === "news" || slow === "histories") {
+        for (const [index, { began }] of looks.slice(1).entries()) assert.ok(began - looks[index]!.ended >= 250, `${how}: a look began ${String(began - looks[index]!.ended)} ms after the last one`);
+        assert.equal(store.size, 0, `${how}: an item that was read has no row any more`);
+      }
+    }
+  });
+}
+
+test("the items at hand are taken while their list is looked at anew", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  let [looks, lastReadAt, longestGap] = [0, 0, 0];
+  const { loop } = loopOver({ news: async () => {
+    const found = range(1, 400).filter((id) => store.isNew(keyOf(id)));
+    if ((looks += 1) > 1) await after(90);
+    return found;
+  } }, async () => {
+    [longestGap, lastReadAt] = [Math.max(longestGap, Date.now() - lastReadAt), Date.now()];
+    await after(10);
+    return complete;
+  }, { store, places: 1 });
+  await runFor(context, loop, 2_000);
+  assert.ok(looks >= 3);
+  assert.equal(longestGap, 10);
+});
+
+test("lists that are all slow, as beside a backup, cost the news hardly a claim", async (context) => {
+  stoppedClock(context);
+  for (const lookMs of [20, 90, 110]) {
+    const store = new ClockedStore();
+    const toldAt = new Map<number, number>();
+    const waited: number[] = [];
+    let next = 0;
+    const tell = () => { toldAt.set(next += 1, Date.now()); if (next < 1_000) setTimeout(tell, 30); };
+    setTimeout(tell, 30);
+    const { loop } = loopOver(Object.fromEntries(kinds.map((kind) => [kind, async () => {
+      const found = kind === "news" ? [...toldAt.keys()].filter((id) => store.isNew(keyOf(id))) : [];
+      await after(lookMs);
+      return found;
+    }])), async (id) => { await after(60); waited.push(Date.now() - toldAt.get(id)!); toldAt.delete(id); return complete; }, { store });
+    await runFor(context, loop, 31_000);
+    waited.sort((left, right) => left - right);
+    context.diagnostic(`${String(lookMs)} ms: ${String(waited.length)} read, half waited ${String(waited[waited.length >> 1])}, longest ${String(waited.at(-1))} ms`);
+    assert.ok(waited.length >= 950, `${String(waited.length)} of 1,000 were read with looks of ${String(lookMs)} ms`);
+  }
+});
 
 test("a list that works again is told as working, and a store that is none to work with is told at once", async (context) => {
   stoppedClock(context);

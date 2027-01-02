@@ -177,6 +177,11 @@ export class ClockedStore implements RecoveryLeaseStore {
     return this.#due().filter(({ attempts }) => attempts > 0).map(({ itemKey }) => itemKey);
   }
 
+  /** How many items have a row. */
+  get size(): number {
+    return this.#rows.size;
+  }
+
   /** Whether nobody has the item and no attempt of it stayed without a result, as the list of the news has it. */
   isNew(itemKey: Uint8Array): boolean {
     return (this.#rows.get(keyId(itemKey))?.attempts ?? 0) === 0;

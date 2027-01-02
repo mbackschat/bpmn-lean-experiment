@@ -129,28 +129,28 @@ export class RecoveryLoop {
    */
   async #settleShared({ batch, claims }: Shared, observe: (() => Promise<void>) | null): Promise<void> {
     const { leaseDurationMs, pollingDelayMs, reportFailure } = this.#options;
-    const attempts = new Set<Promise<void>>();
+    const attempts = new Set<Promise<unknown>>();
     let observedAtMs = performance.now();
     let hasEnded = false;
-    let wake = (): void => undefined;
-    /** Ends early when the loop is stopped, and with `forAttempts` when one of them ends. */
+    let wake = (_mayGoOn: boolean): void => undefined;
+    /** Ends early when the loop is stopped, and when an attempt ends: with `forAttempts` any one, otherwise one after which the claims may go on. */
     const pause = async (ms: number, forAttempts: boolean): Promise<void> => {
       await new Promise<void>((resolve) => {
         const end = () => { clearTimeout(timer); this.#stop?.removeEventListener("abort", end); resolve(); };
         const timer = setTimeout(end, ms);
         this.#stop?.addEventListener("abort", end, { once: true });
-        wake = forAttempts ? end : () => undefined;
+        wake = (mayGoOn) => { if (forAttempts || mayGoOn) end(); };
       });
     };
-    const settle = async ({ lease, attempt }: ShareClaim, endsEpochMs: number): Promise<void> => {
+    const settle = async (claim: ShareClaim, endsEpochMs: number): Promise<boolean> => {
       let isAnswered = false;
       try {
-        isAnswered = await this.#handleLease({ lease, endsEpochMs }, batch);
+        isAnswered = await this.#handleLease({ lease: claim.lease, endsEpochMs }, batch);
       } catch (error: unknown) {
         reportFailure(error);
         await this.#confirmStore(batch);
       }
-      claims.places.end(attempt, isAnswered);
+      return claims.end(claim, isAnswered);
     };
     try {
       while (this.#stop?.aborted !== true) {
@@ -176,10 +176,10 @@ export class RecoveryLoop {
             break;
           default: {
             batch.run.claimed += 1;
-            const attempt = settle(claimed, endsEpochMs).finally(() => {
+            const attempt = settle(claimed, endsEpochMs).then((mayGoOn) => {
               attempts.delete(attempt);
               hasEnded = true;
-              wake();
+              wake(mayGoOn);
             });
             attempts.add(attempt);
           }

@@ -47,6 +47,11 @@ export class RecoveryQueue {
     return new RecoveryQueue(store, options, keys.flatMap((key) => waiting.get(keyText(key)) ?? []));
   }
 
+  /** Takes out the items of `keys`, which are given as text. */
+  leaveOut(keys: ReadonlySet<string>): void {
+    if (keys.size > 0) this.#waiting = this.#waiting.filter(({ itemKey }) => !keys.has(keyText(itemKey)));
+  }
+
   /** Leases the item that has been due longest, `null` where none is due. */
   async claim(): Promise<RecoveryLease | null> {
     return await this.#claimFrom(false, (due) => due.slice(0, offeredPerClaim));
