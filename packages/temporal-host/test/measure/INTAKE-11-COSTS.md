@@ -62,3 +62,39 @@ A missing RESULT line is NOT MEASURED. No limit is changed after the run.
 **300 a minute was held in two of three courses.** In U 1 half of the machine and more than half of the Worker were free when the instances fell behind, so processor time was not what was missing. Its calls were slower from the first rate on (95 % of the starts 310 ms against 96 ms in U 2, the same model). What was slow was not recorded; the store's disk is a guess. A later course has to record how long the machine waits for its disk and for its host.
 
 **T** ran its small round alone, at 120 Messages a minute and with a stop of 10 s. It shows that every step of the three ways works and says nothing about a jam.
+
+## Read afterwards: the second run, K
+
+2 January 2027, run 53301938227, commit `d327f0b764`, four jobs on four machines. All 35 rows ran in both halves, and each row counted its own requests alone.
+
+**By the limits above no number counts, and why.** The control row had to lie within 0.5 ms of nothing for the Workers, and it lay 2.5 to 9.6 ms below. The Workers were still warming up while it was read, so its mean was too high and too much was taken off from every row. Each row has a second control of its own, the 300 ms behind each thing, in which nothing was asked. **Taken from that one instead, each container that was asked nothing shows 0.0 ms in every row on all four machines,** so the numbers below are used. The correction was made after the run, and whoever needs the letter of the limit has to run K again with a warm-up before the control row.
+
+Medians in ms of a processor, the two machines side by side:
+
+| Thing | Worker | Temporal | PostgreSQL |
+|---|---|---|---|
+| a question to an instance, small / large | 2.7, 3.2 / 2.8, 3.2 | 4.8, 6.4 / 3.9, 5.5 | below 1 |
+| an instance hears "stored" (one step) | 3.1, 3.7 | 10, 16 | 5.6, 8.2 |
+| a question as a stored word (two steps) | 6.4, 7.9 | 21, 32 | 13, 19 |
+| takes a Message, as version 9 delivers it (three steps) | 11.1, 14.1 | 31, 46 | 21, 30 |
+| takes a Message as a stored word (three steps) | 11.0, 13.9 | 31, 45 | 21, 29 |
+| a question to an instance that has to be rebuilt, small / large | 22, 30 / 30, 41 | 7, 10 / 8, 12 | about 1 |
+| a look into a part of 20 / of 700 | 3.1, 2.9 / 3.0, 3.0 | 5.5, 4.1 / 5.4, 4.3 | below 1 |
+| an entry comes, 20 / 700 (two steps) | 6.4, 6.2 / 6.4, 7.1 | 29, 21 / 29, 23 | 16, 10 / 15, 11 |
+| an entry goes, 20 / 700 | 3.4, 3.2 / 3.3, 3.3 | 12, 9 / 14, 10 | 6, 4 / 7, 4 |
+| a look into a part that has to be rebuilt, 20 / 700 | 46, 32 / 52, 31 | 11, 9 / 14, 11 | about 1 |
+| a command hears a word; rebuilt | 2.9, 3.0; 12.4, 11.4 | 13, 11; 14, 12 | 6, 5; 6, 5 |
+| a room reads what Temporal shows | about 15 | 34, 26 | 15, 8 |
+| **a whole Message, version 9** | 52, 54 (instance 20, intake 32 to 34) | **110, 91** | **66, 51** |
+| **a whole Message, D's stored word** | 46, 46 (instance 16 to 17, intake 29 to 31) | **109, 85** | **68, 50** |
+| a whole Message for nobody, both ways | 16 to 17 | 42, 34 | 23, 18 |
+| one person's task, start; done and the end | 11, 13; 7, 8 | 13, 17; 10, 14 | 9, 10; 5, 6 |
+| a small / large instance to its wait | 34, 40 / 46, 56 | 51, 66 / 53, 71 | 33, 43 / 34, 44 |
+
+**Do the two machines agree?** Divided by each machine's time for the same sum, the medians may differ by a third. For the instances K 1 and K 2 agree in every row for the Worker that did the work (at most 1.33) and for PostgreSQL above 2 ms; for Temporal they do not in two kinds: the step that hears "stored" (1.38 and 1.37) and the small instance's stored question (1.35). K 3 and K 4 agree for Temporal and PostgreSQL in every row above 2 ms, and for the Worker in all but three: an entry that comes to a part of 700 (1.34), a Message for nobody by D's word (1.34) and the rebuilt look into a part of 700 (1.37). These are uncertain; both numbers stand above. The room's reading was corrected by the control row behind the new Worker and is rougher than the rest.
+
+**What follows.**
+
+- **All entries cost the same whether a part holds 20 or 700,** and a stored Message costs the instance what a delivered one does. What is dear for a Worker is rebuilding: about 20 to 50 ms, seven to fifteen ordinary steps.
+- **A whole Message costs Temporal about three times what the intake's Workflows cost, and twice what both Workers cost together.** With the database it is three to four times the Workers' share. Temporal's price goes with each stored step and Signal (about 10 to 16 ms, and 5 to 8 ms of the database), not with what a Workflow does in it.
+- These are prices of one thing alone on an idle machine. Under load Temporal needs less for each: for a whole instance 264 ms at 75 a minute and 216 to 231 at 300 (U 1 and U 2), 334 and 266 (U 3). Sums of this table are upper limits for the server.
