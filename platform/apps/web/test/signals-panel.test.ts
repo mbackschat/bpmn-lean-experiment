@@ -22,10 +22,12 @@ import { loadPart, propsOf } from "./page-part.ts";
 type WorkspaceProps = Parameters<typeof import("../src/sending-workspace.tsx").SendingWorkspace>[0];
 type ListProps = Parameters<typeof import("../src/sent-signals-list.tsx").SentSignalsList>[0];
 type PanelProps = Parameters<typeof import("../src/signals-panel.tsx").SignalsPanel>[0];
+type FailedProps = Parameters<typeof import("../src/signal-result.tsx").FailedReceivers>[0];
 type QuestionProps = Parameters<typeof import("../src/signal-question.tsx").SignalQuestion>[0];
 const { SendingWorkspace } = await loadPart<{ SendingWorkspace: ComponentType<WorkspaceProps> }>("sending-workspace.tsx");
 const { SentSignalsList, sentSignalsKey } = await loadPart<{ SentSignalsList: (props: ListProps) => ReactNode; sentSignalsKey: string }>("sent-signals-list.tsx");
 const { SignalsPanel } = await loadPart<{ SignalsPanel: (props: PanelProps) => ReactNode }>("signals-panel.tsx");
+const { FailedReceivers } = await loadPart<{ FailedReceivers: (props: FailedProps) => ReactNode }>("signal-result.tsx");
 const { SignalQuestion } = await loadPart<{ SignalQuestion: (props: QuestionProps) => ReactNode }>("signal-question.tsx");
 
 const sentAt = "2027-01-02T10:00:00.000Z";
@@ -228,7 +230,7 @@ test("the list shows every Signal that was sent, and names who did not take it",
     firstFailed: [{ instance: { processInstanceId: "credit", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal }, { instance: null, startEventId: "Price_Start", refusal }],
   });
   const answer: PublicSentSignals = { signals: [{ ...signal("s1", "price list changed", failing), sentBy: "shop" }], next: null };
-  const page = pageOf(() => SentSignalsList({ api: { list: async () => answer }, isActive: true, operator: { isOperator: true, askAgain: () => undefined }, onOpenInstance: () => undefined }),
+  const page = pageOf(() => SentSignalsList({ api: { find: never, list: async () => answer }, isActive: true, operator: { isOperator: true, askAgain: () => undefined }, onOpenInstance: () => undefined }),
     (children) => createElement(QueryClientProvider, { client, children }));
   t.after(() => { page.leave(); client.clear(); });
   do {
@@ -240,6 +242,49 @@ test("the list shows every Signal that was sent, and names who did not take it",
   assert.deepEqual(table?.rows?.map(({ name, sentBy }) => [name, sentBy]), [["price list changed", "shop"]]);
   const details = markup(createElement("div", null, table!.rowDetails!.content(table!.rows![0]!)));
   for (const text of ["credit", "order-1", "View instance", "Price_Start", "did not begin", "After this Signal a later step fails"]) assert.ok(details.includes(text), text);
+});
+
+test("all who did not take a Signal are shown at a press, read anew where the list names the first alone", async (t) => {
+  const { markup } = visibleBrowser(t);
+  const failing = (named: number): Broadcast => broadcast({
+    failed: 1_000, firstFailed: Array.from({ length: named }, (_, number) => ({ instance: null, startEventId: `Start_${String(number)}`, refusal: { outcome: "rolledBack", code: null } })),
+  });
+  const shown = (given: FailedProps) => {
+    const page = pageOf(() => FailedReceivers(given));
+    t.after(() => { page.leave(); });
+    const html = (): string => markup(createElement("div", null, page.result));
+    return {
+      html, names: (): number => html().match(/<li>/gu)?.length ?? 0,
+      press: async (label: string): Promise<void> => {
+        const button = (propsOf(page.result) as readonly Readonly<{ onPress?: () => void; children?: ReactNode }>[]).find(({ onPress, children }) => onPress !== undefined && children === label);
+        (button ?? assert.fail(label)).onPress!();
+        await page.settle();
+        page.draw();
+      },
+    };
+  };
+  const own = shown({ result: failing(620) });
+  assert.equal(own.names(), 20);
+  assert.match(own.html(), /380 more did not take it and cannot be named here/u);
+  await own.press("Show all");
+  assert.equal(own.names(), 620);
+  await own.press("Show only the first 20");
+  assert.equal(own.names(), 20);
+
+  const answers: (SentSignal | null | Error)[] = [new Error("No answer came back."), null, signal("s1", "price list changed", failing(1_000))];
+  const listed = shown({ result: failing(20), readWhole: async () => {
+    const answer = answers.shift()!;
+    if (answer instanceof Error) throw answer;
+    return answer;
+  } });
+  assert.doesNotMatch(listed.html(), /cannot be named/u, "the list does not know it");
+  for (const [names, told] of [[20, /could not be read: No answer came back\./u], [20, /no longer has the record of this Signal/u], [1_000, /Start_999/u]] as const) {
+    await listed.press("Show all");
+    assert.equal(listed.names(), names);
+    assert.match(listed.html(), told);
+  }
+  assert.doesNotMatch(listed.html(), /cannot be named|role="alert"/u);
+  assert.doesNotMatch(shown({ result: broadcast({ failed: 1, firstFailed: failing(1).firstFailed }) }).html(), /Show all/u);
 });
 
 test("the client asks the Signals' own addresses and takes no other Signal's answer", async () => {

@@ -169,7 +169,11 @@ export async function exerciseDamage({ repository, damage }: SentMessageStore): 
 
 /** A Signal is kept in the same table and is none of the Messages, whichever statement asks. */
 export async function exerciseKinds({ repository, age }: SentMessageStore, signals: SentSignalRepository): Promise<void> {
-  const reached = { kind: "broadcast", delivered: 2, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 1 } as const;
+  const firstFailed = Array.from({ length: 1_000 }, (_, number) => {
+    const processInstanceId = `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+    return { instance: { processInstanceId, hostingProcessInstanceId: processInstanceId }, startEventId: null, refusal: { outcome: "rolledBack", code: "host.capacity.stimulus" } } as const;
+  });
+  const reached = { kind: "broadcast", delivered: 2, started: 0, noLongerWaiting: 0, failed: 1_000, firstFailed, cutShort: false, startsNotAsked: 1 } as const;
   const { businessKey, processInstanceId, receivers, ...both } = message("both", { valueNames: { variables: ["percent"] } });
   assert.deepEqual([businessKey, processInstanceId, receivers], ["", null, "waitingOrStart"]);
   const signal = { ...both, actorId: "prices", businessKey: null, processInstanceId: null, receivers: null };

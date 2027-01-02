@@ -15,8 +15,11 @@ import { UndecodableValueError } from "./undecodable-value-error.js";
  */
 export type SendSignalRequest = Readonly<{ name: string; variables?: readonly VariableBinding[] }>;
 
-/** How many of those that failed an answer names. */
-export const namedFailedReceivers = 20;
+/** How many of those that failed the list of Signals names for each, and every answer at least. */
+export const listedFailedReceivers = 20;
+
+/** How many bytes of JSON those that failed may take in the answer to one Signal, which names all for whom it has room: 1,000 with UUIDs take about 230,000. */
+export const failedReceiversByteLimit = 262_144;
 
 /** The codes by which the engine ends a Signal because of its many receivers, whichever of its limits it met first. */
 export const fanOutCutCodes: readonly string[] = Object.freeze(["population-cascade-bound", "host.population.fanOutCapacity", "host.population.historyBudget"]);
@@ -32,7 +35,8 @@ export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
  *
  * `broadcast`: done and stored by the engine, which counts with its receivers those whom their own Signals reached. Nobody at all is such an
  * end too: a Signal is kept for nobody, and that none was there proves not that none waited. `noLongerWaiting` went on or ended before it came
- * to them, `failed` stayed as they were, and each of the others moved all the same. `cutShort`: a command reaches 1,000 at most, and
+ * to them, `failed` stayed as they were, and each of the others moved all the same. `firstFailed` names all of them for whom
+ * `failedReceiversByteLimit` has room, in the list of Signals only `listedFailedReceivers`, so those not named are the difference to `failed`. `cutShort`: a command reaches 1,000 at most, and
  * fewer where the identifiers are long, and these were more with the Signals of its receivers, so others were left out, unnamed. `startsNotAsked`
  * processes may begin with a Signal that a receiver sent and could not be asked, since the engine has lost their versions; where it met such a one
  * for this Signal itself, nobody was reached (`engineUnable`).
@@ -123,7 +127,9 @@ export function decodeSentSignal(value: unknown): SentSignal {
 export function decodePublicSentSignals(value: unknown): PublicSentSignals {
   const { listed, ...rest } = decodeSentPage(value, "the sent Signals", "signals", (each, one): ListedSignal => {
     requireExactKeys(each, one, [...signalMembers, "sentBy"]);
-    return { ...readSignal(each, one), sentBy: requireNonemptyString(readOwn(each, "sentBy"), `${one}.sentBy`) };
+    const signal = readSignal(each, one);
+    if (signal.result.kind === "broadcast" && signal.result.firstFailed.length > listedFailedReceivers) throw new UndecodableValueError(`${one} names more than a list does`);
+    return { ...signal, sentBy: requireNonemptyString(readOwn(each, "sentBy"), `${one}.sentBy`) };
   });
   return { signals: listed, ...rest };
 }
@@ -144,7 +150,7 @@ export function decodeSignalResult(value: unknown): SignalResult {
       exactly(...counts, "firstFailed", "cutShort");
       const [delivered = 0, started = 0, noLongerWaiting = 0, failed = 0, startsNotAsked = 0] = counts.map((member) => requireCount(readOwn(value, member), `${label}.${member}`));
       const firstFailed = requireArray(readOwn(value, "firstFailed"), `${label}.firstFailed`).map((each, index) => decodeFailedReceiver(each, `${label}.firstFailed[${index}]`));
-      if (firstFailed.length !== Math.min(failed, namedFailedReceivers)) throw new UndecodableValueError(`${label}.firstFailed does not name the first of ${failed}`);
+      if (firstFailed.length > failed || firstFailed.length < Math.min(failed, listedFailedReceivers)) throw new UndecodableValueError(`${label}.firstFailed does not name the first of ${failed}`);
       const cutShort = readOwn(value, "cutShort");
       if (typeof cutShort !== "boolean") throw new UndecodableValueError(`${label}.cutShort must be a boolean`);
       return { kind, delivered, started, noLongerWaiting, failed, firstFailed, cutShort, startsNotAsked };

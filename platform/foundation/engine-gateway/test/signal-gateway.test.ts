@@ -111,7 +111,7 @@ test("an answer that settles nothing or reached nobody says what would help", as
   }
   const many = await resolved({ kind: "fanOut", entries: Array.from({ length: 1_000 }, (_, number) => start(number, "x")) });
   assert.ok(typeof many === "object" && many.kind === "broadcast");
-  assert.deepEqual([many.failed, many.firstFailed.length, many.cutShort], [1_000, 20, false]);
+  assert.deepEqual([many.failed, many.firstFailed.length, many.cutShort], [1_000, 1_000, false]);
 
   const throwing = (error: Error) => answering({ command: async () => { throw error; } })("s");
   assert.deepEqual(await throwing(new NotTakenError("host.capacity.queue")), { kind: "notTaken", code: "host.capacity.queue" });
@@ -123,6 +123,55 @@ test("an answer that settles nothing or reached nobody says what would help", as
   const refused = await tooLarge({ kind: "unknown" });
   assert.ok(typeof refused === "object" && refused.kind === "refused" && refused.refusal.code === "host.capacity.stimulus", JSON.stringify(refused));
   assert.deepEqual(await tooLarge({ kind: "pending" }), { kind: "undecided" });
+});
+
+test("all who did not take a Signal are named, as far as an answer has room, and the callers of called ones are asked for with a limit", async (t) => {
+  const { host } = await engineWith("waits");
+  const waiting = (processInstanceId: string) => ({ kind: "failed", target: { kind: "occurrence", occurrence: { processInstanceId, elementId: "Catch", activation: 1 } }, outcome: "rolledBack", code: "x" });
+  const describe = { atOnce: 0, most: 0, asked: [] as string[], answers: async (_id: string): Promise<unknown> => null };
+  const sending = async (ids: readonly string[]) => {
+    const sent = await new BpmnSignalGateway({
+      ...host,
+      population: { ...host.population, command: async () => ({ commandId: "s", ordinal: 1, atMs: 1, chain: null, resolution: { kind: "fanOut", entries: ids.map(waiting) } }) as never },
+      processes: { ...host.processes, describe: async (id: string) => {
+        describe.asked.push(id);
+        describe.most = Math.max(describe.most, describe.atOnce += 1);
+        try { return await describe.answers(id) as never; } finally { describe.atOnce -= 1; }
+      } },
+    }).send("s", { name: "shift-closed" }, (error) => { throw error; });
+    return sent.kind === "answered" && sent.result.kind === "broadcast" ? sent.result : assert.fail(JSON.stringify(sent));
+  };
+  const numbered = (length: number) => Array.from({ length }, (_, number) => String(number).padStart(4, "0"));
+  const all = await sending(numbered(1_000));
+  assert.deepEqual(all.firstFailed.map(({ instance }) => instance), numbered(1_000).map(own));
+  assert.deepEqual(describe.asked, [], "one that somebody started has its own page");
+
+  const long = await sending(numbered(1_000).map((number) => number.padStart(200, "x")));
+  const size = Buffer.byteLength(JSON.stringify(long.firstFailed));
+  assert.equal(long.failed, 1_000);
+  assert.ok(size <= 256 * 1_024 && size > 255 * 1_024 && long.firstFailed.length < 1_000, `${String(long.firstFailed.length)} in ${String(size)} bytes`);
+  assert.equal((await sending(numbered(30).map((number) => number.padStart(20_000, "x")))).firstFailed.length, 20, "the list needs so many");
+
+  const calledBy = (caller: string, activation: number) => `call:${String(caller.length)}:${caller}:4:Call:${String(activation)}`;
+  const called = numbered(1_000).map((number, index) => calledBy(`order-${String(Math.floor(index / 2))}`, index + 1));
+  const silent = await sending(called);
+  assert.ok(silent.firstFailed.every(({ instance }) => instance?.hostingProcessInstanceId === null), "nobody says who called them");
+  assert.deepEqual([describe.asked.length, describe.most], [1_500, 10], "each of them, and each of their 500 callers once");
+
+  describe.asked.length = 0;
+  describe.answers = async () => await new Promise(() => undefined);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const hanging = sending(called);
+  let passedMs = 0;
+  let isOver = false;
+  void hanging.finally(() => { isOver = true; });
+  for (; !isOver && passedMs < 60_000; passedMs += 500) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(500);
+    await new Promise(setImmediate);
+  }
+  assert.equal((await hanging).firstFailed.length, 1_000, "they are named all the same");
+  assert.ok(passedMs <= 8_000 && describe.asked.length <= 40, `${String(describe.asked.length)} questions in ${String(passedMs)} ms`);
 });
 
 test("a Signal under way is not settled, however long it takes", async () => {

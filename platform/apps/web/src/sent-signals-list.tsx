@@ -11,7 +11,7 @@ export const sentSignalsKey = "sent-signals";
 
 /** The Signals sent last from outside, whoever sent them and by whatever way. Those that an instance sent are not among them. */
 export function SentSignalsList({ api, isActive, operator, onOpenInstance }: Readonly<{
-  api: Pick<SentSignalsApi, "list">;
+  api: Pick<SentSignalsApi, "list" | "find">;
   isActive: boolean;
   operator: OperatorRight;
   onOpenInstance?: ((processInstanceId: string) => void) | undefined;
@@ -23,6 +23,6 @@ export function SentSignalsList({ api, isActive, operator, onOpenInstance }: Rea
       return { ...page, sent: signals };
     },
     resultTitle: ({ result }) => signalResultText(result).title,
-    details: (signal) => <SignalResultNote signal={signal} onOpenInstance={onOpenInstance} />,
+    details: (signal) => <SignalResultNote signal={signal} readWhole={async () => await api.find(signal.commandId)} onOpenInstance={onOpenInstance} />,
   });
 }

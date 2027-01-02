@@ -69,6 +69,17 @@ test("a Signal is sent once, for the operations group alone, and its list tells 
   assert.equal(await signalsOf("clerk").list(null), null);
 });
 
+test("whoever may see a Signal reads all who did not take it, also later and if somebody else sent it, and the list names the first", async (context) => {
+  const { engine, signalsOf } = platform(context);
+  const firstFailed = Array.from({ length: 1_000 }, (_, number) => ({ instance: null, startEventId: `Start_${String(number)}`, refusal: { outcome: "rejected", code: "x" } }) as const);
+  const result: SignalResult = { kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 1_200, firstFailed, cutShort: false, startsNotAsked: 0 };
+  engine.signal = async () => result;
+  const told = await signalsOf().send("prices", prices);
+  assert.deepEqual(told.kind === "sent" ? told.signal.result : told, result);
+  assert.deepEqual((await signalsOf("operator 2").find("prices"))?.result, result);
+  assert.deepEqual((await signalsOf("operator 2").list(null))?.signals.map((signal) => signal.result), [{ ...result, firstFailed: firstFailed.slice(0, 20) }]);
+});
+
 test("a Message and a Signal may have the same identifier, and neither hears of the other", async (context) => {
   const { engine, signalsOf, messagesOf, at, step } = platform(context);
   await messagesOf().send("4711", { name: "paid", receivers: "waiting" });

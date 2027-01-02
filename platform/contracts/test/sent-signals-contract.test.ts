@@ -76,10 +76,16 @@ test("every answer is read back whole, and one that contradicts itself is none",
     assert.throws(() => decodeSentSignal({ ...sent, result: { ...result, more: 1 } }), TypeError);
   }
   const [failed] = failures.firstFailed;
-  for (const result of [{ ...reached, delivered: -1 }, { ...reached, failed: 1 }, { ...failures, failed: 1 }, { ...reached, failed: 21, firstFailed: Array.from({ length: 21 }, () => failed) },
+  for (const result of [{ ...reached, delivered: -1 }, { ...reached, failed: 1 }, { ...failures, failed: 1 }, { ...reached, failed: 21, firstFailed: Array.from({ length: 19 }, () => failed) },
+    { ...reached, failed: 21, firstFailed: Array.from({ length: 22 }, () => failed) },
     { ...reached, failed: 1, firstFailed: [{ ...failed, startEventId: "Start" }] }, { ...reached, failed: 1, firstFailed: [{ ...failed, instance: null }] }, { ...reached, cutShort: 1 }]) {
     assert.throws(() => decodeSentSignal({ ...sent, result }), TypeError, JSON.stringify(result).slice(0, 200));
   }
+  const many = (named: number) => ({ ...reached, failed: 1_000, firstFailed: Array.from({ length: named }, () => failed) });
+  for (const named of [20, 620, 1_000]) assert.deepEqual(decodeSentSignal({ ...sent, result: many(named) }), { ...sent, result: many(named) }, "it names all, or those for whom it has room");
+  const listed = (named: number) => ({ signals: [{ ...sent, result: many(named), sentBy: "shop" }], next: null });
+  assert.deepEqual(decodePublicSentSignals(listed(20)), listed(20));
+  assert.throws(() => decodePublicSentSignals(listed(21)), TypeError, "a list names the first 20 of each alone");
   const page = { signals: [{ ...sent, result: reached, sentBy: "shop" }], unnamed: 1, next: { sentAt: sent.sentAt, commandId: sent.commandId } };
   assert.deepEqual(decodePublicSentSignals(page), page);
   assert.throws(() => decodePublicSentSignals({ ...page, signals: [{ ...page.signals[0], businessKey: null }] }), TypeError);

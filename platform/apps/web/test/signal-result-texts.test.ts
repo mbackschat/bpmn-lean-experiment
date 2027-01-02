@@ -52,8 +52,8 @@ test("a Signal that somebody did not take is no plain success, and nobody is adv
     assert.deepEqual([title, tone], ["Sent, but not everybody took it", "open"]);
     assert.match(text, /reaches everybody who waits by then, and every process that begins with it begins once more\.$/u);
   }
-  assert.match(signalResultText(broadcast({ delivered: 3, ...failing(25) })).text, /25 did not take it and stay as they were\. The first 20 stand below, and the platform names no others\. Look for them among the running instances/u);
-  assert.doesNotMatch(signalResultText(broadcast({ delivered: 3, ...failing(20) })).text, /names no others/u);
+  assert.match(signalResultText(broadcast({ delivered: 3, ...failing(25) })).text, /25 did not take it and stay as they were\. They stand below, at first 20 of them\./u);
+  assert.doesNotMatch(signalResultText(broadcast({ delivered: 3, ...failing(20) })).text, /at first 20/u);
   assert.match(signalResultText(broadcast({ delivered: 3, ...failing(1) })).text, /1 did not take it and stays as it was\. It stands below\./u);
   const cut = signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(1) })).text;
   assert.match(cut, /at most 1,000 receivers, and fewer where the IDs are long.*others were left out.*How many is not known/u);

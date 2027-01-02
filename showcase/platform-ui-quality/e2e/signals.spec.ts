@@ -19,11 +19,12 @@ test("an operator is asked before a Signal goes to everybody, with the focus on 
     const signal = {
       commandId: decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!), sentAt: "2027-01-02T10:00:00.000Z", name: request.name,
       result: {
-        kind: "broadcast", delivered: 1_000, started: 1, noLongerWaiting: 0, failed: 1, cutShort: false, startsNotAsked: 0,
-        firstFailed: [{ instance: { processInstanceId: "credit-7", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal: { outcome: "rolledBack", code: null } }],
+        kind: "broadcast", delivered: 1_000, started: 1, noLongerWaiting: 0, failed: 21, cutShort: false, startsNotAsked: 0,
+        firstFailed: [{ instance: { processInstanceId: "credit-7", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal: { outcome: "rolledBack", code: null } },
+          ...Array.from({ length: 20 }, (_, number) => ({ instance: null, startEventId: `Start_of_the_regulatory_reconciliation_${String(number)}`, refusal: { outcome: "rolledBack", code: null } }) as const)],
       },
     } as const;
-    kept.unshift({ ...signal, sentBy: "demo-user" });
+    kept.unshift({ ...signal, result: { ...signal.result, firstFailed: signal.result.firstFailed.slice(0, 20) }, sentBy: "demo-user" });
     return route.fulfill({ status: 200, json: signal });
   });
   await page.goto("/#/operations?tab=messages");
@@ -53,6 +54,11 @@ test("an operator is asked before a Signal goes to everybody, with the focus on 
   await expect(told).toContainText("1,000 waiting steps went on with it, and 1 process began.");
   await expect(told).toContainText("credit-7");
   await expect(told.getByRole("button", { name: "View instance", exact: true })).toBeVisible();
+  const failed = told.getByRole("list", { name: "Did not take the Signal", exact: true }).getByRole("listitem");
+  await expect(failed).toHaveCount(20);
+  await told.getByRole("button", { name: "Show all", exact: true }).click();
+  await expect(failed).toHaveCount(21);
+  await expect(told.getByRole("button", { name: "Show only the first 20", exact: true })).toBeFocused();
   expect(sent).toEqual([{ name }]);
   await expect(panel.getByRole("table", { name: "Signals sent last", exact: true })).toContainText("demo-user");
   expect(await horizontalOverflowFindings(panel)).toEqual([]);
