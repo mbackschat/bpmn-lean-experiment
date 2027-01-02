@@ -21,9 +21,11 @@ import { loadPart, propsOf } from "./page-part.ts";
 
 type WorkspaceProps = Parameters<typeof import("../src/sending-workspace.tsx").SendingWorkspace>[0];
 type ListProps = Parameters<typeof import("../src/sent-signals-list.tsx").SentSignalsList>[0];
+type PanelProps = Parameters<typeof import("../src/signals-panel.tsx").SignalsPanel>[0];
 type QuestionProps = Parameters<typeof import("../src/signal-question.tsx").SignalQuestion>[0];
 const { SendingWorkspace } = await loadPart<{ SendingWorkspace: ComponentType<WorkspaceProps> }>("sending-workspace.tsx");
-const { SentSignalsList } = await loadPart<{ SentSignalsList: (props: ListProps) => ReactNode }>("sent-signals-list.tsx");
+const { SentSignalsList, sentSignalsKey } = await loadPart<{ SentSignalsList: (props: ListProps) => ReactNode; sentSignalsKey: string }>("sent-signals-list.tsx");
+const { SignalsPanel } = await loadPart<{ SignalsPanel: (props: PanelProps) => ReactNode }>("signals-panel.tsx");
 const { SignalQuestion } = await loadPart<{ SignalQuestion: (props: QuestionProps) => ReactNode }>("signal-question.tsx");
 
 const sentAt = "2027-01-02T10:00:00.000Z";
@@ -135,20 +137,62 @@ test("a Signal without an answer stays open beside the Messages and is asked aft
 });
 
 test("the question names the Signal and whom it reaches, what it cannot tell, and has the focus on not sending", () => {
-  const asked = (undecidedOf: string | null) => {
-    const [props] = propsOf(SignalQuestion({ name: "price list changed", undecidedOf, onCancel: () => undefined, onConfirm: () => undefined })) as readonly Parameters<typeof ConfirmationDialog>[0][];
+  const asked = (undecided: QuestionProps["undecided"]) => {
+    const [props] = propsOf(SignalQuestion({ name: "price list changed", undecided, onCancel: () => undefined, onConfirm: () => undefined })) as readonly Parameters<typeof ConfirmationDialog>[0][];
     return { props, text: renderToStaticMarkup(createElement("div", null, props!.children)).replaceAll(/<[^>]*>/gu, "") };
   };
   const { props, text } = asked(null);
   for (const words of [
     "price list changed", "every instance that waits for it", "every version", "every process whose newest version begins with it", "the operations group may send to all of them", "cannot be taken back",
-    "all other Messages and Signals wait, and so does every process that a Message or a Timer begins", "about 10 seconds for 100 receivers, and probably almost 2 minutes for 1,000",
+    "all other Messages and Signals wait, and so does every process that a Message or a Timer begins", "In our test that was about 10 seconds for 100 receivers, and it is probably almost 2 minutes for 1,000",
     "cannot say beforehand how many", "more than 1,000, nobody receives it", "A model under the profile bpmn-2.0.2 takes no Signal by its name",
   ]) assert.ok(text.includes(words), words);
   assert.doesNotMatch(text, /has no answer yet/u);
-  assert.match(asked("ann").text, /ann sent a Signal with this name that has no answer yet\. Only ann can send that one again\. Yours is a new one/u);
+  assert.match(asked({ sentBy: "ann", isFromHere: false }).text, /ann sent a Signal with this name that has no answer yet\. Only ann can send that one again, from the tab or the program that sent it\. Yours is a new one/u);
   const buttons = (propsOf(ConfirmationDialog(props!)) as readonly Readonly<{ autoFocus?: boolean; onPress?: unknown; children?: ReactNode }>[]).filter(({ onPress }) => onPress !== undefined);
   assert.deepEqual(buttons.map(({ children, autoFocus = false }) => [children, autoFocus]), [["Do not send", true], ["Send to everybody", false]]);
+});
+
+test("the question calls the repeat of one's own Signal the same one, and only another one a new one", async (t) => {
+  visibleBrowser(t);
+  const client = createQueryClient();
+  const sent: string[] = [];
+  const listed: ListedSignal[] = [];
+  const api: PanelProps["api"] = {
+    send: async (id, { name }) => { sent.push(id); return signal(id, name, { kind: "operatorNeeded", code: "host.requestLoop" }); },
+    find: async () => null, list: async () => ({ signals: listed, next: null }),
+  };
+  const requests = new OpenRequests();
+  const page = pageOf(() => SignalsPanel({ api, requests, operator: { isOperator: true, askAgain: () => undefined }, isActive: false }), (children) => createElement(QueryClientProvider, { client, children }));
+  t.after(() => { page.leave(); client.clear(); });
+  const find = <Props,>(name: string): Props | undefined => (propsOf(page.result) as readonly object[]).find((props) => name in props) as Props | undefined;
+  /** What is asked when the same entries are sent while the list shows `signals`. */
+  const asked = (signals: readonly ListedSignal[]): string => {
+    client.setQueryData([sentSignalsKey, null], { sent: signals, next: null });
+    page.draw();
+    find<Readonly<{ onSubmit: (event: object) => void }>>("onSubmit")!.onSubmit({ preventDefault: () => undefined });
+    page.draw();
+    const question = find<QuestionProps>("undecided") ?? assert.fail("nothing is asked");
+    return renderToStaticMarkup(createElement("div", null, (propsOf(SignalQuestion(question)) as readonly Parameters<typeof ConfirmationDialog>[0][])[0]!.children)).replaceAll(/<[^>]*>/gu, "");
+  };
+  const open = (commandId: string, sentBy: string): ListedSignal => ({ ...signal(commandId, "price list changed", { kind: "undecided" }), sentBy });
+  find<Readonly<{ name: string; onChange: (event: object) => void }>>("onChange")!.onChange({ currentTarget: { value: "price list changed" } });
+  page.draw();
+  assert.doesNotMatch(asked([]), /has no answer yet/u);
+  await find<Readonly<{ onConfirm: () => Promise<void> }>>("onConfirm")!.onConfirm();
+  await page.settle();
+  const [own] = sent;
+  const same = /Your Signal with this name has no answer yet\. With the same values this is the same Signal again, and nobody receives it twice\. With other values it is a new one/u;
+  for (const signals of [[open(own!, "demo-user")], [open("other", "ann"), open(own!, "demo-user")]]) {
+    const text = asked(signals);
+    assert.match(text, same);
+    assert.doesNotMatch(text, /Yours is a new one|Only (?:ann|demo-user) can/u);
+    find<QuestionProps>("undecided")!.onCancel();
+  }
+  assert.match(asked([open("other", "demo-user")]), /demo-user sent a Signal with this name that has no answer yet\..*Yours is a new one/u, "sent in another tab, whose identifier this one does not have");
+  find<Readonly<{ onConfirm: () => Promise<void> }>>("onConfirm")!.onConfirm();
+  await page.settle();
+  assert.deepEqual(sent, [own, own], "the repeat has the identifier of the first");
 });
 
 const never = async (): Promise<never> => assert.fail("drawing asks for nothing");
