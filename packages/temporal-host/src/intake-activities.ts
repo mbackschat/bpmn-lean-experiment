@@ -215,6 +215,12 @@ async function owed(client: Client, instance: string): Promise<{ readonly forMs:
   const { raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe().catch((error: unknown) => { if (error instanceof WorkflowNotFoundError) return { raw: { pendingWorkflowTask: null } }; throw error; });
   return task == null ? null : { forMs: Date.now() - Number(task.scheduledTime?.seconds ?? 0) * 1_000 - Math.floor((task.scheduledTime?.nanos ?? 0) / 1e6), attempt: task.attempt ?? 1 };
 }
+/** `temporal.api.enums.v1`: PENDING_WORKFLOW_TASK_STATE_STARTED. */
+const startedState = 2;
+async function isUnderWay(client: Client, instance: string, beganByMs: number): Promise<boolean> {
+  const { raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe();
+  return task?.state === startedState && Number(task.startedTime?.seconds ?? 0) * 1_000 <= beganByMs;
+}
 async function targetOf(client: Client, instance: string): Promise<Target> {
   const task = await owed(client, instance);
   return { instance, isTroubled: task !== null && (task.attempt > 1 || task.forMs >= troubledMs) };
@@ -698,7 +704,7 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
     seeSilent: async (instance) => {
       return await owed(client(), instance) === null ? Asked.Back : await why(client(), instance);
     },
-    hasRead: async (instance, word) => await hasRead(client(), instance, word),
+    hasRead: async (instance, word, beganByMs) => beganByMs !== undefined && await isUnderWay(client(), instance, beganByMs) ? null : await hasRead(client(), instance, word),
     findReceivers: async ({ population, command, look, search: queue, back, slow, asks = AsksBy.Places, heard = [], leavesLooks, looked }) => {
       if (back !== undefined) silences.delete(back);
       for (const to of slow ?? []) gaveWay(to);

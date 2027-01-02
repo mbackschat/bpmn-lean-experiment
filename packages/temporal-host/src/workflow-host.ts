@@ -488,13 +488,20 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || over() ? { kind: "receivers", receivers: [] }
     : populationPort.messageReceivers(program, instance.state, publication)));
   // PROBE: a command's question (rule 7). What is not stored yet is not told, so the asker comes again (rule 15).
+  const waitsFor = (name: string): readonly (readonly [wait: string, revision: number])[] =>
+    [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []);
+  /** A stored word stays in the history until a step has read it. So what one Message makes throw is its refusal: a step that fails for it would fail for ever, and nothing else of the instance would go on. */
+  const caught = <T>(look: () => T): T | { readonly kind: "refused"; readonly code: string } => { try { return look(); } catch { return { kind: "refused", code: "matching-failed" }; } };
   const asked = (name: string, publication: Parameters<typeof populationPort.messageReceivers>[2]): AskAnswer => {
-    if (instance === null || (!over() && populationOwed())) return { kind: "again" };
+    const own = instance;
+    if (own === null || (!over() && populationOwed())) return { kind: "again" };
     if (over()) return { kind: "ended" };
-    const scan = populationPort.messageReceivers(program, instance.state, publication);
-    if (scan.kind === "refused") return { kind: "refused", code: "criteria-refused" };
-    return { kind: "waits", life, revision: log.cursor.revision, waits: [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []),
-      accepts: scan.receivers.map(([target, channel]) => [populationPort.waitOf(target), target, channel] as const) };
+    const waits = waitsFor(name);
+    return caught<AskAnswer>(() => {
+      const scan = populationPort.messageReceivers(program, own.state, publication);
+      if (scan.kind === "refused") return { kind: "refused", code: "criteria-refused" };
+      return { kind: "waits", life, revision: log.cursor.revision, waits, accepts: scan.receivers.map(([target, channel]) => [populationPort.waitOf(target), target, channel] as const) };
+    });
   };
   setHandler(askQuery, asked);
   setHandler(asksQuery, (asks) => asks.map(([name, publication]) => asked(name, publication)));
@@ -734,12 +741,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const word = (): WordAnswer => {
       if (take !== undefined && delivered(from) !== undefined) return { kind: "taken", answer: takesMessage({ deliveryId: from, delivery: null }) };
       if (take !== undefined && Date.now() > take.untilMs) return { kind: "late" };
-      const now = asked(name, populationPort.publication(publication));
+      const message = caught(() => ({ kind: "read" as const, publication: populationPort.publication(publication) }));
+      if (message.kind === "refused") return message;
+      const now = asked(name, message.publication);
       if (take === undefined || now.kind !== "waits") return now;
       const [only, second] = now.accepts;
       if (only === undefined || second !== undefined || now.waits.length !== take.waits.length ||
         !take.waits.every(([wait, revision]) => now.waits.some(([own, at]) => own === wait && at === revision))) return now;
-      return { kind: "taken", answer: takesMessage({ deliveryId: from, delivery: populationPort.messageDelivery(publication, only[1], only[2]) }) };
+      const delivery = caught(() => ({ kind: "made" as const, delivery: populationPort.messageDelivery(publication, only[1], only[2]) }));
+      // The step itself is not in it: what fails there fails as it does for every other input, and an error that no Message causes must not look like a refusal.
+      return delivery.kind === "refused" ? delivery : { kind: "taken", answer: takesMessage({ deliveryId: from, delivery: delivery.delivery }) };
     };
     const answer = word();
     noteEnd();

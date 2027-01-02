@@ -21,10 +21,10 @@ const { createIntakeActivities, createIntakeLocalActivities, createRoomLocalActi
 const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
 
-function world(population: string, program: JsonValue) {
+function world(population: string, program: JsonValue, port = populationPort) {
   const heard: (readonly [string, WordAnswer])[] = [];
   const temporal = new TemporalStandIn({
-    workflows: { runProcess: createRunProcess(kernelPort, populationPort), ...Object.fromEntries(Object.entries(workflows).filter(([name]) => name.startsWith("runIntake"))),
+    workflows: { runProcess: createRunProcess(kernelPort, port), ...Object.fromEntries(Object.entries(workflows).filter(([name]) => name.startsWith("runIntake"))),
       /** Leaves the words that it is given, one after the other, and hears the answers. */
       leaves: async ({ to, words }: { readonly to: string; readonly words: readonly WordMessage[] }) => {
         setHandler(defineSignal<[string, WordAnswer]>("intakeWordAnswer") as never, ((id: string, answer: WordAnswer) => { heard.push([id, answer]); }) as never);
@@ -93,3 +93,33 @@ test("an instance of the short model goes to its end with a Message left at it",
   all.fine();
 });
 test("the reader takes the model that waits for one person", async () => { assert.ok(await modelsOfCosts.person()); });
+
+/** The Message `bad` breaks the matching, or what follows it, as an error in our own code would. */
+const breaking = (at: "messageReceivers" | "messageDelivery"): typeof populationPort => ({ ...populationPort, [at]: (...args: readonly unknown[]) => {
+  if (JSON.stringify(args).includes('"breaks"')) throw new TypeError("the matching breaks");
+  return (populationPort[at] as (...given: readonly unknown[]) => unknown)(...args);
+} });
+const breaks = (id: string): JsonValue => JSON.parse(JSON.stringify(publicationOf(id, paid, "A")).replaceAll(`"${id}"`, '"breaks"')) as JsonValue;
+
+test("a question that breaks the matching is refused with a code, by a question and by a stored word, and the instance goes on", async () => {
+  const all = world("words-break", await modelsOfCosts.waits(paid), breaking("messageReceivers"));
+  await all.start("A");
+  const now = all.temporal.now;
+  await all.leave("C", "A", [word("C", 1, breaks("x")), word("C", 2, breaks("x"), { waits: [["Waits 1 ", 2]], untilMs: now + 60_000 }), word("C", 3, publicationOf("m", paid, "A"))]);
+  const [stored, left, next] = all.heard.map(([, answer]) => answer);
+  assert.deepEqual([stored, left], [{ kind: "refused", code: "matching-failed" }, { kind: "refused", code: "matching-failed" }]);
+  assert.equal(next?.kind, "waits");
+  const ended = await all.send(breaks("x") as never);
+  assert.deepEqual([ended.kind, ended.code], ["refused", "matching-failed"], "its sender hears why");
+  assert.equal((await all.send(publicationOf("m", paid, "A"))).kind, "committed", "the next Message is taken");
+  all.fine();
+});
+
+test("a Message that breaks behind its matching, before the instance takes it, is refused with a code too", async () => {
+  const all = world("words-break-late", await modelsOfCosts.waits(paid), breaking("messageDelivery"));
+  await all.start("A");
+  const ended = await all.send(breaks("x") as never);
+  assert.deepEqual([ended.kind, ended.code], ["refused", "matching-failed"]);
+  assert.equal((await all.send(publicationOf("m", paid, "A"))).kind, "committed");
+  all.fine();
+});

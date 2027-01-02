@@ -317,8 +317,8 @@ export interface IntakeActivities {
   readonly askSilent: (instance: string, isShort: boolean) => Promise<{ readonly what: Asked; readonly askedForMs: number }>;
   /** What Temporal itself shows of an instance with a stored word: no question and no place, so it says it also of a thousand at once. */
   readonly seeSilent: (instance: string) => Promise<Asked>;
-  /** Whether the instance may have read the word of this identifier, as its history tells. */
-  readonly hasRead: (instance: string, word: string) => Promise<boolean>;
+  /** Whether the instance may have read the word of this identifier, as its history tells; `null` while a step that began by `beganByMs` is under way, which may still end with it. */
+  readonly hasRead: (instance: string, word: string, beganByMs?: number) => Promise<boolean | null>;
   /** Those of `workflowIds` whose chain Temporal calls ended for good (rules 2 and 19). */
   readonly endedOf: (workflowIds: readonly string[]) => Promise<readonly string[]>;
 }

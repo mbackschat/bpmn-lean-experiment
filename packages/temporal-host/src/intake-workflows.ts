@@ -633,7 +633,13 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
           const leftMs = sentMs + silenceMs + 35_000 - Date.now();
           if (take !== undefined && leftMs > 0) await condition(isHeard, leftMs);
           if (isHeard()) break;
-          return take === undefined || !await activities.hasRead(target.instance, id) ? "over" : "unknown";
+          if (take === undefined) return "over";
+          // Where the clocks of two servers differ, a step that began before this moment may still have read that the time is not over.
+          const byMs = Date.now();
+          let isRead = await activities.hasRead(target.instance, id, byMs);
+          while (isRead === null && !await condition(isHeard, 5_000)) isRead = await activities.hasRead(target.instance, id, byMs);
+          if (isHeard()) break;
+          return isRead === false ? "over" : "unknown";
         }
       }
       const answer = said.get(id)!;
