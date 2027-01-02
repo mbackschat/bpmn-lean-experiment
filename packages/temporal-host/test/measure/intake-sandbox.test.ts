@@ -33,6 +33,14 @@ test("the part, the key and the command begin as written, and another step is no
     [[signaled("intakeEntries", { from: "I", puts: [{ id: 1, entry }], removals: [] })], commands]);
   await replayHistory(part(signals("I", "intakeStored", [1])), "intake-part:P:1");
   await assert.rejects(replayHistory(part(schedules("1", "another step")), "intake-part:P:1"), /Nondeterminism/u);
+  const carries = { ...limits, runEvents: 1, carries: true };
+  const begun = { limits: carries, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 };
+  const comes = signaled("intakeEntries", { from: "I", puts: [{ id: 1, entry }], removals: [] });
+  const ends: Event = { eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW", workflowExecutionContinuedAsNewEventAttributes: { newExecutionRunId: "r2", workflowType: { name: "runIntakePart" }, taskQueue: { name: "q" }, input: { payloads: [] } } };
+  // At its line it says nothing more and ends; the next Run first says what this one owed.
+  await replayHistory(history("runIntakePart", begun, [[comes], [ends]]), "intake-part:P:1");
+  await assert.rejects(replayHistory(history("runIntakePart", begun, [[comes], [signals("I", "intakeStored", [1])]]), "intake-part:P:1"), /Nondeterminism/u);
+  await replayHistory(history("runIntakePart", { ...begun, owed: { words: [["I", [1]], ["J", [2, 3]]], passes: [] } }, [[], [signals("I", "intakeStored", [1]), signals("J", "intakeStored", [2, 3])]]), "intake-part:P:1");
   await replayHistory(history("runIntakeKey", { waiting: [] }, [[signaled("intakeWant", "C")], [signals("C", "intakeTurn")]]), "intake-key:P:k");
   await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", key: "k", vars: [] }, turn: "k" }, [[], [schedules("1", "askForTurn")]]), "intake-command:P:c");
   await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", vars: [] }, turn: null }, [[], [schedules("1", "findReceivers")]]), "intake-command:P:d");

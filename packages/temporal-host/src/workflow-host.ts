@@ -122,7 +122,7 @@ import {
 import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
 import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, storedSignal, type AskAnswer, type EntriesMessage, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
-import { told as toldTo, wordMs } from "./intake-workflows.js";
+import { toldAtLast, wordMs } from "./intake-workflows.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
   CapacityBound,
@@ -708,7 +708,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const answer = outcome === undefined ? { kind: "skipped" }
       : { kind: outcome.kind, ...(outcome.kind === "failed" ? { code: populationPort.failureCode(outcome.failure) } : {}) };
     await answeredOnce(populationOwed, () => undefined);
-    await toldTo(command, answerSignal, answer);
+    await toldAtLast(null, command, answerSignal, answer);
   });
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (_reach: string) => {
@@ -846,7 +846,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const ways = await wayTo(population, [...puts.map(({ entry }) => entry), ...removals].map(({ name, key, instance: of }) => ({ name, key, instance: of })));
     await Promise.all([...new Set(ways)].map(async (to) => {
       const message: EntriesMessage = { from: chain, puts: puts.filter((_, at) => ways[at] === to), removals: removals.filter((_, at) => ways[puts.length + at] === to) };
-      if (!await toldTo(to, entriesSignal, message) && message.puts.length > 0) await openPart(to, -1, message);
+      if (await toldAtLast(null, to, entriesSignal, message) !== true && message.puts.length > 0) await openPart(to, -1, message);
     }));
   };
   /** Has the parts hold what is due, new entries first, and offers the ingress every emit that it has not answered, one at a time in commit order. */

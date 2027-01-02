@@ -108,6 +108,7 @@ export const serverUpdates = 2_000;
  * (`history.maxTotalUpdates.suggestContinueAsNewThreshold`), and by `limit.historyCount` and `limit.historySize`.
  */
 const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
+const signalLimitExceeded = "The per-workflow signal limit was exceeded";
 /** About what an event takes beside the payload it carries. */
 const eventBytes = 200;
 /** gRPC's INVALID_ARGUMENT, NOT_FOUND, RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
@@ -340,6 +341,8 @@ export interface StandInOptions {
   readonly now?: number;
   /** The time Workflows, Activities and clients read, instead of the server's `now`: a test's own logical clock. */
   readonly clock?: () => number;
+  /** How many Signals the server takes in one Run, 10,000 by default (`history.maximumSignalsPerExecution`). */
+  readonly signalsOfARun?: number;
   /** Told what every request brought, by its label without a number, before its answer can be lost. */
   readonly heard?: (request: string, value: unknown) => void;
 }
@@ -656,6 +659,7 @@ export class TemporalStandIn {
   /** Records a Signal of `run` as a client's request does, without the move a client's request is. */
   signal(run: Run, name: string, args: readonly unknown[] = []): void {
     if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", run.info.workflowId, run.info.runId);
+    if (run.signaled.length >= (this.options.signalsOfARun ?? 10_000)) throw new Error(signalLimitExceeded);
     const given = copy(args);
     record(run, 1, sizeOf(given));
     const recorded = { name, args: given, heard: false };
@@ -1093,7 +1097,11 @@ export class TemporalStandIn {
     this.move(`Signals of ${this.name(run.info.workflowId)}`, `${name} to ${this.name(workflowId)}`, () => {
       if (run.status !== "RUNNING") return;
       let failed: Error | null = null;
-      try { this.signal(this.known(workflowId), name, args); } catch (error) { failed = error as Error; }
+      // The words of SDK 1.27.0 (`signal_external_state_machine.rs`), which has no failure of its own for either.
+      try { this.signal(this.known(workflowId), name, args); } catch (error) {
+        const reason = error instanceof WorkflowNotFoundError ? "it was not found" : (error as Error).message;
+        failed = ApplicationFailure.nonRetryable(`Unable to signal external workflow because ${reason}`);
+      }
       record(run, 1, 0);
       if (run.status === "RUNNING") this.enqueue(run, { kind: "other", apply: () => { if (failed === null) resolve(); else reject(failed); } });
     });

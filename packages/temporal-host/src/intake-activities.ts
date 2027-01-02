@@ -13,7 +13,7 @@ import { populationPort } from "./population-port.js";
 const setting = (name: string, otherwise: number): number => Number(process.env[name] ?? otherwise);
 /** Rule 19, lowered by a trial that has to see a division. */
 const limits: PartLimits = { most: setting("INTAKE_MOST", 700), rest: setting("INTAKE_REST", 500), perSecond: setting("INTAKE_PER_SECOND", 10), brakeMs: setting("INTAKE_BRAKE_MS", 0),
-  runEvents: setting("INTAKE_RUN_EVENTS", 0) };
+  runEvents: setting("INTAKE_RUN_EVENTS", 0), carries: process.env["INTAKE_CARRIES"] === "1" };
 
 /** The signposts that this process met; one never becomes a part that holds entries again. */
 const signposts = new Map<string, Children>();
@@ -348,13 +348,13 @@ async function found(search: Search, population: string, command: Wire, look: Lo
 }
 
 /** `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
-export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1"): IntakeActivities {
+export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1", ofParts: PartLimits = limits): IntakeActivities {
   const client = (): Client => Context.current().client;
   return {
     openPart: async (id, bit, message) => {
       await client().workflow.signalWithStart("runIntakePart", {
         workflowId: id, taskQueue: Context.current().info.taskQueue, signal: entriesSignal, signalArgs: [message],
-        args: [{ limits, bit, entries: [], children: null, nextId: 0, cleared: 0 }] satisfies Parameters<typeof runIntakePart>,
+        args: [{ limits: ofParts, bit, entries: [], children: null, nextId: 0, cleared: 0 }] satisfies Parameters<typeof runIntakePart>,
         workflowIdReusePolicy: "REJECT_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
       });
     },
