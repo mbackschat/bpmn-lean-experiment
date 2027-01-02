@@ -305,14 +305,19 @@ export async function writeOutbox(
   }
 }
 
+/**
+ * Begins `run` again where somebody else stored the same identity meanwhile, which it then finds. That can happen twice: first with the action, and then with
+ * the entry of a second repeat that came between.
+ */
 export async function retryIdentityRace<Result>(
   run: () => Promise<Result>,
 ): Promise<Result> {
-  try {
-    return await run();
-  } catch (error: unknown) {
-    if (postgresqlCode(error) !== "23505") throw error;
-    return await run();
+  for (let races = 0; ; races += 1) {
+    try {
+      return await run();
+    } catch (error: unknown) {
+      if (postgresqlCode(error) !== "23505" || races === 2) throw error;
+    }
   }
 }
 

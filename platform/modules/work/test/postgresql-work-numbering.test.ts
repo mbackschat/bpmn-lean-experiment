@@ -18,10 +18,12 @@ test("an action takes the row that numbers all actions once, in the last stateme
   assert.deepEqual(statements!.flatMap((text, place) => text.includes(numbering) ? [place] : []), [statements!.length - 1]);
 });
 
-test("of two identical actions that meet, the later one begins again and finds the entry of the first", async () => {
-  const database = imitated({ meets: true });
-  assert.equal((await new PostgresqlWorkRepository(database.runtime).claimTask(claim)).kind, "claimed");
-  assert.deepEqual(database.transactions.map((statements) => statements.filter((text) => text.includes(numbering)).length), [1, 0]);
+test("an action that meets identical ones begins again and finds the entry of the first, also where a second one comes between", async () => {
+  for (const meets of [1, 2]) {
+    const database = imitated({ meets });
+    assert.equal((await new PostgresqlWorkRepository(database.runtime).claimTask(claim)).kind, "claimed");
+    assert.deepEqual(database.transactions.map((statements) => statements.filter((text) => text.includes(numbering)).length), meets === 1 ? [1, 0] : [1, 1, 0]);
+  }
 });
 
 test("an action without the row that numbers it is refused and not stored without a number", async () => {
@@ -46,15 +48,15 @@ const claim = {
   audit: { claimed: event("claimed"), idempotent: event("idempotent"), conflict: event("conflict") },
 };
 
-/** A free task. `meets`: somebody else's identical action is committed first, which this one learns only from the unique index. */
-function imitated({ meets = false, numbered = true }: Readonly<{ meets?: boolean; numbered?: boolean }> = {}) {
+/** A free task. `meets`: as many identical actions of others are committed first, each of which this one learns of only from the unique index. */
+function imitated({ meets = 0, numbered = true }: Readonly<{ meets?: number; numbered?: boolean }> = {}) {
   const transactions: string[][] = [];
   const answer = (text: string): PostgresqlQueryResult<PostgresqlRow> => {
     const rows = (...found: PostgresqlRow[]) => ({ rows: found, rowCount: found.length });
     if (text.includes(numbering) && !numbered) return rows();
-    if (text.includes(numbering) && meets) throw Object.assign(new Error("duplicate key value"), { code: "23505" });
+    if (text.includes(numbering) && transactions.length <= meets) throw Object.assign(new Error("duplicate key value"), { code: "23505" });
     if (/FROM bpmn_platform\.work_claims/u.test(text)) return rows({ claim_generation: "0", actor_id: null });
-    if (/SELECT event_json FROM bpmn_platform\.work_audit_outbox\s+WHERE event_id/u.test(text) && transactions.length === 2) return rows({ event_json: JSON.stringify(event("claimed")) });
+    if (/SELECT event_json FROM bpmn_platform\.work_audit_outbox\s+WHERE event_id/u.test(text) && meets > 0 && transactions.length > meets) return rows({ event_json: JSON.stringify(event("claimed")) });
     if (/^\s*SELECT/u.test(text)) return rows();
     return rows({ ordinal: "1" });
   };

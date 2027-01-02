@@ -3,7 +3,7 @@
  * its instance. Two readings can still have the task from before the commit: one of the instance that is under way, and
  * one of the whole list that a server shares. Neither compares clocks. Each keeps the number of the newest audit event from
  * before it began, and whatever was committed under a later number may be missing from it. The commit and its audit event
- * are one transaction, which holds the lock of the head from before it takes its number until it has committed. So a number is
+ * are one transaction, which holds the lock of the head from the moment it takes its number until it has committed. So a number is
  * never visible before a smaller one, as it could be if a sequence gave them.
  *
  * An instance read anew after the commit is believed: no commit opens the same occurrence again, so an engine that has the
