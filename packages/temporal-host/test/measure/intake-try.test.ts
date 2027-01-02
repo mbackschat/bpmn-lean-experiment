@@ -16,10 +16,10 @@ const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${
 const { createRunProcess } = await load("workflow-host") as typeof import("../../src/workflow-host.ts");
 const { createHostActivities } = await load("activities") as typeof import("../../src/activities.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../../src/kernel-port.ts");
-const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
+const { lookOf, populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
-const { Line, Places, createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
-const { acceptMessage, sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
+const { Line, Places, createIntakeActivities, createIntakeLocalActivities, createRoomLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
+const { acceptMessage, askForTurn, sendMessage, startCommand } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { bitOf, partId, partNumber } = await load("intake") as typeof import("../../src/intake.ts");
 
 const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
@@ -34,7 +34,7 @@ function world(population: string, program: JsonValue, scheduler: Scheduler = in
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort), runIntakePart: workflows.runIntakePart, runIntakeKey: workflows.runIntakeKey, runIntakeCommand: workflows.runIntakeCommand, runIntakeRoom: workflows.runIntakeRoom },
     activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async () => ({ kind: "success", outputs: [] }) as unknown as EffectResult }),
-      ...createIntakeActivities(undefined, sharesAsks, limits), ...createIntakeLocalActivities() } as never,
+      ...createIntakeActivities(undefined, sharesAsks, limits), ...createIntakeLocalActivities(), ...createRoomLocalActivities() } as never,
     scheduler, ...signalsOfARun === undefined ? {} : { signalsOfARun },
   });
   const client = temporal.client();
@@ -549,6 +549,26 @@ for (const seed of [0, 1, 2, 3]) {
   });
 }
 
+test("order is promised for one business key alone: a Message that finds its instance by a variable and was accepted first may come after one with the key", async () => {
+  const population = "two-ways";
+  const held: Scheduler = { ...inOrder, pick: (open) => { const others = open.filter(({ timer, label }) => !timer && !label.includes("by-variable")); return others.length === 0 ? inOrder.pick(open) : open.indexOf(others[0]!); } };
+  const all = world(population, await waiter(paid, "Crowd"), held, true, true);
+  all.start("A");
+  await all.quiet();
+  const keyed = keyedPublicationOf("by-key", paid, keyOf("A"));
+  const both = { ...keyed, criteria: [keyed, publicationOf("by-key", paid, "A")].flatMap((each) => each["criteria"] as readonly JsonValue[]) };
+  const turns = [publicationOf("by-variable", paid, "A"), both].map((message) => lookOf(populationPort.decodeCommand("publish", message).command)?.key ?? null);
+  assert.deepEqual(turns, [null, keyOf("A")], "a Message stands in one line at most, that of its business key");
+  const accepted = all.sent(() => acceptMessage(all.temporal.client(), population, "q", publicationOf("by-variable", paid, "A"), true));
+  await all.until(() => accepted.answer !== null);
+  const second = all.send(both);
+  await all.until(() => second.answer !== null);
+  const first = all.send(publicationOf("by-variable", paid, "A"));
+  await all.until(() => first.answer !== null);
+  assert.deepEqual([first.answer?.kind, second.answer?.kind], ["noMatch", "committed"]);
+  all.fine();
+});
+
 test("a Message whose way into the line failed is not accepted, its repeat brings it there, and a repeat after the end opens nothing", async () => {
   const population = "line-fails";
   const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
@@ -575,6 +595,64 @@ test("a Message whose way into the line failed is not accepted, its repeat bring
   await all.quiet();
   assert.deepEqual([late.error, keys()], [null, before]);
   all.fine();
+});
+
+for (const dies of ["before the line", "in the line", "with the turn"] as const) test(`a sender that dies, or a command that is ended, ${dies}, holds up the next Message of its key for a minute or so at most`, async () => {
+  const population = `dies-${dies.replaceAll(" ", "-")}`;
+  const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
+  all.start("A");
+  await all.quiet();
+  const client = all.temporal.client();
+  const message = (id: string) => keyedPublicationOf(id, paid, keyOf("A"));
+  const command = (id: string): string => `intake-command:${population}:${id}`;
+  const key = `intake-key:${population}:${keyOf("A")}`;
+  const fromMs = all.temporal.now;
+  if (dies === "before the line") {
+    // It was never accepted. The command goes on by itself, so whoever repeats it hears its answer.
+    const begun = all.sent(() => startCommand(client, population, "q", message("first"), true));
+    await all.until(() => begun.answer !== null);
+    const second = all.send(message("second"));
+    await all.until(() => second.answer !== null);
+    const first = all.send(message("first"));
+    await all.until(() => first.answer !== null);
+    assert.deepEqual([first.answer?.kind, second.answer?.kind].sort(), ["committed", "noMatch"]);
+  } else {
+    // Its name stands in the line and no command of that name runs, as after an end from outside; nobody else holds the key.
+    const names = dies === "in the line" ? ["second", "gone", "third"] : ["gone", "second", "third"];
+    for (const id of names) {
+      const told = id === "gone" ? all.sent(() => askForTurn(client, "q", population, keyOf("A"), command(id))) : all.sent(() => acceptMessage(client, population, "q", message(id), true));
+      await all.until(() => told.answer !== null || told.error !== null || (id === "gone" && all.temporal.run(key) !== undefined));
+    }
+    const last = all.send(message("third"));
+    await all.until(() => last.answer !== null);
+    assert.equal(last.answer?.kind, "noMatch");
+  }
+  assert.ok(all.temporal.now - fromMs <= 75_000, `it took ${String((all.temporal.now - fromMs) / 1_000)} s`);
+  await all.quiet();
+  assert.equal(all.temporal.run(key)?.status, "COMPLETED", "and the line ends");
+  all.fine();
+});
+
+test("a Message that is sent again keeps its first place in the line, and who has the turn and is ended from outside gives it on within a minute", async () => {
+  const turns: string[] = [];
+  const over = new Set<string>();
+  const temporal = new TemporalStandIn({ activities: createIntakeActivities() as never, scheduler: inOrder, workflows: {
+    runIntakeKey: workflows.runIntakeKey as never,
+    waits: async (...args: readonly unknown[]) => { const id = String(args[0]); setHandler(defineSignal("intakeTurn"), () => { turns.push(id); }); await condition(() => over.has(id)); },
+  } });
+  const say = (call: () => Promise<unknown>): void => { void temporal.as("a client", call); };
+  const wants = async (id: string): Promise<void> => { say(() => askForTurn(temporal.client(), "q", "P", "k", id)); await temporal.settle(undefined, { patient: false, limit: 1_000 }); };
+  for (const id of ["first", "second", "third"]) say(async () => temporal.client().workflow.start("waits", { workflowId: id, taskQueue: "q", args: [id] }));
+  await temporal.settle(undefined, { patient: false, limit: 1_000 });
+  for (const id of ["first", "second", "third", "second"]) await wants(id);
+  assert.deepEqual(turns, ["first"]);
+  const fromMs = temporal.now;
+  temporal.terminate("first");
+  await temporal.settle(() => turns.length > 1, { patient: true, limit: 5_000 });
+  assert.ok(temporal.now - fromMs <= 61_000, `the next one waited ${String((temporal.now - fromMs) / 1_000)} s`);
+  say(async () => temporal.client().workflow.getHandle("intake-key:P:k").signal("intakeDone", "second"));
+  await temporal.settle(() => turns.length > 2, { patient: true, limit: 5_000 });
+  assert.deepEqual(turns, ["first", "second", "third"]);
 });
 
 test("the Workflow of a key changes its Run in the middle of a turn, and the turn stays where it was", async () => {
