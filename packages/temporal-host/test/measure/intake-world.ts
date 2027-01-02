@@ -7,7 +7,7 @@ import { PopulationClient, ProcessClient, Scheduling, inputUpdateId, processInst
 
 import type { CommandOutcome } from "../../src/intake.ts";
 import { Load, crowding, kindOf, sleep, type Deployed, type Engine, type People } from "./throughput-load.ts";
-import { ordinary, startOf, suffixesOf, type Kind } from "./throughput-model.ts";
+import { modelsOfIntake, ordinary, startOf, suffixesOf, type Kind } from "./throughput-model.ts";
 import { Workers, address, grown, namespace, output, refusals, requests, sampled, useOf, type Shares, type Use } from "./throughput-parts.ts";
 import { spread, windowOf, type Window } from "./throughput-statistics.ts";
 
@@ -79,7 +79,7 @@ export class World {
       const suffixes = names === 1 ? [""] : suffixesOf(of === "plain" ? 1 : names, partNumber);
       // One after the other: the population takes a few at a time and refuses the rest.
       const deployed: Deployed[] = [];
-      for (const suffix of suffixes) deployed.push({ ...await world.deploy(`ordinary${suffix}`, await ordinary(of, suffix)), suffix });
+      for (const suffix of suffixes) deployed.push({ ...await world.deploy(`ordinary${suffix}`, await (suffix !== "" ? ordinary(of, suffix) : of === "key" ? modelsOfIntake.ordinaryWithKey() : of === "plain" ? modelsOfIntake.ordinaryPlain() : ordinary(of))), suffix });
       world.deployed = deployed;
       await world.workers.limit(part, every);
     } catch (error) {

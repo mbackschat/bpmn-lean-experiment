@@ -46,12 +46,19 @@ export const ordinary = (kind: Kind, suffix = ""): Promise<JsonValue> => {
   ].join(""), null, { key: `Order_${kind}${suffix.replaceAll("-", "_")}` });
 };
 
-/** Waits for the Message `name` alone. */
-export const waiter = (name: string, key: string): Promise<JsonValue> =>
-  wireProgram("message", [name], [catching("Waits", name), flows(["Start", "Waits"], ["Waits", "End"])].join(""), null, { key });
+/** Waits for the Message `name` alone. The reader refuses a model whose Process and Event bear one identifier, so the Process never bears `of` itself. */
+export const waiter = (name: string, of: string): Promise<JsonValue> =>
+  wireProgram("message", [name], [catching("Waits", name), flows(["Start", "Waits"], ["Waits", "End"])].join(""), null, { key: `${of}_Process` });
 
-/** What fills today's ingress: waits for the Message `paid`. The Process and its Event must not bear one identifier, or the reader refuses the model. */
+/** What fills today's ingress: waits for the Message `paid`. */
 export const standing = (): Promise<JsonValue> => waiter(paid, "Standing");
+
+/** Every model that the programs of the trials intake-first-1 and intake-full-1 deploy; a test without a server compiles them all, and that the programs deploy no other. */
+export const modelsOfIntake = {
+  ordinaryWithKey: () => ordinary("key"),
+  ordinaryPlain: () => ordinary("plain"),
+  waits: () => waiter(paid, "Waits"),
+} as const;
 
 /** Waits for one person alone. */
 export const person = (): Promise<JsonValue> => wireProgram("message", [], [user("Waits"), flows(["Start", "Waits"], ["Waits", "End"])].join(""), null, { key: "Person" });
