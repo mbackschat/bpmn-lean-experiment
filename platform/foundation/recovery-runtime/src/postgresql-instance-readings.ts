@@ -665,10 +665,12 @@ export function withoutAttemptSql(text: string, family: string): string {
 export function unsettledReadingsSql(family: string): string {
   // Each half follows the index of the leases, in which a row has only one of the two times. Sorted by one of them alone, it would not:
   // PostgreSQL does not see that an index is in the order of its next column where this one is NULL.
+  // The family is given as a list. PostgreSQL then takes it to have more rows than one state of it has, also while the table was last
+  // analyzed almost empty, as it mostly is, and so follows that index and not the primary key, by which it would read every lease of the family.
   const half = (state: string, since: string, other: string): string => `SELECT candidate_key, since FROM (
     SELECT lease.item_key AS candidate_key, lease.${since} AS since FROM bpmn_platform.recovery_leases AS lease
-    WHERE lease.family = '${family}' AND lease.state = '${state}' AND lease.${other} IS NULL AND lease.${since} <= statement_timestamp() AND lease.attempt_count > 0 AND ${isOpenSql("lease.item_key")}
-    ORDER BY lease.next_attempt_at, lease.lease_expires_at LIMIT $1
+    WHERE lease.family = ANY ((SELECT ARRAY['${family}'])::text[]) AND lease.state = '${state}' AND lease.${other} IS NULL AND lease.${since} <= statement_timestamp() AND lease.attempt_count > 0 AND ${isOpenSql("lease.item_key")}
+    ORDER BY lease.family, lease.state, lease.next_attempt_at, lease.lease_expires_at LIMIT $1
   ) AS ${state}`;
   return `SELECT candidate_key FROM (${half("ready", "next_attempt_at", "lease_expires_at")} UNION ALL ${half("leased", "lease_expires_at", "next_attempt_at")}) AS unsettled ORDER BY since LIMIT $1`;
 }
@@ -679,17 +681,20 @@ export function unsettledReadingsSql(family: string): string {
  * reading at the earliest, and at once while nothing else shows how things are: while the engine is silent, and while the look at its list
  * or the list itself is late. One whose question waits for its next attempt is passed over, so that a silent engine is asked about
  * another one. The limit is `$1`.
+ *
+ * The lease is looked up by key and not left out with NOT EXISTS: where about as many items have a lease as instances are open, PostgreSQL
+ * expects that hardly any instance remains then, and goes through all of them instead of stopping at the limit.
  */
 export function longestUnreadSql(family: string, now: string = nowSql): string {
   return `
     SELECT reading.process_instance_id AS candidate_key
     FROM ${readingsTable} AS reading
     WHERE ${isOpenSql("reading.process_instance_id")}
-      AND NOT EXISTS (
-        SELECT 1 FROM bpmn_platform.recovery_leases AS lease
+      AND (
+        SELECT lease.item_key FROM bpmn_platform.recovery_leases AS lease
         WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id
           AND (lease.next_attempt_at <= statement_timestamp() OR lease.lease_expires_at <= statement_timestamp()) IS NOT TRUE
-      )
+      ) IS NULL
       AND (
         reading.read_at_epoch_ms <= ${now} - ${String(turnForEachMs)}
         OR EXISTS (SELECT 1 FROM ${silenceTable})

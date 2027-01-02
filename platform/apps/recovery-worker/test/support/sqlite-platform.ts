@@ -176,6 +176,7 @@ function inSqlite(text: string): string {
     .replaceAll(" OFFSET 0)", ")")
     .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
     .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
+    .replaceAll(/= ANY \(\(SELECT ARRAY\[('[^']*')\]\)\)/gu, "= $1")
     .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(").replaceAll("jsonb_build_array(", "json_array(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }
