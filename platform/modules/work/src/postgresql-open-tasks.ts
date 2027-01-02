@@ -197,13 +197,13 @@ async function lockForReading(session: PostgresqlSession, { instance }: WorkProc
 }
 
 const taskKeyColumns = openTaskColumns.slice(0, 3);
-const taskKeys = taskKeyColumns.map(([column]) => column).join(", ");
+const taskKeys = taskKeyColumns.map(([column]) => column).toString();
 /** Keys of tasks as the parameters behind the first one, a list for each column. */
-const unnestedKeys = `unnest(${taskKeyColumns.map(([, type], index) => `$${String(index + 2)}::${type}[]`).join(", ")})`;
+const unnestedKeys = `unnest(${taskKeyColumns.map(([, type], index) => `$${String(index + 2)}::${type}[]`).toString()})`;
 
 /** An identity can have any character, so its bytes are written out. */
 const keyOf = (row: Readonly<Record<string, unknown>>): string =>
-  taskKeyColumns.map(([column]) => row[column] instanceof Uint8Array ? Buffer.from(row[column]).toString("hex") : String(row[column])).join(" ");
+  JSON.stringify(taskKeyColumns.map(([column]) => row[column] instanceof Uint8Array ? Buffer.from(row[column]).toString("hex") : String(row[column])));
 
 const taskKeyOf = ({ processInstanceId, elementId, activation }: OpenWorkTask["id"]): string =>
   keyOf({ task_process_instance_id: Buffer.from(processInstanceId), element_id: Buffer.from(elementId), activation });
@@ -211,7 +211,7 @@ const taskKeyOf = ({ processInstanceId, elementId, activation }: OpenWorkTask["i
 /** Writes those of `rows` that differ from what is stored in any column, and takes out what is open no more. An instance at rest has nothing written. */
 async function writeOpenTasks(session: PostgresqlSession, processInstanceId: Buffer, rows: readonly OpenTaskRow[]): Promise<void> {
   const { rows: stored } = await session.query({
-    text: `SELECT ${openTaskColumns.map(([column]) => column).join(", ")} FROM bpmn_platform.work_open_tasks WHERE process_instance_id = $1`, values: [processInstanceId],
+    text: `SELECT ${openTaskColumns.map(([column]) => column).toString()} FROM bpmn_platform.work_open_tasks WHERE process_instance_id = $1`, values: [processInstanceId],
   });
   const storedByKey = new Map(stored.map((row) => [keyOf(row), row]));
   const changed = rows.filter((row) => {
@@ -230,8 +230,8 @@ async function writeOpenTasks(session: PostgresqlSession, processInstanceId: Buf
   if (changed.length === 0) return;
   await session.query({
     text: `
-      INSERT INTO bpmn_platform.work_open_tasks (process_instance_id, ${openTaskColumns.map(([column]) => column).join(", ")})
-      SELECT $1, task.* FROM unnest(${openTaskColumns.map(([, type], index) => `$${String(index + 2)}::${type}[]`).join(", ")}) AS task
+      INSERT INTO bpmn_platform.work_open_tasks (process_instance_id, ${openTaskColumns.map(([column]) => column).toString()})
+      SELECT $1, task.* FROM unnest(${openTaskColumns.map(([, type], index) => `$${String(index + 2)}::${type}[]`).toString()}) AS task
     `,
     values: [processInstanceId, ...openTaskColumns.map(([column]) => changed.map((row) => row[column]))],
   });
