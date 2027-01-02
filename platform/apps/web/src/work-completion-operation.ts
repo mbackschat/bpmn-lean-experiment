@@ -285,7 +285,7 @@ function excessNote(request: WorkCompletionRequest): string {
 
 function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRequest): string {
   if (error.code === "completionUnderway") {
-    return "An earlier completion of this task is on its way, and the platform goes on with it by itself, at the latest after its next start. " +
+    return "An earlier completion of this task is on its way, and the platform goes on with it by itself, at the latest after a start at which the engine answers. " +
       `Nothing of this one was sent${completesWithoutEntries(request) ? "" : ", and what you entered is still on this page"}. ` +
       "If the engine takes the earlier one, the task leaves the list. If it refuses it, the task stays and you can complete it again here. Action history under Operations tells how it ended.";
   }

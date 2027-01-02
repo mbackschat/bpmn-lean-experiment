@@ -780,7 +780,7 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
   assert.deepEqual(calls, [calls[0], calls[0]]);
 
   const html = renderPage(resolution.view, detail);
-  assert.match(html, />The completion was sent, and it is not known yet whether the engine took it\. The platform goes on by itself, at the latest after its next start\. Ask again how it stands: nothing is done twice\.</u);
+  assert.match(html, />The completion was sent, and it is not known yet whether the engine took it\. The platform goes on by itself, at the latest after a start at which the engine answers\. Ask again how it stands: nothing is done twice\.</u);
   assert.match(html, />Ask again</u);
   assert.doesNotMatch(html, /indeterminate|Retry/u);
   assert.match(html, /approved/u);

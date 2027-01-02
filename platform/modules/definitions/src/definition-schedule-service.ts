@@ -118,8 +118,9 @@ export class DefinitionScheduleService {
 
   /**
    * What `work` brings the stored row to, for as long as the person waits; it goes on after that, since what is stored stays wanted. Where a call
-   * of the engine gave no answer or failed otherwise, `tell` says what a row tells that has its outcome by now, and of any other one nobody knows
-   * how it stands. Others may have cancelled it or taken it away meanwhile, so it is told as it is stored then.
+   * of the engine gave no answer or failed otherwise, `tell` says what a row tells that has its outcome by now, and any other one is thrown as
+   * stored without an outcome, whatever the failure: it can still start or cancel an instance. Others may have cancelled it or taken it away
+   * meanwhile, so it is told as it is stored then.
    */
   async #inTime<Told>(stored: DefinitionScheduleRecord, work: () => Promise<Told>, tell: (record: DefinitionScheduleRecord) => Told): Promise<Told> {
     let isLate = false;
@@ -140,10 +141,7 @@ export class DefinitionScheduleService {
     if (told !== late) return told;
     const current = await this.#dependencies.schedules.get(stored.reference);
     const isTakenAway = current?.dueAt !== stored.dueAt;
-    if (!isTakenAway && !isTerminalSchedule(current.state)) {
-      if (cause === undefined) throw new DefinitionScheduleUnansweredError(current);
-      throw this.#callFailures.get(cause) === true ? new DefinitionScheduleUnansweredError(current, { cause }) : cause;
-    }
+    if (!isTakenAway && !isTerminalSchedule(current.state)) throw new DefinitionScheduleUnansweredError(current, cause === undefined ? {} : { cause });
     if (cause !== undefined) this.#reportFailure(cause);
     if (isTakenAway) throw new ScheduleRemovedError(stored.reference);
     return tell(current);
@@ -228,6 +226,8 @@ export class DefinitionScheduleService {
     try {
       return await unlessRemoved(this.#toldInTime(record));
     } catch (error: unknown) {
+      // Who only reads gave no wish that could be told as stored, so a failure that no waiting ends is told as that.
+      if (error instanceof DefinitionScheduleUnansweredError && error.cause instanceof Error && this.#callFailures.get(error.cause) === false) throw error.cause;
       if (!(error instanceof DefinitionScheduleNotInForceError)) throw error;
       return projectDefinitionScheduleNotInForce(error);
     }

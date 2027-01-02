@@ -283,15 +283,20 @@ test("a cancellation whose planned start is taken away while it waits for the en
   assert.equal(await fixture.service.delete(reference()), null);
 });
 
-test("a fault of the program and credentials that the engine refuses are not told as an engine that does not answer", async () => {
+test("a fault of the program and credentials that the engine refuses are told as such, except of a wish that is stored, which is told as stored", async () => {
   for (const fault of [new TypeError("a fault"), Object.assign(new Error("refused"), { code: 16, details: "unauthorized", metadata: {} })]) {
     const isFault = (error: unknown): boolean => error === fault;
+    const isStored = (state: DefinitionScheduleState) => (error: unknown): boolean =>
+      error instanceof DefinitionScheduleUnansweredError && error.record?.state === state && error.cause === fault;
     const fixture = createFixture();
     fixture.host.occurrencesOnce = async () => { throw fault; };
     await assert.rejects(fixture.service.put({ ...reference(), dueAt }), isFault);
     fixture.host.createOrCompare = async () => { throw fault; };
-    await assert.rejects(fixture.service.put({ ...reference(), dueAt }), isFault);
+    await assert.rejects(fixture.service.put({ ...reference(), dueAt }), isStored(DefinitionScheduleState.CreatingHost));
     await assert.rejects(fixture.service.get(reference()), isFault);
+    await assert.rejects(fixture.service.list(reference()), isFault);
+    fixture.host.hold = async () => { throw fault; };
+    await assert.rejects(fixture.service.delete(reference()), isStored(DefinitionScheduleState.Cancelling));
   }
 });
 
