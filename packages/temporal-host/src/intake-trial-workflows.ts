@@ -95,15 +95,18 @@ export async function runTrialFeeds(args: FeedArgs): Promise<number> {
   return puts;
 }
 
-/** Keeps the thread of the Workflows busy for one piece of work, and again `pauseMs` after it, as the rebuild of another Workflow does; a Run that is read again does no work twice. */
-export async function runTrialFills({ rounds, pauseMs }: { readonly rounds: number; readonly pauseMs: number }): Promise<void> {
-  let isOver = false;
+/** Keeps the thread of the Workflows busy for one piece of work at each Signal, as the rebuild of another Workflow does; several that come together are one. A Run that is read again does no work twice. */
+export async function runTrialFills({ rounds }: { readonly rounds: number }): Promise<void> {
+  let [isDue, isOver] = [false, false];
+  setHandler(trialNumberSignal, () => { isDue = true; });
   setHandler(trialGoSignal, () => { isOver = true; });
-  for (let turn = 0; turn < 60; turn += 1) {
-    if (await condition(() => isOver, pauseMs)) return;
+  for (let turn = 0; turn < 100; turn += 1) {
+    await condition(() => isDue || isOver);
+    if (isOver) return;
+    isDue = false;
     if (!workflowInfo().unsafe.isReplaying && worked(rounds) < 0) return;
   }
-  await continueAsNew<typeof runTrialFills>({ rounds, pauseMs });
+  await continueAsNew<typeof runTrialFills>({ rounds });
 }
 /** Work that no compiler leaves out. */
 export function worked(rounds: number): number {

@@ -52,16 +52,46 @@ export function partPhase(runs: readonly Run[], gaps: readonly Gap[], runEvents:
 }
 
 /** The Worker of the parts while it was filled: each of the last two readings before the measured time, the measured time itself, and how full the machine was then. */
-export interface Filled { readonly before: readonly number[]; readonly during: number; readonly processors: number; readonly machinePercent: number }
+export interface Filled { readonly before: readonly number[]; readonly during: number; readonly processors: number; readonly machinePercent: number; /** The last readings of the filling, where no two in a row were in the window. */ readonly last?: readonly number[] }
 export const fullLimits = { from: 80, to: 90, duringTo: 92, machine: 75, changes: 20, entries: 0.9 } as const;
 /** Whether the Worker really was full and had a whole processor for itself: at three quarters of four processors one is always free for it. */
-export function whyNotFull({ before, during, processors, machinePercent }: Filled): readonly string[] {
+export function whyNotFull({ before, during, processors, machinePercent, last = [] }: Filled): readonly string[] {
   return [
-    ...(before.length < 2 || before.some((percent) => !(percent >= fullLimits.from && percent <= fullLimits.to)) ? [`before the measurement the Worker was at ${before.map(String).join(" and ")} %`] : []),
+    ...(before.length === 0 ? [`before the measurement the Worker was never at ${String(fullLimits.from)} to ${String(fullLimits.to)} % twice in a row; last it was at ${last.join(", ")} %`]
+      : before.length < 2 || before.some((percent) => !(percent >= fullLimits.from && percent <= fullLimits.to)) ? [`before the measurement the Worker was at ${before.map(String).join(" and ")} %`] : []),
     ...(!(during >= fullLimits.from && during <= fullLimits.duringTo) ? [`in the measured time it was at ${String(during)} %`] : []),
     ...(processors !== 1 ? [`it may use ${String(processors)} processors`] : []),
     ...(!(machinePercent <= fullLimits.machine) ? [`the machine was ${String(machinePercent)} % full`] : []),
   ];
+}
+/** The pieces of ballast a second, at most: enough even where one costs 15 ms of a processor and not its 40. */
+const mostPieces = 60;
+const aim = (fullLimits.from + fullLimits.to) / 2;
+/** Steers the filling by what it gains: each reading tells what a piece costs, and the next rate follows from that, by half more or a third less at most. */
+export async function fillUntil(worker: { readonly read: () => Promise<number>; readonly set: (perSecond: number) => void }, base: number, isOver: (readings: number) => boolean): Promise<{ readonly proof: readonly number[]; readonly read: readonly number[]; readonly rate: number }> {
+  let rate = Math.max(1, (aim - base) / 5);
+  worker.set(rate);
+  const read: number[] = [];
+  let isSame = false;
+  while (!isOver(read.length)) {
+    const percent = await worker.read();
+    read.push(percent);
+    if (percent >= fullLimits.from && percent <= fullLimits.to) {
+      if (isSame) return { proof: read.slice(-2), read, rate };
+      isSame = true;
+      continue;
+    }
+    isSame = false;
+    const costs = Math.max(1, (percent - base) / rate);
+    rate = Math.min(mostPieces, Math.max(rate / 1.5, Math.min(rate * 1.5, (aim - base) / costs)));
+    worker.set(rate);
+  }
+  return { proof: [], read, rate };
+}
+/** The next rate while it is measured: a tenth of the one that was proven, and never further from that than a quarter. */
+export function heldRate(proven: number, rate: number, percent: number): number {
+  if (percent >= aim - 3 && percent <= aim + 3) return rate;
+  return Math.min(1.25 * proven, Math.max(0.75 * proven, rate + (percent > aim ? -0.1 : 0.1) * proven));
 }
 export interface Kept { readonly wordless: number; readonly holds: number | null; readonly shouldHold: number }
 /** The part, by the table of the probe. */

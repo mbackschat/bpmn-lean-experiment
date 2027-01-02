@@ -5,7 +5,7 @@
  * Two Workers with a whole processor each, one for the instances and one for parts, keys, commands and rooms; 120 instances a minute with one Message
  * each, and one part with ten entries a second, all sent from Workflows. Never merged.
  */
-import { Ballast, Entries, eventsOf, fact, proves, readNow, resultLine, runs } from "./intake-entries.ts";
+import { Ballast, Entries, each, eventsOf, fact, proves, readNow, resultLine, runs } from "./intake-entries.ts";
 import { fullLimits, fullWord, messagesWord, partPhase, type Filled } from "./full-rows.ts";
 import { foundNobody } from "./intake-service.ts";
 import { messageTimes } from "./intake-judgement.ts";
@@ -41,13 +41,21 @@ async function fullOf(name: string, { warmS, emptyS, proofS, fullS, afterS }: La
 
     const ballast = new Ballast(world);
     reading(`${name}: rounds of work in a piece of 40 ms`, String(ballast.rounds));
-    await ballast.become(Math.round((85 - partsPercent(before)) / 4.4));
-    await sleep(5_000);
-    const proof = await ballast.until(fullLimits.from, fullLimits.to, proofS);
-    reading(`${name}: PROOF THAT THE WORKER IS FULL AND HAS A PROCESSOR OF ITS OWN`, { percentTwice: proof, pieces: ballast.count, processors });
-    const full = await spanOf(`${name}, full`, world, current, fullS);
-    const pieces = ballast.count;
-    await ballast.become(0);
+    await ballast.begin();
+    const { proof, read: filling, rate } = await ballast.fill(partsPercent(before), proofS);
+    reading(`${name}: PROOF THAT THE WORKER IS FULL AND HAS A PROCESSOR OF ITS OWN`, { percentTwice: proof, read: filling, piecesASecond: rounded(rate, 1), processors });
+    // Held there by the measured use while it is measured; by how much the filling had to give way is told.
+    let isMeasured = false;
+    const holding = ballast.hold(() => isMeasured);
+    // It is waited for below; a reading that fails before that must not end the program.
+    holding.catch(() => undefined);
+    const sentBefore = ballast.sent;
+    const full = await spanOf(`${name}, full`, world, current, fullS).finally(() => { isMeasured = true; });
+    const pieces = ballast.sent - sentBefore;
+    ballast.rest();
+    const held = await holding;
+    const took = (await each(ballast.ids.slice(0, 3), 3, async (id) => (await readNow(world, id)).runs.flatMap(({ tasks }) => tasks))).flat().filter(({ startedMs, endMs }) => startedMs !== null && endMs !== null && startedMs >= full.fromMs && endMs < full.toMs).map(({ startedMs, endMs }) => endMs! - startedMs!);
+    await ballast.end();
     await sleep(20_000);
     const after = await spanOf(`${name}, after`, world, current, afterS);
     isOver = true;
@@ -59,12 +67,12 @@ async function fullOf(name: string, { warmS, emptyS, proofS, fullS, afterS }: La
     const runEvents = input == null ? null : (JSON.parse(Buffer.from(input).toString("utf8")) as { readonly limits: { readonly runEvents?: number } }).limits.runEvents ?? null;
     const phases = [before, full, after].map(({ fromMs, toMs }) => partPhase(all, gaps, runEvents ?? 250, putMs, heard, fromMs, toMs));
     const [partBefore, part, partAfter] = phases;
-    const filled: Filled = { before: proof, during: rounded(partsPercent(full), 1), processors, machinePercent: full.told.use.machinePercent };
+    const filled: Filled = { before: proof, during: rounded(partsPercent(full), 1), processors, machinePercent: full.told.use.machinePercent, last: filling.slice(-3) };
     const minutes = (full.toMs - full.fromMs) / 60_000;
     const words = fullWord(part!, perSecond * minutes * 60, filled, kept);
     const messages = messagesWord({ n: full.messages.length, p95Ms: spread(full.messages).p95Ms, lost: full.told.window.lost, foundNobody: foundNobody(current), finishedAMinute: full.told.window.finishedPerMinute }, perMinute, minutes, filled);
     const row = {
-      part: words, messages, filled, pieces, kept, givenUpByTheServer: givenUp, runEvents, partBefore, partFull: part, partAfter,
+      part: words, messages, filled, filling: { read: filling, provenPiecesASecond: rounded(rate, 1), heldAt: held.read, piecesASecondFromTo: held.rates, pieces, unsent: ballast.unsent, taskOfAPieceMs: spread(took) }, kept, givenUpByTheServer: givenUp, runEvents, partBefore, partFull: part, partAfter,
       messagesMs: [before, full, after].map((span) => spread(span.messages)), finishedAMinute: [before, full, after].map(({ told }) => told.window.finishedPerMinute),
       workersPercent: [before, full, after].map(({ told }) => told.use.workersOfTheirSharePercent), heldBackS: full.told.use.parts.map(({ name: of, heldBackS }) => [of, heldBackS]), processors: full.told.use.parts.map(({ name: of, processors: used }) => [of, used]), machinePercent: [before, full, after].map(({ told }) => told.use.machinePercent),
     };
@@ -92,7 +100,8 @@ async function small(): Promise<void> {
     fact("percent of its processor in the measured time", row.filled.during, (value) => value >= fullLimits.from && value <= fullLimits.duringTo);
     fact("processors that the parts' Worker may use", row.filled.processors, (value) => value === 1);
     fact("percent of the machine", row.filled.machinePercent, (value) => value > 0 && value <= fullLimits.machine);
-    fact("pieces of ballast", row.pieces);
+    fact("pieces of ballast", row.filling.pieces);
+    fact("pieces that could not be sent", row.filling.unsent, (value) => value <= row.filling.pieces / 20);
     fact("Events at which a Run ends", row.runEvents, (value) => value === 250);
     fact("entries with their word in the full minute", row.partFull?.entries, (value) => value >= 400);
     fact("changes of Run in it", row.partFull?.changes);

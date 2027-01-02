@@ -169,6 +169,23 @@ export async function sampled(names: readonly string[]): Promise<Sample> {
   return { atMs: Date.now(), used, machine: { busy, disk, all: busy + idle + disk }, loop: performance.eventLoopUtilization(), ownS: (own.user + own.system) / 1_000_000 };
 }
 
+/** The processor time of each thread of a container so far, by its number and name; empty where the system does not tell. */
+export async function threadsOf(name: string): Promise<ReadonlyMap<string, number>> {
+  try {
+    const ids = (await readFile(`${await groupOf(name)}/cgroup.threads`, "utf8")).trim().split("\n");
+    // The time of a thread alone stands under `task`; a hundredth of a second is the kernel's unit.
+    return new Map((await Promise.all(ids.map(async (id) => {
+      const stat = await readFile(`/proc/${id}/task/${id}/stat`, "utf8").catch(() => null);
+      if (stat === null) return [];
+      const [named, rest] = [stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")), stat.slice(stat.lastIndexOf(")") + 2).split(" ")];
+      return [[`${named} ${id}`, (Number(rest[11]) + Number(rest[12])) / 100] as const];
+    }))).flat());
+  } catch { return new Map(); }
+}
+/** The three that used most of `seconds`, in percent of a processor: where the first is near 100 the Workflows' own thread is full, whatever the Worker may use. */
+export const busiest = (from: ReadonlyMap<string, number>, to: ReadonlyMap<string, number>, seconds: number): readonly (readonly [string, number])[] =>
+  [...to].map(([name, s]) => [name, Math.round((s - (from.get(name) ?? 0)) / seconds * 100)] as const).sort(([, left], [, right]) => right - left).slice(0, 3);
+
 const percent = (value: number): number => Math.round(value * 1_000) / 10;
 
 /** How many processors a running container may use, by its control group. */

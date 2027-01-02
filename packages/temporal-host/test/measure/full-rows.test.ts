@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fullWord, heardOf, killedWord, messagesWord, mostWithin, nameWord, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
+import { fillUntil, fullWord, heardOf, heldRate, killedWord, messagesWord, mostWithin, nameWord, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
 import { gapsOf, runOf } from "./task-rows.ts";
 
 const data = (value: unknown) => ({ payloads: [{ data: new TextEncoder().encode(JSON.stringify(value)) }] });
@@ -9,6 +9,39 @@ const at = (ms: number) => ({ seconds: Math.floor(ms / 1_000), nanos: ms % 1_000
 
 const phase: PartPhase = { longestMs: 4_900, lostTasks: 0, attemptsWithoutEvents: 0, changes: 50, refusedChanges: 5, mostEvents: 300, entries: 6_000, wordMedianMs: 100, wordP95Ms: 1_900, wordMaxMs: 4_900 };
 const filled: Filled = { before: [81, 89], during: 86, processors: 1, machinePercent: 62 };
+test("where the Worker was never full twice in a row, the word says what was read", () => {
+  assert.equal(fullWord(phase, 6_000, { ...filled, before: [], last: [71, 72, 71] }, kept).why[0], "before the measurement the Worker was never at 80 to 90 % twice in a row; last it was at 71, 72, 71 %");
+});
+/** A Worker that is at `base` and gains `slope` for each piece a second, up to `most`. */
+const workerOf = (base: number, slope: number, most = 100) => { const its = { rate: 0, sets: 0 }; return { its, set: (rate: number) => { its.rate = rate; its.sets += 1; }, read: async () => Math.min(most, base + slope * its.rate) }; };
+test("the filling reaches 80 to 90 % whatever a piece costs, and says so of two readings without a change between them", async () => {
+  for (const base of [5, 17, 30]) for (const slope of [1.5, 2.4, 4, 7]) {
+    const worker = workerOf(base, slope);
+    const { proof, read, rate } = await fillUntil(worker, base, (readings) => readings >= 12);
+    assert.equal(proof.length, 2, `${String(base)} ${String(slope)}: ${read.join(" ")}`);
+    assert.ok(proof.every((percent) => percent >= 80 && percent <= 90) && rate === worker.its.rate);
+    assert.ok(read.every((percent) => percent <= 100) && read.length <= 8, read.join(" "));
+  }
+});
+test("a Worker that gets no fuller is no proof, and the filling stays below its most", async () => {
+  const worker = workerOf(17, 2.4, 71);
+  const { proof, read, rate } = await fillUntil(worker, 17, (readings) => readings >= 12);
+  assert.deepEqual([proof, read.length, rate <= 60], [[], 12, true]);
+});
+test("one reading in the window between two outside is no proof", async () => {
+  const told = [85, 95, 85, 78, 85, 84];
+  const { proof, read } = await fillUntil({ read: async () => told.shift()!, set: () => undefined }, 17, (readings) => readings >= 6);
+  assert.deepEqual([proof, read.length], [[85, 84], 6]);
+});
+test("while it is measured the filling gives way by a tenth at a time and never by more than a quarter, so it can not hide that the Worker fills itself", () => {
+  assert.equal(heldRate(20, 20, 85), 20);
+  assert.deepEqual([heldRate(20, 20, 93), heldRate(20, 20, 75)], [18, 22]);
+  let rate = 20;
+  for (let time = 0; time < 10; time += 1) rate = heldRate(20, rate, 99);
+  assert.equal(rate, 15);
+  for (let time = 0; time < 20; time += 1) rate = heldRate(20, rate, 50);
+  assert.equal(rate, 25);
+});
 const kept: Kept = { wordless: 0, holds: 120, shouldHold: 120 };
 test("each limit of the table refutes alone, and a Worker that is not full, or has no processor of its own, says nothing", () => {
   const word = (more: Partial<PartPhase> = {}, its: Partial<Filled> = {}, left: Partial<Kept> = {}) => fullWord({ ...phase, ...more }, 6_000, { ...filled, ...its }, { ...kept, ...left }).word;

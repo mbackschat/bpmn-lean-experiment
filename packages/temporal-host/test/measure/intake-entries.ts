@@ -1,12 +1,12 @@
 /** What the trials of version 7 share: facts that hold long jobs back, the Runs of a part, its senders as Workflows, and the ballast that fills a Worker. Never merged. */
 import type { WorkflowHandle } from "@temporalio/client";
 
-import { heardOf, sentOf, type Kept } from "./full-rows.ts";
+import { fillUntil, heardOf, heldRate, sentOf, type Kept } from "./full-rows.ts";
 import { World, output, reading, rounded, setting } from "./intake-world.ts";
 import { gapsOf, runOf, type Gap, type Run } from "./task-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
 import { paid, publicationOf } from "./throughput-model.ts";
-import { namespace, useOf } from "./throughput-parts.ts";
+import { busiest, namespace, threadsOf, useOf } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const { entriesSignal, partId, standingQuery, trialGoSignal, trialNumberSignal } = await load("intake") as typeof import("../../src/intake.ts");
@@ -136,49 +136,82 @@ export async function silentOnes(world: World, count: number, isOver: () => bool
   })();
 }
 
-/** One piece of the ballast, in ms of a whole processor, and the pause behind it. */
-const [pieceMs, pauseMs] = [40, 960];
+/** One piece of the ballast, in ms of a whole processor. */
+const pieceMs = 40;
 /** So many rounds of `worked` take `pieceMs` on this machine. */
 function roundsOfAPiece(): number {
   const tried = 4_000_000;
   const times = Array.from({ length: 9 }, () => { const from = performance.now(); if (worked(tried) < 0) throw new Error("never"); return performance.now() - from; });
   return Math.round(tried * pieceMs / times.sort((left, right) => left - right)[4]!);
 }
-/** Work in the thread in which the parts' Worker runs its Workflows, in pieces, as a rebuild of others would fill it. */
+/** What was read while the filling was held: the readings of 15 s each, and the pieces a second from the least to the most. */
+export interface Held { readonly read: readonly number[]; readonly rates: readonly [least: number, most: number] }
+/**
+ * Work in the thread in which the parts' Worker runs its Workflows, in pieces, as a rebuild of others would fill it. A Signal brings each piece, evenly
+ * spaced. Pieces that waited for a Timer of their own came later the fuller the Worker was, and with 40 of them it stood at 71 % (run 53251191758).
+ * A piece that comes while the one before it waits at the same Workflow is dropped, so never more than twelve wait, half a second of work.
+ */
 export class Ballast {
   readonly #world: World;
   readonly #rounds = roundsOfAPiece();
-  readonly #ids: string[] = [];
-  #begun = 0;
+  #ids: readonly string[] = [];
+  #rate = 0;
+  #isOver = false;
+  sent = 0;
+  unsent = 0;
   constructor(world: World) { this.#world = world; }
-  get count(): number { return this.#ids.length; }
   get rounds(): number { return this.#rounds; }
-  async become(count: number): Promise<void> {
-    const { workflow } = this.#world.client;
-    while (this.#ids.length < count) {
-      const workflowId = `fills-${this.#world.name}-${String(this.#begun += 1)}`;
-      await workflow.start("runTrialFills", { workflowId, taskQueue: intakeQueue(this.#world.name), args: [{ rounds: this.#rounds, pauseMs }] });
-      this.#ids.push(workflowId);
-      // Not all at the same moment of each second.
-      await sleep(70);
-    }
-    while (this.#ids.length > count) await workflow.getHandle(this.#ids.pop()!).signal(trialGoSignal);
-  }
+  get ids(): readonly string[] { return this.#ids; }
+  get rate(): number { return this.#rate; }
 
-  /** Adds or takes away pieces until the last Worker was between `from` and `to` percent of a whole processor twice in a row without a change, and says what was read. */
-  async until(from: number, to: number, seconds: number): Promise<readonly number[]> {
-    const now = async (): Promise<number> => { const before = await this.#world.sample(); await sleep(15_000); return useOf(before, await this.#world.sample(), 1).workersOfTheirSharePercent.at(-1) ?? Number.NaN; };
-    const read: number[] = [];
-    for (const endMs = Date.now() + seconds * 1_000; Date.now() < endMs;) {
-      const percent = await now();
-      reading("the parts' Worker is being filled:", { pieces: this.count, percent: rounded(percent, 1) });
-      if (percent >= from && percent <= to) { read.push(rounded(percent, 1)); if (read.length >= 2) return read.slice(-2); continue; }
-      read.length = 0;
-      const steps = ((from + to) / 2 - percent) / (pieceMs / 10 * 1.1);
-      await this.become(Math.max(0, Math.min(40, this.count + (Math.abs(steps) < 1 ? Math.sign(steps) : Math.round(steps)))));
-      await sleep(3_000);
+  async begin(): Promise<void> {
+    const { workflow } = this.#world.client;
+    this.#ids = await each(Array.from({ length: 12 }, (_, at) => `fills-${this.#world.name}-${String(at)}`), 6, async (workflowId) => { await workflow.start("runTrialFills", { workflowId, taskQueue: intakeQueue(this.#world.name), args: [{ rounds: this.#rounds }] }); return workflowId; });
+    void (async () => {
+      const under = new Set<Promise<void>>();
+      for (let dueMs = Date.now(); !this.#isOver; await sleep(Math.max(0, dueMs - Date.now()))) {
+        if (this.#rate === 0) { dueMs = Date.now() + 100; continue; }
+        // What could not be sent in time is left out and not sent in a heap.
+        dueMs = Math.max(dueMs, Date.now() - 200) + 1_000 / this.#rate;
+        if (under.size >= 40) { this.unsent += 1; continue; }
+        const one: Promise<void> = workflow.getHandle(this.#ids[this.sent % this.#ids.length]!).signal(trialNumberSignal, 1).catch(() => { this.unsent += 1; }).finally(() => { under.delete(one); });
+        under.add(one);
+        this.sent += 1;
+      }
+    })();
+  }
+  #set(rate: number): void { this.#rate = rate; }
+
+  async #read(what: string): Promise<number> {
+    const [before, threads] = [await this.#world.sample(), await threadsOf(this.#world.workers.names.at(-1)!)];
+    await sleep(15_000);
+    const use = useOf(before, await this.#world.sample(), 1);
+    const percent = rounded(use.workersOfTheirSharePercent.at(-1) ?? Number.NaN, 1);
+    reading(`the parts' Worker ${what}:`, { piecesASecond: rounded(this.#rate, 1), percent, heldBackS: use.parts.at(-1)?.heldBackS, busiestThreads: busiest(threads, await threadsOf(this.#world.workers.names.at(-1)!), 15), machinePercent: use.machinePercent });
+    return percent;
+  }
+  /** Fills until the last Worker was in the window twice in a row without a change. */
+  async fill(base: number, seconds: number): ReturnType<typeof fillUntil> {
+    const endMs = Date.now() + seconds * 1_000;
+    return await fillUntil({ read: async () => { await sleep(3_000); return await this.#read("is being filled"); }, set: (rate) => { this.#set(rate); } }, base, () => Date.now() + 18_000 > endMs);
+  }
+  /** Holds the Worker there until `isOver` says so. */
+  async hold(isOver: () => boolean): Promise<Held> {
+    const [proven, read, rates] = [this.#rate, [] as number[], [this.#rate]];
+    while (!isOver()) {
+      const percent = await this.#read("is held full");
+      if (isOver()) break;
+      read.push(percent);
+      this.#set(heldRate(proven, this.#rate, percent));
+      rates.push(this.#rate);
     }
-    return read;
+    return { read, rates: [rounded(Math.min(...rates), 1), rounded(Math.max(...rates), 1)] };
+  }
+  /** No further piece comes. */
+  rest(): void { this.#set(0); }
+  async end(): Promise<void> {
+    this.#isOver = true;
+    await each(this.#ids, 6, async (id) => { await this.#world.client.workflow.getHandle(id).signal(trialGoSignal).catch(() => undefined); });
   }
 }
 
