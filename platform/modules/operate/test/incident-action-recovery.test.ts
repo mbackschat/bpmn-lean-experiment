@@ -188,10 +188,10 @@ test("only the lease that moved an action from reserved may take a refusal for i
   }
 });
 
-test("recovery tells a refused Cancel of an incident as refused where the instance runs on, and waits for that answer no longer than its attempt", async (context) => {
+test("recovery tells a refused Cancel of an incident as refused where the instance runs on, and waits for that answer no longer than its attempt and then asks again in a later one", async (context) => {
   for (const [what, look, stored] of [
     ["the instance runs without the incident", undefined, "rejected"],
-    ["the instance does not say", () => { setImmediate(() => context.mock.timers.tick(750)); return new Promise(() => undefined); }, "outcomeUnknown"],
+    ["the instance does not say", () => { setImmediate(() => context.mock.timers.tick(750)); return new Promise(() => undefined); }, "indeterminate"],
   ] as const) await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
     const retry = incidentBinding("cancel-beside-a-retry");
@@ -209,7 +209,8 @@ test("recovery tells a refused Cancel of an incident as refused where the instan
     await submission.apply(unusedSession);
     const outcome = await submission.continue();
     context.mock.timers.reset();
-    if (outcome.kind !== "complete") assert.fail(`${what}: ${outcome.kind}`);
+    if (outcome.kind === "submission") assert.fail(what);
+    assert.deepEqual([outcome.kind, outcome.cause === null], stored === "indeterminate" ? ["undecided", false] : ["complete", true], what);
     await outcome.apply(unusedSession);
     assert.equal((await incidents.get(binding.actionId))?.state, stored, what);
   });
