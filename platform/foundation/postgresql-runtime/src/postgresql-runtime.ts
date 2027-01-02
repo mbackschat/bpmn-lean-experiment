@@ -66,7 +66,6 @@ type PoolClientLike = Readonly<{
 }>;
 
 export type PostgresqlPoolLike = Readonly<{
-  query: (text: string, values?: unknown[]) => Promise<DriverQueryResult>;
   connect: () => Promise<PoolClientLike>;
   end: () => Promise<void>;
 }>;
@@ -116,7 +115,9 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   async query<Row extends PostgresqlRow = PostgresqlRow>(
     query: PostgresqlQuery,
   ): Promise<PostgresqlQueryResult<Row>> {
-    return await executeQuery<Row>(this.#pool, query);
+    // The pool's own query throws the connection away with every statement that PostgreSQL refuses, and whoever looks for damaged entries meets
+    // hundreds of refusals: 811 took 6 seconds, each on a new connection (hosted, PostgreSQL 18.4, 2027-01-01).
+    return await this.withDedicatedSession(async (session) => await session.query<Row>(query));
   }
 
   async transaction<Result>(
@@ -165,7 +166,7 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
           try {
             return await executeQuery<Row>(client, query);
           } catch (error: unknown) {
-            if (sqlStateOf(error) === null) cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
+            if (!isConnectionKept(error)) cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
             throw error;
           }
         },
@@ -205,8 +206,14 @@ export function sqlStateOf(error: unknown): string | null {
   return typeof code === "string" && /^(?=.*[0-9])[0-9A-Z]{5}$/u.test(code) ? code : null;
 }
 
+/** Whether PostgreSQL only refused the statement. Without its answer, or where it ends the connection with it (57P, 25P03, 25P04), the next one would fail as well. */
+function isConnectionKept(error: unknown): boolean {
+  const state = sqlStateOf(error);
+  return state !== null && !/^(?:08|57P|25P0[34])/u.test(state);
+}
+
 async function executeQuery<Row extends PostgresqlRow>(
-  executor: Pick<PostgresqlPoolLike, "query">,
+  executor: Pick<PoolClientLike, "query">,
   query: PostgresqlQuery,
 ): Promise<PostgresqlQueryResult<Row>> {
   const result = await executor.query(query.text, [...(query.values ?? [])]);
