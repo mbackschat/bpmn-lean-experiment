@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 
-import { maximumCountedHistories, maximumNamedDeletionVersions, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { deletionSoonDays, maximumCountedHistories, maximumNamedDeletionVersions, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import type { PublicStayingInstances } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { anyKeySql } from "@bpmn-lean/platform-recovery-runtime";
@@ -21,10 +22,11 @@ const countEveryMs = 600_000;
 /** How many instances get their time in one statement, each of which writes a row with its entries in every index. */
 const datedAtOnce = 1_000;
 
-/** How far ahead `dueSoon` looks. */
-const soonDays = 30;
-
-const undatedSql = `SELECT process_instance_id FROM ${processes} WHERE counted AND ended_at_epoch_ms IS NULL AND ${anyKeySql("process_instance_id")}`;
+/**
+ * The range is true of every instance and leads PostgreSQL to the index of these alone, for the reason of `anyKeySql`. In the order in which they
+ * began, neighbours are written together, and the log of the database has each page once and not again for each of its rows.
+ */
+const undatedSql = `SELECT ordinal FROM ${processes} WHERE counted AND ended_at_epoch_ms IS NULL AND ordinal BETWEEN (SELECT 0::bigint) AND (SELECT 9007199254740991::bigint)`;
 
 /** Finds a row while an ended instance has no time of its end, or the last count is old or was made for another setting. */
 export const historyDeletionDueSql = `
@@ -64,14 +66,15 @@ export class PostgresqlHistoryDeletionRepository implements HistoryDeletionRepos
   async counted(): Promise<HistoryDeletionCount | null> {
     const { rows: [row] } = await this.runtime.query({
       text: `
-        SELECT counted_at_epoch_ms::text, revision::text, due::text, due_soon::text, not_understood::text, not_understood_versions_json, not_read::text, not_whole::text
+        SELECT counted_at_epoch_ms::text, revision::text, due::text, due_soon::text, without_days::text,
+          not_understood::text, not_understood_versions_json, not_read::text, not_read_versions_json, not_whole::text
         FROM ${countTable}
       `,
     });
     return row === undefined ? null : {
-      countedAtEpochMs: whole(row.counted_at_epoch_ms), revision: whole(row.revision), due: whole(row.due), dueSoon: whole(row.due_soon),
+      countedAtEpochMs: whole(row.counted_at_epoch_ms), revision: whole(row.revision), due: whole(row.due), dueSoon: whole(row.due_soon), withoutDays: whole(row.without_days),
       notUnderstood: { instances: whole(row.not_understood), versions: readVersions(row.not_understood_versions_json) },
-      notRead: whole(row.not_read), notWhole: whole(row.not_whole),
+      notRead: { instances: whole(row.not_read), versions: readVersions(row.not_read_versions_json) }, notWhole: whole(row.not_whole),
     };
   }
 }
@@ -94,8 +97,8 @@ export class PostgresqlHistoryDeletionStep {
   async #date(): Promise<boolean> {
     const { rows: [row] } = await this.runtime.query({
       text: `
-        WITH undated AS MATERIALIZED (${undatedSql} ORDER BY process_instance_id LIMIT ${String(datedAtOnce)} FOR UPDATE SKIP LOCKED), dated AS (
-          UPDATE ${processes} AS process SET ended_at_epoch_ms = ${nowSql} FROM undated WHERE process.process_instance_id = undated.process_instance_id
+        WITH undated AS MATERIALIZED (${undatedSql} ORDER BY ordinal LIMIT ${String(datedAtOnce)} FOR UPDATE SKIP LOCKED), dated AS (
+          UPDATE ${processes} AS process SET ended_at_epoch_ms = ${nowSql} FROM undated WHERE process.ordinal = undated.ordinal
         )
         SELECT EXISTS (${undatedSql}) AS any_undated
       `,
@@ -108,14 +111,17 @@ export class PostgresqlHistoryDeletionStep {
     if (row === undefined) throw new Error("the ended instances have no count");
     return {
       text: `
-        INSERT INTO ${countTable} AS stored (counted_at_epoch_ms, revision, due, due_soon, not_understood, not_understood_versions_json, not_read, not_whole)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO ${countTable} AS stored (counted_at_epoch_ms, revision, due, due_soon, without_days, not_understood, not_understood_versions_json, not_read, not_read_versions_json, not_whole)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (singleton) DO UPDATE SET
-          counted_at_epoch_ms = excluded.counted_at_epoch_ms, revision = excluded.revision, due = excluded.due, due_soon = excluded.due_soon,
+          counted_at_epoch_ms = excluded.counted_at_epoch_ms, revision = excluded.revision, due = excluded.due, due_soon = excluded.due_soon, without_days = excluded.without_days,
           not_understood = excluded.not_understood, not_understood_versions_json = excluded.not_understood_versions_json,
-          not_read = excluded.not_read, not_whole = excluded.not_whole
+          not_read = excluded.not_read, not_read_versions_json = excluded.not_read_versions_json, not_whole = excluded.not_whole
       `,
-      values: [row.counted_at, row.revision, row.due, row.due_soon, row.not_understood, JSON.stringify(namedVersions(row.not_understood_versions)), row.not_read, row.not_whole],
+      values: [
+        row.counted_at, row.revision, row.due, row.due_soon, row.without_days, row.not_understood, JSON.stringify(namedVersions(row.not_understood_versions)),
+        row.not_read, JSON.stringify(namedVersions(row.not_read_versions)), row.not_whole,
+      ],
     };
   }
 }
@@ -132,6 +138,14 @@ const endedSql = (of: string, range = ""): string => `(
     WHERE ${of} LIMIT ${String(maximumCountedHistories)}
   ) AS counted
 )::text`;
+
+/** The first versions of a kind, each as the bytes of its Process and its number. */
+const namedSql = (kind: "notUnderstood" | "notRead"): string => `COALESCE((
+  SELECT jsonb_agg(jsonb_build_array(encode(named.process_id, 'hex'), named.definition_version::text) ORDER BY named.process_id, named.definition_version)
+  FROM (
+    SELECT process_id, definition_version FROM version WHERE kind = '${kind}' ORDER BY process_id, definition_version LIMIT ${String(maximumNamedDeletionVersions)}
+  ) AS named
+), '[]'::jsonb)`;
 
 /**
  * All numbers of a count. The versions are found by one step through the index from each to the next, whatever the number of their instances, and
@@ -166,18 +180,15 @@ export const historyDeletionCountSql = `
   )
   SELECT setting.now::text AS counted_at, COALESCE(setting.revision, 0)::text AS revision,
     ${endedSql("version.due_until IS NOT NULL", "AND process.ended_at_epoch_ms <= version.due_until")} AS due,
-    ${endedSql("version.due_until IS NOT NULL", `AND process.ended_at_epoch_ms > version.due_until AND process.ended_at_epoch_ms <= version.due_until + ${String(soonDays * dayMs)}`)} AS due_soon,
+    ${endedSql("version.due_until IS NOT NULL", `AND process.ended_at_epoch_ms > version.due_until AND process.ended_at_epoch_ms <= version.due_until + ${String(deletionSoonDays * dayMs)}`)} AS due_soon,
+    ${endedSql("version.kind = 'none' AND version.due_until IS NULL")} AS without_days,
     ${endedSql("version.kind = 'notUnderstood'")} AS not_understood,
     ${endedSql("version.kind = 'notRead'")} AS not_read,
     (SELECT count(*) FROM (
       SELECT 1 FROM ${processes} WHERE NOT counted AND observation = 'closed' AND ${anyKeySql("process_instance_id")} LIMIT ${String(maximumCountedHistories)}
     ) AS unsettled)::text AS not_whole,
-    COALESCE((
-      SELECT jsonb_agg(jsonb_build_array(encode(named.process_id, 'hex'), named.definition_version::text) ORDER BY named.process_id, named.definition_version)
-      FROM (
-        SELECT process_id, definition_version FROM version WHERE kind = 'notUnderstood' ORDER BY process_id, definition_version LIMIT ${String(maximumNamedDeletionVersions)}
-      ) AS named
-    ), '[]'::jsonb) AS not_understood_versions
+    ${namedSql("notUnderstood")} AS not_understood_versions,
+    ${namedSql("notRead")} AS not_read_versions
   FROM setting
 `;
 
@@ -192,8 +203,8 @@ function namedVersions(found: unknown): readonly (readonly [string, number])[] {
   });
 }
 
-function readVersions(encoded: unknown): HistoryDeletionCount["notUnderstood"]["versions"] {
-  const versions = parseStoredJson(encoded, "the stored versions whose days were not understood");
+function readVersions(encoded: unknown): PublicStayingInstances["versions"] {
+  const versions = parseStoredJson(encoded, "the stored versions whose instances stay");
   if (!Array.isArray(versions)) throw damaged();
   return versions.map((version: unknown) => {
     if (!Array.isArray(version) || typeof version[0] !== "string") throw damaged();

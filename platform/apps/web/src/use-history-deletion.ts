@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from "react";
 
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { letsMoreGo, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type { HistoryDeletionWish, PublicHistoryDeletion } from "@bpmn-lean/platform-contracts";
 
-import { letsMoreGo, wishNow } from "./history-deletion-texts.ts";
+import { wishNow } from "./history-deletion-texts.ts";
 import type { HistoryDeletionSetting } from "./history-deletion-texts.ts";
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";

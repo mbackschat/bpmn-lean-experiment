@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
-import { countTexts, countedText, deletionQuestion, letsMoreGo, typedDays } from "../src/history-deletion-texts.ts";
+import { countTexts, countedText, deletionQuestion, typedDays } from "../src/history-deletion-texts.ts";
 import type { HistoryDeletionSetting } from "../src/history-deletion-texts.ts";
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { useHistoryDeletionChanges } from "../src/use-history-deletion.ts";
@@ -21,8 +21,8 @@ const now = Date.parse("2027-01-02T10:00:00.000Z");
 const at = new Date(now).toISOString();
 const off: PublicHistoryDeletionChange = { revision: 1, actorId: "anna", changedAt: at, isOn: false, defaultDays: null, deletesFrom: null };
 const on: PublicHistoryDeletionChange = { ...off, revision: 2, isOn: true, defaultDays: 90, deletesFrom: "2027-01-03T10:00:00.000Z" };
-const nothing: PublicHistoryDeletionCount = { countedAt: at, revision: 0, due: 0, dueSoon: 0, notUnderstood: { instances: 0, versions: [] }, notRead: 0, notWhole: 0 };
-const some: PublicHistoryDeletionCount = { ...nothing, due: 8_400, dueSoon: 3_100, notUnderstood: { instances: 120, versions: [{ processId: "Order", version: 4 }] }, notRead: 7, notWhole: 1 };
+const nothing: PublicHistoryDeletionCount = { countedAt: at, revision: 0, due: 0, dueSoon: 0, withoutDays: 0, notUnderstood: { instances: 0, versions: [] }, notRead: { instances: 0, versions: [] }, notWhole: 0 };
+const some: PublicHistoryDeletionCount = { ...nothing, due: 8_400, dueSoon: 3_100, withoutDays: 12, notUnderstood: { instances: 120, versions: [{ processId: "Order", version: 4 }] }, notRead: { instances: 7, versions: [{ processId: "Bill", version: 1 }, { processId: "Bill", version: 2 }] }, notWhole: 1 };
 const idle: HistoryDeletionChanges = { busy: false, notice: null, asked: null, want: () => undefined, answer: () => undefined };
 const setting = (over: Partial<HistoryDeletionSetting> = {}): HistoryDeletionSetting => ({ canBeTurnedOn: false, changes: [], counted: some, ...over });
 const render = (view: HistoryDeletionView, changes: HistoryDeletionChanges = idle): string => renderToStaticMarkup(createElement(HistoryDeletionSection, { view, changes })).replaceAll("<!-- -->", "");
@@ -33,8 +33,8 @@ test("the page tells how many ended instances would go, which ones stay and why,
   const html = shown();
   for (const text of [
     "Deletion is off. The platform keeps every ended instance", "8,400 ended instances are past their days. Deletion is off, so they stay. In CIB Seven’s Tomcat and WildFly packages a nightly run would have deleted them",
-    "3,100 more are past their days within 30 days.", "120 ended instances stay because the days of their version were not understood: Order version 4. Deploy the model anew",
-    "7 ended instances stay because the platform has not read the file of their version", "1 ended instance stays because its history is not read whole, so the platform does not know when it ended. Those that ended a moment ago are among them.", "Counted at ", "counted anew about every ten minutes",
+    "3,100 more will be past their days within 30 days.", "12 ended instances stay because their model names no days and no default is set.", "120 ended instances stay because the days of their version were not understood: Order version 4. Deploy the model anew",
+    "7 ended instances stay because the platform has not read the file of their version for its days, or cannot read it: Bill version 1 and Bill version 2. A recovery Worker reads such files by itself, at the latest within about a day. If a version stays here, open its page", "1 ended instance stays because its history is not read whole, so the platform does not know when it ended. Those that ended a moment ago are among them. If this number stays, a history is damaged, or was not read to its end.", "Counted at ", "counted anew about every ten minutes",
     "Ended instances whose model names no days stay, because no default is set.",
   ]) assert.ok(html.includes(text), text);
   assert.deepEqual(countTexts(nothing, false), ["No ended instance is past its days."]);
@@ -45,7 +45,7 @@ test("an old count, and one for another setting, say so, and before the first on
   assert.match(countedText(nothing, 0, now + 1_900_000), /Check that a recovery Worker of the platform is running/u);
   assert.match(countedText(nothing, 1, now), /The setting has changed since/u);
   assert.doesNotMatch(countedText(nothing, 0, now), /changed since|Check that/u);
-  assert.match(shown({ counted: null }), /Nobody has counted the ended instances yet\./u);
+  assert.match(shown({ counted: null }), /Nobody has counted the ended instances yet\..*After an update .* can take an hour/u);
 });
 
 test("as long as no release deletes there is no button to turn deletion on, and the page says why", () => {
@@ -70,18 +70,20 @@ test("local mode shows nothing of it, and what could not be read is not told as 
 });
 
 test("the question says what people lose for good, how many that are by the last count, and how long there is to turn back", () => {
-  const { consequences } = deletionQuestion({ isOn: true, defaultDays: null }, some);
+  const { consequences } = deletionQuestion({ isOn: true, defaultDays: null }, setting());
   assert.match(consequences.join(" "), /In 24 hours .*model names no days stay.*8,400 ended instances would go then, and 3,100 more within 30 days.*gone for good.*find, open, export or count.*who did what.*Only a backup.*turn deletion off at once/su);
-  assert.match(deletionQuestion({ isOn: true, defaultDays: 0 }, null).consequences.join(" "), /goes as soon as it has ended.*not counted yet/su);
-  assert.match(deletionQuestion({ isOn: true, defaultDays: 1 }, { ...some, due: 10_000 }).consequences.join(" "), /goes 1 day after its end.*10,000 or more ended instances.*far more/su);
+  assert.match(deletionQuestion({ isOn: true, defaultDays: 0 }, setting({ counted: null })).consequences.join(" "), /goes as soon as it has ended.*not counted yet/su);
+  assert.match(deletionQuestion({ isOn: true, defaultDays: 1 }, setting({ counted: { ...some, due: 10_000 } })).consequences.join(" "), /goes 1 day after its end.*10,000 or more ended instances.*far more/su);
 });
 
-test("a person is asked exactly where more goes than before", () => {
-  const wish = (isOn: boolean, defaultDays: number | null): HistoryDeletionWish => ({ isOn, defaultDays });
-  for (const [before, next, expected] of [
-    [wish(false, null), wish(true, null), true], [wish(true, 90), wish(true, 30), true], [wish(true, null), wish(true, 3_650), true], [wish(true, 1), wish(true, 0), true],
-    [wish(true, 30), wish(true, 90), false], [wish(true, 30), wish(true, null), false], [wish(true, 30), wish(false, 0), false], [wish(false, 90), wish(false, 1), false],
-  ] as const) assert.equal(letsMoreGo(before, next), expected, JSON.stringify([before, next]));
+test("the question does not pass off the number of another default as that of the wished one", () => {
+  const asked = (defaultDays: number | null, revision: number, changes: readonly PublicHistoryDeletionChange[]) => deletionQuestion({ isOn: true, defaultDays }, { changes, counted: { ...some, revision } }).consequences.join(" ");
+  const other = /counted (.+?), so with yours it can be far more\. To see the numbers for yours first/u;
+  assert.equal(other.exec(asked(3, 2, [on, off]))?.[1], "for a default of 90 days");
+  assert.equal(other.exec(asked(3, 0, []))?.[1], "without a default");
+  assert.equal(other.exec(asked(3, 1, [{ ...on, revision: 30 }]))?.[1], "for an earlier default");
+  for (const fewer of [asked(365, 2, [on, off]), asked(null, 2, [on, off])]) assert.match(fewer, /for a default of 90 days, so with yours it can be fewer\./u);
+  for (const same of [asked(90, 2, [on, off]), asked(null, 0, []), asked(null, 1, [on, off])]) assert.doesNotMatch(same, other);
 });
 
 test("a default is a whole number of days that a model can name, or nothing", () => {

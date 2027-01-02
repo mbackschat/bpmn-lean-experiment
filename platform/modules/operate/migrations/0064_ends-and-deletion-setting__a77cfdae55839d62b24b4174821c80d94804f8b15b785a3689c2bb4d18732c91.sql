@@ -1,7 +1,10 @@
--- When the platform had the whole history of an ended instance, from which on the days of its version count. It holds only together with
--- counted, which says the same without a time. Nobody knows the time of the instances that were counted before this migration, and a Worker
--- from before it writes none: a recovery Worker gives these the time at which it finds them, which is later than their end and never earlier.
--- Such an old Worker may also take counted back and leave the time, so no constraint refuses that: it would fail until it is replaced.
+-- When the platform had all of the history of an ended instance that it will ever have, from which on the days of its version count. That is
+-- mostly the whole history. It is less where the instance ended outside the engine, where the rest of its steps was given up, and where an
+-- operator released it, as the engine did not know it; the time is then that of this finding, and a released instance may still run.
+-- It holds only together with counted, which says the same without a time. Nobody knows the time of the instances that were counted before this
+-- migration, and a Worker from before it writes none: a recovery Worker gives these the time at which it finds them, which is later than their
+-- end. Such an old Worker may also take counted back and leave the time, so no constraint refuses that: it would fail until it is replaced. If
+-- it then sets counted again, the first time stays, which is earlier than the end that it found. All old Workers are stopped for an update.
 -- Nothing is deleted by it yet.
 ALTER TABLE bpmn_platform.operate_process_instances
   ADD COLUMN ended_at_epoch_ms bigint CHECK (ended_at_epoch_ms BETWEEN 0 AND 9007199254740991);
@@ -10,9 +13,9 @@ ALTER TABLE bpmn_platform.operate_process_instances
 CREATE INDEX operate_process_instances_ended_idx
   ON bpmn_platform.operate_process_instances (process_id, definition_version, ended_at_epoch_ms) WHERE counted AND ended_at_epoch_ms IS NOT NULL;
 
--- Those that wait for a time. It is empty but after an update, and a recovery Worker asks several times a second.
+-- Those that wait for a time, in the order in which they began. It is empty but after an update, and a recovery Worker asks several times a second.
 CREATE INDEX operate_process_instances_without_end_idx
-  ON bpmn_platform.operate_process_instances (process_instance_id) WHERE counted AND ended_at_epoch_ms IS NULL;
+  ON bpmn_platform.operate_process_instances (ordinal) WHERE counted AND ended_at_epoch_ms IS NULL;
 
 -- What the history of each version's instances is kept for, for the modules that do not own the versions. One without a row is not read.
 CREATE VIEW bpmn_platform.version_history_days AS
@@ -40,10 +43,13 @@ CREATE TABLE bpmn_platform.operate_history_deletion_count (
   revision bigint NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991),
   due bigint NOT NULL CHECK (due BETWEEN 0 AND 10000),
   due_soon bigint NOT NULL CHECK (due_soon BETWEEN 0 AND 10000),
+  -- Of models that name no days, where there is no default.
+  without_days bigint NOT NULL CHECK (without_days BETWEEN 0 AND 10000),
   not_understood bigint NOT NULL CHECK (not_understood BETWEEN 0 AND 10000),
-  -- The first versions with instances of that kind, each as its Process and number.
+  -- The first versions with instances of that kind, here and below, each as its Process and number.
   not_understood_versions_json text NOT NULL CHECK (length(not_understood_versions_json) > 0),
   not_read bigint NOT NULL CHECK (not_read BETWEEN 0 AND 10000),
+  not_read_versions_json text NOT NULL CHECK (length(not_read_versions_json) > 0),
   not_whole bigint NOT NULL CHECK (not_whole BETWEEN 0 AND 10000)
 );
 

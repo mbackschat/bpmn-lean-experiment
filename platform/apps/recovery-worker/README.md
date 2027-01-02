@@ -51,7 +51,7 @@ The family `definitions.history-days` reads the file of each version that was st
 
 Some of these files rest for a day before they are tried again, so after an update or a repaired file it can take a day until the page of the version tells its days. Until then its ended instances stay. A file that the engine cannot read as it is set up now rests without a line in the log, and its version's page says so. One that is missing or damaged has a line at each try. Where the reader itself fails, the pauses of this family grow up to a day and not to the five minutes of the others, since nobody waits for it.
 
-The family `operate.history-deletion` deletes nothing. It gives [a time to ended instances that have none](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), a thousand in each item, and then counts about every ten minutes how many ended instances are past their days, for the page Incidents. After the update to migration 0064 every instance that ended before it needs a time, which changes its row once. No number is shown before all have one.
+The family `operate.history-deletion` deletes nothing. It gives [a time to ended instances that have none](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), a thousand in each item, and then counts about every ten minutes how many ended instances are past their days, for the page Incidents. After the update to migration 0064 every instance that ended before it needs a time, which changes its row once. No number is shown before all have one, which took 7 minutes for a million (measured on 2027-01-02).
 
 ### What the Worker writes
 

@@ -73,7 +73,7 @@ test("a release that cannot delete takes a default and nobody's wish to turn the
   assert.deepEqual(stored.map(({ isOn, deletesFromEpochMs }) => [isOn, deletesFromEpochMs]), [[false, null]]);
 });
 
-const count: HistoryDeletionCount = { countedAtEpochMs: begin, revision: 0, due: 8_400, dueSoon: 3_100, notUnderstood: { instances: 120, versions: [{ processId: "Order", version: 4 }] }, notRead: 2, notWhole: 1 };
+const count: HistoryDeletionCount = { countedAtEpochMs: begin, revision: 0, due: 8_400, dueSoon: 3_100, withoutDays: 4, notUnderstood: { instances: 120, versions: [{ processId: "Order", version: 4 }] }, notRead: { instances: 2, versions: [] }, notWhole: 1 };
 
 function routes({ groups = ["operators"], deletion = installation({ counted: count }).service() as Pick<HistoryDeletionService, "read" | "change"> | null } = {}) {
   const internal = recordingInternalFailures();

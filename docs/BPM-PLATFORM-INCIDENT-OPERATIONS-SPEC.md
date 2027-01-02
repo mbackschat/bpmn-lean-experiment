@@ -1005,10 +1005,14 @@ type PublicHistoryDeletionCount = DeepReadonly<{
   revision: number;
   due: number;
   dueSoon: number;
-  notUnderstood: { instances: number; versions: { processId: string; version: number }[] };
-  notRead: number;
+  withoutDays: number;
+  notUnderstood: PublicStayingInstances;
+  notRead: PublicStayingInstances;
   notWhole: number;
 }>;
+
+/** With the first ten versions at most. */
+type PublicStayingInstances = DeepReadonly<{ instances: number; versions: { processId: string; version: number }[] }>;
 
 type PublicHistoryDeletion = DeepReadonly<{
   /** `null` in local mode, which never deletes an instance. */
@@ -1016,7 +1020,7 @@ type PublicHistoryDeletion = DeepReadonly<{
 }>;
 ```
 
-**The end of an instance** is the time at which the platform had its whole history, written together with the mark that says so. The days count from there. An instance that ended before migration 0064, or whose end a recovery Worker from before it noted, has none: a recovery Worker gives it the time at which it finds it. That is later than the real end, so such an instance stays longer than its days and never shorter. An ended instance whose history is not read whole has no end at all. It stays, and `notWhole` counts it. One that ended a moment ago is among these until a recovery Worker has read its last steps.
+**The end of an instance** is the time at which the platform had all of its history that it will ever have, written together with the mark that says so. The days count from there, by the clock of the database. Mostly that is the whole history. Three groups get a time although theirs is not whole: an instance that ended outside the engine, one whose remaining steps were given up, and one that an operator [released](#instances-temporal-does-not-know), whose time is that of the release. A released instance counts like the others, although it may still run. An instance that ended before migration 0064, or whose end a recovery Worker from before it noted, has none: a recovery Worker gives it the time at which it finds it. That is later than the real end, so such an instance stays longer than its days and never shorter. Any other ended instance whose history is not read whole has no end at all. It stays, and `notWhole` counts it. One that ended a moment ago is among these until a recovery Worker has read its last steps, and one with a [damaged history](BACKUP-AND-RESTORE-GUIDE.md#if-a-stored-history-is-damaged) is for good.
 
 **The setting** is the last of its changes, and without any change it is off and has no default. `defaultDays` is for the versions whose model names no days and for no other; `null` keeps their instances. `PUT /api/v1/history-deletion/changes/{revision}` makes the change that follows the last one that the person saw. Of two people who saw the same one the second gets 409 `conflict`, on whichever server, and the same change sent again after a lost answer is answered as the first time. The changes stay, with who made them, and the answer names the last 20.
 
@@ -1029,7 +1033,7 @@ type PublicHistoryDeletion = DeepReadonly<{
 
 **Nobody can turn it on yet,** and that does not rest on the page. `canBeTurnedOn` is `false` in every installation, the server refuses the change with 409 `deletionNotAvailable`, and the table itself refuses a row that is on. The migration of the first release that can delete takes that condition away. The default can be set before.
 
-**What would go** is counted by a recovery Worker and not by whoever opens the page: again after ten minutes, and at once after a change of the setting. The answer names the time and the change that it was counted for. An instance counts as `due` once it is past the days of its version, or past the default where the model names none; `dueSoon` has those that will be within 30 more days. `notUnderstood` and `notRead` stay whatever the setting is. Of the versions whose days were not understood the first ten are named, without one whose name is damaged. The count steps through an index from one version with ended instances to the next and reads at most 10,000 entries for each number, so neither the open instances nor those within their days cost anything.
+**What would go** is counted by a recovery Worker and not by whoever opens the page: again after ten minutes, and at once after a change of the setting. The answer names the time and the change that it was counted for. An instance counts as `due` once it is past the days of its version, or past the default where the model names none; `dueSoon` has those that will be within 30 more days. `withoutDays` has those that stay because their model names no days and there is no default. `notUnderstood` and `notRead` stay whatever the setting is, and of the versions of each the first ten are named, without one whose name is damaged. The question before a shorter default says so where the numbers were counted for another default, as they can then be far too low. The count steps through an index from one version with ended instances to the next and reads at most 10,000 entries for each number, so neither the open instances nor those within their days cost anything.
 
 ### Cancelling an instance
 

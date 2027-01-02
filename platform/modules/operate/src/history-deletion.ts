@@ -1,5 +1,5 @@
-import { maximumNamedDeletionChanges } from "@bpmn-lean/platform-contracts";
-import type { HistoryDeletionWish } from "@bpmn-lean/platform-contracts";
+import { letsMoreGo, maximumNamedDeletionChanges } from "@bpmn-lean/platform-contracts";
+import type { HistoryDeletionWish, PublicHistoryDeletionCount } from "@bpmn-lean/platform-contracts";
 
 /** How long a change that lets more be deleted waits, so that a typing error can be undone before anything is lost (owner, 2027-01-01). */
 export const deletionWaitsMs = 86_400_000;
@@ -14,16 +14,7 @@ export type HistoryDeletionChange = HistoryDeletionWish & Readonly<{
 }>;
 
 /** What a recovery Worker counted, each number up to `maximumCountedHistories`. */
-export type HistoryDeletionCount = Readonly<{
-  countedAtEpochMs: number;
-  /** The change of the setting that it was made for, 0 for none. */
-  revision: number;
-  due: number;
-  dueSoon: number;
-  notUnderstood: Readonly<{ instances: number; versions: readonly Readonly<{ processId: string; version: number }>[] }>;
-  notRead: number;
-  notWhole: number;
-}>;
+export type HistoryDeletionCount = Omit<PublicHistoryDeletionCount, "countedAt"> & Readonly<{ countedAtEpochMs: number }>;
 
 export interface HistoryDeletionRepository {
   /** The last changes, the newest first, and the time of the store. */
@@ -39,12 +30,7 @@ export interface HistoryDeletionRepository {
  */
 export function deletesFrom(last: HistoryDeletionChange | null, wish: HistoryDeletionWish, nowEpochMs: number): number | null {
   if (!wish.isOn) return null;
-  const before = last?.deletesFromEpochMs ?? null;
-  return before === null || letsMoreGo(last?.defaultDays ?? null, wish.defaultDays) ? nowEpochMs + deletionWaitsMs : before;
-}
-
-function letsMoreGo(before: number | null, after: number | null): boolean {
-  return after !== null && (before === null || after < before);
+  return last === null || letsMoreGo(last, wish) ? nowEpochMs + deletionWaitsMs : last.deletesFromEpochMs;
 }
 
 export type HistoryDeletionChangeAnswer =
