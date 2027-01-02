@@ -1,3 +1,4 @@
+import { deletionNoteDays } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { dropLeases, rowsOfInstances } from "@bpmn-lean/platform-recovery-runtime";
@@ -36,10 +37,9 @@ export async function noteDeletions(session: Session, instances: readonly Readon
   return new Set(rows.map(({ key }) => key as string));
 }
 
-/** For how long the note of a deleted instance stays at least. Until then a start that is repeated under its identity is refused. */
-const noteKeptForMs = 400 * 86_400_000;
+const dayMs = 86_400_000;
 /** How much longer than Temporal keeps an ended Run, or the search for instances without a record would find it and take it up again. */
-const notedBeyondRetentionMs = 30 * 86_400_000;
+const notedBeyondRetentionMs = 30 * dayMs;
 
 /**
  * Picks and locks the notes that are old enough to go, the oldest first. One that a planned start names stays with that for good: the recovery takes a planned start
@@ -58,7 +58,7 @@ export async function pickOldNotes(
         AND NOT ${isKeptSql("start.process_instance_id")}
       ORDER BY start.deleted_at_epoch_ms LIMIT $2 FOR UPDATE OF start SKIP LOCKED
     `,
-    values: [Math.max(noteKeptForMs, retentionMs + notedBeyondRetentionMs), limit, bytes(except), ...only === null ? [] : [bytes(only)]],
+    values: [Math.max(deletionNoteDays * dayMs, retentionMs + notedBeyondRetentionMs), limit, bytes(except), ...only === null ? [] : [bytes(only)]],
   });
   return rows.map(({ key }) => key as string);
 }

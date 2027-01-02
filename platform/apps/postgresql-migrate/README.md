@@ -609,9 +609,9 @@ Migration 0066 adds an index of the leases of items of which an attempt settled 
 
 Migration 0067 prepares the clearing of the data of [deleted instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). No version can delete one yet.
 
-- **No Message can be sent until it is done.** It notes for each answered Message which instance the answer names, so each such row is written once anew. Beside a million instances and a million Messages the migration took 2 minutes and 18 seconds and added 8.7 GB to PostgreSQL's write-ahead log, nearly all of it for these rows (hosted runner with 4 processors, 2027-01-02).
+- **No Message can be sent until it is done.** It notes for each answered Message which instance the answer names, so each such row is written once anew, and it builds two indexes of them. Beside a million instances and a million Messages the migration took 2 minutes and 18 seconds and added 8.7 GB to PostgreSQL's write-ahead log, nearly all of it for these rows (hosted runner with 4 processors, 2027-01-02).
 - **Claims, completions and operators' actions wait while it builds three indexes of them,** which took 17 seconds for 3 million actions and as many completions.
-- **Every start and every step waits only at the end, while it looks at all instances,** which took 3 seconds.
+- **Every start and every step waits only at the end, while it looks at all instances,** which took 3 seconds. Since then it also looks at all starts there, which was not measured.
 - PostgreSQL cleans these tables up once 1 % of their rows changed and no longer only after 20 %, so its cleaning runs more often and takes less each time.
 
 ## Tests

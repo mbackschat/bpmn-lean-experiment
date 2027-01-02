@@ -71,7 +71,7 @@ test("local mode shows nothing of it, and what could not be read is not told as 
 
 test("the question says what people lose for good, how many that are by the last count, and how long there is to turn back", () => {
   const { consequences } = deletionQuestion({ isOn: true, defaultDays: null }, setting());
-  assert.match(consequences.join(" "), /In 24 hours .*model names no days stay.*8,400 ended instances would go then, and 3,100 more within 30 days.*gone for good.*find, open, export or count.*who did what.*Only a backup.*turn deletion off at once/su);
+  assert.match(consequences.join(" "), /In 24 hours .*model names no days stay.*8,400 ended instances would go then, and 3,100 more within 30 days.*gone for good.*find, open, export or count.*who did what.*Only a backup.*For 400 days a start .* is refused.*a second instance.*turn deletion off at once/su);
   assert.match(deletionQuestion({ isOn: true, defaultDays: 0 }, setting({ counted: null })).consequences.join(" "), /goes as soon as it has ended.*not counted yet/su);
   assert.match(deletionQuestion({ isOn: true, defaultDays: 1 }, setting({ counted: { ...some, due: 10_000 } })).consequences.join(" "), /goes 1 day after its end.*10,000 or more ended instances.*far more/su);
 });

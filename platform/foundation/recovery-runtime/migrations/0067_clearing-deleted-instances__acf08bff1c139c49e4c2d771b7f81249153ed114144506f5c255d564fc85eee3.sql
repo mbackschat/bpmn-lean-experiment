@@ -22,10 +22,6 @@ CREATE INDEX operate_sent_commands_named_idx
 CREATE INDEX operate_sent_commands_to_nobody_idx
   ON bpmn_platform.operate_sent_commands (answered_at_epoch_ms) WHERE kind = 'message' AND named_process_instance_id IS NULL AND answered_at_epoch_ms IS NOT NULL;
 
--- The notes of deleted instances go by the time of the decision, long after it.
-CREATE INDEX confirmed_process_instances_notes_idx
-  ON bpmn_platform.confirmed_process_instances (deleted_at_epoch_ms) WHERE state = 'deleted';
-
 -- The actions of one instance are looked up when it is deleted.
 CREATE INDEX work_actions_host_idx ON bpmn_platform.work_actions (hosting_process_instance_id);
 CREATE INDEX work_completions_host_idx ON bpmn_platform.work_completions (hosting_process_instance_id);
@@ -89,6 +85,10 @@ ALTER TABLE bpmn_platform.operate_history_deletion_held_back
   ADD CONSTRAINT operate_history_deletion_held_back_obstacle_check CHECK (
     obstacle IN ('stateUncertain', 'historyBeingRead', 'entryNotCopied', 'actionUndecided', 'engineNotAsked', 'failed', 'messageKept', 'entriesDisagree')
   );
+
+-- The notes of deleted instances go by the time of the decision, long after it. Every start waits for this table from here to the end.
+CREATE INDEX confirmed_process_instances_notes_idx
+  ON bpmn_platform.confirmed_process_instances (deleted_at_epoch_ms) WHERE state = 'deleted';
 
 -- When the instance was decided on, and whether its data began to go. One whose data is whole can still come back. It comes last, as every start and every
 -- step waits for this table from here to the end, and filling the answers of the Messages above takes minutes where there are very many.

@@ -20,7 +20,10 @@ export const DeletionObstacle = Object.freeze({
 
 export type DeletionObstacle = typeof DeletionObstacle[keyof typeof DeletionObstacle];
 
-/** The instance ended and its data was deleted. The note of it keeps its identity used up, so that nothing begins a second one under it. */
+/** For how many days at least the note of a deleted instance stays. Then its identity is free, and the same start begins a new instance. */
+export const deletionNoteDays = 400;
+
+/** The instance ended and its data was deleted. While there is a note of it its identity is used up, so that nothing begins a second one under it. */
 export class InstanceDeletedError extends Error {
   readonly processInstanceId: string;
   readonly deletion: InstanceDeletion;

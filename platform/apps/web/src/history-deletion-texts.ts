@@ -1,4 +1,4 @@
-import { deletionSoonDays, letsMoreGo, maximumCountedHistories, maximumHistoryDays, maximumNamedDeletionVersions } from "@bpmn-lean/platform-contracts";
+import { deletionNoteDays, deletionSoonDays, letsMoreGo, maximumCountedHistories, maximumHistoryDays, maximumNamedDeletionVersions } from "@bpmn-lean/platform-contracts";
 import type { HistoryDeletionWish, PublicHistoryDeletion, PublicHistoryDeletionChange, PublicHistoryDeletionCount, PublicStayingInstances } from "@bpmn-lean/platform-contracts";
 
 import { momentText } from "./moment-text.ts";
@@ -69,6 +69,7 @@ export function deletionQuestion({ defaultDays }: HistoryDeletionWish, { changes
         : `By the last count, at ${moment(counted.countedAt)}, ${instances(counted.due)} would go then, and ${many(counted.dueSoon)} more within ${String(deletionSoonDays)} days.${counted.due === maximumCountedHistories ? " The platform counts no further, so it can be far more." : ""}${countedFor === defaultDays ? ""
           : ` These numbers were counted ${countedFor === null ? "without a default" : countedFor === undefined ? "for an earlier default" : `for a default of ${daysText(countedFor)}`}, so with yours it ${isMore ? "can be far more" : "can be fewer"}. To see the numbers for yours first, save it while deletion is off and wait for the next count.`}`,
       "A deleted instance is gone for good. Nobody can find, open, export or count it any more, and nobody can learn who did what in it. Only a backup from before brings it back, together with everything else of that time.",
+      `For ${String(deletionNoteDays)} days a start that is repeated with the ID of a deleted instance is refused. After that the same ID begins a second instance, so a program that repeats starts must use a new ID by then.`,
       "Until the 24 hours are over, and at any time after, every member of the operations group can turn deletion off at once. What is deleted by then stays deleted.",
     ],
   };
