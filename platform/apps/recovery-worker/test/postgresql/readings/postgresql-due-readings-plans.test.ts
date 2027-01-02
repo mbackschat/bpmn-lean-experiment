@@ -69,7 +69,8 @@ if (baseUrl === undefined) {
   async function statementsOf(list: (over: ReturnType<typeof openLists>) => Promise<readonly Uint8Array[]>, expected: readonly string[]): Promise<readonly PostgresqlQuery[]> {
     const sent: PostgresqlQuery[] = [];
     const over = { query: async (query: PostgresqlQuery) => { sent.push(query); return await runtime.query(query); } } as unknown as PostgresqlRuntime;
-    const lists = openLists(over);
+    // The pauses are an hour long here, so that none ends while the test runs.
+    const lists = openLists(over, undefined, 2 * 3_600_000);
     for (let page = 0; page < 2; page += 1) assert.deepEqual(asText(await list(lists)), expected);
     assert.equal(sent.length, 2);
     return sent;

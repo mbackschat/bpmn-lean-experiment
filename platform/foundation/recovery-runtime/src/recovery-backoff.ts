@@ -13,6 +13,17 @@ export const longestBackoffMs = 300_000;
 export const longestFamilyPauseMs = 5_000;
 
 /**
+ * How far ahead the time of a lease row can be at most: the longest pause of its item, or the lease where that is longer. One further ahead was
+ * written before the clock of the database was put back (`leaseDueAtSql`). Workers whose settings have leases of more than five minutes have to
+ * agree on them, or one of them takes what another one holds.
+ */
+export function longestLeaseWaitMs(
+  { leaseDurationMs, retryDelayMs = 0, longestItemPauseMs = 0 }: Readonly<{ leaseDurationMs: number; retryDelayMs?: number; longestItemPauseMs?: number }>,
+): number {
+  return Math.max(longestBackoffMs, longestItemPauseMs, retryDelayMs, leaseDurationMs);
+}
+
+/**
  * The delay before the next attempt of an item that was not settled: the family's retry delay, doubled with every earlier lease the
  * item counts (`RecoveryHandlerOutcomeKind`).
  */

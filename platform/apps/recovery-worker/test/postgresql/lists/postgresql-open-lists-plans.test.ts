@@ -71,7 +71,7 @@ if (baseUrl === undefined) {
   const looks: Readonly<Record<string, readonly [number, (over: PostgresqlRuntime) => Promise<unknown>]>> = {
     "the instances to be read": [2 * ofOpen, async (over) => {
       const due = await new InstanceReading({
-        database: over, family: readingFamily, engine: { read: async () => assert.fail("nobody is asked") }, candidateLimit: 1_000, history: p.history, candidates: p.candidates, reportFailure: () => assert.fail("nothing is reported"),
+        database: over, family: readingFamily, longestWaitMs: 300_000, engine: { read: async () => assert.fail("nobody is asked") }, candidateLimit: 1_000, history: p.history, candidates: p.candidates, reportFailure: () => assert.fail("nothing is reported"),
         incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 1 }),
         tasks: new PostgresqlOpenTasks({ maxTasks: 1, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null } }),
       }).listDue("news");

@@ -29,6 +29,8 @@ export type RecoveryLease = Readonly<{
 export type EnqueueCandidatesInput = Readonly<{
   family: string;
   candidateKeys: readonly Uint8Array[];
+  /** How far ahead the time of a row can be (`longestLeaseWaitMs`), five minutes when absent. */
+  longestWaitMs?: number;
   /**
    * Leaves the family's abandoned rows as they are. After a long outage the items of a batch under way look abandoned to whoever
    * does not name them, and would lose their places and their counts of attempts.
@@ -45,6 +47,8 @@ export type ClaimFirstInput = Readonly<{
   itemKeys: readonly Uint8Array[];
   /** Whether only an item that had no attempt yet is taken. */
   firstAttempt: boolean;
+  /** As for `EnqueueCandidatesInput`. */
+  longestWaitMs?: number;
   leaseDurationMs: number;
   workerId: Uint8Array;
   leaseToken: string;

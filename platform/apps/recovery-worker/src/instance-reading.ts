@@ -37,6 +37,8 @@ export type InstanceReadingOptions = Readonly<{
   database: PostgresqlRuntime;
   /** The family under which the instances are leased. */
   family: string;
+  /** How far ahead the time of a lease of the family can be (`longestLeaseWaitMs`). */
+  longestWaitMs: number;
   engine: Pick<BpmnProcessReadingGateway, "read">;
   tasks: PostgresqlOpenTasks;
   incidents: PostgresqlOpenIncidents;
@@ -97,8 +99,8 @@ export class InstanceReading {
 
   /** The instances whose last question had no answer, once their pause is over. */
   async listUnsettled(): Promise<RecoveryCandidatePage> {
-    const { database, family } = this.#options;
-    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family), key: columnKey("candidate_key") }, unsettledAtOnce);
+    const { database, family, longestWaitMs } = this.#options;
+    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family, longestWaitMs), key: columnKey("candidate_key") }, unsettledAtOnce);
   }
 
   /** The instances of whose histories something has still to be read. */
@@ -134,8 +136,8 @@ export class InstanceReading {
   }
 
   async #longestUnread(): Promise<RecoveryCandidatePage> {
-    const { database, family } = this.#options;
-    return await this.#pager.inOrder(database, { text: longestUnreadSql(family), key: columnKey("candidate_key") }, offeredInTurn);
+    const { database, family, longestWaitMs } = this.#options;
+    return await this.#pager.inOrder(database, { text: longestUnreadSql(family, undefined, longestWaitMs), key: columnKey("candidate_key") }, offeredInTurn);
   }
 
   #nowMs(): number {

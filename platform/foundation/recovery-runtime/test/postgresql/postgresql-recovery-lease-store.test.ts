@@ -383,6 +383,26 @@ if (baseUrl === undefined) {
     assert.deepEqual([again?.attempt, again?.leftBehind], [3, undefined], "an attempt that gave the item back left nothing behind");
   });
 
+  test("after the clock of the database was put back by an hour nothing waits for that hour, and a pause from since then still does", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const [paused, left, listed, waiting, fresh, daily] = [1, 2, 3, 4, 5, 6].map((id) => Uint8Array.of(id)) as [Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+    const terms = (keys: readonly Uint8Array[]) => ({ ...claim("put-back", keys, "worker"), leaseDurationMs: 30_000 });
+    const seeded = await claimDue(store, terms([paused, left, waiting, daily]));
+    for (const lease of seeded) if (lease.itemKey[0] !== 2) await store.retry(lease, { retryDelayMs: 60_000 });
+    await store.enqueueCandidates({ family: "put-back", candidateKeys: [listed] });
+    await firstRuntime.query({
+      text: "UPDATE bpmn_platform.recovery_leases SET next_attempt_at = next_attempt_at + interval '1 hour', lease_expires_at = lease_expires_at + interval '1 hour' WHERE item_key = ANY($1::bytea[])",
+      values: [[paused, left, listed, daily].map((key) => Buffer.from(key))],
+    });
+    const longPauses = { ...terms([daily]), longestItemPauseMs: 86_400_000 };
+    assert.deepEqual(await claimDue(store, longPauses), [], "a family whose pauses may be a day long");
+
+    const claimed = await claimDue(store, terms([fresh, listed, waiting, left, paused]));
+    assert.deepEqual(claimed.map(({ itemKey, attempt }) => [itemKey[0], attempt]), [[3, 1], [2, 2], [1, 2], [5, 1]], "what waited before comes first");
+    assert.equal(await store.complete(seeded.find(({ itemKey }) => itemKey[0] === 2)!, async () => { assert.fail("a lost lease applies nothing"); }), LeaseMutationResult.LeaseLost);
+  });
+
   test("a claim reads no more pages with 1,000 items waiting than with 100", async (context) => {
     const pages: number[] = [];
     for (const waiting of [100, 1_000]) {

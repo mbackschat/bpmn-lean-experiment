@@ -88,6 +88,25 @@ test("a batch orders its items once and offers each claim a few of them, however
   }
 });
 
+test("the store is told how far ahead the time of an item can be: its longest pause, or its lease where that is longer", async () => {
+  const told: unknown[] = [];
+  const queue = new QueueStore();
+  const store: RecoveryLeaseStore = {
+    enqueueCandidates: async (input) => { told.push(input.longestWaitMs); return await queue.enqueueCandidates(input); },
+    claimFirst: async (input) => { told.push(input.longestWaitMs); return await queue.claimFirst(input); },
+    complete: async (...settled) => await queue.complete(...settled), retry: async (settled) => await queue.retry(settled),
+    applyWhileOwned: queue.applyWhileOwned, fail: queue.fail,
+  };
+  for (const [longestWaitMs, overrides] of [
+    // An item that was left behind waits that long also in a family with shorter pauses.
+    [300_000, {}], [300_000, { longestItemPauseMs: 5_000 }], [86_400_000, { longestItemPauseMs: 86_400_000 }], [600_000, { leaseDurationMs: 600_000 }], [900_000, { retryDelayMs: 900_000 }],
+  ] as const) {
+    told.length = 0;
+    await new RecoveryLoop(store, loopOptions({ batchSize: 1, ...overrides })).runOnce();
+    assert.deepEqual(told, [longestWaitMs, longestWaitMs]);
+  }
+});
+
 test("a batch goes on behind the items that another Worker took meanwhile, and leaves them to the next one", async () => {
   const store = new QueueStore();
   const keys = Array.from({ length: 30 }, (_, index) => Uint8Array.of(index));

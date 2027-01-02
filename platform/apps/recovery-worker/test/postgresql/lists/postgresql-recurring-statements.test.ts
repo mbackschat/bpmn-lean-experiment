@@ -90,9 +90,9 @@ if (baseUrl === undefined) {
         `DELETE FROM ${p}.action_history_damage`,
         // It has something to compare.
         `UPDATE ${p}.audit_work_sink_head SET head = ${String(action)}`,
-        // As many instances as are open had no answer. They are none of these, or the turn would pass over all.
+        // As many instances as are open had no answer, and wait for almost the longest pause. They are none of these, or the turn would pass over all.
         `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
-          SELECT '${readingFamily}', convert_to('silent-' || number, 'UTF8'), 'ready', 'infinity', 1 FROM generate_series(1, ${String(open)}) AS number`,
+          SELECT '${readingFamily}', convert_to('silent-' || number, 'UTF8'), 'ready', clock_timestamp() + interval '280 seconds', 1 FROM generate_series(1, ${String(open)}) AS number`,
         // As many were listed while nobody answered, and never tried.
         `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
           SELECT '${readingFamily}', convert_to('untried-' || number, 'UTF8'), 'ready', clock_timestamp() - interval '1 hour', 0 FROM generate_series(1, ${String(open)}) AS number`,

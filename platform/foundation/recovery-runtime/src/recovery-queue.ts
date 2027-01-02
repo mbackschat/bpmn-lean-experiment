@@ -1,3 +1,4 @@
+import { longestLeaseWaitMs } from "./recovery-backoff.js";
 import type { RecoveryLease, RecoveryLeaseStore, WaitingCandidate } from "./recovery-contracts.js";
 import { keyText } from "./recovery-values.js";
 
@@ -11,6 +12,9 @@ export type RecoveryQueueOptions = Readonly<{
   family: string;
   workerId: Uint8Array;
   leaseDurationMs: number;
+  /** What a family's items wait after an attempt that settled nothing (`RecoveryLoopOptions`), for a queue of such a family. */
+  retryDelayMs?: number;
+  longestItemPauseMs?: number;
   createLeaseToken: () => string;
 }>;
 
@@ -38,12 +42,13 @@ export class RecoveryQueue {
   }
 
   static async open(store: RecoveryLeaseStore, options: RecoveryQueueOptions, keys: readonly Uint8Array[]): Promise<RecoveryQueue> {
-    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys }));
+    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys, longestWaitMs: longestLeaseWaitMs(options) }));
   }
 
   /** The items that somebody asks for, in the order of `keys` and not in the one in which they became due. */
   static async openAsked(store: RecoveryLeaseStore, options: RecoveryQueueOptions, keys: readonly Uint8Array[]): Promise<RecoveryQueue> {
-    const waiting = new Map((await store.enqueueCandidates({ family: options.family, candidateKeys: keys, sparesAbandoned: true })).map((each) => [keyText(each.itemKey), each]));
+    const listed = await store.enqueueCandidates({ family: options.family, candidateKeys: keys, sparesAbandoned: true, longestWaitMs: longestLeaseWaitMs(options) });
+    const waiting = new Map(listed.map((each) => [keyText(each.itemKey), each]));
     return new RecoveryQueue(store, options, keys.flatMap((key) => waiting.get(keyText(key)) ?? []));
   }
 
@@ -74,7 +79,9 @@ export class RecoveryQueue {
       if (offered.length === 0) return null;
       const { family, workerId, leaseDurationMs, createLeaseToken } = this.#options;
       const itemKeys = offered.map(({ itemKey }) => itemKey);
-      const lease = await this.#store.claimFirst({ family, itemKeys, firstAttempt, workerId, leaseDurationMs, leaseToken: createLeaseToken() });
+      const lease = await this.#store.claimFirst({
+        family, itemKeys, firstAttempt, workerId, leaseDurationMs, longestWaitMs: longestLeaseWaitMs(this.#options), leaseToken: createLeaseToken(),
+      });
       const taken = lease === null ? offered.length : itemKeys.map(keyText).indexOf(keyText(lease.itemKey)) + 1;
       const tried = new Set(offered.slice(0, taken));
       this.#waiting = this.#waiting.filter((candidate) => !tried.has(candidate));

@@ -1,3 +1,4 @@
+import { longestBackoffMs } from "./recovery-backoff.js";
 import {
   InvalidRecoveryInputError,
   recoveryBounds,
@@ -14,7 +15,7 @@ const canonicalUuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const textEncoder = new TextEncoder();
 
-export function snapshotCandidates(input: EnqueueCandidatesInput): EnqueueCandidatesInput {
+export function snapshotCandidates(input: EnqueueCandidatesInput): Required<EnqueueCandidatesInput> {
   validateFamily(input.family);
   if (input.candidateKeys.length > recoveryBounds.candidateCount) {
     throw new InvalidRecoveryInputError(
@@ -22,18 +23,26 @@ export function snapshotCandidates(input: EnqueueCandidatesInput): EnqueueCandid
       `must contain at most ${recoveryBounds.candidateCount}`,
     );
   }
-  return { family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys"), sparesAbandoned: input.sparesAbandoned === true };
+  return {
+    family: input.family, candidateKeys: distinctKeys(input.candidateKeys, "candidateKeys"), sparesAbandoned: input.sparesAbandoned === true, longestWaitMs: longestWaitOf(input),
+  };
 }
 
-export function snapshotClaim(input: ClaimFirstInput): ClaimFirstInput {
+export function snapshotClaim(input: ClaimFirstInput): Required<ClaimFirstInput> {
   validateFamily(input.family);
   validateBoundedInteger(input.itemKeys.length, "itemKeys", recoveryBounds.offeredKeys);
   validateLeaseToken(input.leaseToken);
   return {
     ...input,
     itemKeys: distinctKeys(input.itemKeys, "itemKeys"),
+    longestWaitMs: longestWaitOf(input),
     ...snapshotLeaseTerms(input),
   };
+}
+
+function longestWaitOf({ longestWaitMs = longestBackoffMs }: Readonly<{ longestWaitMs?: number }>): number {
+  validateBoundedInteger(longestWaitMs, "longestWaitMs", recoveryBounds.durationMs);
+  return longestWaitMs;
 }
 
 /** What every lease of one Worker has alike. */

@@ -189,7 +189,7 @@ export const dueReadingsContract: Readonly<Record<string, Exercise>> = {
 
   "an instance with an attempt is in no list of what is due, and is told as one without an answer once its pause or the lease of its Worker is over": async (runtime) => {
     const p = openLists(runtime);
-    const open = ["overdue", "left", "waiting", "underWay", "untried", "failed"];
+    const open = ["overdue", "left", "waiting", "underWay", "untried", "failed", "waitingBefore", "leftBefore", "untriedBefore"];
     await p.start(...open, "again", "waitingAgain", "ended");
     await p.turn();
     await p.look();
@@ -197,8 +197,8 @@ export const dueReadingsContract: Readonly<Record<string, Exercise>> = {
     await p.store(await p.prepare(Buffer.from("ended")));
     for (const id of open) await retry(runtime, id, 1, "committed");
     await runtime.query({ text: "UPDATE bpmn_platform.instance_readings SET schema_epoch = schema_epoch - 1 WHERE process_instance_id IN (convert_to('again', 'UTF8'), convert_to('waitingAgain', 'UTF8'))" });
-    // The one time is over by now, and the other never will be.
-    const [over, ahead] = ["statement_timestamp()", "'infinity'"];
+    // The last time was written before the clock of the database was put back by an hour.
+    const [over, ahead, before] = ["statement_timestamp()", "statement_timestamp() + interval '60000 milliseconds'", "statement_timestamp() + interval '3600000 milliseconds'"];
     const lease = async (id: string, state: "ready" | "leased" | "failed", until: string, attempts: number): Promise<void> => {
       const held = { ready: `NULL, NULL, ${until}, NULL, NULL, NULL`, leased: `'00000000-0000-4000-8000-000000000001', convert_to('w', 'UTF8'), NULL, ${until}, NULL, NULL`, failed: "NULL, NULL, NULL, NULL, 'code', 'evidence'" }[state];
       await runtime.query({
@@ -214,11 +214,15 @@ export const dueReadingsContract: Readonly<Record<string, Exercise>> = {
     await lease("untried", "ready", over, 0);
     await lease("failed", "failed", over, 1);
     await lease("ended", "ready", over, 1);
+    await lease("waitingBefore", "ready", before, 1);
+    await lease("leftBefore", "leased", before, 1);
+    await lease("untriedBefore", "ready", before, 0);
     const idsOf = (keys: readonly Uint8Array[]) => keys.map((key) => Buffer.from(key).toString()).toSorted();
     assert.deepEqual(
       [idsOf(await p.reading.listDue("news")), idsOf(await p.reading.listDue("again")), idsOf(await p.reading.listUnsettled())],
-      [["untried"], ["again"], ["left", "overdue"]],
+      [["untried", "untriedBefore"], ["again"], ["left", "leftBefore", "overdue", "waitingBefore"]],
     );
+    assert.deepEqual(idsOf((await p.reading.listUnsettled()).slice(0, 2)), ["leftBefore", "waitingBefore"], "what waited before the clock was put back has waited longest");
   },
 
   "after an action that changed nothing in the instance it is not due": async (runtime) => {

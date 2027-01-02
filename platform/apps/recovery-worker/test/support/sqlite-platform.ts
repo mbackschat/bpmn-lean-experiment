@@ -170,7 +170,7 @@ function inSqlite(text: string): string {
     .replaceAll(/\bLIMIT CASE WHEN (\S+) THEN NULL::bigint ELSE\b/gu, "LIMIT CASE WHEN $1 THEN -1 ELSE")
     .replaceAll(/::[a-z]+(?:\[\])?/gu, "").replaceAll(/\bposition\(('[^']*') in ([a-z_.]+)\)/gu, "instr($2, $1)")
     .replaceAll(/floor\(extract\(epoch FROM (?:statement|clock)_timestamp\(\)\) \* 1000\)/gu, "now_ms()")
-    .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
+    .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()").replaceAll(/\binterval '(\d+) milliseconds'/gu, "$1").replaceAll("to_timestamp(0)", "0")
     // SQLite knows no such subquery and needs none: it finds the rows by their key.
     .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
     .replaceAll(" OFFSET 0)", ")")

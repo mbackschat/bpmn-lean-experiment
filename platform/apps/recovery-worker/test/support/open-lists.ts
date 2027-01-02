@@ -57,7 +57,7 @@ function everLater(): () => number {
  * Both lists over `runtime`. Every instance has one incident and one task, those named `held…` a held step too, and those named `parallel…`
  * the three tasks of a review. The state of one named `silent…`, `past…` or `unknown…` is what its name says until the test gives it another.
  */
-export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number = everLater()) {
+export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number = everLater(), longestWaitMs = 300_000) {
   const operate = new PostgresqlProcessInstanceRepository(runtime);
   const work = new PostgresqlWorkRepository(runtime);
   const states = new Map<string, EngineState>();
@@ -128,7 +128,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     reportFailure: (error) => { reported.push(error); },
   });
   const reading = new InstanceReading({
-    database: runtime, family: readingFamily, engine: { read }, candidateLimit: 1_000, reportFailure: (error) => { reported.push(error); },
+    database: runtime, family: readingFamily, longestWaitMs, engine: { read }, candidateLimit: 1_000, reportFailure: (error) => { reported.push(error); },
     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: maxEntries }),
     candidates,
     history,

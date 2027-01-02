@@ -83,6 +83,7 @@ import {
   columnKey,
   instanceLookDueSql,
   InstanceLookService,
+  longestLeaseWaitMs,
   PostgresqlInstanceLookRepository,
   PostgresqlRecoveryLeaseStore,
   RecoveryCandidatePager,
@@ -435,6 +436,7 @@ function createDomainRecoveryBindings(
   const instanceReading = new InstanceReading({
     database,
     family: RecoveryWorkerFamily.InstancesReading,
+    longestWaitMs: longestLeaseWaitMs(config),
     engine: engine.processReading,
     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: config.maxIncidentsPerProcess }),
     tasks: new PostgresqlOpenTasks({
