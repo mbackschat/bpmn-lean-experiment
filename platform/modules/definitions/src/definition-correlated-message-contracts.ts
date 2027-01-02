@@ -78,8 +78,8 @@ export class DefinitionCorrelatedMessageUnavailableError extends Error {
 
 /** Raised when durable definition state and reconstructed engine state disagree. */
 export class DefinitionCorrelatedMessageIntegrityError extends Error {
-  constructor(evidence: string) {
-    super(evidence);
+  constructor(evidence: string, options?: ErrorOptions) {
+    super(evidence, options);
     this.name = "DefinitionCorrelatedMessageIntegrityError";
   }
 }

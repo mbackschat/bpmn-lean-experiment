@@ -1,10 +1,10 @@
 # Artifact store
 
-`@bpmn-lean/platform-artifact-store` provides exact content-addressed byte storage for Product 2. It validates lowercase SHA-256 identities, publishes without replacing existing content, and returns fresh byte arrays on retrieval. `FileArtifactStore` serves local mode; `PostgresqlExactArtifactStore` serves shared mode through a caller-owned bounded PostgreSQL runtime.
+`@bpmn-lean/platform-artifact-store` provides exact content-addressed byte storage for Product 2. It validates lowercase SHA-256 identities, never replaces content that fits its identity, and returns fresh byte arrays on retrieval. `FileArtifactStore` serves local mode; `PostgresqlExactArtifactStore` serves shared mode through a caller-owned bounded PostgreSQL runtime.
 
 ## What you can do
 
-Store or retrieve immutable admitted definition source bytes by digest, detect conflicting or corrupt occupied content, and treat repeated publication of identical bytes as idempotent. The adapters own no deletion, garbage collection, size policy, or runtime lifecycle.
+Store or retrieve immutable admitted definition source bytes by digest, detect corrupt content when it is read, repair it by storing the right bytes again, and treat repeated publication of identical bytes as idempotent. The adapters own no deletion, garbage collection, size policy, or runtime lifecycle.
 
 ## Quick start
 

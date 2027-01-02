@@ -69,6 +69,14 @@ test("each entry that cannot be read has one line that names it by its identity 
   assert.deepEqual(told().map(({ error }) => error.cause?.entry), [{ kind: "definitionVersion", processId: "Order", version: 4 }]);
 });
 
+test("a damaged file of a version has one line with its checksum, and nothing that is no checksum", () => {
+  const { report, told } = reporter();
+  const file = (sha256: string): DiagnosedFailure => new DiagnosedFailure(FailureDiagnosis.DefinitionFileDamaged, { entry: { kind: DamagedEntryKind.DefinitionFile, processId: "Order", version: 4, sha256 } });
+  for (const sha256 of ["a".repeat(64), "b".repeat(64), "a".repeat(64), "the customer's name"]) report("a", file(sha256));
+  const entry = { kind: "definitionFile", processId: "Order", version: 4 };
+  assert.deepEqual(told().map(({ error }) => error.entry), [{ ...entry, sha256: "a".repeat(64) }, { ...entry, sha256: "b".repeat(64) }, entry]);
+});
+
 test("a record at which the program makes a mistake has one line that says so, with the class of the error alone", () => {
   const { clock, report, told } = reporter();
   for (const family of ["a", "b"] as const) {

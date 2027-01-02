@@ -10,7 +10,7 @@ import type {
   DefinitionSourceOverlaySelection,
   RegisteredDefinition,
 } from "@bpmn-lean/platform-engine-gateway";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogV1,
@@ -418,12 +418,14 @@ export interface HumanTaskCatalogRepository {
   ): Promise<HumanTaskCatalogV1 | null>;
 }
 
-/** Raised when durable metadata points at source bytes that are no longer present. */
-export class DefinitionArtifactIntegrityError extends Error {
+/** Raised when a stored file of a version is missing or is not the one that was deployed. The log names the version and the file. */
+export class DefinitionArtifactIntegrityError extends DiagnosedFailure {
   readonly definition: DefinitionReference;
   readonly sourceSha256: string;
   readonly expectedByteLength: number | null;
   readonly actualByteLength: number | null;
+  /** What was found, in words for a stored record; the message is the operator's. */
+  readonly evidence: string;
 
   constructor(
     definition: DefinitionReference,
@@ -433,11 +435,12 @@ export class DefinitionArtifactIntegrityError extends Error {
       actual: number;
     }> | null = null,
   ) {
-    super(
-      lengths === null
-        ? `definition ${definition.processId}/${definition.version} references missing artifact ${sourceSha256}`
-        : `definition ${definition.processId}/${definition.version} artifact ${sourceSha256} has ${lengths.actual} bytes instead of ${lengths.expected}`,
-    );
+    super(FailureDiagnosis.DefinitionFileDamaged, {
+      entry: { kind: DamagedEntryKind.DefinitionFile, processId: definition.processId, version: definition.version, sha256: sourceSha256 },
+    });
+    this.evidence = lengths === null
+      ? `definition ${definition.processId}/${definition.version} references missing artifact ${sourceSha256}`
+      : `definition ${definition.processId}/${definition.version} artifact ${sourceSha256} has ${lengths.actual} bytes instead of ${lengths.expected}`;
     this.name = "DefinitionArtifactIntegrityError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.sourceSha256 = sourceSha256;
