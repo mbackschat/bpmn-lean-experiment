@@ -46,8 +46,29 @@ test("one person works from both lists, by link and after a reload at 101 and at
   await expect(rows).toHaveCount(100);
   await workOnOne(page, tasks, rows, token);
   await expect(tasks.getByText("100 of 501 tasks are shown.")).toBeVisible();
+  await turnThroughAll(page, tasks, rows);
   await repeatIncident(page, second!);
 });
+
+/** Turns from the first page to the last. Nobody works meanwhile, so the pages together have every task once. */
+async function turnThroughAll(page: Page, tasks: Locator, rows: Locator): Promise<void> {
+  const idsOf = ({ tasks: some }: WorkTaskSnapshot): readonly string[] => some.map(({ task }) => JSON.stringify(task.id));
+  let shown = await (await page.request.get("/api/v1/work-tasks")).json() as WorkTaskSnapshot;
+  const seen = [...idsOf(shown)];
+  for (const many of [100, 100, 100, 100, 1]) {
+    const place = shown.nextPage;
+    expect(place).toBeDefined();
+    const answer = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === "/api/v1/work-tasks" && new URL(response.url()).searchParams.get("after") === place);
+    await tasks.getByRole("button", { name: "Next page", exact: true }).click();
+    shown = await (await answer).json() as WorkTaskSnapshot;
+    seen.push(...idsOf(shown));
+    await expect(tasks.getByText(`${String(many)} of 501 tasks are shown.`)).toBeVisible();
+    await expect(rows).toHaveCount(many);
+  }
+  expect(shown.nextPage).toBeUndefined();
+  expect(seen).toHaveLength(501);
+  expect(new Set(seen).size).toBe(501);
+}
 
 /** Claims a task in the list, opens it, comes back by its link, reloads it, and completes it. The next look at the list has it no more. */
 async function workOnOne(page: Page, tasks: Locator, rows: Locator, token: string): Promise<void> {
@@ -107,7 +128,7 @@ async function reopen(page: Page, expected: Locator): Promise<void> {
   await expect(expected).toBeVisible();
 }
 
-type WorkTaskSnapshot = Readonly<{ tasks: readonly Readonly<{ task: Readonly<{ id: unknown; name: string | null }>; claim: unknown }>[] }>;
+type WorkTaskSnapshot = Readonly<{ tasks: readonly Readonly<{ task: Readonly<{ id: unknown; name: string | null }>; claim: unknown }>[]; nextPage?: string }>;
 
 type Start = () => Promise<string>;
 

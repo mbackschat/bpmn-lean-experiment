@@ -17,6 +17,8 @@ export enum FixtureWorkState {
   Reviewed = "reviewed",
   Aged = "aged",
   Silent = "silent",
+  /** Three pages, the one in the middle without a task, as after many of its tasks have ended. */
+  Pages = "pages",
 }
 
 export enum FixtureTaskDetailState {
@@ -142,6 +144,12 @@ export async function installPublicApiFixtures(
       }
       if (work === FixtureWorkState.Incomplete) {
         return json(route, { tasks: candidates, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
+      }
+      if (work === FixtureWorkState.Pages) {
+        const allTasks = { counted: 1_000, isMore: true };
+        const after = new URL(request.url()).searchParams.get("after");
+        if (after === null) return json(route, { tasks: candidates.slice(0, 2), allTasks, nextPage: "W1" });
+        return json(route, after === "W1" ? { tasks: [], allTasks, nextPage: "W2" } : { tasks: candidates.slice(2), allTasks });
       }
       if (work === FixtureWorkState.Aged || work === FixtureWorkState.Silent) {
         const oldestEpochMs = 1_798_372_800_000;
