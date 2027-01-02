@@ -120,3 +120,7 @@ What I say before the run: nothing changes its side, except perhaps the rivals, 
 - **The dear steps of D in a jam are still dear.** At 140 % D with D 7 loses a fifth of the capacity, and 359 Messages were still open at the end.
 - **The rivals' use had to be read twice.** The first reading ran on a busy Worker (200 ms, the ceiling of the clock) and the second with the prices scaled down but not the instances' own steps taken into the sum; 279 ms for each pair makes the 73 % course show 73 % in its own count. The five courses with the two wrong needs are kept in the results file, marked with the need they used, and count for nothing.
 - **The one sender told "nobody waits" heard the truth.** Its Message was sent at 219.6 s. Its instance, held up by the same overload, reached its wait only at 233.5 s. So at the moment of sending nobody waited. The answer came at 284.4 s (traced in a throwaway copy of the course).
+
+## What the model says for the courses on the server, asked before they are fixed
+
+The server's courses (INTAKE-11, T) send small instances that do nothing but wait for one Message. By K such an instance costs the Workers about 90 ms: 37 for its start, 53 for its Message. So its own steps carry 1.25 ms each in place of 7.5, and one whole Worker is 45 % busy at 300 a minute. INTAKE-11 says which uses the server gets: the lowest of 50, 60, 70, 75, 80, 85 and 90 % at which a jam keeps itself going, and the step below it. It is asked of version 9's places; D with D 7 then gets the same uses, and both get 110 %.

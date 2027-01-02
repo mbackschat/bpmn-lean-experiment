@@ -30,7 +30,7 @@ const prices = process.env["PRICES"] === "K" ? { task: { instance: 3.8, rival: 3
 /** Instances whose next Task is such a step. */
 const ownSteps = new Set<string>();
 /** What one Worker uses at 300 a minute, in percent of itself: 140 ms for each instance with K's prices, 145 without. */
-const usedAt300 = prices === null ? 72.5 : 70;
+const usedAt300 = Number(process.env["USED_AT_300"] ?? (prices === null ? 72.5 : 70));
 const rest = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 type Handler = (...args: unknown[]) => Promise<unknown>;
 type Silent = "fails" | "blocks";
@@ -369,7 +369,7 @@ for (const way of ways) {
       await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, scale: use * 2 / turns, ...use < 100 ? { stand: [0], backS: 50 } : {} });
     });
   }
-  for (const use of [73, 90, 110]) for (const joins of [true, false]) test(`${way} at ${String(use)}, ${joins ? "a second one joins" : "alone"}`, async (context) => {
+  for (const use of [50, 60, 70, 73, 75, 80, 85, 90, 110]) for (const joins of [true, false]) test(`${way} at ${String(use)}, ${joins ? "a second one joins" : "alone"}`, async (context) => {
     await course(context, `joins-${way}-${String(use)}-${joins ? "second" : "alone"}`, { way, workers: 1, perSecond: 5, stand: [0], backS: 50, ...joins ? { joinsS: 110 } : {}, turnMs: turnMs * use / 72.5, scale: use / usedAt300 });
   });
 }
