@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 
 import { Context } from "@temporalio/activity";
 
-import type { CommandArgs, CommandOutcome, EntriesMessage, HeldEntry, WordMessage } from "../../src/intake.ts";
+import type { CommandArgs, CommandOutcome, DeliverMessage, EntriesMessage, HeldEntry, WordMessage } from "../../src/intake.ts";
 import { overQueryService } from "../fixtures/query-service.ts";
 import { TemporalStandIn, condition, defineQuery, defineSignal, getExternalWorkflowHandle, inOrder, setHandler, workflowInfo } from "../temporal-stand-in.ts";
 import { keyedPublicationOf, publicationOf } from "./throughput-model.ts";
@@ -27,6 +27,8 @@ interface Course {
   /** Turns a second of the one Worker. */
   readonly turns: number;
   readonly leaves: boolean;
+  /** Version 9 as built, in place of stored words. */
+  readonly places?: true;
   readonly stands?: readonly [fromS: number, toS: number];
   readonly candidates: number;
   readonly perSecond: number; readonly sendS: number; readonly endS: number;
@@ -152,6 +154,12 @@ async function course(context: TestContext, name: string, its: Course) {
       await getExternalWorkflowHandle(from).signal(defineSignal("intakeWordAnswer") as never, id, answer).catch(() => undefined);
       if ((answer as { readonly kind: string }).kind === "taken") isTaken = true;
     }) as never);
+    setHandler(defineSignal<[DeliverMessage]>("intakeDeliver") as never, (async ({ command }: DeliverMessage) => {
+      const isMine = accepts && !isTaken;
+      if (isMine) taken.set(workflowId, (taken.get(workflowId) ?? 0) + 1);
+      await getExternalWorkflowHandle(command).signal(defineSignal("intakeAnswer") as never, { kind: isMine ? "committed" : "skipped" }).catch(() => undefined);
+      if (isMine) isTaken = true;
+    }) as never);
     setHandler(defineSignal<[string]>("intakeSummon") as never, (async (room: string) => { await getExternalWorkflowHandle(room).signal(defineSignal("intakeCanAnswer") as never).catch(() => undefined); }) as never);
     const say = async (message: EntriesMessage): Promise<void> => { await getExternalWorkflowHandle(part).signal(defineSignal("intakeEntries") as never, message); };
     await say({ from: workflowId, puts: [{ id: 1, entry }], removals: [] });
@@ -185,7 +193,7 @@ async function course(context: TestContext, name: string, its: Course) {
     told.push(mine);
     const isKeyed = candidates > 1 && kind !== "silent";
     const args: CommandArgs = { population: name, command: populationPort.decodeCommand("publish", isKeyed ? keyedPublicationOf(id, nameOf(at), `key ${String(at)}`) : publicationOf(id, nameOf(at), String(at))).command,
-      look: { name: nameOf(at), ...isKeyed ? { key: `key ${String(at)}` } : {}, vars: isKeyed ? [] : [["orderId", kind === "silent" ? 1_000_000 + at : at]] }, turn: null, search: "s", asks: "word", leavesLooks: leaves };
+      look: { name: nameOf(at), ...isKeyed ? { key: `key ${String(at)}` } : {}, vars: isKeyed ? [] : [["orderId", kind === "silent" ? 1_000_000 + at : at]] }, turn: null, search: "s", ...its.places === true ? {} : { asks: "word", leavesLooks: leaves } };
     void temporal.as("a client", async () => {
       const { workflow: client } = temporal.client();
       await client.start("runIntakeCommand", { workflowId: id, taskQueue: "q", args: [args] as never });
@@ -231,6 +239,12 @@ async function course(context: TestContext, name: string, its: Course) {
 const need = { 1: Number(process.env["NEED_1"] ?? 0), 3: Number(process.env["NEED_3"] ?? 0) } as const;
 for (const candidates of [1, 3] as const) {
   test(`the need with ${String(candidates)}`, async (context) => { await course(context, `need-${String(candidates)}`, { turns: 1_000, leaves: false, candidates, perSecond: 10, sendS: 40, endS: 50 }); });
+  test(`places, ${String(candidates)} that may match, a stop of 20 s at 75 %`, async (context) => {
+    await course(context, `places-${String(candidates)}-75`, { turns: need[candidates] / 0.75, leaves: false, places: true, candidates, stands: [30, 50], perSecond: 10, sendS: 240, endS: 240 });
+  });
+  for (const silent of [0, 1_000]) test(`places, ${String(candidates)} that may match, beside ${String(silent)} silent instances`, async (context) => {
+    await course(context, `places-beside-${String(candidates)}-${String(silent)}`, { turns: need[candidates] / 0.75, leaves: false, places: true, candidates, perSecond: 5, sendS: 110, silent, endS: 170 });
+  });
   for (const leaves of [false, true]) {
     for (const use of [50, 75, 90] as const) test(`${leaves ? "left" : "gives way"}, ${String(candidates)} that may match, a stop of 20 s at ${String(use)} %`, async (context) => {
       await course(context, `shared-${leaves ? "left" : "way"}-${String(candidates)}-${String(use)}`, { turns: need[candidates] / (use / 100), leaves, candidates, stands: [30, 50], perSecond: 10, sendS: 240, endS: 410 });

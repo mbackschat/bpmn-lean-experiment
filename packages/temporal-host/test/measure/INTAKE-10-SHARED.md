@@ -37,3 +37,7 @@ Read afterwards, open Messages at seconds 50 / 110 / 170 / 230, 11 before the st
 | 95 % of the healthy ones beside 1,000 silent, one that may match; 55 ms without them | 13,618 ms, line 3 missed | 17,225 ms, line 3 missed |
 
 So the design with D 7 misses lines 1 and 3 and is handed back. One that may match, 200 names at 50 %, and three beside silent instances were not run.
+
+**Before any of this code goes to a mainline** two red guards have to be cured at their cause: `packages/temporal-host/src/population-port.ts` line 133 (guard 1, a kernel tag compared as a string outside its owner) and line 11 (guard 4, `orderedEntries` taken from the kernel's state, outside the host surface). They are red on every branch of these trials and stay so here.
+
+Added later the same day, and before any of these ran: **the same questions to version 9's places.** The courses above asked only the two forms of D, so nobody knows whether what refuted them refutes version 9 too. The Worker is the one that D got, 160 turns a second for one that may match and 253 for three, both at 75 % of D's need; the lines are the same three. The course with a stop ends at second 240, since a growing jam costs more than one run may compute here, so line 2 is read but not when the last Message ended. I expect version 9 to miss line 1 in both, and line 3 beside 1,000 silent instances.

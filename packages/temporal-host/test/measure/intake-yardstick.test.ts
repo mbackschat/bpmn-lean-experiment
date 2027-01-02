@@ -347,8 +347,8 @@ for (const way of ways) {
   for (const each of [1, 10]) {
     const turns = Number(process.env[`TURNS_${String(each)}`] ?? 1);
     test(`need ${way}, two rivals in each ${String(each)}`, async (context) => { await course(context, `need-rivals-${way}-${String(each)}`, { way, workers: 1, perSecond: 5, turnMs: 1, rivals: 2, each, sendS: 60, endS: 60 }); });
-    for (const use of [73, 145]) test(`${way} at ${String(use)}, two rivals in each ${String(each)}`, async (context) => {
-      await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, ...use === 73 ? { stand: [0], backS: 50 } : {} });
+    for (const use of [73, 90, 145]) test(`${way} at ${String(use)}, two rivals in each ${String(each)}`, async (context) => {
+      await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, ...use < 100 ? { stand: [0], backS: 50 } : {} });
     });
   }
   for (const use of [73, 90, 110]) for (const joins of [true, false]) test(`${way} at ${String(use)}, ${joins ? "a second one joins" : "alone"}`, async (context) => {
