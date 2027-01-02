@@ -69,6 +69,8 @@ export interface PartArgs {
   readonly entries: readonly HeldEntry[];
   readonly children: Children | null;
   readonly nextId: number;
+  /** The entries that came to the Runs before, for a look that asks two parts (rule 8). */
+  readonly puts?: number;
   /** How often this part divided or dropped what had ended, for the measurement. */
   readonly cleared: number;
   /** What the Run before had counted for rule 19, or a busy part that changes its Run more than once a minute would never divide. */
@@ -105,7 +107,8 @@ export interface Look {
   readonly key?: string;
   readonly vars: readonly (readonly [name: string, fingerprint: number])[];
 }
-export type LookAnswer = { readonly children: Children } | { readonly entries: readonly HeldEntry[] };
+/** `puts` counts all entries that ever came to the part: where it is the same in two answers, nobody began to wait there in between. */
+export type LookAnswer = { readonly children: Children } | { readonly entries: readonly HeldEntry[]; readonly puts: number };
 
 export const partNumber = (name: string): number => shardOf(`message ${name}`, partsOfPopulation);
 export const partId = (population: string, name: string): string => `intake-part:${population}:${String(partNumber(name))}`;
@@ -219,7 +222,7 @@ export const deliverSignal = defineSignal<[DeliverMessage]>("intakeDeliver");
 export const answerSignal = defineSignal<[DeliveryAnswer]>("intakeAnswer");
 export const lookQuery = defineQuery<LookAnswer, [Look]>("intakeLook");
 /** Several looks in one question, each with an answer of its own. */
-export const looksQuery = defineQuery<{ readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[] }, [looks: readonly Look[]]>("intakeLookTogether");
+export const looksQuery = defineQuery<{ readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[]; readonly puts: number }, [looks: readonly Look[]]>("intakeLookTogether");
 export const wayQuery = defineQuery<Children | null>("intakeWay");
 export const askQuery = defineQuery<AskAnswer, [name: string, publication: Wire]>("intakeAsk");
 /** The same for several commands, each answer in the place of its question. */

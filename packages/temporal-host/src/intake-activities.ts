@@ -5,7 +5,7 @@ import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowEx
 import { closedForGood } from "./closed-chain.js";
 import {
   Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, roomWorkflowId, sidesOf, wantSignal, wayQuery,
-  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type Moment, type PartLimits, type Removal,
+  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
 import type { runIntakeKey, runIntakePart, runIntakeRoom } from "./intake-workflows.js";
 import type { Wire } from "./port.js";
@@ -117,7 +117,7 @@ export class Places {
 const places = new Places();
 
 type Counts = { refused: number; unanswered: number };
-type Shared = { readonly children: Children } | { readonly entries: readonly HeldEntry[] } | null;
+type Shared = LookAnswer | null;
 /** A request that the server refuses while its Workflow changes the Run is made again at once; the library's own pauses are switched off in `client`. */
 async function soonAgain<T>(work: () => Promise<T>): Promise<T> {
   for (let [pauseMs, endMs] = [50, Date.now() + searchMs]; ; pauseMs = Math.min(500, pauseMs * 2)) {
@@ -142,7 +142,7 @@ async function whySilent(client: Client, instance: string): Promise<Asked> {
   }
   return Asked.Waits;
 }
-type LooksAnswer = { readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[] } | null;
+type LooksAnswer = { readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[]; readonly puts: number } | null;
 interface Heard<One> extends Readonly<Counts> { readonly answer: One; readonly together: number }
 interface Waiting<Item, One> { readonly look: Item; readonly heard: (told: Heard<One>) => void; readonly fail: (error: unknown) => void }
 
@@ -188,7 +188,7 @@ export class Turns<Item, All, One> {
 /** The looks into one part. */
 export class Line extends Turns<Look, LooksAnswer, Shared> {
   constructor(question: (looks: readonly Look[], counts: Counts) => Promise<LooksAnswer>) {
-    super(question, (answer, at) => answer === null || "children" in answer ? answer : { entries: answer.entries[at] ?? [] });
+    super(question, (answer, at) => answer === null || "children" in answer ? answer : { entries: answer.entries[at] ?? [], puts: answer.puts });
   }
 }
 const linesTo = new Map<string, Line>();
@@ -314,20 +314,22 @@ class Search {
     throw new Later();
   }
 
-  async look(id: string, look: Look): Promise<readonly HeldEntry[]> {
+  /** `seen` learns of each part that answered how many entries had come to it. */
+  async look(id: string, look: Look, seen: Map<string, number>): Promise<readonly HeldEntry[]> {
     let children = signposts.get(id);
     if (children === undefined) {
       this.add({ parts: 1 });
       const answer = await this.#part(id, look);
       if (answer === null) return [];
       if ("entries" in answer) {
+        seen.set(id, answer.puts);
         if (look.key !== undefined) await this.#counted(id);
         return answer.entries;
       }
       children = answer.children;
       signposts.set(id, children);
     }
-    return (await Promise.all(sidesOf(children, look.key).map((side) => this.look(side, look)))).flat();
+    return (await Promise.all(sidesOf(children, look.key).map((side) => this.look(side, look, seen)))).flat();
   }
 
   async #counted(id: string): Promise<void> {
@@ -369,6 +371,9 @@ class Search {
   }
 }
 
+/** So often at most a command looks again only to see that nobody began to wait in one half while it asked the other (rule 8). */
+const mostLooksMore = 5;
+
 /** Rules 7 to 9 up to the delivery. */
 async function found(search: Search, population: string, command: Wire, look: Look): Promise<Found> {
   const publication = populationPort.publication(command);
@@ -397,13 +402,22 @@ async function found(search: Search, population: string, command: Wire, look: Lo
     return true;
   };
   // Rule 8.
+  let [before, looksMore] = [new Map<string, number>(), 0];
   for (let pauseMs = 0; ; pauseMs = Math.min(1_000, Math.max(20, 2 * pauseMs))) {
-    if (pauseMs > 0) await search.pause(pauseMs);
+    if (pauseMs > 0 && looksMore === 0) await search.pause(pauseMs);
     search.add({ looks: 1, rounds: 1 });
-    const entries = await search.look(root, look);
+    const seen = new Map<string, number>();
+    const entries = await search.look(root, look, seen);
+    // Two halves answer at two moments: one may hold nobody any more, and the other nobody yet.
+    const isOneMoment = seen.size < 2 || (seen.size === before.size && [...seen].every(([id, puts]) => before.get(id) === puts));
+    before = seen;
     const isFirst = asked.size === 0;
     const ask = [...new Set(entries.filter((entry) => !isKnown(entry)).map(({ instance }) => instance))];
-    if (ask.length === 0) break;
+    if (ask.length === 0) {
+      if (isOneMoment || looksMore === mostLooksMore || [...asked.values()].some((answer) => answer.kind === "waits" && answer.accepts.length > 0)) break;
+      looksMore += 1;
+      continue;
+    }
     const answers = await each(ask, 16, async (instance) => [instance, await search.question(instance, look.name, publication)] as const);
     for (const [instance, answer] of answers) {
       asked.set(instance, answer);

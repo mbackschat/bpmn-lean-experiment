@@ -157,18 +157,18 @@ test("a Workflow that waits for its handlers ends only after the Signal that one
 
 test("a look goes only into a question that is sent after it began, and hears the answer to its own", async () => {
   const sent: { readonly names: readonly string[]; readonly answer: (told: null) => void }[] = [];
-  const line = new Line((looks) => new Promise((answer) => { sent.push({ names: looks.map(({ name }) => name), answer }); }).then(() => ({ entries: looks.map(({ name }) => [{ name }]) as never })));
+  const line = new Line((looks) => new Promise((answer) => { sent.push({ names: looks.map(({ name }) => name), answer }); }).then(() => ({ entries: looks.map(({ name }) => [{ name }]) as never, puts: 7 })));
   const soon = Date.now() + 5_000;
   const look = (name: string) => line.look({ name, vars: [] }, soon).then(({ answer }) => answer);
   const first = look("a");
   const [second, third] = [look("b"), look("c")];
   assert.deepEqual(sent.map(({ names }) => names), [["a"]], "the others do not join what is sent");
   sent[0]!.answer(null);
-  assert.deepEqual(await first, { entries: [{ name: "a" }] });
+  assert.deepEqual(await first, { entries: [{ name: "a" }], puts: 7 });
   await new Promise(setImmediate);
   assert.deepEqual(sent.map(({ names }) => names), [["a"], ["b", "c"]]);
   sent[1]!.answer(null);
-  assert.deepEqual([await second, await third], [{ entries: [{ name: "b" }] }, { entries: [{ name: "c" }] }]);
+  assert.deepEqual([await second, await third], [{ entries: [{ name: "b" }], puts: 7 }, { entries: [{ name: "c" }], puts: 7 }]);
   const late = line.look({ name: "d", vars: [] }, Date.now() + 20);
   await assert.rejects(late, "it leaves when its time is over");
 });
@@ -227,6 +227,54 @@ test("commands share a question to an instance, pause at once at a silent one, a
   assert.ok(mostAtOnce >= 8, `they share: ${String(mostAtOnce)}`);
 });
 
+/** One name whose part is a signpost to two halves, the right one answering first. `happens` has the odd moments between its answer and the left one's, and the even ones between two looks. */
+function halves(population: string, happens: (moment: number, say: { readonly begins: (side: 0 | 1, instance: string) => void; readonly ends: (instance: string) => void }) => void) {
+  const held = [new Map<string, HeldEntry>(), new Map<string, HeldEntry>()] as const;
+  const [puts, looks] = [[0, 0], [0, 0]];
+  // A Worker process remembers a part by its name.
+  const [left, right] = [`${population} left`, `${population} right`] as const;
+  const say = {
+    begins: (side: 0 | 1, instance: string): void => { puts[side]! += 1; held[side].set(instance, { instance, life: 1, revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null }); },
+    ends: (instance: string): void => { for (const side of held) side.delete(instance); },
+  };
+  const activities = createIntakeActivities(queryClient(async (id, _name, args) => {
+    if (id === partId(population, paid)) return { children: { bit: 32, ids: [left, right] } };
+    // Whoever is asked is somebody who waited, and says so with a code of its own.
+    if (id !== left && id !== right) return (args[0] as readonly unknown[]).map(() => ({ kind: "refused", code: `found ${id}` }));
+    const side = id === left ? 0 : 1;
+    const look = looks[side]! += 1;
+    if (side === 1 && look > 1) happens(2 * look - 2, say);
+    if (side === 0) { while (looks[1]! < look) await new Promise(setImmediate); await new Promise(setImmediate); happens(2 * look - 1, say); }
+    return { puts: puts[side], entries: (args[0] as readonly Look[]).map(() => [...held[side].values()]) };
+  }), true);
+  const publication = populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command;
+  return { say, looks, find: (look: Look = { name: paid, vars: [] }): Promise<Found> => activities.findReceivers({ population, command: publication, look, turn: null, search: "s" }) };
+}
+const foundBy = (found: Found): string => found.kind === "refused" ? found.code : found.kind;
+
+test("a Message finds who waits in one half of a divided part as somebody in the other half ends between the two answers", async () => {
+  const all = halves("passes-on", (moment, { begins, ends }) => { if (moment === 1) { begins(1, "Y"); ends("X"); } });
+  all.say.begins(0, "X");
+  assert.equal(foundBy(await all.find()), "found Y");
+});
+
+test("it looks until nothing came between two looks, since a wait may be shorter than a look", async () => {
+  // Each begins where nobody looks at that moment, before the one before it ends.
+  const all = halves("short-waits", (moment, { begins, ends }) => { if (moment <= 5) { begins(moment % 2 === 1 ? 1 : 0, `W${String(moment)}`); ends(`W${String(moment - 1)}`); } });
+  all.say.begins(0, "W0");
+  assert.equal(foundBy(await all.find()), "found W5");
+  assert.deepEqual(all.looks, [4, 4]);
+});
+
+test("where nobody waits the second look of both halves is the last, and where entries never stop it ends after five more", async () => {
+  const quiet = halves("quiet", () => undefined);
+  assert.equal(foundBy(await quiet.find()), "none");
+  assert.deepEqual(quiet.looks, [2, 2]);
+  const busy = halves("busy", (moment, { begins, ends }) => { begins(1, `B${String(moment)}`); ends(`B${String(moment)}`); });
+  assert.equal(foundBy(await busy.find()), "none");
+  assert.deepEqual(busy.looks, [6, 6]);
+});
+
 test("a part begins a new Run at the number of Events that is set, and its count and entries go along", async () => {
   const all = world("short-runs", await waiter(paid, "Short"));
   const id = partId("short-runs", paid);
@@ -238,6 +286,7 @@ test("a part begins a new Run at the number of Events that is set, and its count
   const runs = all.temporal.executions.get(id) ?? [];
   assert.ok(runs.length >= 3, `it changed its Run: ${JSON.stringify(runs.map(({ status, info }) => [status, info.historyLength]))}`);
   assert.equal(all.standing(id).entries, 40);
+  assert.equal((all.temporal.peek(id, "intakeLook", { name: paid, vars: [] }) as { readonly puts: number }).puts, 40, "a look sees what came to the Runs before");
   all.fine();
 });
 
@@ -327,6 +376,7 @@ for (const [what, isStuck] of [["on their way", false], ["stuck", true]] as cons
     for (let at = 0; at < 60; at += 1) assert.ok(ids.includes(at), `the word for ${String(at)}`);
     const handedOn = begun[0]?.owed?.words.flatMap(([, each]) => each) ?? [];
     assert.equal(handedOn.includes(0), isStuck, `the first word was under way as the Run had to end: ${JSON.stringify(handedOn.slice(0, 20))}`);
+    assert.equal((part.temporal.peek(`settles-${String(isStuck)}`, "intakeLook", { name: paid, vars: [] }) as { readonly puts: number }).puts, 60);
     part.fine();
   });
 }
@@ -654,7 +704,7 @@ test("neither a late entry nor a late removal of an earlier life touches the ent
   part.tell({ from: "I0", puts: [], removals: [old] });
   part.tell({ from: "I0", puts: [{ id: 2, entry: { ...old, vars: null } }], removals: [] });
   await part.settled();
-  assert.deepEqual(part.temporal.peek("lives", "intakeLook", { name: paid, vars: [] }), { entries: [now] });
+  assert.deepEqual(part.temporal.peek("lives", "intakeLook", { name: paid, vars: [] }), { entries: [now], puts: 2 });
   part.fine();
 });
 

@@ -183,6 +183,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   /** What the last Run left counts twice for each Signal, as it is sent and as it is stored: it brings the end of this one no nearer. */
   const line = (limits.runEvents ?? 0) + (limits.bytesAnEvent === undefined ? 0 : Math.floor(entries.bytes / limits.bytesAnEvent)) + 2 * ((args.owed?.words.length ?? 0) + (args.owed?.passes.length ?? 0) + (args.dividing === undefined ? 0 : 6));
   let taken = 0;
+  const puts = (): number => (args.puts ?? 0) + taken;
   const counts = (more: number): void => {
     const { continueAsNewSuggested, historyLength } = workflowInfo();
     mustEnd = continueAsNewSuggested || (limits.runEvents !== undefined && limits.runEvents > 0 && historyLength >= line);
@@ -267,8 +268,8 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   if (dividing !== null) handOver(dividing);
   for (const [to, messages] of args.owed?.passes ?? []) passes.add(to, messages);
 
-  setHandler(lookQuery, (look) => children !== null ? { children } : { entries: entries.all().filter((entry) => mayMatch(entry, look)) });
-  setHandler(looksQuery, (looks) => children !== null ? { children } : { entries: looks.map((look) => entries.all().filter((entry) => mayMatch(entry, look))) });
+  setHandler(lookQuery, (look) => children !== null ? { children } : { entries: entries.all().filter((entry) => mayMatch(entry, look)), puts: puts() });
+  setHandler(looksQuery, (looks) => children !== null ? { children } : { entries: looks.map((look) => entries.all().filter((entry) => mayMatch(entry, look))), puts: puts() });
   setHandler(wayQuery, () => children);
   setHandler(standingQuery, () => ({ entries: entries.size, children, cleared, taken, isBusy: acks.busy() }));
   setHandler(storedSignal, (ids) => { for (const put of ids) dividing?.owed.delete(put); });
@@ -336,7 +337,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
         if (!holds()) { acks.go(); passes.go(); continue; }
       }
       const under = dividing === null ? {} : { dividing: { children: dividing.children, opened: [...dividing.opened], owed: [...dividing.owed] } };
-      const begins = { limits, bit: args.bit, entries: entries.all(), children, nextId, cleared, counted: { since, count }, ...under };
+      const begins = { limits, bit: args.bit, entries: entries.all(), children, nextId, puts: puts(), cleared, counted: { since, count }, ...under };
       const words = handedOn(acks.owed(), wordsHandedOn, Math.min(partBytes.words, partBytes.run - canonicalBytes(begins)));
       // The next Run says what it hands over itself.
       const others = passes.owed().map(([to, messages]) => [to, messages.filter(({ from }) => from !== id)] as const).filter(([, messages]) => messages.length > 0);
@@ -345,7 +346,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
     } else if (mustEnd && limits.carries !== true) {
       await condition(() => !acks.busy() && !passes.busy());
       // Nothing may have come since that waits for an answer: the SDK takes a Signal before the code behind this.
-      if (!acks.busy() && !passes.busy()) await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: entries.all(), children, nextId, cleared, counted: { since, count } });
+      if (!acks.busy() && !passes.busy()) await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: entries.all(), children, nextId, puts: puts(), cleared, counted: { since, count } });
     }
   }
 }
