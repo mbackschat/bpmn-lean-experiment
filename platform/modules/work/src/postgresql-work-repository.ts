@@ -3,6 +3,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { isInstanceDeleted } from "@bpmn-lean/platform-recovery-runtime";
 
 import { WorkRepositoryIntegrityError } from "./work-contracts.js";
 import type {
@@ -116,6 +117,7 @@ export class PostgresqlWorkRepository {
     session: PostgresqlSession,
     exact: ConfirmedProcessWorkPublication,
   ): Promise<void> {
+    if (await isInstanceDeleted(session, exact.instance.processInstanceId)) return;
     const control = await session.query({
       text: `
         SELECT population_head

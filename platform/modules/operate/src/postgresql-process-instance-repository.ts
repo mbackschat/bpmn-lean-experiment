@@ -5,6 +5,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { isInstanceDeleted } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   findCalledWithPostgresqlBusinessKey, postgresqlHostsOfBusinessKey, readPostgresqlBusinessKeys, storePostgresqlBusinessKeys,
@@ -82,6 +83,7 @@ export class PostgresqlProcessInstanceRepository
     const keys = startedBusinessKey(exact.instance, businessKey);
     // An instance that was found in the engine before its start was delivered has a registration and no key, so the key is kept then too.
     const record = async (session: PostgresqlSession): Promise<number> => {
+      if (await isInstanceDeleted(session, exact.instance.processInstanceId)) return 0;
       const ordinal = await this.#recordConfirmed(session, exact);
       await storePostgresqlBusinessKeys(session, keys);
       return ordinal;
@@ -196,6 +198,7 @@ export class PostgresqlProcessInstanceRepository
     const exact = snapshotConfirmedPublication(publication);
     const processInstanceId = encodePostgresqlByteText(exact.instance.processInstanceId);
     await this.#runtime.transaction(async (session) => {
+      if (await isInstanceDeleted(session, exact.instance.processInstanceId)) return;
       await this.#recordConfirmed(session, exact);
       if (lost) {
         await session.query({

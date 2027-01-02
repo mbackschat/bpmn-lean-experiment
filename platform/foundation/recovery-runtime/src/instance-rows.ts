@@ -75,6 +75,19 @@ export async function dropLeases(session: Pick<PostgresqlSession, "query">, item
   });
 }
 
+/**
+ * Whether the start of an instance says that the instance was deleted, in the transaction of `session`, until whose end nobody can decide that. Whoever
+ * registers an instance asks this first: a server that hung until the data was cleared would else write it anew as one that runs. The deletion takes
+ * this row before the two that count the registrations, so asking later could make both wait for each other.
+ */
+export async function isInstanceDeleted(session: Pick<PostgresqlSession, "query">, processInstanceId: string): Promise<boolean> {
+  const { rows: [start] } = await session.query({
+    text: "SELECT state FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1 FOR SHARE",
+    values: [Buffer.from(processInstanceId, "utf8")],
+  });
+  return start?.state === "deleted";
+}
+
 /** What is stored of the readings of an instance, whose parts go with their row. */
 export const readingRows: InstanceRows = { ...rowsOfInstances({ name: "instance_readings", instance: "process_instance_id" }), tables: [
   "instance_readings", "operate_instance_readings", "operate_open_incidents", "work_instance_readings", "work_open_tasks",

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 
-import { PostgresqlConfirmedProcessInstanceRepository } from "@bpmn-lean/platform-definitions";
+import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionTimerStartRepository } from "@bpmn-lean/platform-definitions";
 import { askHeldBackAgain, OperatePostgresqlRecoveryFamily, PostgresqlFlowNodeMetricsReader, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
@@ -213,7 +213,7 @@ if (baseUrl === undefined) {
     await set(true);
     await copyInstance(runtime, "order-0", 1, 10, 0, storedOfOne);
     for (const control of ["operate_incident_snapshot_control", "work_snapshot_control"]) await ask(`UPDATE bpmn_platform.${control} SET population_head = 12`);
-    await unchecked("INSERT INTO bpmn_platform.operate_flow_node_occurrences (hosting_process_instance_id, start_revision, start_index, occurrence_json) SELECT 'big'::bytea, 1000000 + number, 1, '{}' FROM generate_series(1, 12000) AS number");
+    await unchecked("INSERT INTO bpmn_platform.operate_flow_node_occurrences (hosting_process_instance_id, start_revision, start_index, occurrence_json) SELECT 'big'::bytea, 1000000 + number, 1, '{\"step\":' || number || '}' FROM generate_series(1, 12000) AS number");
     assert.deepEqual(await decide(), { deleted: 12, heldBack: 0 });
     await hourLater();
     const first = await clear();
@@ -253,6 +253,24 @@ if (baseUrl === undefined) {
     await unheld();
     assert.equal((await clear(hourMs)).cleared, 1);
     assert.deepEqual([await left(), await messages()], [[], ["nobody"]]);
+  });
+
+  test("a server that hung until the data was cleared writes nothing of the instance when it goes on", async () => {
+    const p = await ended(2, "late");
+    await keep("days", 1);
+    await set(true);
+    await decide();
+    await hourLater();
+    assert.equal((await clear()).cleared, 1);
+    const start = processPublication("late");
+    assert.equal(await p.operate.recordConfirmed({ ...start, businessKey: "4711" }), 0);
+    await p.operate.takeUp(start, true, true);
+    await p.work.recordConfirmedProcessInstance(start);
+    await new PostgresqlDefinitionTimerStartRepository(runtime).recordStartByHand({ reference: { processId: "Process", version: 1 }, processInstanceId: "late", actorId: "olga", atEpochMs: 1 });
+    for (const table of ["operate_process_instances", "operate_business_keys", "operate_taken_up_instances", "work_processes", "definition_starts_by_hand"]) {
+      assert.deepEqual(await ask(`SELECT 1 FROM bpmn_platform.${table}`), [], table);
+    }
+    assert.deepEqual(await lost(), { work: 0, operate: 0 });
   });
 
   test("an entry that came while it was decided keeps the data, and the instance stays deleted for everybody", async () => {

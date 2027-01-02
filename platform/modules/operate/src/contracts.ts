@@ -45,7 +45,7 @@ export type ProcessInstanceRepositoryQuery = Readonly<{
 
 /** Append-only persistence port for confirmed public Process-instance facts. */
 export interface ProcessInstanceRepository {
-  /** Returns the original positive ordinal when the exact publication already exists. */
+  /** Returns the original positive ordinal when the exact publication already exists, and 0 for an instance that was deleted, of which nothing is stored. */
   recordConfirmed(publication: ConfirmedProcessStart): Promise<number>;
   /** Records an instance that was found in the engine, as closed where its chain has `ended`, and with `lost` for good as one whose record was lost. */
   takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void>;

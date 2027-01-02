@@ -13,6 +13,7 @@ test("a start is recorded as it was handed over, also where its object changes b
     query: async ({ text, values }: PostgresqlQuery) => {
       if (text.includes("FOR UPDATE")) return { rows: [{ population_head: 0 }], rowCount: 1 };
       written.push(...(values ?? []).flat().map((value) => value instanceof Uint8Array ? Buffer.from(value).toString() : value));
+      if (text.includes("FOR SHARE")) return { rows: [], rowCount: 0 };
       throw new Error("seen enough");
     },
   };

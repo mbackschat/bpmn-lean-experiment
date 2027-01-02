@@ -116,7 +116,7 @@ export async function closeFinishedRegistration(session: PostgresqlSession, proc
     text: `
       UPDATE bpmn_platform.operate_process_instances
       SET observation = 'closed', history_read_at_epoch_ms = NULL, unknown_to_engine_since_epoch_ms = NULL
-      WHERE process_instance_id = $1 AND (observation <> 'closed' OR history_read_at_epoch_ms IS NOT NULL)
+      WHERE process_instance_id = $1 AND observation <> 'deleted' AND (observation <> 'closed' OR history_read_at_epoch_ms IS NOT NULL)
     `,
     values: [encodeByteText(processInstanceId)],
   });

@@ -91,7 +91,10 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
   async recordStartByHand({ reference, processInstanceId, actorId, atEpochMs }: StartByHand): Promise<void> {
     await this.runtime.query({
       text: `
-        INSERT INTO bpmn_platform.definition_starts_by_hand (process_instance_id, process_id, version, actor_id, at_epoch_ms) VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO bpmn_platform.definition_starts_by_hand (process_instance_id, process_id, version, actor_id, at_epoch_ms)
+        SELECT $1::bytea, $2::bytea, $3::bigint, $4::text, $5::bigint
+        -- A server that hung until the data of the instance was cleared would else name its starter again.
+        WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.confirmed_process_instances AS start WHERE start.process_instance_id = $1::bytea AND start.state = 'deleted')
         ON CONFLICT (process_instance_id) DO NOTHING
       `,
       values: [encodePostgresqlText(processInstanceId), encodePostgresqlText(reference.processId), reference.version, actorId, atEpochMs],

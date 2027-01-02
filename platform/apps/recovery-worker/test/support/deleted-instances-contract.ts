@@ -72,4 +72,26 @@ export const deletedInstancesContract: Readonly<Record<string, (runtime: Postgre
     await assert.rejects(actions.reserve(retry, incidentAudit(retry, "reserved")));
     assert.equal(await actions.get(retry.actionId), null);
   },
+
+  "a start that is delivered after the data of its instance was cleared stores nothing": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("runs");
+    await p.turn();
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.confirmed_process_instances (process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending, deleted_at_epoch_ms, deleted_after_days)
+        VALUES ($1, '{}', $1, 'deleted', false, false, 1, 1) ON CONFLICT (process_instance_id) DO NOTHING
+      `,
+      values: [Buffer.from("cleared")],
+    });
+    assert.equal(await p.operate.recordConfirmed(processPublication("cleared")), 0);
+    await p.operate.takeUp(processPublication("cleared"), true, false);
+    await p.work.recordConfirmedProcessInstance(processPublication("cleared"));
+    await runtime.transaction(async (session) => {
+      assert.equal(await p.operate.recordConfirmed(session, processPublication("cleared")), 0);
+      await p.work.recordConfirmedProcessInstance(session, processPublication("cleared"));
+    });
+    assert.deepEqual(await marks(runtime, "cleared"), [undefined, undefined]);
+    for (const list of p.lists()) assert.deepEqual([(await list.read()).told, (await list.read()).lost], [["runs"], 0], list.name);
+  },
 };

@@ -28,6 +28,9 @@ const earlier = `
     ordinal INTEGER PRIMARY KEY, process_instance_id BLOB UNIQUE, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation,
     population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms, has_part DEFAULT false, ended_at_epoch_ms, deletion_held DEFAULT false
   );
+  CREATE TABLE bpmn_platform.confirmed_process_instances (
+    process_instance_id BLOB PRIMARY KEY, public_instance_json, work_locator, state, operate_pending, work_pending, deleted_at_epoch_ms, deleted_after_days
+  );
   CREATE TABLE bpmn_platform.operate_incident_actions (
     action_id PRIMARY KEY, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation, action_kind,
     binding_json, state, result_json, held_step_life, held_step_number
@@ -57,6 +60,7 @@ const earlier = `
   CREATE TABLE bpmn_platform.operate_step_totals (
     process_id, definition_version, source_sha256, element_id, open_count, completed_count, cancelled_count, PRIMARY KEY (process_id, definition_version, source_sha256, element_id)
   );
+  CREATE TABLE bpmn_platform.operate_deleted_instances (process_id, definition_version, deleted, PRIMARY KEY (process_id, definition_version));
   CREATE TABLE bpmn_platform.operate_reading_wishes (process_instance_id PRIMARY KEY, asked_at_epoch_ms);
   CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at, attempt_count, lease_token, worker_id, failure_code, failure_evidence);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);
