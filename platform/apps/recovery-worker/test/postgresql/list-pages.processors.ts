@@ -11,6 +11,7 @@ type Computer = Readonly<{ used: number; steal: number; all: number; processors:
 export type Use = Readonly<{
   /** Of all processors together, 1 for all of them busy all the time. */ share: number; steal: number; processors: number;
   /** Of one processor, the largest first. Together they are less than `share` by what ended between two looks. */ programs: readonly (readonly [string, number])[];
+  /** The most memory of its own that one process of PostgreSQL had, in MB, by what it is for, and how many of them there were at the same time. */ memory: readonly (readonly [string, number, number])[];
 }>;
 /** In milliseconds since the program began. */
 export type Waited = Readonly<{ ranMs: number; waitedMs: number }>;
@@ -67,6 +68,7 @@ export class ProcessorUse {
   /** What each program had used when it was seen last. What one had before it was seen first is not of this time, unless it began since. */
   readonly #seen = new Map<string, number>();
   readonly #used = new Map<string, number>();
+  readonly #memory = new Map<string, readonly [number, number]>();
   readonly #timer: ReturnType<typeof setInterval>;
   #looking: Promise<void>;
   #failure: unknown;
@@ -82,6 +84,7 @@ export class ProcessorUse {
       const own = this.#names();
       const inContainer = new Map([...inContainers("postgres", this.#root)].map(([inside, outside]) => [outside, inside]));
       const backends = await this.#backends();
+      const now = new Map<string, number[]>();
       for (const entry of readdirSync(this.#root)) {
         if (!/^\d+$/u.test(entry)) continue;
         const time = timeOf(entry, this.#root);
@@ -92,6 +95,12 @@ export class ProcessorUse {
         const more = time.used - (this.#seen.get(key) ?? (isFirst ? time.used : 0));
         this.#seen.set(key, time.used);
         this.#used.set(name, (this.#used.get(name) ?? 0) + more);
+        const ownMemory = inside === undefined ? undefined : /^RssAnon:\s+(\d+) kB$/mu.exec(textOf(join(this.#root, entry, "status")) ?? "")?.[1];
+        if (ownMemory !== undefined) now.set(name, [...now.get(name) ?? [], Number(ownMemory) / 1_024]);
+      }
+      for (const [name, sizes] of now) {
+        const [most, processes] = this.#memory.get(name) ?? [0, 0];
+        this.#memory.set(name, [Math.max(most, ...sizes), Math.max(processes, sizes.length)]);
       }
     } catch (error: unknown) {
       this.#failure = error;
@@ -108,6 +117,7 @@ export class ProcessorUse {
     return {
       share: (after.used - this.#before.used) / all, steal: (after.steal - this.#before.steal) / all, processors: after.processors,
       programs: [...this.#used].map(([name, used]) => [name, used / hundredths] as const).toSorted(([, one], [, other]) => other - one),
+      memory: [...this.#memory].map(([name, [most, processes]]) => [name, most, processes] as const),
     };
   }
 }

@@ -13,6 +13,7 @@ import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesS
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
+import { explainGenerally } from "../../support/general-plan.ts";
 import { grownPages, itemsGiven, withItemsOf } from "../../support/statement-pages.ts";
 import type { PagesRead } from "../../support/statement-pages.ts";
 import { copyInstance, tablesOfOne } from "../../support/statement-plans.ts";
@@ -62,7 +63,23 @@ if (baseUrl === undefined) {
     const { rows: [row] } = await session.query({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });
     await session.query({ text: "ROLLBACK TO SAVEPOINT explained" });
     const [{ Plan: plan }] = row!["QUERY PLAN"] as [{ Plan: Readonly<Record<string, number>> }];
-    return ["Shared Hit Blocks", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks"].reduce((pages, kind) => pages + plan[kind]!, 0);
+    return pagesIn(plan);
+  };
+  const pagesIn = (plan: Readonly<Record<string, number>>): number => ["Shared Hit Blocks", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks"].reduce((pages, kind) => pages + plan[kind]!, 0);
+  /** Of the trial alone: what each statement reads with the one plan for all values, by how many instances are open, and which could not be asked. It decides nothing about this test. */
+  const general = new Map<number, Map<string, Map<number, number>>>([[few, new Map()], [many, new Map()]]);
+  const notAsked = new Map<string, string>();
+  const askGenerally = async (session: PostgresqlSession, query: PostgresqlQuery, open: number): Promise<void> => {
+    await session.query({ text: `SAVEPOINT of_trial; SET LOCAL seq_page_cost = ${String(planned / open)}; SET LOCAL effective_cache_size = 1; SET LOCAL jit = off` });
+    try {
+      const { Plan: plan } = await explainGenerally(session, "ANALYZE, BUFFERS", query) as { Plan: Readonly<Record<string, number>> };
+      const [own, items] = [general.get(open)!, itemsGiven(query)];
+      const read = own.get(query.text) ?? new Map<number, number>();
+      own.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pagesIn(plan))));
+    } catch (error: unknown) {
+      notAsked.set(query.text, String(error).slice(0, 200));
+    }
+    await session.query({ text: "ROLLBACK TO SAVEPOINT of_trial" });
   };
 
   /** The turn goes by when an instance was read. It must not come to the one that is copied, or the next copies would be due soon after. */
@@ -116,6 +133,7 @@ if (baseUrl === undefined) {
         if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) {
           const comparable = withItemsOf(query, earlier.get(query.text));
           const [items, pages, read] = [itemsGiven(comparable), await pagesOf(session, comparable, open), most.get(query.text) ?? new Map<number, number>()];
+          if (times <= 2) await askGenerally(session, comparable, open);
           most.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
         }
         return await session.query<Row>(query);
@@ -177,6 +195,14 @@ if (baseUrl === undefined) {
     const short = (text: string): string => text.replaceAll(/\s+/gu, " ").trim().slice(0, 300);
     context.diagnostic(`${String(after.size)} statements; those that read more: ${JSON.stringify(grown.map(([text, more]) => [more, short(text)]))}`);
     context.diagnostic(`pages by items given, before and after: ${JSON.stringify([...after].filter(([, pages]) => [...pages.keys()].some((items) => items > 0)).map(([text, pages]) => [short(text).slice(0, 60), [...before.get(text) ?? []], [...pages]]))}`);
+    for (const [text, pages] of general.get(many)!) {
+      const [more, own] = [grownPages(general.get(few)!.get(text) ?? new Map(), pages), after.get(text) ?? new Map<number, number>()];
+      const worse = [...pages].filter(([items, read]) => read > (own.get(items) ?? Infinity) * 1.5 + 20);
+      if (more !== null) context.diagnostic(`READING general plan READS MORE beside more instances: ${JSON.stringify(more)}: ${short(text)}`);
+      if (worse.length > 0) context.diagnostic(`READING general plan READS MORE than the plan for the values, by items given: ${JSON.stringify(worse.map(([items, read]) => [items, read, own.get(items)]))}: ${short(text)}`);
+    }
+    for (const [text, why] of notAsked) context.diagnostic(`READING general plan NOT ASKED: ${why}: ${short(text)}`);
+    context.diagnostic(`READING general plan: ${String(general.get(many)!.size)} statements asked, ${String(notAsked.size)} not`);
     const reasons = Object.keys(mayReadMore);
     assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, { items, pages, earlier }]) =>
       `${earlier === null ? "not sent" : `${String(earlier[1])} pages for ${String(earlier[0])} items`} beside ${String(few)} open instances and ${String(pages)} for ${String(items)} beside ${String(many)}: ${text}`), []);

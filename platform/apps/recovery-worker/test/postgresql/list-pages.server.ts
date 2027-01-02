@@ -10,7 +10,9 @@ import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-le
 import { InstanceBusinessKeys, PostgresqlWorkSnapshotReader, PostgresqlWorkSnapshotService, PostgresqlWorkTaskList, TaskBusinessKeys, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { TaskPlace } from "@bpmn-lean/platform-work";
 
+import { explainGenerally } from "../support/general-plan.ts";
 import { explain } from "../support/statement-plans.ts";
+import type { Explained } from "../support/statement-plans.ts";
 import { askForms, formNames, formsOf, planText, statementNames } from "./list-pages.forms.ts";
 import type { Asked } from "./list-pages.forms.ts";
 import { inContainers, waitedOf } from "./list-pages.processors.ts";
@@ -180,6 +182,15 @@ async function serve(task: ServerTask): Promise<void> {
           plans.push({ at, name, text: planText(await explain(explainer, "ANALYZE, BUFFERS", query, "SET LOCAL jit = off")) });
         } catch (error: unknown) {
           plans.push({ at, name, text: `NO PLAN: ${failureOf(error)}` });
+        }
+        try {
+          const general = await explainer.transaction(async (session) => {
+            await session.query({ text: "SET LOCAL jit = off" });
+            return await explainGenerally(session, "ANALYZE, BUFFERS", query);
+          });
+          plans.push({ at, name: `${name}, with the one plan for all values`, text: planText(general as Explained) });
+        } catch (error: unknown) {
+          plans.push({ at, name: `${name}, with the one plan for all values`, text: `NOT EXPLAINED: ${failureOf(error)}` });
         }
       }
     };

@@ -135,7 +135,7 @@ async function countStatements(): Promise<void> {
 /** Which statements took the time of each program, the dearest first: how long PostgreSQL carried them out, with what it waited for a processor, and how long it planned them. */
 async function tellStatements(name: string, seconds: number, most = 14): Promise<void> {
   const { rows } = await statistics.query({
-    text: `SELECT role.rolname::text AS role, stated.query, sum(stated.calls) AS calls, sum(stated.total_exec_time) AS ran, sum(stated.total_plan_time) AS planned, max(stated.max_exec_time) AS longest, sum(stated.rows) AS rows,
+    text: `SELECT role.rolname::text AS role, stated.query, sum(stated.calls) AS calls, sum(stated.total_exec_time) AS ran, sum(stated.total_plan_time) AS planned, sum(stated.plans) AS plans, max(stated.max_exec_time) AS longest, sum(stated.rows) AS rows,
         sum(stated.shared_blks_hit + stated.shared_blks_read) AS pages, sum(stated.shared_blks_read) AS read
       FROM pg_stat_statements AS stated JOIN pg_roles AS role ON role.oid = stated.userid JOIN pg_database AS own ON own.oid = stated.dbid
       WHERE own.datname = $1 GROUP BY role.rolname, stated.query ORDER BY sum(stated.total_exec_time + stated.total_plan_time) DESC`,
@@ -147,7 +147,7 @@ async function tellStatements(name: string, seconds: number, most = 14): Promise
     for (const row of own.slice(0, role === "trial_worker" ? 2 * most : most / 2)) {
       const calls = Number(row.calls);
       const [ran, planned] = [Number(row.ran), Number(row.planned)];
-      tell(`${name}: ${role}: ${((ran + planned) / 1_000).toFixed(1)} s, ${String(calls)} calls, each ${(ran / calls).toFixed(2)} ms, the longest ${Number(row.longest).toFixed(0)}, and ${(planned / calls).toFixed(2)} ms to plan, ${(Number(row.rows) / calls).toFixed(1)} rows, ${(Number(row.pages) / calls).toFixed(0)} pages, ${(Number(row.read) / calls).toFixed(1)} not in memory: ${
+      tell(`${name}: ${role}: ${((ran + planned) / 1_000).toFixed(1)} s, ${String(calls)} calls, each ${(ran / calls).toFixed(2)} ms, the longest ${Number(row.longest).toFixed(0)}, and ${(planned / calls).toFixed(2)} ms to plan, ${String(row.plans)} plans (${(100 * Math.max(0, 1 - Number(row.plans) / calls)).toFixed(0)} % of the calls took a plan that was there), ${(Number(row.rows) / calls).toFixed(1)} rows, ${(Number(row.pages) / calls).toFixed(0)} pages, ${(Number(row.read) / calls).toFixed(1)} not in memory: ${
         String(row.query).replaceAll(/\s+/gu, " ").replaceAll("bpmn_platform.", "").trim().slice(0, 230)}`);
     }
   }
@@ -161,9 +161,10 @@ function watch(): ProcessorUse {
     return new Map(rows.map(({ pid, name }) => [Number(pid), String(name).replace(/-\d+$/u, "")]));
   });
 }
-function tellUse(name: string, { share, steal, processors, programs }: Use): void {
+function tellUse(name: string, { share, steal, processors, programs, memory }: Use): void {
   const busy = programs.filter(([, used]) => used >= 0.005);
   tell(`${name}: of ${String(processors)} processors ${(100 * share).toFixed(0)} % were used, which is ${(share * processors).toFixed(2)}, and ${(100 * steal).toFixed(1)} % were taken from the computer; in parts of one processor: ${busy.map(([program, used]) => `${program} ${used.toFixed(2)}`).toString()}`);
+  tell(`${name}: the most memory of its own that one connection had: ${memory.map(([program, most, processes]) => `${program} ${most.toFixed(1)} MB (${String(processes)} at the same time)`).toString()}`);
 }
 
 // ---- The fill
@@ -391,8 +392,8 @@ let [front, begun, scattered] = [templates, 0, 0];
 const nextScattered = (many: number): readonly string[] => Array.from({ length: many }, () => idAt(Math.floor(open * 0.3) + (scattered += 1) * 7_919 % Math.floor(open * 0.4)));
 
 /** The people who claim and do tasks and the programs that start instances, as a process of their own. */
-async function startDoer(onReport: (report: DoerReport) => void, takesHeadLast = false): Promise<Readonly<{ send: (message: DoerMessage) => void; end: () => Promise<void> }>> {
-  const doer = fork(fileURLToPath(new URL("list-pages.doer.ts", import.meta.url)), [connectionOf("doer"), keepsPlans ? "keepsPlans" : "plansAnew"], { env: { ...process.env, TRIAL_TAKES_HEAD_LAST: takesHeadLast ? "yes" : "no" } });
+async function startDoer(onReport: (report: DoerReport) => void, takesHeadLast = false, connections = 16): Promise<Readonly<{ send: (message: DoerMessage) => void; end: () => Promise<void> }>> {
+  const doer = fork(fileURLToPath(new URL("list-pages.doer.ts", import.meta.url)), [connectionOf("doer"), keepsPlans ? "keepsPlans" : "plansAnew", String(connections)], { env: { ...process.env, TRIAL_TAKES_HEAD_LAST: takesHeadLast ? "yes" : "no" } });
   children.add(doer);
   if (doer.pid !== undefined) purposesOfChildren.set(doer.pid, "the people who do tasks");
   const gone = new Promise<void>((resolve) => { doer.once("exit", () => { children.delete(doer); resolve(); }); });
@@ -726,36 +727,93 @@ async function outage(many: number, seconds: number): Promise<void> {
   formBar(`o4, with ${String(many)} behind the proposed form of "ages" within 1 s`, clock.forms, "ages", 1_000, use);
 }
 
+async function until(what: string, isSo: () => boolean | Promise<boolean>, longestMs: number): Promise<void> {
+  for (const ends = Date.now() + longestMs; !await isSo();) {
+    if (Date.now() > ends) throw new Error(`${what}: not within ${String(longestMs)} ms`);
+    await pause(5);
+  }
+}
+
+/** What PostgreSQL wrote to its log on the disk until now: how often it waited until the disk had it, and for how long in all. */
+async function logWrites(): Promise<Readonly<{ times: number; ms: number }>> {
+  await pause(500);
+  const { rows: [row] } = await statistics.query({ text: "SELECT sum(fsyncs) AS times, sum(fsync_time) AS ms FROM pg_stat_io WHERE object = 'wal'" });
+  return { times: Number(row?.times), ms: Number(row?.ms) };
+}
+
 /**
- * How many recorded actions come through in a second where nothing else is done: each takes the one row that numbers them, and holds it until it is committed. First as the product has it, and
- * then with that row taken last.
+ * How many recorded actions come through in a second where nothing else is done: each takes the one row that numbers them, and holds it until it is committed. As the product has it and with
+ * that row taken last, with 1, 4, 16 and 32 connections. At last the same without waiting for the disk, which tells how much of it is the disk and is no way to run the product.
  */
 async function actions(seconds: number): Promise<void> {
   const free = await freeTasks();
-  let sent = 0;
-  for (const takesHeadLast of [false, true]) {
-    const name = `recorded actions, the row that numbers them taken ${takesHeadLast ? "last" : "as today"}`;
-    const claimed: Claimed[] = [];
-    let begun = 0;
-    const doer = await startDoer((report) => { claimed.push(...report.claimed); }, takesHeadLast);
-    await countStatements();
-    const [watching, from] = [watch(), Date.now()];
-    // As many as one server has connections are under way all the time.
-    while (Date.now() < from + seconds * 1_000 && sent < free.length) {
-      const claims: Claim[] = [];
-      for (; begun - claimed.length < 16 && sent < free.length; begun += 1, sent += 1) claims.push({ actionId: `action-${String(sent)}`, person: `person-${String(sent % 200)}`, hosting: free[sent]!, activation: 1 });
-      if (claims.length > 0) doer.send({ claims });
-      await pause(1);
+  const steps = [...[1, 4, 16, 32].map((lanes) => [lanes, true] as const), ...[1, 16].map((lanes) => [lanes, false] as const)].flatMap(([lanes, waitsForDisk]) => [false, true].map((takesHeadLast) => ({ lanes, waitsForDisk, takesHeadLast })));
+  const each = Math.floor((free.length - 20) / steps.length);
+  for (const takesHeadLast of [false, true]) await twins(takesHeadLast, free.slice(takesHeadLast ? 10 : 0, takesHeadLast ? 20 : 10));
+  await statistics.query({ text: "ALTER SYSTEM SET track_wal_io_timing = on" });
+  await statistics.query({ text: "SELECT pg_reload_conf()" });
+  try {
+    for (const [index, { lanes, waitsForDisk, takesHeadLast }] of steps.entries()) {
+      const name = `recorded actions, ${String(lanes)} connections, the row that numbers them taken ${takesHeadLast ? "last" : "as today"}${waitsForDisk ? "" : ", WITHOUT WAITING FOR THE DISK (a diagnosis)"}`;
+      await statistics.query({ text: `ALTER ROLE trial_doer SET synchronous_commit = ${waitsForDisk ? "on" : "off"}` });
+      const claimed: Claimed[] = [];
+      let tookMs = 0;
+      const doer = await startDoer((report) => { claimed.push(...report.claimed); tookMs = report.lanesTookMs ?? tookMs; }, takesHeadLast, lanes);
+      await countStatements();
+      const [watching, before] = [watch(), await logWrites()];
+      const first = 20 + index * each;
+      doer.send({ inLanes: { lanes, forMs: seconds * 1_000, claims: free.slice(first, first + each).map((hosting, number) => ({ actionId: `action-${String(first + number)}`, person: `person-${String(number % 200)}`, hosting, activation: 1 })) } });
+      await until(`${name}: it came to its end`, () => tookMs > 0, seconds * 1_000 + 15_000);
+      const use = await watching.stop();
+      // A backend that rests tells its last numbers only after ten seconds, and one that ends at once.
+      await doer.end();
+      const after = await logWrites();
+      if (lanes === 16 && waitsForDisk) await tellStatements(name, tookMs / 1_000, 24);
+      tellUse(name, use);
+      const [writes, wroteMs] = [after.times - before.times, after.ms - before.ms];
+      tell(`${name}: ${(claimed.length * 1_000 / tookMs).toFixed(0)} entries a second, ${String(claimed.length)} in ${(tookMs / 1_000).toFixed(1)} s, each claim ${shown(claimed.map(({ ms }) => ms))}; the disk was waited for ${String(writes)} times, each ${(wroteMs / Math.max(1, writes)).toFixed(2)} ms, for ${(claimed.length / Math.max(1, writes)).toFixed(2)} entries at a time`);
+      const refused = claimed.filter(({ outcome }) => outcome !== "claimed");
+      if (refused.length > 0) unexpected.push(`${name}: ${String(refused.length)} of ${String(claimed.length)} were refused, the first: ${refused[0]!.outcome}`);
     }
-    const tookMs = Date.now() - from;
-    const use = await watching.stop();
-    await doer.end();
-    await tellStatements(name, tookMs / 1_000, 24);
-    tellUse(name, use);
-    const refused = claimed.filter(({ outcome }) => outcome !== "claimed");
-    tell(`${name}: ${(claimed.length * 1_000 / tookMs).toFixed(0)} a second with 16 at the same time, each ${shown(claimed.map(({ ms }) => ms))}`);
-    if (refused.length > 0) unexpected.push(`${name}: ${String(refused.length)} of ${String(claimed.length)} were refused, the first: ${refused[0]!.outcome}`);
+  } finally {
+    await statistics.query({ text: "ALTER ROLE trial_doer RESET synchronous_commit" });
+    await statistics.query({ text: "ALTER SYSTEM RESET track_wal_io_timing" });
+    await statistics.query({ text: "SELECT pg_reload_conf()" });
   }
+}
+
+const outcomesOfTwins: string[] = [];
+/**
+ * The same action sent twice at the same time, while somebody else holds the row that numbers the entries, so that neither of the two can have seen the entry of the other. What the callers are told
+ * and what is stored has to be the same in both ways.
+ */
+async function twins(takesHeadLast: boolean, [held = "", other = "", untouched = ""]: readonly string[]): Promise<void> {
+  const name = `the same action twice at the same time, the row that numbers the entries taken ${takesHeadLast ? "last" : "as today"}`;
+  const claimed: Claimed[] = [];
+  const doer = await startDoer((report) => { claimed.push(...report.claimed); }, takesHeadLast);
+  const send = async (claims: readonly Claim[], whileBothWait: boolean): Promise<readonly string[]> => {
+    claimed.length = 0;
+    await patient.transaction(async (session) => {
+      if (whileBothWait) await session.query({ text: "SELECT head FROM bpmn_platform.work_audit_source_head WHERE singleton = true FOR UPDATE" });
+      doer.send({ claims });
+      if (whileBothWait) await until(`${name}: both wait`, async () => await count("SELECT count(*) AS count FROM pg_stat_activity WHERE usename = 'trial_doer' AND wait_event_type = 'Lock'") === claims.length, 1_800);
+    });
+    await until(`${name}: both are answered`, () => claimed.length === claims.length, 15_000);
+    return claimed.map(({ outcome }) => outcome).toSorted();
+  };
+  const claimOf = (actionId: string, hosting: string, person: string): Claim => ({ actionId: `${actionId}${takesHeadLast ? "-last" : "-first"}`, person, hosting, activation: 1 });
+  await send([claimOf("twin-holder-1", held, "holder"), claimOf("twin-holder-2", other, "holder")], false);
+  const told: string[] = [];
+  for (const [what, actionId, hostings] of [["refused, for two tasks", "twin-two", [held, other]], ["refused, for the same task", "twin-same", [held, held]], ["taken, for the same task", "twin-taken", [untouched, untouched]]] as const) {
+    const claims = hostings.map((hosting) => claimOf(actionId, hosting, "twin"));
+    const outcomes = await send(claims, true);
+    const { rows } = await patient.query({ text: "SELECT action_outcome AS outcome, count(*) AS count FROM bpmn_platform.work_audit_outbox WHERE action_id = convert_to($1, 'UTF8') GROUP BY action_outcome ORDER BY action_outcome", values: [claims[0]!.actionId] });
+    told.push(`${what}: told ${outcomes.toString().replaceAll(/-(?:last|first)\b/gu, "")}, stored ${rows.map((row) => `${String(row.count)} ${String(row.outcome)}`).toString()}`);
+  }
+  await doer.end();
+  for (const one of told) tell(`${name}: ${one}`);
+  outcomesOfTwins.push(told.join("; "));
+  if (new Set(outcomesOfTwins).size > 1) unexpected.push(`${name}: it is not as today`);
 }
 
 /** Claims of tasks of one instance with a thousand tasks that is read again and again. */
@@ -923,7 +981,7 @@ try {
         await run("crowd", 3, async () => { await crowd(60); });
         await run("starts", 6, async () => { await starts(20); });
         await run("owed", 6, async () => { await owed(100_000, 90); });
-        await run("actions", 3, async () => { await actions(30); });
+        await run("actions", 5, async () => { await actions(8); });
         await run("today", 8, async () => { await today(300); });
         break;
       case "outage": await run("outage", 15, async () => { await outage(300_000, 240); }); break;
@@ -931,7 +989,7 @@ try {
         await run("people", 2, async () => { await looks(20, false, false); });
         await run("people, plans kept", 2, async () => { await looks(20, false, true); });
         await run("backup", 2, async () => { await looks(24, true, true); });
-        await run("actions", 1, async () => { await actions(3); });
+        await run("actions", 2, async () => { await actions(2); });
         await run("same", 2, same);
         await run("today", 2, async () => { await today(30); });
         await run("crowd", 2, async () => { await crowd(15); });
