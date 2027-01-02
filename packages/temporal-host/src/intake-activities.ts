@@ -158,7 +158,7 @@ const placeMs = 10_000;
 
 /** So many waiting commands the rooms of one process tell each second at least, and all of them in about so long: each has last steps of its own then, for which the healthy ones would wait. */
 const tellsASecond = 8;
-const tellsWithinMs = 90_000;
+const tellsWithinMs = 105_000;
 /** When the rooms of one process may tell their commands. */
 export class Pace {
   readonly #rooms = new Map<string, { left: number; readonly sinceMs: number; seenMs: number }>();
@@ -589,6 +589,7 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       } catch (error) {
         if (!(error instanceof Later)) throw error;
         search.add({ givenUp: 1 });
+        console.log(`INTAKE ${look.name.replaceAll(/\s/gu, "_")} put off, ${error.silent !== undefined ? "silent" : error.isUnasked ? "unasked" : "asked"}, ${String(Date.now())}`);
         return { kind: "later", effort: search.effort, ...error.silent === undefined ? {} : { silent: error.silent }, ...error.isUnasked ? { unasked: true } : {} };
       }
     },
