@@ -273,7 +273,7 @@ function storedTasksQuery(rows: readonly PageRow[]): PostgresqlQuery {
 const textOf = (bytes: unknown): string => Buffer.from(bytes as Uint8Array).toString();
 
 const taskKeyOf = (row: PostgresqlRow): string =>
-  [row.process_instance_id, row.task_process_instance_id, row.element_id].map((bytes) => Buffer.from(bytes as Uint8Array).toString("hex")).concat(String(row.activation)).join(" ");
+  JSON.stringify([...[row.process_instance_id, row.task_process_instance_id, row.element_id].map((bytes) => Buffer.from(bytes as Uint8Array).toString("hex")), String(row.activation)]);
 
 /** The place of the last row of a page. */
 function placeOf(row: PageRow): TaskPlace {

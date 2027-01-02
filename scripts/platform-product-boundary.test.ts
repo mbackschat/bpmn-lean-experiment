@@ -489,6 +489,7 @@ test("only the named files ask who acts, and one file alone reads the headers of
     "platform/modules/operate/src/process-instance-http-routes.ts",
     "platform/modules/operate/src/sent-commands.ts",
     "platform/modules/operate/src/stopped-instances-http-routes.ts",
+    "platform/modules/work/src/postgresql-work-task-list.ts",
     "platform/modules/work/src/work-audit-service.ts",
     "platform/modules/work/src/work-completion-service.ts",
     "platform/modules/work/src/work-mutation-service.ts",
