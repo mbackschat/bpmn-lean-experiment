@@ -197,8 +197,9 @@ async function words(): Promise<void> {
     // Nobody serves it, so that its Run goes on and fills up.
     const full = await receiver("full", `nobody-${world.name}`);
     let [stored, refusal] = [0, null as string | null];
+    const fillsUntilMs = Date.now() + 240_000;
     await Promise.all(Array.from({ length: 100 }, async () => {
-      while (refusal === null && stored < 10_100) await full.signal(trialNumberSignal, 1).then(() => { stored += 1; }, async (error: unknown) => {
+      while (refusal === null && stored < 10_100 && Date.now() < fillsUntilMs) await full.signal(trialNumberSignal, 1).then(() => { stored += 1; }, async (error: unknown) => {
         const said = `${kindOf(error)}: ${String((error as Error).message)} ${String((error as Error).cause ?? "")}`;
         if (/limit/u.test(said) && !/rate limit|Concurrent|Busy/iu.test(said)) refusal = said.slice(0, 400); else await sleep(200);
       });
