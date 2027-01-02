@@ -23,7 +23,7 @@ Trial 4 (run 53268792281, 2 January 2027) left two questions, and trial 5 is bui
 | units, suites, types | Every test without a database, every test with one, and all types. They wait for no other job | exit 0 each |
 | try | The trial with 100,000 ended instances. Its bars decide nothing; it shows that the trial works, and `large` begins only then | exit 0 |
 | large | The trial with a million | the bars below |
-| migration | How long does each statement of migration 0067 take on a million ended instances and a million answered Messages, how much write-ahead log does it write, and which tables does it lock until the end? It waits for no other job, and tries itself with a thousand first | exit 0 and a line for each of 18 statements. No bar; the README of the migrations gets the numbers |
+| migration | How long does each statement of migration 0067 take on a million ended instances and a million answered Messages, how much write-ahead log does it write, and which tables does it lock until the end? What does PostgreSQL clean up by itself afterwards, for at least three and at most twenty minutes? It waits for no other job, and tries itself with a thousand first | exit 0 and a line for each of 18 statements. No bar; the README of the migrations gets the numbers |
 
 ## The trial
 

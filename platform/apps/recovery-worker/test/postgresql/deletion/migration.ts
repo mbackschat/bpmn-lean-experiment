@@ -8,6 +8,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { partMark } from "./processors.ts";
+
 const folder = new URL("../../../../../foundation/recovery-runtime/migrations/", import.meta.url);
 
 /** The statements of a migration one by one, without its comments. A body between two `$migration$` is one statement. */
@@ -119,4 +121,15 @@ export async function timeMigration(patient: PostgresqlRuntime, connectionString
   assert.deepEqual(await schemaOf(patient), wanted, "the schema is another one than before");
   const { rows: [named] } = await patient.query({ text: "SELECT count(*)::float8 AS many FROM bpmn_platform.operate_sent_commands WHERE named_process_instance_id IS NOT NULL" });
   assert.equal(Number(named!.many), messages, "not every Message names its instance");
+
+  // PostgreSQL looks once a minute for what it has to clean up, and a cleaning stands in its log only when it has ended.
+  await patient.query({ text: `DO $part$ BEGIN RAISE LOG '${partMark}after the migration'; END $part$` });
+  const from = Date.now();
+  let isCleaning = true;
+  while (Date.now() - from < 180_000 || (isCleaning && Date.now() - from < 1_200_000)) {
+    await new Promise((resolve) => { setTimeout(resolve, 5_000); });
+    const { rows: [active] } = await patient.query({ text: "SELECT count(*)::float8 AS many FROM pg_stat_activity WHERE backend_type = 'autovacuum worker'" });
+    isCleaning = Number(active!.many) > 0;
+  }
+  tell(`after the migration PostgreSQL cleaned up by itself ${isCleaning ? "and HAD NOT ENDED" : "and had nothing left to do"} after ${((Date.now() - from) / 60_000).toFixed(1)} minutes; the lines READING cleaning, after the migration, tell of it`);
 }
