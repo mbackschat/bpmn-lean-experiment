@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 
 import type { HostConfig, HostSnapshot } from "../../src/host-contract.ts";
-import type { CommandOutcome, EntriesMessage, Found, HeldEntry, Look, PartArgs, PartLimits } from "../../src/intake.ts";
+import type { CommandArgs, CommandOutcome, EntriesMessage, Found, HeldEntry, Look, PartArgs, PartLimits } from "../../src/intake.ts";
 import type { EffectResult, JsonValue } from "../../src/port.ts";
 import { queryClient } from "../fixtures/query-service.ts";
 import { TemporalStandIn, allHandlersFinished, condition, defineSignal, getExternalWorkflowHandle, inOrder, setHandler, type Scheduler } from "../temporal-stand-in.ts";
@@ -196,7 +196,7 @@ test("64 pairs of Message names have 128 parts", () => {
 test("commands share a question to an instance, pause at once at a silent one, and it is asked again until it answers", async () => {
   const look: Look = { name: paid, vars: [] };
   const part = partId("silence", paid);
-  const entry: HeldEntry = { instance: "silent", revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null };
+  const entry: HeldEntry = { instance: "silent", life: 1, revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null };
   let [isSilent, questions, mostAtOnce] = [true, 0, 0];
   const activities = createIntakeActivities(queryClient(async (id, name, args) => {
     if (id === part) return { entries: (args[0] as readonly Look[]).map(() => [entry]) };
@@ -206,7 +206,7 @@ test("commands share a question to an instance, pause at once at a silent one, a
     mostAtOnce = Math.max(mostAtOnce, asks.length);
     await new Promise((resolve) => { setTimeout(resolve, 20); });
     if (isSilent) throw Object.assign(new Error("busy"), { code: 8 });
-    return asks.map(() => ({ kind: "waits", waits: [["Waits 1 ", 1]], accepts: [] }));
+    return asks.map(() => ({ kind: "waits", life: 1, revision: 1, waits: [["Waits 1 ", 1]], accepts: [] }));
   }), true);
   const find = (): Promise<Found> => activities.findReceivers({ population: "silence", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look, turn: null, search: "s" });
   const some = await Promise.all(Array.from({ length: 30 }, find));
@@ -273,7 +273,7 @@ function partAlone(name: string, scheduler: Scheduler, given: Partial<PartArgs>,
     fine: (): void => { for (const [id, runs] of temporal.executions) for (const run of runs) assert.equal(run.taskFailure, null, `no Workflow Task of ${id} fails`); },
   };
 }
-const held = (at: number): HeldEntry => ({ instance: `I${String(at % 5)}`, revision: at + 1, wait: `Waits ${String(at)} `, name: paid, key: null, vars: null });
+const held = (at: number): HeldEntry => ({ instance: `I${String(at % 5)}`, life: 1, revision: at + 1, wait: `Waits ${String(at)} `, name: paid, key: null, vars: null });
 const putOf = (at: number): EntriesMessage => ({ from: `I${String(at % 5)}`, puts: [{ id: at, entry: held(at) }], removals: [] });
 
 test("a part whose words are always under way still ends its Run at the line, and says again what nobody may have heard", async () => {
@@ -419,7 +419,7 @@ const wide = (at: number, count: number): HeldEntry => ({ ...held(at), key: Stri
 
 test("Must 1: an entry that stands behind its removal costs one question and is removed", async () => {
   const part = partId("stale", paid);
-  const entry: HeldEntry = { instance: "A", revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null };
+  const entry: HeldEntry = { instance: "A", life: 1, revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null };
   let questions = 0;
   const told: unknown[] = [];
   const client = queryClient(async (id) => {
@@ -427,7 +427,7 @@ test("Must 1: an entry that stands behind its removal costs one question and is 
     questions += 1;
     // Nobody looks for ever here: the search of version 5 asked 1,134 times in 50 s.
     if (questions > 20) return [{ kind: "refused", code: "asked-too-often" }];
-    return [{ kind: "waits", revision: 9, waits: [["Waits 2 ", 9]], accepts: [["Waits 2 ", {}, {}]] }];
+    return [{ kind: "waits", life: 1, revision: 9, waits: [["Waits 2 ", 9]], accepts: [["Waits 2 ", {}, {}]] }];
   });
   const handle = client.workflow.getHandle.bind(client.workflow);
   Object.assign(client.workflow, { getHandle: (id: string) => Object.assign(handle(id), { signal: async (_signal: unknown, message: unknown) => { told.push([id, message]); } }) });
@@ -435,7 +435,7 @@ test("Must 1: an entry that stands behind its removal costs one question and is 
   const found = await activities.findReceivers({ population: "stale", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look: { name: paid, vars: [] }, turn: null, search: "s" });
   assert.equal(found.kind, "one", JSON.stringify(found));
   assert.ok(questions <= 2, `${String(questions)} questions`);
-  assert.deepEqual(told, [[part, { from: "", puts: [], removals: [{ instance: "A", revision: 9, wait: "Waits 1 ", name: paid, key: null }] }]]);
+  assert.deepEqual(told, [[part, { from: "", puts: [], removals: [{ instance: "A", life: 1, revision: 9, wait: "Waits 1 ", name: paid, key: null }] }]]);
 });
 
 test("Must 2: one child that takes nothing does not keep a signpost from passing on to the other", async () => {
@@ -578,11 +578,171 @@ test("a part that must end its Run in the middle of a division goes on with it i
   await part.temporal.settle(() => [...part.temporal.executions.keys()].some((id) => id.startsWith("long.")), { patient: false, limit: 5_000 });
   for (let at = 30; at < 150; at += 1) part.tell(put(at));
   // The first ten go again while it divides, so that nothing old may come back.
-  for (let at = 0; at < 10; at += 1) part.tell({ from: `I${String(at % 5)}`, puts: [], removals: [{ instance: `I${String(at % 5)}`, revision: 1_000, wait: held(at).wait, name: paid, key: String(at) }] });
+  for (let at = 0; at < 10; at += 1) part.tell({ from: `I${String(at % 5)}`, puts: [], removals: [{ instance: `I${String(at % 5)}`, life: 1, revision: 1_000, wait: held(at).wait, name: paid, key: String(at) }] });
   await part.settled();
   const between = (part.temporal.executions.get("long") ?? []).filter(({ args }) => (args as PartArgs).dividing !== undefined).length;
   assert.ok(between >= 1, `a Run ended during the division: ${JSON.stringify(part.runs())}`);
   assert.equal(below(part.temporal, "long"), 140);
   for (let at = 0; at < 150; at += 1) assert.ok(part.heard.some(({ ids }) => ids.includes(at)), `the word for ${String(at)}`);
   part.fine();
+});
+
+/**
+ * Commands over the stand-in, whose search runs as in one Worker process against instances that answer, or refuse every question while they are silent.
+ * Time is the stand-in's own, so that minutes pass at once.
+ */
+function waiting(instances: Readonly<Record<string, { silentUntilMs: number }>>) {
+  const nameOfInstance = (id: string): string => `waits-for-${id}`;
+  const beganMs = 1_800_000_000_000;
+  /** When each search of a command began, and of which command. */
+  const searches: { readonly atMs: number; readonly command: string }[] = [];
+  const questions: { readonly atMs: number; readonly to: string }[] = [];
+  const population = `waiting-${String(Object.keys(instances))}`;
+  const client = queryClient(async (id, _name, args) => {
+    const silent = instances[id];
+    if (silent === undefined) {
+      return { entries: (args[0] as readonly Look[]).map(({ name }) => Object.keys(instances).filter((each) => nameOfInstance(each) === name)
+        .map((instance) => ({ instance, life: 1, revision: 1, wait: "W 1 ", name, key: null, vars: null }))) };
+    }
+    questions.push({ atMs: Date.now() - beganMs, to: id });
+    if (Date.now() - beganMs < silent.silentUntilMs) throw Object.assign(new Error("busy"), { code: 8 });
+    return (args[0] as readonly unknown[]).map(() => ({ kind: "waits", life: 1, revision: 1, waits: [["W 1 ", 1]], accepts: [] }));
+  });
+  const activities = createIntakeActivities(client, true, undefined, true);
+  const temporal = new TemporalStandIn({ workflows: { runIntakeCommand: workflows.runIntakeCommand as never }, now: beganMs, scheduler: inOrder,
+    activities: { ...activities, findReceivers: async (args: CommandArgs) => { searches.push({ atMs: Date.now() - beganMs, command: String((args.command as unknown as { readonly commandId: string }).commandId) }); return activities.findReceivers(args); } } as never });
+  const told = new Map<string, { readonly fromMs: number; toMs: number | null; outcome: CommandOutcome | null }>();
+  return {
+    searches, questions, told, temporal,
+    send: (command: string, to: string): void => {
+      const name = nameOfInstance(to);
+      const mine = { fromMs: temporal.now - beganMs, toMs: null as number | null, outcome: null as CommandOutcome | null };
+      told.set(command, mine);
+      const args: CommandArgs = { population, command: populationPort.decodeCommand("publish", publicationOf(command, name, "nobody")).command, look: { name, vars: [] }, turn: null, search: "s" };
+      void temporal.as("a client", async () => {
+        await temporal.client().workflow.start("runIntakeCommand", { workflowId: command, taskQueue: "q", args: [args] as never });
+        mine.outcome = await temporal.client().workflow.getHandle(command).result() as CommandOutcome;
+        mine.toMs = Date.now() - beganMs;
+      });
+    },
+    /** Lets everything happen up to `ms`. */
+    until: async (ms: number): Promise<void> => {
+      void temporal.as("a clock", async () => { await new Promise((resolve) => { setTimeout(resolve, Math.max(1, ms - (temporal.now - beganMs))); }); });
+      await temporal.settle(() => temporal.now - beganMs >= ms, { patient: true, limit: 400_000 });
+    },
+  };
+}
+/** The most searches in any ten seconds, for each second. */
+const mostASecond = (searches: readonly { readonly atMs: number }[], fromMs: number, toMs: number): number => {
+  const within = searches.filter(({ atMs }) => atMs >= fromMs && atMs < toMs);
+  let [most, first] = [0, 0];
+  for (const [at, { atMs }] of within.entries()) { while (within[first]!.atMs <= atMs - 10_000) first += 1; most = Math.max(most, at - first + 1); }
+  return most / 10;
+};
+/** Searches that are not a command's first. */
+const again = (searches: readonly { readonly atMs: number; readonly command: string }[]) => { const seen = new Set<string>(); return searches.filter(({ command }) => seen.has(command) || !seen.add(command)); };
+
+test("rule 32: 150 Messages a minute at one silent instance come back five a second at most, end after ten minutes and hold nobody up", async () => {
+  const silentUntilMs = 14 * 60_000;
+  const all = waiting({ silent: { silentUntilMs }, healthy: { silentUntilMs: 0 } });
+  // 150 a minute for 15 minutes, and a Message to the healthy one every ten seconds.
+  for (let at = 0; at < 2_250; at += 1) { await all.until(at * 400); all.send(`asks-${String(at)}`, "silent"); if (at % 25 === 0) all.send(`healthy-${String(at)}`, "healthy"); }
+  await all.until(21 * 60_000);
+  const of = (prefix: string) => [...all.told].filter(([id]) => id.startsWith(prefix)).map(([, told]) => told);
+  const healthy = of("healthy-").map(({ fromMs, toMs }) => (toMs ?? Infinity) - fromMs);
+  assert.ok(Math.max(...healthy) < 1_000, `a Message to the healthy one took ${String(Math.max(...healthy))} ms`);
+  const back = again(all.searches).filter(({ command }) => command.startsWith("asks-"));
+  const asks = of("asks-");
+  // At its end each one looks once more, 2.5 a second here.
+  const rate = mostASecond(back, 2 * 60_000, silentUntilMs);
+  const open = asks.filter(({ fromMs, toMs }) => fromMs < 12 * 60_000 && (toMs ?? Infinity) >= 12 * 60_000).length;
+  const refused = asks.filter(({ outcome }) => outcome?.kind === "refused");
+  const answered = asks.filter(({ outcome }) => outcome?.kind === "noMatch");
+  const lastMs = Math.max(...answered.map(({ toMs }) => toMs ?? Infinity)) - silentUntilMs;
+  console.log("rule 32, one silent:", JSON.stringify({ rate, open, refused: refused.length, answered: answered.length, decidedWithinS: lastMs / 1_000, questions: all.questions.filter(({ to }) => to === "silent").length }));
+  assert.ok(rate <= 5 + 1 + 2.6, `${String(rate)} came back in a second`);
+  assert.ok(open <= 1_510, `${String(open)} open`);
+  assert.equal(refused.length + answered.length, 2_250);
+  for (const { outcome, fromMs, toMs } of refused) { assert.deepEqual([outcome?.code, outcome?.silent], ["no-answer", "silent"]); assert.ok((toMs ?? Infinity) - fromMs < 610_000); }
+  assert.ok(lastMs <= 335_000, `the last one was decided ${String(lastMs / 1_000)} s after the instance answered again`);
+});
+
+test("rule 32: ten silent instances with 150 Messages each share the five a second, and one that is silent only briefly does not stand behind them", async () => {
+  const names = Array.from({ length: 10 }, (_, at) => `silent${String(at)}`);
+  const all = waiting({ ...Object.fromEntries(names.map((name) => [name, { silentUntilMs: 400_000 }])), brief: { silentUntilMs: 127_000 }, healthy: { silentUntilMs: 0 } });
+  for (const name of names) for (let at = 0; at < 150; at += 1) all.send(`${name}-${String(at)}`, name);
+  await all.until(120_000);
+  for (let at = 0; at < 8; at += 1) all.send(`brief-${String(at)}`, "brief");
+  for (let at = 0; at < 40; at += 1) { await all.until(121_000 + at * 1_000); all.send(`healthy-${String(at)}`, "healthy"); }
+  await all.until(400_000 + 340_000);
+  const took = (prefix: string): number => Math.max(...[...all.told].filter(([id]) => id.startsWith(prefix)).map(([, { fromMs, toMs }]) => (toMs ?? Infinity) - fromMs));
+  const rate = mostASecond(again(all.searches), 30_000, 400_000);
+  console.log("rule 32, ten silent:", JSON.stringify({ rate, briefS: took("brief-") / 1_000, healthyMs: took("healthy-"), lastS: (Math.max(...[...all.told].map(([, { toMs }]) => toMs ?? Infinity)) - 400_000) / 1_000 }));
+  assert.ok(rate <= 5 + 10 * 0.5, `${String(rate)} came back in a second, not ten times five`);
+  assert.ok(took("healthy-") < 1_000);
+  assert.ok(took("brief-") <= 25_000, `${String(took("brief-"))} ms for an instance that was silent for seven seconds`);
+  assert.ok([...all.told.values()].every(({ outcome }) => outcome?.kind === "noMatch"), "each is decided, none refused");
+});
+
+test("an entry of an instance that ended long ago counts as older than all of the one that bears its name now", async () => {
+  const part = partId("named-again", paid);
+  const entry = { instance: "A", life: 1_000, revision: 9, wait: "Waits 1 ", name: paid, key: null, vars: null } as HeldEntry;
+  let questions = 0;
+  const told: unknown[] = [];
+  const client = queryClient(async (id) => {
+    if (id === part) return { entries: [[entry]] };
+    questions += 1;
+    if (questions > 6) return [{ kind: "refused", code: "asked-too-often" }];
+    return [{ kind: "waits", life: 2_000, revision: 1, waits: [["Waits 2 ", 1]], accepts: [] }];
+  });
+  const handle = client.workflow.getHandle.bind(client.workflow);
+  Object.assign(client.workflow, { getHandle: (id: string) => Object.assign(handle(id), { signal: async (_signal: unknown, message: unknown) => { told.push(message); } }) });
+  const found = await createIntakeActivities(client, true).findReceivers({ population: "named-again", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look: { name: paid, vars: [] }, turn: null, search: "s" });
+  assert.deepEqual([found.kind, questions], ["none", 1]);
+  assert.deepEqual(told, [{ from: "", puts: [], removals: [{ instance: "A", life: 2_000, revision: 1, wait: "Waits 1 ", name: paid, key: null }] }]);
+});
+
+test("neither a late entry nor a late removal of an earlier life touches the entry of a later one", async () => {
+  const part = partAlone("lives", inOrder, { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 30, carries: true } });
+  await part.begin();
+  const now = { ...held(0), life: 2_000, revision: 1 } as HeldEntry;
+  const { vars: _, ...old } = { ...now, life: 1_000, revision: 50 };
+  part.tell({ from: "I0", puts: [{ id: 1, entry: now }], removals: [] });
+  part.tell({ from: "I0", puts: [], removals: [old] });
+  part.tell({ from: "I0", puts: [{ id: 2, entry: { ...old, vars: null } }], removals: [] });
+  await part.settled();
+  assert.deepEqual(part.temporal.peek("lives", "intakeLook", { name: paid, vars: [] }), { entries: [now] });
+  part.fine();
+});
+
+test("a Message finds the instance that was begun again under an old name, whatever the earlier one still says", async () => {
+  const population = "again";
+  const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
+  const first = all.start("A");
+  await all.quiet();
+  assert.equal(first.answer?.outcome, "committed");
+  const part = partId(population, paid);
+  const puts = () => all.temporal.run(part)!.signaled.flatMap(({ name, args }) => name === "intakeEntries" ? (args[0] as EntriesMessage).puts : []);
+  const earlier = puts();
+  const taken = all.send(keyedPublicationOf("first", paid, keyOf("A")));
+  assert.ok(await all.until(() => taken.answer !== null));
+  await all.quiet();
+  assert.equal(all.temporal.run("A")?.status, "COMPLETED");
+  // Temporal forgets it after its retention, and somebody begins another one under the same name.
+  all.temporal.now += 3 * 86_400_000;
+  all.temporal.remove("A");
+  const second = all.start("A");
+  await all.quiet();
+  assert.equal(second.answer?.outcome, "committed");
+  const later = puts().slice(earlier.length);
+  assert.equal(later.length, 1);
+  assert.ok(!earlier.some(({ id }) => id === later[0]!.id), "no word for the earlier one is taken for a word to the later one");
+  // A late word of the earlier one, which had come further.
+  all.temporal.signal(all.temporal.run(part)!, "intakeEntries", [{ from: "A", puts: earlier.map(({ id, entry }) => ({ id, entry: { ...entry, revision: 1_000 } })), removals: [] }]);
+  await all.quiet();
+  const message = all.send(keyedPublicationOf("second", paid, keyOf("A")));
+  assert.ok(await all.until(() => message.answer !== null));
+  assert.equal(message.answer?.kind, "committed");
+  await all.quiet();
+  all.fine();
 });
