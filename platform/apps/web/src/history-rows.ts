@@ -60,11 +60,19 @@ function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly Hist
       return [{ id, event: null, note: mark.count === 1 ? "One entry here cannot be read. It may belong to this selection." : `${mark.count} entries here cannot be read. They may belong to this selection.` }];
     case HistoryMarkKind.Missing:
       return [{ id, event: null, note: mark.count === 1 ? "One entry is missing here. It may belong to this selection." : `${mark.count} entries are missing here. They may belong to this selection.` }];
+    case HistoryMarkKind.Deleted:
+      return [{ id, event: null, note: mark.count === 1 ? "One entry was deleted here together with its ended instance." : `${mark.count.toLocaleString("en")} entries were deleted here together with their ended instances.` }];
   }
 }
 
 /** Whether a history is whole, in sentences of its own. `isFiltered` says that it shows a selection other than an instance, which the platform takes from the second record alone. */
 export function completenessText(completeness: HistoryCompleteness, isFiltered: boolean): string {
+  // Without a filter their places are marked, and of an instance that is still there none was deleted.
+  const deleted = completeness.hasDeleted === true && isFiltered ? " Entries that were deleted together with their ended instances are not shown here, and nobody can tell any more whether one of them belonged to this selection." : "";
+  return `${checkedText(completeness, isFiltered)}${deleted}`;
+}
+
+function checkedText(completeness: HistoryCompleteness, isFiltered: boolean): string {
   const { comparison, damaged, missing, notCopied, incompleteIndexes, older } = completeness;
   const counts = [counted(damaged, "damaged"), counted(missing, "missing")].filter((text) => text !== null);
   const unmarked = unmarkedEntries(completeness);

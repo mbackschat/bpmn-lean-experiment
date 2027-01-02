@@ -15,6 +15,8 @@ export const HistoryMarkKind = {
   Unreadable: "unreadable",
   /** Neither record has the entry any more. */
   Missing: "missing",
+  /** The entries were deleted with their ended instances. That is no damage. */
+  Deleted: "deleted",
   /** The entry is whole and shown, and the recovery Worker has not copied it into the second record yet. */
   NotCopied: "notCopied",
 } as const;
@@ -28,7 +30,7 @@ export type HistoryMark<Event> = DeepReadonly<
   | { kind: EventMarkKind; position: number }
   /** `versions` is empty where the reader may not see whom they name. */
   | { kind: typeof HistoryMarkKind.InDoubt; position: number; versions: Event[] }
-  | { kind: typeof HistoryMarkKind.Unreadable | typeof HistoryMarkKind.Missing; position: number; count: number }
+  | { kind: typeof HistoryMarkKind.Unreadable | typeof HistoryMarkKind.Missing | typeof HistoryMarkKind.Deleted; position: number; count: number }
 >;
 
 /** The marks of an event that is shown. */
@@ -85,6 +87,11 @@ export type HistoryCompleteness = DeepReadonly<{
   notCopied: number;
   /** How many of the indexes by which the answer can have found its entries lacked some at the last daily check, so that entries can be missing here without a mark; absent without any. */
   incompleteIndexes?: number;
+  /**
+   * Whether entries of the history were deleted with their ended instances, whomever they concerned; absent if none was. Only a history without a
+   * filter marks their places, since nothing is left that tells whom an entry concerned.
+   */
+  hasDeleted?: true;
   /** Absent where the look compared every entry. */
   older?: {
     /** How many of the newest entries it compared, whomever they concern. Of the others it read those that it shows and those known to be damaged. */
@@ -108,14 +115,16 @@ export function isHistoryWhole(completeness: HistoryCompleteness): boolean {
 
 function decodeHistoryCompleteness(value: unknown, label: string): HistoryCompleteness {
   requireObject(value, label);
-  const [hasOlder, hasIncompleteIndexes] = [Object.hasOwn(value, "older"), Object.hasOwn(value, "incompleteIndexes")];
-  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied", ...(hasOlder ? ["older"] : []), ...(hasIncompleteIndexes ? ["incompleteIndexes"] : [])]);
+  const [hasOlder, hasIncompleteIndexes, hasDeleted] = ["older", "incompleteIndexes", "hasDeleted"].map((key) => Object.hasOwn(value, key)) as [boolean, boolean, boolean];
+  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied", ...(hasOlder ? ["older"] : []), ...(hasIncompleteIndexes ? ["incompleteIndexes"] : []), ...(hasDeleted ? ["hasDeleted"] : [])]);
+  if (hasDeleted && readOwn(value, "hasDeleted") !== true) throw new UndecodableValueError(`${label}.hasDeleted must be true or absent`);
   return {
     comparison: memberOf(HistoryComparison, readOwn(value, "comparison"), `${label}.comparison`),
     damaged: requireNonnegativeSafeInteger(readOwn(value, "damaged"), `${label}.damaged`),
     missing: requireNonnegativeSafeInteger(readOwn(value, "missing"), `${label}.missing`),
     notCopied: requireNonnegativeSafeInteger(readOwn(value, "notCopied"), `${label}.notCopied`),
     ...(hasIncompleteIndexes ? { incompleteIndexes: requirePositiveSafeInteger(readOwn(value, "incompleteIndexes"), `${label}.incompleteIndexes`) } : {}),
+    ...(hasDeleted ? { hasDeleted } : {}),
     ...(hasOlder ? { older: decodeOlderEntries(readOwn(value, "older"), `${label}.older`) } : {}),
   };
 }
@@ -151,14 +160,16 @@ function decodeLastCheck(value: unknown, label: string): LastHistoryCheck {
   }
 }
 
-/** The `marks` and the `completeness` of an answer with `eventCount` events. A history that says it is whole has no mark. */
+/** The `marks` and the `completeness` of an answer with `eventCount` events. A history that says it is whole has no mark of damage. */
 export function decodeMarkedHistory<Event>(
   value: object, label: string, eventCount: number, decodeEvent: (value: unknown, label: string) => Event,
 ): Readonly<{ marks: readonly HistoryMark<Event>[]; completeness: HistoryCompleteness }> {
   const marks = decodeHistoryMarks(readOwn(value, "marks"), `${label}.marks`, eventCount, decodeEvent);
   const completeness = decodeHistoryCompleteness(readOwn(value, "completeness"), `${label}.completeness`);
-  const isDamageMarked = marks.some(({ kind }) => kind !== HistoryMarkKind.NotCopied);
-  if ((isDamageMarked && isHistoryWhole(completeness)) || (marks.length > 0 && !isDamageMarked && completeness.notCopied === 0)) throw new UndecodableValueError(`${label}.completeness contradicts its marks`);
+  const isMarked = (kind: HistoryMarkKind) => marks.some((mark) => mark.kind === kind);
+  const isDamageMarked = marks.some(({ kind }) => kind !== HistoryMarkKind.NotCopied && kind !== HistoryMarkKind.Deleted);
+  const isNotCopied = completeness.notCopied > 0 || isDamageMarked;
+  if ((isDamageMarked && isHistoryWhole(completeness)) || (isMarked(HistoryMarkKind.NotCopied) && !isNotCopied) || (isMarked(HistoryMarkKind.Deleted) && completeness.hasDeleted !== true)) throw new UndecodableValueError(`${label}.completeness contradicts its marks`);
   return { marks, completeness };
 }
 
@@ -194,6 +205,7 @@ function decodeHistoryMark<Event>(value: unknown, label: string, decodeEvent: (v
     }
     case HistoryMarkKind.Unreadable:
     case HistoryMarkKind.Missing:
+    case HistoryMarkKind.Deleted:
       requireExactKeys(value, label, ["count", "kind", "position"]);
       return { kind, position, count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`) };
   }

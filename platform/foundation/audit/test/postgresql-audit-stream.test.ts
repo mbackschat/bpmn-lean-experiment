@@ -108,6 +108,8 @@ function databaseWith(
       answered(asked);
       return { rows: [{ source_head: String(next.source), sink_head: String(next.sink), exceeds: false }], rowCount: 1 };
     }
+    if (text.includes("AS deleted_entry")) return { rows: [], rowCount: 0 };
+    if (text.includes("AS deleted_bits")) return { rows: [{ thousand: "0", deleted_bits: null }], rowCount: 1 };
     if (text.includes("AS known")) return { rows: [{ known_damaged: [], known_missing: [], index_losses: null, is_compared: null, is_late: false }], rowCount: 1 };
     if (text.includes("AS page")) return { rows: rows(Math.min(sink, values[1] as number)).map(({ ordinal }) => ({ ordinal })), rowCount: null };
     if (text.includes("WHERE ordinal = ANY ($1::bigint[])")) {

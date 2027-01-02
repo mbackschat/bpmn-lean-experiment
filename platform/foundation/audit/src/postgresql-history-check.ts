@@ -10,11 +10,14 @@ import { boundSql, decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-
 import { countedFurther, noIndexCounted } from "./postgresql-history-indexes.js";
 import type { FoundByCounting, IndexCounting } from "./postgresql-history-indexes.js";
 import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, KnownDamage, nowSql, unmarkedSql } from "./postgresql-history-damage.js";
+import { deletedAmong, undeletedNumbers } from "./postgresql-history-marks.js";
 import { isUnreadableRecord, readableParts, upToRefusals } from "./postgresql-history-parts.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
 /** How many entries are read and judged at once. Nothing else of the recovery Worker runs while they are judged. */
 const portionLength = 1_000;
+/** How many entries that were all deleted one statement passes over at most, by a row of marks for each thousand. */
+const skippedAtOnce = 10_000_000;
 /** How many refusals it takes at most to narrow down what of a portion the database cannot read in one record. One damaged page of a table takes about 50. */
 const narrowingRefusals = 500;
 
@@ -36,7 +39,7 @@ type Result = Readonly<{ entries: number; damaged: number; missing: number; isCo
 /** What the last checks of both histories found together, and how many of these entries it did not name; `checkedAtEpochMs` is the time of the older one, and `isLate` says that a day went by without one. */
 export type ActionHistoryCheckResult = Result & Readonly<{ unmarked: number; checkedAtEpochMs: number; isLate: boolean }>;
 
-/** Where a check stands. Entries are never changed or removed, so one that goes on later tells of the same history. */
+/** Where a check stands. Entries are never changed, and a deleted one leaves its mark, so one that goes on later tells of the same history. */
 type Progress = Readonly<{ beganAtEpochMs: number; through: number; checked: number; damaged: number; missing: number; counting: IndexCounting }>;
 
 type NotWhole = Readonly<{ ordinal: number; kind: KnownDamage }>;
@@ -52,6 +55,8 @@ type CheckContext = Readonly<{ deadlineEpochMs: number; signal: AbortSignal }>;
  * both records hold alike and damaged, or a column of the second record by which it did not select. Nor does it read the process that the first
  * record names beside an event, by which the lists find the instance to read again. An index that lost entries hides them from each look that asks
  * it, so the check counts through those too.
+ *
+ * An entry that was deleted with its ended instance is no loss. The marks are asked after both records, or one that was deleted meanwhile would be one.
  */
 export class ActionHistoryCheck {
   constructor(private readonly database: Pick<PostgresqlRuntime, "query" | "transaction">) {}
@@ -99,10 +104,11 @@ export class ActionHistoryCheck {
     while (progress.checked < progress.through) {
       const last = Math.min(progress.checked + portionLength, progress.through);
       const nameable = Math.max(0, maximumDifferingEntries - progress.damaged - progress.missing);
-      const notWhole = await this.#portion(stream, progress.checked + 1, last, nameable === 0 ? 0 : narrowsUntilMs);
+      const { notWhole, isDeleted } = await this.#portion(stream, progress.checked + 1, last, nameable === 0 ? 0 : narrowsUntilMs);
       const missing = notWhole.filter(({ kind }) => kind === KnownDamage.Missing).length;
       progress = { ...progress, checked: last, damaged: progress.damaged + notWhole.length - missing, missing: progress.missing + missing };
       named.push(...notWhole.slice(0, nameable));
+      if (isDeleted && progress.checked < progress.through) progress = { ...progress, checked: await this.#deletedUpTo(history, progress.checked, progress.through) };
       if (progress.checked < progress.through && isOver()) return paused();
     }
     const { counting, found } = await countedFurther(this.database, history, progress.through, progress.counting, isOver);
@@ -131,10 +137,17 @@ export class ActionHistoryCheck {
     return { nowEpochMs, running: { beganAtEpochMs, through, checked, damaged, missing, counting: row!.counting as IndexCounting } };
   }
 
-  /** The entries from `first` to `last` that are not whole in both records, in their order. */
+  /** The number up to which all entries behind `checked` were deleted, as far as one statement looks. A history can have many more deleted entries than others. */
+  async #deletedUpTo(history: HistoryName, checked: number, through: number): Promise<number> {
+    const last = Math.min(through, checked + skippedAtOnce);
+    const [next] = await undeletedNumbers(this.database, history, { first: checked + 1, last, isDescending: false, limit: 1 });
+    return next === undefined ? last : checked + Math.floor((next - checked - 1) / portionLength) * portionLength;
+  }
+
+  /** The entries from `first` to `last` that are not whole in both records, in their order, and whether all of them were deleted. */
   async #portion<Event extends Readonly<{ hostingProcessInstanceId: string }>, Row extends PostgresqlRow>(
     stream: PostgresqlAuditStream<Event, Row>, first: number, last: number, narrowsUntilMs: number,
-  ): Promise<readonly NotWhole[]> {
+  ): Promise<Readonly<{ notWhole: readonly NotWhole[]; isDeleted: boolean }>> {
     const refused = new Set<number>();
     const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read | null>> => {
       // Each record has its own, so that damage to the first one leaves enough for the second.
@@ -151,8 +164,11 @@ export class ActionHistoryCheck {
     };
     const sources = await read<SourceRow & Readonly<{ hosting_process_instance_id: unknown }>>(`${sourceColumnsSql}, hosting_process_instance_id`, stream.source);
     const sinks = await read<Row>(stream.columnsSql, stream.sink);
+    const lacking = Array.from({ length: last - first + 1 }, (_, index) => first + index).filter((ordinal) => !refused.has(ordinal) && !(sources.has(ordinal) && sinks.has(ordinal)));
+    const deleted = await deletedAmong(this.database, stream.history, lacking, [stream.source, stream.sink]);
     const notWhole: NotWhole[] = [];
     for (let ordinal = first; ordinal <= last; ordinal += 1) {
+      if (deleted.has(ordinal)) continue;
       const isUnreadable = refused.has(ordinal);
       const source = sources.get(ordinal);
       const entry = judgedEntry(ordinal, copyOfRow(source, (row) => sourceCopy(stream, row)), copyOfRow(sinks.get(ordinal), (row) => readableCopy(() => stream.decodeRow(row).event)));
@@ -160,7 +176,7 @@ export class ActionHistoryCheck {
         notWhole.push({ ordinal, kind: !isUnreadable && entry.kind === HistoryMarkKind.Missing ? KnownDamage.Missing : KnownDamage.Damaged });
       }
     }
-    return notWhole;
+    return { notWhole, isDeleted: deleted.size === last - first + 1 };
   }
 }
 

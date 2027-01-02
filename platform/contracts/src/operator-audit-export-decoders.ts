@@ -139,6 +139,8 @@ function countedAs(kind: HistoryMarkKind): "damaged" | "missing" | "notCopied" {
     case HistoryMarkKind.Unreadable: return "damaged";
     case HistoryMarkKind.Missing: return "missing";
     case HistoryMarkKind.NotCopied: return "notCopied";
+    // Whoever asks for a deleted instance gets no export.
+    case HistoryMarkKind.Deleted: throw new TypeError("an export tells of no deleted entry");
   }
 }
 

@@ -35,5 +35,7 @@ export function boundedSnapshot<Event extends Readonly<{ eventId: string }>>(
   const counted = completeness.comparison === HistoryComparison.OneRecordUsable ? damage : { ...damage, notCopied };
   const storedBytes = shown.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)), 0);
   if (entries.length > limits.maxEvents || storedBytes > limits.maxStoredBytes) throw new AuditSnapshotLimitError();
-  return { headEventId: events.at(-1)?.eventId ?? null, events, marks, completeness: { ...completeness, ...counted } };
+  // None of this instance was deleted, or it would have no snapshot.
+  const { hasDeleted: _ofOthers, ...known } = completeness;
+  return { headEventId: events.at(-1)?.eventId ?? null, events, marks, completeness: { ...known, ...counted } };
 }

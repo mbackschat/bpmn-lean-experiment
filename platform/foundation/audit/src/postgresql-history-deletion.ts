@@ -3,10 +3,10 @@ import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { workStream } from "./postgresql-audit-repository.js";
 import type { PostgresqlAuditTables } from "./postgresql-audit-stream.js";
 import { damageTable, nowSql } from "./postgresql-history-damage.js";
+import { markedTogether, marksTable } from "./postgresql-history-marks.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
-/** Which entries were deleted with their instances: a row for each thousand numbers of a history, with a bit for each, the first at the left. */
-export const marksTable = "bpmn_platform.action_history_marks";
+const marked = String(markedTogether);
 
 /**
  * Removes the entries of ended instances from both records of a history, the earliest of each instance first, and leaves the mark of each in the same
@@ -36,8 +36,8 @@ function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
       DELETE FROM ${damageTable} WHERE history = '${history}' AND ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes))
     ), marked AS (
       INSERT INTO ${marksTable} AS stored (history, thousand, deleted, last_deleted_at_epoch_ms)
-      SELECT '${history}', (ordinal - 1) / 1000, bit_or(set_bit(repeat('0', 1000)::bit(1000), ((ordinal - 1) % 1000)::integer, 1)), ${nowSql}
-      FROM found WHERE goes GROUP BY (ordinal - 1) / 1000
+      SELECT '${history}', (ordinal - 1) / ${marked}, bit_or(set_bit(repeat('0', ${marked})::bit(${marked}), ((ordinal - 1) % ${marked})::integer, 1)), ${nowSql}
+      FROM found WHERE goes GROUP BY (ordinal - 1) / ${marked}
       ON CONFLICT (history, thousand) DO UPDATE SET deleted = stored.deleted | excluded.deleted, last_deleted_at_epoch_ms = excluded.last_deleted_at_epoch_ms
     )
     SELECT encode(process_instance_id, 'hex') AS key, COALESCE(sum(size) FILTER (WHERE goes), 0)::text AS bytes, bool_or(NOT goes) AS is_more,

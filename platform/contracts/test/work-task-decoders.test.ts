@@ -15,6 +15,7 @@ import {
   decodeWorkFreeRequest,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
+  isHistoryWhole,
   PublicApiErrorCode,
   WorkApiErrorCodes,
 } from "@bpmn-lean/platform-contracts";
@@ -526,7 +527,13 @@ test("decodes the marks of a history in their order, and refuses an answer that 
   assert.deepEqual(decodeWorkAuditPage({ ...page, ...lacking }), { ...page, ...lacking });
   const unmarked = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0, older: { ...older, lastCheck: { ...older.lastCheck, unmarked: 1 } } };
   for (const told of [{ marks: [], completeness: unmarked }, { marks: [marks[1]], completeness: unmarked }]) assert.deepEqual(decodeWorkAuditPage({ ...page, ...told }), { ...page, ...told }, "what the check counted makes no history whole");
+  const sound = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 };
+  const deleted = { marks: [{ kind: "deleted", position: 1, count: 40_000 }], completeness: { ...sound, hasDeleted: true } };
+  for (const told of [deleted, { ...deleted, marks: [] }]) assert.deepEqual(decodeWorkAuditPage({ ...page, ...told }), { ...page, ...told }, "deleted entries are no damage");
+  assert.equal(isHistoryWhole(decodeWorkAuditPage({ ...page, ...deleted }).completeness), true);
   for (const wrong of [
+    { ...deleted, completeness: sound }, { ...deleted, completeness: { ...sound, hasDeleted: false } }, { ...deleted, marks: [{ kind: "deleted", position: 1, count: 0 }] },
+    { ...deleted, marks: [...deleted.marks, { kind: "notCopied", position: 1 }] },
     { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
     { completeness: { ...page.completeness, damaged: -1 } }, { completeness: { ...page.completeness, older: undefined } }, { completeness: { ...page.completeness, incompleteIndexes: 0 } },
     ...[{}, { ...older, newestCompared: 0 }, { ...older, upTo: 0 }, { ...older, lastCheck: null }, { newestCompared: 1, upTo: 1 }, { ...older, lastCheck: { state: "none" } }, { ...older, lastCheck: { ...older.lastCheck, state: "notComparable" } },

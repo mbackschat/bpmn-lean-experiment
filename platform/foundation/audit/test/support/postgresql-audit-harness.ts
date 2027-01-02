@@ -254,6 +254,7 @@ export async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
       TRUNCATE
         bpmn_platform.action_history_checks,
         bpmn_platform.action_history_damage,
+        bpmn_platform.action_history_marks,
         bpmn_platform.audit_work_events,
         bpmn_platform.audit_incident_events,
         bpmn_platform.work_audit_outbox,

@@ -6,12 +6,15 @@ import type { AuditFilter } from "./audit-filter.js";
 import { copyOfRow, maximumDifferingEntries, mergedEntries, namesItsProcess, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryEntry, HistorySelection, HostedEvent } from "./history-entry.js";
 import { boundSql, decodeAuditInteger, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
+import type { HistoryName } from "./postgresql-history-damage.js";
+import { deletedAmong, deletedTotalsSql, isDeletedSql } from "./postgresql-history-marks.js";
 import { readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
 import type { LookEnd } from "./postgresql-history-parts.js";
 
 export type AuditRecordSource<Event> = Readonly<{
   /** The stream and which of its two records this is. */
   name: string;
+  history: HistoryName;
   table: string;
   headTable: string;
   columnsSql: string;
@@ -82,18 +85,18 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
   }
 
   /**
-   * What the record shows without the other, null where it does not hold every entry up to its head once or too many are damaged. Its texts
+   * What the record shows without the other, null where it does not hold every entry up to its head once that was not deleted, or too many are damaged. Its texts
    * are read whatever the plan is: PostgreSQL can count entries in the index alone and so say nothing of a page that it cannot read.
    */
-  async alone(selection: HistorySelection): Promise<RecordReading<Event> & Readonly<{ head: number }> | null> {
-    const head = await this.#wholeHead();
-    const reading = head === null ? null : await this.#judgedByTexts(selection, 1, head, false);
-    return head === null || reading === null ? null : { head, ...reading };
+  async alone(selection: HistorySelection): Promise<RecordReading<Event> & Readonly<{ head: number; hasDeleted: boolean }> | null> {
+    const whole = await this.#whole();
+    const reading = whole === null ? null : await this.#judgedByTexts(selection, 1, whole.head, false);
+    return whole === null || reading === null ? null : { ...whole, ...reading };
   }
 
   async #decoded(selection: HistorySelection, from: number, to: number): Promise<RecordReading<Event>> {
     const rows = await this.#rows({ text: `ordinal BETWEEN ${boundSql("$1")} AND ${boundSql("$2")}`, values: [from, to] });
-    return readingOf(Array.from({ length: to - from + 1 }, (_, index) => this.#judged(from + index, rows.get(from + index), selection)), selection);
+    return readingOf(await this.#judgedAll(Array.from({ length: to - from + 1 }, (_, index) => [from + index, rows.get(from + index)] as const), selection), selection);
   }
 
   /** Reads what the texts select from `from` to `to` and, one by one, what PostgreSQL cannot judge there. `canLack` has it look for entries that are gone too. */
@@ -105,28 +108,28 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
     const { rows: found } = await this.#database.query<PostgresqlRow>({
       text: canLack
         ? `SELECT place::text AS found FROM generate_series($1::bigint, $2::bigint) AS place LEFT JOIN ${table} ON ordinal = place
-        WHERE event_json IS NULL OR ${isUnjudged} LIMIT ${String(maximumDifferingEntries + 1)}`
+        WHERE (event_json IS NULL AND NOT ${isDeletedSql(this.#source.history, "place")}) OR ${isUnjudged} LIMIT ${String(maximumDifferingEntries + 1)}`
         : `SELECT ordinal::text AS found FROM ${table} WHERE ordinal >= $1::bigint AND ordinal <= $2::bigint AND (${isUnjudged}) LIMIT ${String(maximumDifferingEntries + 1)}`,
       values,
     });
     if (found.length > maximumDifferingEntries) return null;
     const suspects = found.map(({ found: place }) => requireAuditOrdinal(place, `place of the ${this.#source.name}`));
     const rows = suspects.length === 0 ? new Map<number, PostgresqlRow | null>() : await this.#rows({ text: "ordinal = ANY ($1::bigint[])", values: [suspects] });
-    return readingOf([...suspects.map((ordinal) => [ordinal, rows.get(ordinal)] as const), ...await this.#page(selection, from, to, suspects)]
-      .map(([ordinal, row]) => this.#judged(ordinal, row, selection)), selection);
+    return readingOf(await this.#judgedAll([...suspects.map((ordinal) => [ordinal, rows.get(ordinal)] as const), ...await this.#page(selection, from, to, suspects)], selection), selection);
   }
 
-  /** The head if the record holds every entry up to it once and none behind it. One statement reads both, since an action can be stored between two. */
-  async #wholeHead(): Promise<number | null> {
+  /** The head if the record holds every entry up to it once that was not deleted, and none behind it. One statement reads all, since an action can be stored and an entry be deleted between two. */
+  async #whole(): Promise<Readonly<{ head: number; hasDeleted: boolean }> | null> {
     const { rows } = await this.#database.query<PostgresqlRow>({
-      text: `SELECT own.head::text AS own_head, totals.* FROM ${this.#source.headTable} AS own CROSS JOIN (
-        SELECT count(*)::text AS own_count, min(ordinal)::text AS first, max(ordinal)::text AS last, sum(ordinal)::text AS sum FROM ${this.#source.table}
-      ) AS totals WHERE own.singleton = true`,
+      text: `SELECT own.head::text AS own_head, (totals.entries + marked.entries)::text AS own_count, totals.last, (totals.sum + marked.sum)::text AS sum, marked.entries > 0 AS has_deleted
+        FROM ${this.#source.headTable} AS own CROSS JOIN (
+          SELECT count(*) AS entries, max(ordinal)::text AS last, COALESCE(sum(ordinal), 0) AS sum FROM ${this.#source.table}
+        ) AS totals CROSS JOIN (${deletedTotalsSql(this.#source.history)}) AS marked WHERE own.singleton = true`,
     });
     const totals = rows[0];
     if (totals === undefined) return null;
     const head = decodeAuditInteger(totals.own_head, `head of the ${this.#source.name}`);
-    return isPrefix(head, totals.own_count, totals.first, totals.last, totals.sum) ? head : null;
+    return isPrefix(head, totals.own_count, totals.last, totals.sum) ? { head, hasDeleted: totals.has_deleted === true } : null;
   }
 
   /** The entries from `from` to `to` whose texts `selection` selects, without those of `but`. */
@@ -144,6 +147,12 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
       text: `SELECT ordinal::text AS ordinal, ${this.#source.columnsSql} FROM ${this.#source.table} AS stored WHERE ${text}`, values,
     });
     return rowsByOrdinal(rows, `ordinal of the ${this.#source.name}`);
+  }
+
+  /** Of all but the deleted ones, which are asked for last: one can be deleted after it was found and before it was read. */
+  async #judgedAll(rows: readonly (readonly [ordinal: number, row: PostgresqlRow | null | undefined])[], selection: HistorySelection): Promise<readonly Judged<Event>[]> {
+    const deleted = await deletedAmong(this.#database, this.#source.history, rows.flatMap(([ordinal, row]) => row === undefined ? [ordinal] : []), [this.#source.table]);
+    return rows.filter(([ordinal]) => !deleted.has(ordinal)).map(([ordinal, row]) => this.#judged(ordinal, row, selection));
   }
 
   #judged(ordinal: number, row: PostgresqlRow | null | undefined, { filters }: HistorySelection): Judged<Event> {
@@ -166,9 +175,10 @@ function readingOf<Event>(judged: readonly Judged<Event>[], selection: HistorySe
   return { entries: mergedEntries([], selected, selection), notWhole: judged.flatMap(({ entry }) => entry.kind === "whole" ? [] : [entry]) };
 }
 
-/** Whether totals are those of every entry up to `head`, each once. The sum finds an ordinal that stands twice, which the count would take for one that is missing. */
-function isPrefix(head: number, count: unknown, first: unknown, last: unknown, sum: unknown): boolean {
-  if (decodeAuditInteger(count, "audit event count") !== head) return false;
-  if (head === 0) return first === null && last === null && sum === null;
-  return requireAuditOrdinal(first, "audit first ordinal") === 1 && requireAuditOrdinal(last, "audit last ordinal") === head && sum === String(BigInt(head) * (BigInt(head) + 1n) / 2n);
+/**
+ * Whether totals are those of every entry up to `head`, each once, the deleted ones among them, of which `last` says nothing. The sum finds an ordinal that stands
+ * twice, which the count would take for one that is missing. No table takes a number below 1.
+ */
+function isPrefix(head: number, count: unknown, last: unknown, sum: unknown): boolean {
+  return decodeAuditInteger(count, "audit event count") === head && (last === null || requireAuditOrdinal(last, "audit last ordinal") <= head) && sum === String(BigInt(head) * (BigInt(head) + 1n) / 2n);
 }

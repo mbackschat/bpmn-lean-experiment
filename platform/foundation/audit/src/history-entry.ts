@@ -10,6 +10,8 @@ export type HistoryEntry<Event> = Readonly<{ ordinal: number }> & Readonly<
   | { kind: EventMarkKind; event: Event }
   | { kind: typeof HistoryMarkKind.InDoubt; versions: readonly Event[] }
   | { kind: typeof HistoryMarkKind.Unreadable | typeof HistoryMarkKind.Missing }
+  /** So many neighbours, of which `ordinal` is the last in the order of the answer. */
+  | { kind: typeof HistoryMarkKind.Deleted; count: number }
 >;
 
 export type HistoryReading<Event> = Readonly<{
@@ -98,10 +100,32 @@ export function mergedEntries<Event>(
   return [...left, ...right].toSorted((one, other) => direction * (one.ordinal - other.ordinal)).slice(0, limit);
 }
 
+/**
+ * `entries` of a history without a filter, in its order, with the deleted ones between them, and behind them up to `through` if they do not fill the page. Only
+ * for entries among which no other number is left out.
+ */
+export function withDeleted<Event>(entries: readonly HistoryEntry<Event>[], { order, afterOrdinal, limit }: HistorySelection, through: number): readonly HistoryEntry<Event>[] {
+  const step = order === "newestFirst" ? -1 : 1;
+  const all: HistoryEntry<Event>[] = [];
+  let before = afterOrdinal ?? (step === 1 ? 0 : through + 1);
+  const upTo = (ordinal: number) => {
+    const count = step * (ordinal - before) - 1;
+    if (count > 0) all.push({ ordinal: ordinal - step, kind: HistoryMarkKind.Deleted, count });
+    before = ordinal;
+  };
+  for (const entry of entries) {
+    upTo(entry.ordinal);
+    all.push(entry);
+  }
+  if (entries.length < limit) upTo(step === 1 ? through + 1 : 0);
+  return all.slice(0, limit);
+}
+
 /** How many of `entries` are damaged, missing and not copied yet. */
 export function damageOf(entries: readonly HistoryEntry<unknown>[]): Pick<HistoryCompleteness, "damaged" | "missing" | "notCopied"> {
-  const [missing, notCopied, whole] = [HistoryMarkKind.Missing, HistoryMarkKind.NotCopied, "whole"].map((kind) => entries.filter((entry) => entry.kind === kind).length) as [number, number, number];
-  return { damaged: entries.length - missing - notCopied - whole, missing, notCopied };
+  const [missing, notCopied, whole, deleted] = [HistoryMarkKind.Missing, HistoryMarkKind.NotCopied, "whole", HistoryMarkKind.Deleted]
+    .map((kind) => entries.filter((entry) => entry.kind === kind).length) as [number, number, number, number];
+  return { damaged: entries.length - missing - notCopied - whole - deleted, missing, notCopied };
 }
 
 /** `entries` in the form of an answer: the events, and the marks beside them, of which neighbours that say the same are one. */
@@ -127,6 +151,12 @@ export function markedEvents<Event>(entries: readonly HistoryEntry<Event>[]): Re
         const last = marks.at(-1);
         if (last?.kind === entry.kind && last.position === position) marks[marks.length - 1] = { ...last, count: last.count + 1 } as HistoryMark<Event>;
         else marks.push({ kind: entry.kind, position, count: 1 });
+        break;
+      }
+      case HistoryMarkKind.Deleted: {
+        const last = marks.at(-1);
+        if (last?.kind === entry.kind && last.position === position) marks[marks.length - 1] = { ...last, count: last.count + entry.count };
+        else marks.push({ kind: entry.kind, position, count: entry.count });
         break;
       }
     }

@@ -7,6 +7,8 @@ import { workItem } from "./audit-repository-contract.ts";
 import { workRows } from "./stored-audit-rows.ts";
 
 const { boundSql } = await import(new URL("../../dist/postgresql-audit-values.js", import.meta.url).href) as typeof import("../../src/postgresql-audit-values.ts");
+const { PostgresqlHistoryReader } = await import(new URL("../../dist/postgresql-audit-stream.js", import.meta.url).href) as typeof import("../../src/postgresql-audit-stream.ts");
+const { workStream } = await import(new URL("../../dist/postgresql-audit-repository.js", import.meta.url).href) as typeof import("../../src/postgresql-audit-repository.ts");
 
 export type Stored = Map<number, PostgresqlRow>;
 
@@ -18,6 +20,8 @@ export function history(head: number) {
   const first: Stored = new Map([...second].map(([ordinal, { event_id, action_id, action_outcome, event_json }]) =>
     [ordinal, { ordinal: String(ordinal), event_id, action_id, action_outcome, event_json, hosting_process_instance_id: Buffer.from(event(ordinal).hostingProcessInstanceId) }]));
   const heads = { first: head, second: head };
+  /** The entries that were deleted with their instances, each of which has a mark. */
+  const deleted = new Set<number>();
   /** The records that the database refuses to read. */
   const unreadable = new Set<Stored>();
   /** The entries of a record that it cannot read. It refuses each statement that reaches one of them, and counts the entries without them, in the index. */
@@ -67,13 +71,21 @@ export function history(head: number) {
     return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
   };
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
+    if (text.includes("AS deleted_entry")) return answers("marks", (values[0] as readonly number[]).filter((ordinal) => deleted.has(ordinal) && !(text.includes("NOT EXISTS") && (first.has(ordinal) || second.has(ordinal)))).map((ordinal) => ({ deleted_entry: String(ordinal) })));
+    if (text.includes("AS deleted_bits")) {
+      const [from, to, limit] = values as readonly [number, number, number];
+      const thousands = Array.from({ length: to - from + 1 }, (_, index) => from + index).map((thousand) => ({
+        thousand: String(thousand), deleted_bits: Array.from({ length: 1_000 }, (_, index) => deleted.has(thousand * 1_000 + index + 1) ? "1" : "0").join(""),
+      })).filter(({ deleted_bits: bits }) => bits.includes("0"));
+      return answers("places", (text.includes("DESC") ? thousands.toReversed() : thousands).slice(0, limit));
+    }
     if (text.includes("AS known")) {
       const through = values[1] as number;
       const upTo = (kind: string) => named(kind).filter((ordinal) => ordinal <= through).map(String);
       return answers("known", [{
         entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: isLate,
         unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000)),
-        known_damaged: upTo("damaged"), known_missing: upTo("missing"), index_losses: JSON.parse(String(check?.result_index_losses ?? "null")),
+        known_damaged: upTo("damaged"), known_missing: upTo("missing"), index_losses: JSON.parse(String(check?.result_index_losses ?? "null")), has_deleted: deleted.size > 0,
       }]);
     }
     if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
@@ -141,23 +153,24 @@ export function history(head: number) {
       return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
     }
     if (readsIndex) {
-      const { count, ...totals } = totalsOf(record);
+      const { count, last, sum } = totalsOf(record);
       const ownHead = text.includes("source_head") ? heads.first : heads.second;
-      return answers(text.includes("own_count") ? "count" : "head", [{ own_head: String(ownHead), own_count: count, ...totals }]);
+      const sumOfDeleted = [...deleted].reduce((all, ordinal) => all + ordinal, 0);
+      return answers(text.includes("own_count") ? "count" : "head", [{ own_head: String(ownHead), own_count: String(Number(count) + deleted.size), last, sum: String(Number(sum) + sumOfDeleted), has_deleted: deleted.size > 0 }]);
     }
     if (text.includes("IS NOT JSON OBJECT")) {
       // Only the looks for an actor are asked here: behind the places, the beginning of an event and the member that names its actor.
       const [from, to, beginning, member] = values as readonly [number, number, string, string];
       const isUnjudged = (ordinal: number) => {
         const stored = textOf(record, ordinal);
-        return stored === undefined ? text.includes("generate_series") : !stored.endsWith("}") || !stored.startsWith(beginning) || !stored.includes(member);
+        return stored === undefined ? text.includes("generate_series") && !deleted.has(ordinal) : !stored.endsWith("}") || !stored.startsWith(beginning) || !stored.includes(member);
       };
       return answers("unjudged", Array.from({ length: to - from + 1 }, (_, index) => from + index).filter(isUnjudged).map((ordinal) => ({ found: String(ordinal) })));
     }
     if (/AS found\b/u.test(text)) {
       const isOfEntries = text.includes("LIMIT");
       const [from, last] = (isOfEntries ? values.slice(1) : values) as readonly [number, number];
-      const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal) || timesIn(first, ordinal) + timesIn(second, ordinal) > 2);
+      const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => (textOf(first, ordinal) === undefined && !deleted.has(ordinal)) || (textOf(first, ordinal) !== undefined && deleted.has(ordinal)) || textOf(first, ordinal) !== textOf(second, ordinal) || timesIn(first, ordinal) + timesIn(second, ordinal) > 2);
       const blockOf = (ordinal: number) => Math.floor(ordinal / 1_024) + 1;
       const found = isOfEntries ? differing.filter((ordinal) => (values[0] as readonly number[]).includes(blockOf(ordinal))) : [...new Set(differing.map(blockOf))];
       return answers("search", found.map((place) => ({ found: String(place) })));
@@ -190,9 +203,13 @@ export function history(head: number) {
   const told: HistoryCompleteness[] = [];
   const repository = new PostgresqlAuditRepository(
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
+  const answered = query;
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, ends, following, told,
+    records: { first, second }, heads,
+    /** Removes the entries from both records and marks them, as the deletion of their instances does. */
+    remove: (...ordinals: readonly number[]) => { for (const ordinal of ordinals) { first.delete(ordinal); second.delete(ordinal); deleted.add(ordinal); known = known.filter(([other]) => other !== ordinal); } },
+    marked: deleted, unreadable, unreadableEntries, pages, twice, lacking, late, ends, following, told,
     unusable, counts,
     /** The lengths of the parts since this was asked last. */
     parts: () => {
@@ -218,6 +235,9 @@ export function history(head: number) {
       const cursor = afterOrdinal === undefined ? {} : { cursor: `v1.${Buffer.from(`${query.order === undefined ? "" : `${query.order}:`}${afterOrdinal}`).toString("base64url")}` };
       return await service.search({ actorId: "actor", limit: 50, ...query, ...cursor }, signal);
     },
+    /** Entries of the history without a filter, as only an operator's is read. */
+    page: async (query: Readonly<{ order?: "newestFirst"; afterOrdinal?: number; limit: number }>) =>
+      await new PostgresqlHistoryReader({ query: answered } as unknown as PostgresqlRuntime, workStream, { limitMs: 20, intervalMs: 5 }, () => undefined).read({ filters: [], isSelfOnly: false, ...query }, undefined),
     lookAtInstance: async (id: string) => await repository.snapshotHostingProcessInstance(id, { maxEvents: 50, maxStoredBytes: 100_000 }),
   };
 }

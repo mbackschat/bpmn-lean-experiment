@@ -7,7 +7,7 @@ import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postg
 
 import { historyDisagrees, historyTookTooLong } from "./audit-contracts.js";
 import { contradictsFiltersSql, contradictsHostingSql, selectsByFiltersSql, selectsByHosting, selectsFirstRecordSql } from "./audit-filter.js";
-import { copyOfRow, damageOf, judgedEntry, mergedEntries, namesItsProcess, readableCopy, selectedEntry } from "./history-entry.js";
+import { copyOfRow, damageOf, judgedEntry, mergedEntries, namesItsProcess, readableCopy, selectedEntry, withDeleted } from "./history-entry.js";
 import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, HistorySelection, HostedEvent } from "./history-entry.js";
 import { differingOrdinals } from "./postgresql-audit-differences.js";
 import { PostgresqlAuditRecord } from "./postgresql-audit-record.js";
@@ -16,6 +16,7 @@ import { boundSql, decodeAuditInteger, equalAuditBytes, numberedParameters, requ
 import { readKnownDamage } from "./postgresql-history-damage.js";
 import type { HistoryName } from "./postgresql-history-damage.js";
 import { incompleteIndexes } from "./postgresql-history-indexes.js";
+import { deletedAmong, undeletedNumbers } from "./postgresql-history-marks.js";
 import { isRefusedThroughout, isUnreadableRecord, readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
 import type { LookEnd } from "./postgresql-history-parts.js";
 
@@ -64,7 +65,8 @@ const newestLength = 10_000;
  * check found is counted as it was then. What was damaged among the older ones since shows only where a page leads to it, so the answer says up
  * to where and when that was done.
  *
- * No connection is held between two statements, and since no entry ever changes, they tell of one and the same history.
+ * No connection is held between two statements. No entry ever changes, but one can be deleted with its ended instance between two of them, and then its
+ * number has a mark from the same moment on. So the marks are asked last of an entry that neither record had.
  *
  * What the recovery Worker has not copied after the wait is shown from the source. Where the newest entries differ beyond single ones, and exactly
  * one of the two records holds every entry up to its own head, that one is shown alone. Where both do, nobody decides, and the look is
@@ -87,11 +89,11 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     this.#reportDamage = reportDamage;
     const { name, source, sourceHead, sink, sinkHead, columnsSql, decodeRow } = stream;
     this.#first = new PostgresqlAuditRecord(database, {
-      name: `${name} source`, table: source, headTable: sourceHead, columnsSql: `${sourceColumnsSql}, hosting_process_instance_id`,
+      name: `${name} source`, history: stream.history, table: source, headTable: sourceHead, columnsSql: `${sourceColumnsSql}, hosting_process_instance_id`,
       copyOf: (row) => sourceCopy(stream, row as SourceRow), contradictsSql: contradictsHostingSql, processOf: (row) => row.hosting_process_instance_id,
     });
     this.#second = new PostgresqlAuditRecord(database, {
-      name: `${name} sink`, table: sink, headTable: sinkHead, columnsSql, copyOf: (row) => readableCopy(() => decodeRow(row as Row).event),
+      name: `${name} sink`, history: stream.history, table: sink, headTable: sinkHead, columnsSql, copyOf: (row) => readableCopy(() => decodeRow(row as Row).event),
       contradictsSql: (filters, parameter) => contradictsFiltersSql(filters, parameter, "strpos"), processOf: () => null,
     });
   }
@@ -147,12 +149,15 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
       ...(lacking === 0 ? {} : { incompleteIndexes: lacking }),
       ...(newestFrom === 1 ? {} : { older: { newestCompared: newestLength, upTo: newestFrom - 1, lastCheck: known.lastCheck } }),
     };
-    const soundNow = new Set(judged.flatMap(({ entry }) => entry.kind === "whole" ? [entry.ordinal] : []));
-    this.#tell(completeness, [...[...judged.map(({ entry }) => entry), ...waiting.notWhole].flatMap(({ kind, ordinal }) => kind === "whole" ? [] : [ordinal]), ...otherDamaged, ...otherMissing],
+    const isSound = ({ kind }: HistoryEntry<Event>) => kind === "whole" || kind === HistoryMarkKind.Deleted;
+    const soundNow = new Set(judged.flatMap(({ entry }) => isSound(entry) ? [entry.ordinal] : []));
+    this.#tell(completeness, [...[...judged.map(({ entry }) => entry), ...waiting.notWhole].flatMap((entry) => isSound(entry) ? [] : [entry.ordinal]), ...otherDamaged, ...otherMissing],
       (ordinal) => ordinal < newestFrom && !soundNow.has(ordinal));
     const waits = waiting.entries.map((entry): HistoryEntry<Event> => entry.kind === "whole" ? { ...entry, kind: HistoryMarkKind.NotCopied } : entry);
-    const entries = judged.flatMap(({ entry, isSelectedByColumns }) => selectedEntry(entry, selection, isSelectedByColumns) ?? []);
-    return { entries: mergedEntries(waits, entries, selection), completeness };
+    // One that was deleted since it was chosen keeps its place: a page that is one short would seem to be the last.
+    const isChosen = new Set(shown);
+    const entries = judged.flatMap(({ entry, isSelectedByColumns }) => entry.kind === HistoryMarkKind.Deleted && !isChosen.has(entry.ordinal) ? [] : selectedEntry(entry, selection, isSelectedByColumns) ?? []);
+    return toldDeleted(mergedEntries(waits, entries, selection), selection, Math.max(copied, throughHead), known.hasDeleted, completeness);
   }
 
   /** The heads once everything is copied that was stored when the first of these statements ran, or after the wait; `throughHead` is how far that goes. */
@@ -182,15 +187,16 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
 
   /**
    * The entries of the page, of those up to `through`. Without a filter they are all numbers of a
-   * range, so that one in neither record shows as missing. Those of an instance are looked up in both records, so that one which a record lost
+   * range but the deleted ones, so that one in neither record shows as missing. Those of an instance are looked up in both records, so that one which a record lost
    * is found in the other. All other filters know the columns of the sink alone. The refused ones are entries of the page that the database cannot
    * read, of which only the other record may tell whether they belong there.
    */
   async #shown(selection: HistorySelection, through: number, end: LookEnd): Promise<PageNumbers & Refused> {
     const { filters, order, afterOrdinal, limit } = selection;
     if (filters.length === 0) {
-      const [from, step] = order === "newestFirst" ? [Math.min(through, (afterOrdinal ?? through + 1) - 1), -1] as const : [(afterOrdinal ?? 0) + 1, 1] as const;
-      return { shown: Array.from({ length: limit }, (_, index) => from + index * step).filter((ordinal) => ordinal >= 1 && ordinal <= through), refusedBySource: [], refusedBySink: [] };
+      const isDescending = order === "newestFirst";
+      const [first, last] = isDescending ? [1, Math.min(through, (afterOrdinal ?? through + 1) - 1)] : [(afterOrdinal ?? 0) + 1, through];
+      return { shown: await undeletedNumbers(this.#database, this.#stream.history, { first, last, isDescending, limit }), refusedBySource: [], refusedBySink: [] };
     }
     const { source, sink } = this.#stream;
     const bySink = await this.#selected(sink, (parameter) => selectsByFiltersSql(filters, parameter), selection, through, end);
@@ -240,7 +246,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const firstHead = usable === first ? usable.head : first?.head ?? await readOr(null, this.#first.head()) ?? 0;
     const completeness = { comparison: HistoryComparison.OneRecordUsable, damaged, missing, notCopied: Math.max(0, firstHead - usable.head) };
     this.#tell(completeness, usable.notWhole.map(({ ordinal }) => ordinal), () => false);
-    return { entries: usable.entries, completeness };
+    return toldDeleted(usable.entries, selection, usable.head, usable.hasDeleted, completeness);
   }
 
   /** The longer of two whole records if the other is exactly its beginning, as one is that was put back alone from an older backup. Otherwise null. */
@@ -262,7 +268,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     return this.#stream.unavailable(historyDisagrees(new TypeError(`the ${this.#stream.name} ${how}`)));
   }
 
-  /** What both records say together of `ordinals`. What the database cannot read counts as a damaged copy, so that the other record shows it. */
+  /** What both records say together of `ordinals`, of which each can have been deleted since it was chosen. What the database cannot read counts as a damaged copy, so that the other record shows it. */
   async #entries(
     { filters }: HistorySelection, ordinals: readonly number[], { refusedBySource, refusedBySink }: Refused, end: LookEnd,
   ): Promise<readonly Readonly<{ entry: HistoryEntry<Event>; isSelectedByColumns: boolean }>[]> {
@@ -295,7 +301,10 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const isSelected = selectsByFiltersSql(filters, numberedParameters(values));
     const sinkOf = await copiesOf<Row & Readonly<{ ordinal: unknown; selected: unknown }>>(
       `SELECT ordinal::text AS ordinal, ${columnsSql}, COALESCE(${isSelected}, false) AS selected FROM ${sink} WHERE ordinal = ANY ($1::bigint[])`, values.slice(1), refusedBySink);
+    const lacking = ordinals.filter((ordinal) => (sourceOf.get(ordinal) === undefined || sinkOf.get(ordinal) === undefined) && sourceOf.get(ordinal) !== null && sinkOf.get(ordinal) !== null);
+    const deleted = await deletedAmong(this.#database, this.#stream.history, lacking, [source, sink]);
     return ordinals.toSorted((left, right) => left - right).map((ordinal) => {
+      if (deleted.has(ordinal)) return { entry: { ordinal, kind: HistoryMarkKind.Deleted, count: 1 }, isSelectedByColumns: false };
       const [first, second] = [sourceOf.get(ordinal), sinkOf.get(ordinal)];
       const entry = judgedEntry(ordinal, copyOfRow(first, (row) => sourceCopy(this.#stream, row)), copyOfRow(second, (row) => readableCopy(() => decodeRow(row).event)));
       const process = first?.hosting_process_instance_id;
@@ -308,6 +317,15 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
       };
     });
   }
+}
+
+/** `entries` with what was deleted among them, where the selection leaves out nothing else. The first deletion of all can come after the look asked for any. */
+function toldDeleted<Event>(
+  entries: readonly HistoryEntry<Event>[], selection: HistorySelection, through: number, hadDeleted: boolean, completeness: HistoryCompleteness,
+): HistoryReading<Event> {
+  const told = selection.filters.length === 0 ? withDeleted(entries, selection, through) : entries;
+  const hasDeleted = hadDeleted || told.some(({ kind }) => kind === HistoryMarkKind.Deleted);
+  return { entries: told, completeness: { ...completeness, ...(hasDeleted ? { hasDeleted } : {}) } };
 }
 
 /** What the source holds of an event, null where its text is none or its columns say otherwise. */

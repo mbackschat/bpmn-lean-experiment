@@ -26,6 +26,15 @@ test("an entry that is not copied yet is shown with a note of its own", () => {
   assert.deepEqual(shown({ events: [event("1"), event("2")], marks: [{ kind: "notCopied", position: 1 }] }), [["1", null], ["2", "This entry is safe and keeps its place. It is not copied into its second record yet."]]);
 });
 
+test("deleted entries are told in their place, and above a selection that cannot tell whose they were", () => {
+  const marks = [{ kind: "deleted", position: 0, count: 1 }, { kind: "deleted", position: 1, count: 12_000 }] as const;
+  assert.deepEqual(shown({ events: [event("1")], marks }), [[null, "One entry was deleted here together with its ended instance."], ["1", null], [null, "12,000 entries were deleted here together with their ended instances."]]);
+  const completeness = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0, hasDeleted: true } as const;
+  assert.equal(completenessText(completeness, false), "All entries of this history were compared with their second record and agree with it.");
+  assert.match(completenessText(completeness, true), /agree with it\. Entries that were deleted together with their ended instances are not shown here/u);
+  assert.equal(historyTone(completeness), historyTone({ comparison: "compared", damaged: 0, missing: 0, notCopied: 0 }));
+});
+
 test("the versions of an entry in doubt are shown like events", () => {
   const history = mappedHistory<Event, Event>({ events: [event("1")], marks: [{ kind: "inDoubt", position: 1, versions: [event("2")] }] }, ({ eventId }) => event(`shown ${eventId}`));
   assert.deepEqual(shown(history), [["shown 1", null], ["shown 2", "This entry is in doubt: what is stored of it does not agree."]]);

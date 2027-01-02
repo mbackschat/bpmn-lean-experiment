@@ -6,6 +6,7 @@ import { maximumDifferingEntries } from "./history-entry.js";
 import { contentHashesSql } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditTables } from "./postgresql-audit-stream.js";
 import { boundSql, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { deletedBetweenSql, isDeletedSql } from "./postgresql-history-marks.js";
 import { isRefusedThroughout, readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
 import type { LookEnd } from "./postgresql-history-parts.js";
 
@@ -23,7 +24,7 @@ const narrowingRefusals = 500;
 
 /**
  * The entries from `first` to `last` that the two records do not hold alike, or hold neither, those that stand in one of them twice, and those
- * whose columns contradict their event in one of `filters`. Among them stand those that the database cannot read, with a few of their neighbours
+ * whose columns contradict their event in one of `filters`. A deleted entry is not among them, unless one of the records still has it. Among them stand those that the database cannot read, with a few of their neighbours
  * that need not differ. Null if more than `maximumDifferingEntries` differ, or if a part of the two records differs and none of its entries tells
  * how. Throws the refusal of the database where one record is lost, or so damaged that it takes too long to find out what can be read.
  *
@@ -92,7 +93,7 @@ function differingBlocksSql(stream: PostgresqlAuditTables, filters: readonly Aud
     CROSS JOIN LATERAL (
       SELECT ${totals(stream.outcomeColumn)}, COALESCE(bool_or(${contradicts}), false) AS contradicted FROM ${stream.sink} WHERE ${inBlock}
     ) AS second_record
-    WHERE second_record.contradicted OR first_record.entries <> listed.last_ordinal - listed.first_ordinal + 1
+    WHERE second_record.contradicted OR first_record.entries + ${deletedBetweenSql(stream.history, "listed.first_ordinal", "listed.last_ordinal")} <> listed.last_ordinal - listed.first_ordinal + 1
       OR (first_record.entries, first_record.events, first_record.identities) IS DISTINCT FROM (second_record.entries, second_record.events, second_record.identities)
     ORDER BY listed.block
   ` };
@@ -107,6 +108,7 @@ function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly Au
       SELECT stored.* FROM unnest($1::bigint[]) AS listed (named) CROSS JOIN LATERAL (
         SELECT ordinal, event_id, action_id, ${outcomeColumn} AS action_outcome, event_json${also} FROM ${table} WHERE ${ofBlock}
       ) AS stored`;
+  const isDeleted = isDeletedSql(stream.history, "places.ordinal");
   // Both rows of an entry that stands twice can be whole, and then each agrees with the other record.
   const standsTwice = (record: string) => `places.ordinal IN (SELECT ordinal FROM ${record} GROUP BY ordinal HAVING count(*) > 1)`;
   return { values, text: `
@@ -119,7 +121,8 @@ function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly Au
     )
     SELECT places.ordinal::text AS found
     FROM places LEFT JOIN first_record USING (ordinal) LEFT JOIN second_record USING (ordinal)
-    WHERE first_record.event_json IS NULL OR second_record.event_json IS NULL OR second_record.contradicted
+    WHERE (first_record.event_json IS NULL AND second_record.event_json IS NULL AND NOT ${isDeleted}) OR (first_record.event_json IS NULL) <> (second_record.event_json IS NULL)
+      OR (first_record.event_json IS NOT NULL AND ${isDeleted}) OR second_record.event_json IS NULL OR second_record.contradicted
       OR ${standsTwice("first_record")} OR ${standsTwice("second_record")}
       OR (first_record.event_id, first_record.action_id, first_record.action_outcome, first_record.event_json)
         IS DISTINCT FROM (second_record.event_id, second_record.action_id, second_record.action_outcome, second_record.event_json)
