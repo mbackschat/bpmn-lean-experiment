@@ -1,3 +1,5 @@
+export * from "./earlier-list-facts.js";
+export * from "./earlier-shared-reading.js";
 export * from "./failure-report.js";
 export * from "./instance-look.js";
 export { joinByKeySql } from "./join-by-key.js";

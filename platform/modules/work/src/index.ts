@@ -35,6 +35,7 @@ export type { TaskPlace } from "./task-order.js";
 export { PostgresqlWorkTaskCandidates } from "./postgresql-work-task-candidates.js";
 export type { PostgresqlWorkTaskCandidatesOptions } from "./postgresql-work-task-candidates.js";
 export { PostgresqlWorkTaskList } from "./postgresql-work-task-list.js";
+export { EarlierWorkTaskList } from "./earlier-work-task-list.js";
 export type { PostgresqlWorkTaskListOptions, WorkTaskPage, WorkTaskSearch } from "./postgresql-work-task-list.js";
 export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
