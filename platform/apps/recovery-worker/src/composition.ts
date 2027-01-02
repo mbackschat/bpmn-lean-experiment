@@ -224,6 +224,8 @@ function createDatabaseRuntime(config: RecoveryWorkerConfig): PostgresqlRuntime 
     lockTimeoutMs: config.postgresqlLockTimeoutMs,
     idleInTransactionSessionTimeoutMs:
       config.postgresqlIdleInTransactionTimeoutMs,
+    // The statement that a Worker sends most often took 1.78 ms to plan and 0.26 ms to run, each time (hosted, 450,000 open tasks, 2027-01-02).
+    keepsPlans: true,
   });
 }
 

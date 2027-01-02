@@ -5,6 +5,8 @@ export type PostgresqlRow = Readonly<Record<string, unknown>>;
 export type PostgresqlQuery = Readonly<{
   text: string;
   values?: readonly unknown[];
+  /** For a statement that depends on settings of its own transaction: a kept plan would outlive the settings that it was made under. */
+  plannedAnew?: true;
 }>;
 
 export type PostgresqlQueryResult<Row extends PostgresqlRow> = Readonly<{
@@ -39,7 +41,21 @@ export type PostgresqlRuntimeOptions = Readonly<{
   statementTimeoutMs: number;
   lockTimeoutMs: number;
   idleInTransactionSessionTimeoutMs: number;
+}> & KeptPlansOption;
+
+export type KeptPlansOption = Readonly<{
+  /**
+   * Each connection keeps the plans of its statements, where PostgreSQL otherwise plans each of them anew every time. From the sixth time on it may take one plan for
+   * all values. So only a program may ask for it whose statements were tried with such a plan.
+   */
+  keepsPlans?: boolean;
 }>;
+
+/**
+ * How many texts of statements keep their plans. A recovery Worker sends 118 again and again (hosted, 2027-01-02). A text that is written anew each time
+ * would otherwise fill the memory that PostgreSQL has for the connection.
+ */
+export const mostKeptPlans = 300;
 
 /** Raised before pool creation when a connection bound is absent or unsafe. */
 export class InvalidPostgresqlRuntimeOptionsError extends Error {
@@ -58,7 +74,8 @@ type DriverQueryResult = Readonly<{
 }>;
 
 type PoolClientLike = Readonly<{
-  query: (text: string, values?: unknown[]) => Promise<DriverQueryResult>;
+  /** A statement with a name keeps its plan on this connection. The same name always comes with the same text. */
+  query: (text: string, values?: unknown[], name?: string) => Promise<DriverQueryResult>;
   /** With an error the pool throws the connection away. */
   release: (error?: Error) => void;
   on: (event: "error", listener: (error: Error) => void) => unknown;
@@ -72,8 +89,9 @@ export type PostgresqlPoolLike = Readonly<{
 
 export function createPostgresqlRuntimeWithPool(
   pool: PostgresqlPoolLike,
+  { keepsPlans = false }: KeptPlansOption = {},
 ): PostgresqlRuntime {
-  return new PoolBackedPostgresqlRuntime(pool);
+  return new PoolBackedPostgresqlRuntime(pool, keepsPlans ? new Map() : null);
 }
 
 export function createPostgresqlRuntime(
@@ -101,15 +119,38 @@ export function createPostgresqlRuntime(
   // the process. The next query opens a fresh connection, and the holder of a checked-out client is told of its
   // error (`withDedicatedSession`), so this event has nothing left to recover.
   pool.on("error", () => undefined);
-  return createPostgresqlRuntimeWithPool(pool);
+  return createPostgresqlRuntimeWithPool({
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: async (text, values, name) => await (name === undefined ? client.query(text, values) : client.query({ name, text, ...(values === undefined ? {} : { values }) })),
+        release: (error) => { client.release(error); },
+        on: (event, listener) => client.on(event, listener),
+        off: (event, listener) => client.off(event, listener),
+      };
+    },
+    end: async () => { await pool.end(); },
+  }, options);
 }
 
 class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   readonly #pool: PostgresqlPoolLike;
+  /** The names of the statements whose plans are kept, by their texts; `null` where none are. */
+  readonly #names: Map<string, string> | null;
   #closePromise: Promise<void> | null = null;
 
-  constructor(pool: PostgresqlPoolLike) {
+  constructor(pool: PostgresqlPoolLike, names: Map<string, string> | null) {
     this.#pool = pool;
+    this.#names = names;
+  }
+
+  #nameOf({ text, plannedAnew = false }: PostgresqlQuery): string | undefined {
+    if (this.#names === null || plannedAnew || !isOnePlannedStatement.test(text)) return undefined;
+    const known = this.#names.get(text);
+    if (known !== undefined || this.#names.size >= mostKeptPlans) return known;
+    const name = `kept-${String(this.#names.size + 1)}`;
+    this.#names.set(text, name);
+    return name;
   }
 
   async query<Row extends PostgresqlRow = PostgresqlRow>(
@@ -164,7 +205,7 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
         ): Promise<PostgresqlQueryResult<Row>> => {
           if (cut !== null) throw cut;
           try {
-            return await executeQuery<Row>(client, query);
+            return await executeQuery<Row>(client, query, this.#nameOf(query));
           } catch (error: unknown) {
             if (!isConnectionKept(error)) cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
             throw error;
@@ -213,18 +254,23 @@ export function sqlStateOf(error: unknown): string | null {
 
 /**
  * Whether PostgreSQL only refused the statement. Without its answer, or where it ends the connection with it (57P, 25P03, 25P04), the next one
- * would fail as well. So would every change on a connection to a server that is read-only (25006), as the old one is after a switch to another.
+ * would fail as well. So would every change on a connection to a server that is read-only (25006), as the old one is after a switch to another,
+ * and every use of a plan that the connection keeps from before its table got other columns (0A000).
  */
 function isConnectionKept(error: unknown): boolean {
   const state = sqlStateOf(error);
-  return state !== null && !/^(?:08|57P|25P0[34]|25006)/u.test(state);
+  return state !== null && !/^(?:08|57P|25P0[34]|25006|0A000)/u.test(state);
 }
+
+/** What PostgreSQL plans, and by itself: under a name it takes no second statement behind the first. */
+const isOnePlannedStatement = /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b[^;]*$/u;
 
 async function executeQuery<Row extends PostgresqlRow>(
   executor: Pick<PoolClientLike, "query">,
   query: PostgresqlQuery,
+  name: string | undefined,
 ): Promise<PostgresqlQueryResult<Row>> {
-  const result = await executor.query(query.text, [...(query.values ?? [])]);
+  const result = await executor.query(query.text, [...(query.values ?? [])], name);
   return {
     rows: result.rows as readonly Row[],
     rowCount: result.rowCount,
@@ -258,7 +304,7 @@ function validateNonemptyString(
 
 function validateBoundedInteger(
   options: PostgresqlRuntimeOptions,
-  option: Exclude<keyof PostgresqlRuntimeOptions, "connectionString" | "applicationName">,
+  option: Exclude<keyof PostgresqlRuntimeOptions, "connectionString" | "applicationName" | "keepsPlans">,
   maximum: number,
 ): void {
   const value = options[option];

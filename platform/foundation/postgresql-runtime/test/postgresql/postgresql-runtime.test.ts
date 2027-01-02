@@ -184,3 +184,37 @@ test("a transaction that PostgreSQL ends for standing idle fails with that cause
     await runtime.close();
   }
 });
+
+test("a connection keeps the plan of a statement that comes again, and goes on over a new one once the table has changed", {
+  skip: baseUrl === undefined ? "BPMN_TEST_POSTGRES_URL is not set" : false,
+}, async () => {
+  const table = `kept_plans_${randomUUID().replaceAll("-", "")}`;
+  const runtime = createPostgresqlRuntime({
+    connectionString: baseUrl!,
+    applicationName: "bpmn-postgresql-runtime-kept-plans-test",
+    maxConnections: 1,
+    connectionTimeoutMs: 2_000,
+    idleTimeoutMs: 10_000,
+    queryTimeoutMs: 2_000,
+    statementTimeoutMs: 2_000,
+    lockTimeoutMs: 2_000,
+    idleInTransactionSessionTimeoutMs: 2_000,
+    keepsPlans: true,
+  });
+  const text = `SELECT * FROM ${table} WHERE number = $1`;
+  const plans = async () => (await runtime.query({
+    text: "SELECT generic_plans::int AS general, custom_plans::int AS own FROM pg_prepared_statements WHERE statement = $1", values: [text], plannedAnew: true,
+  })).rows;
+  try {
+    await runtime.query({ text: `CREATE TABLE ${table} (number integer PRIMARY KEY)` });
+    await runtime.query({ text: `INSERT INTO ${table} SELECT generate_series(1, 1000)` });
+    for (let number = 1; number <= 8; number += 1) assert.deepEqual((await runtime.query({ text, values: [number] })).rows, [{ number }]);
+    assert.deepEqual(await plans(), [{ general: 3, own: 5 }], "PostgreSQL plans the first five for their values");
+    await runtime.query({ text: `ALTER TABLE ${table} ADD COLUMN later integer` });
+    await assert.rejects(runtime.query({ text, values: [1] }), { code: "0A000" });
+    assert.deepEqual((await runtime.query({ text, values: [1] })).rows, [{ number: 1, later: null }]);
+  } finally {
+    await runtime.query({ text: `DROP TABLE IF EXISTS ${table}` });
+    await runtime.close();
+  }
+});

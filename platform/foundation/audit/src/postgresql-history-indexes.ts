@@ -178,7 +178,7 @@ async function countedPart(
           set_config('statement_timeout', (SELECT (setting::bigint / 2)::text FROM pg_settings WHERE name = 'statement_timeout'), true)`, values: [name],
       });
       indexPath = settings?.index_path;
-      return settings?.is_usable !== true ? undefined : (await session.query<PostgresqlRow>({ values, text: `
+      return settings?.is_usable !== true ? undefined : (await session.query<PostgresqlRow>({ values, plannedAnew: true, text: `
         WITH part AS MATERIALIZED (SELECT ${list} FROM ${table} WHERE ${begins} ORDER BY ${list} LIMIT ${String(length)})
         SELECT (SELECT count(*) FROM part WHERE ordinal <= $1::bigint)::text AS counted, (SELECT ARRAY[${shown}] FROM part OFFSET ${String(length - 1)}) AS last
       ` })).rows[0];
