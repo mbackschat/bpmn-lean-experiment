@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { costOf, falls, idleOf, pricesOf, whyNoRate, type Span, type Tried } from "./costs-rows.ts";
-import { grown, requestsDuring } from "./throughput-parts.ts";
+import { costOf, falls, finishesOf, idleOf, pricesOf, whyNoCourse, whyNoRate, type Span, type Tried } from "./costs-rows.ts";
+import { grown, refusals, requestsDuring, useOf, writeMsOf, type Sample } from "./throughput-parts.ts";
 
 const span = (ms: number, worker: number, server: number): Span => ({ ms, used: { worker, server } });
 test("what a container uses for nothing is taken off by the time, and a cost that comes late is told", () => {
@@ -25,6 +25,28 @@ test("a rate that was not held or that filled the machine says nothing of the Wo
 });
 test("the first line reads each whole minute after the return", () => {
   assert.deepEqual([falls(11, [200, 90, 14, 15]), falls(11, [200, 210, 100, 11]), falls(11, [200, 90, 95, 40])], [true, false, false]);
+});
+test("above its capacity a Worker is held against what it could do, and below it against the wanted use", () => {
+  // 300 a minute at 110 % is 273 that it could do. Ten a minute end in the window of three minutes, and those before and behind it do not count.
+  const ended = [59_000, ...Array.from({ length: 30 }, (_, at) => 60_000 + at * 6_000), 240_000, Infinity];
+  assert.deepEqual(finishesOf(ended, 60_000, 240_000, 300, 1.1), { aMinute: 10, couldAMinute: 273, sharePercent: 4, isEnough: false });
+  assert.equal(finishesOf(Array.from({ length: 546 }, (_, at) => 60_000 + at), 60_000, 240_000, 300, 1.1).isEnough, true);
+  const course = (wantedPercent: number, usedBeforeTheStopPercent: number, machinePercent = 50) => whyNoCourse({ wantedPercent, usedBeforeTheStopPercent, machinePercent }).length;
+  assert.deepEqual([course(85, 80), course(85, 70), course(85, 85, 90), course(110, 99), course(110, 85)], [0, 1, 1, 0, 1]);
+});
+test("a use tells the time that the machine waited for its disk and the time that its host took away", () => {
+  const sample = (atMs: number, busy: number, disk: number, taken: number, all: number): Sample => ({ atMs, used: new Map([["worker-1", { cpuS: atMs / 2_000, heldBackS: 0, memoryMiB: 1 }]]), machine: { busy, disk, taken, all }, loop: { idle: 0, active: 0, utilization: 0 }, ownS: 0 });
+  const { machinePercent, waitingForDiskPercent, takenByTheHostPercent } = useOf(sample(0, 0, 0, 0, 0), sample(1_000, 50, 20, 5, 100), 1);
+  assert.deepEqual([machinePercent, waitingForDiskPercent, takenByTheHostPercent], [50, 20, 5]);
+});
+test("the time of one of the server's writes is read from its own counters, in seconds there", async (context) => {
+  let [seconds, count] = [2, 400];
+  const line = (what: string, value: number): string => `persistence_latency_${what}{operation="UpdateWorkflowExecution",service_name="history"} ${String(value)}\npersistence_latency_${what}{operation="GetWorkflowExecution",service_name="history"} 999\n`;
+  context.mock.method(globalThis, "fetch", async () => new Response(line("sum", seconds) + line("count", count)));
+  const before = await refusals();
+  assert.equal(writeMsOf(grown(before, await refusals())), null);
+  [seconds, count] = [2.5, 500];
+  assert.equal(writeMsOf(grown(before, await refusals())), 5);
 });
 test("the program deploys no model of its own", () => {
   const text = readFileSync(new URL("intake-costs.ts", import.meta.url), "utf8");

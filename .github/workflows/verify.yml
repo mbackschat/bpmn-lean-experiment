@@ -1,16 +1,16 @@
 name: Verify
-# A branch that is never merged: what each kind of Workflow Task and question costs a Worker and the server (K), for the second time. In the first run of
-# 2 January 2027 the small round said NOT WHOLE, because the server publishes its counts only once a second and a row took those of the row before for its
-# own; so nothing of K was measured, and its other two parts, U and T, ran. What counts was written before anything ran, in
-# packages/temporal-host/test/measure/INTAKE-11-COSTS.md, and is unchanged. Nothing that is found turns a job red: read the lines that begin with RESULT, then
-# those that begin with READING. `first` tries each step of the long parts once; a long job measures only if its small round is whole, and a part without a
-# whole result says NOT MEASURED. Each job has a machine of its own, and on it one thing is measured after the other.
+# A branch that is never merged: how one Worker for everything gets over a stop of 20 s at 80 and 85 % of its use, and what it still finishes at 110 % (T), for
+# version 9's places and for the stored Message with looks that are left (D with D 7); and the short model at 300 a minute once more (U), which one of two
+# machines did not hold on 2 January 2027, now with the time of the disk and the time that the host takes away. What counts was written before anything ran, in
+# packages/temporal-host/test/measure/INTAKE-11-COSTS.md. Nothing that is found turns a job red: read the lines that begin with RESULT, then those that begin
+# with READING. `first` tries each step of the long parts once; a long job measures only if its small round is whole, and a part without a whole result says
+# NOT MEASURED. Each job has a machine of its own, and on it one thing is measured after the other.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-costs-2-${{ github.ref }}
+  group: measure-intake-stops-1-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -18,12 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.minutes }}
     outputs:
-      steps: ${{ steps.measure.outputs.whole_steps }}
+      # Each name is set by one part alone.
+      rates: ${{ steps.measure.outputs.whole_rates }}
+      stop: ${{ steps.measure.outputs.whole_stop }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'first, small round of K', program: intake-costs, mode: small-steps, minutes: 30 }
+          - { part: 'first, small round of U', program: intake-costs, mode: small-rates, minutes: 25 }
+          - { part: 'first, small round of T', program: intake-costs, mode: small-stop, minutes: 30 }
     env:
       CI: "true"
       KIND: key
@@ -85,9 +88,9 @@ jobs:
           timeout 240 ./.github/temporal-with-postgresql.sh
 
       - name: the measurement's own rules
-        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small-steps' }}
+        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small-rates' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 510 172 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/costs-rows.test.ts packages/temporal-host/test/measure/intake-words.test.ts packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts"
+        run: node .github/trial-part.mjs part "rules" 510 182 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/costs-rows.test.ts packages/temporal-host/test/measure/intake-words.test.ts packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/measure/silent-phases.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -123,10 +126,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: 'K 1, steps of instances', program: intake-costs, mode: instances, needs: 'steps', minutes: 45 }
-          - { part: 'K 2, steps of instances again', program: intake-costs, mode: instances, needs: 'steps', minutes: 45 }
-          - { part: 'K 3, parts, commands and rooms', program: intake-costs, mode: intake, needs: 'steps', minutes: 40 }
-          - { part: 'K 4, parts, commands and rooms again', program: intake-costs, mode: intake, needs: 'steps', minutes: 40 }
+          - { part: 'T 1, places at 80', program: intake-costs, mode: stop, needs: 'stop', way: places, use: '0.80', minutes: 38 }
+          - { part: 'T 2, stored at 80', program: intake-costs, mode: stop, needs: 'stop', way: left, use: '0.80', minutes: 38 }
+          - { part: 'T 3, places at 85', program: intake-costs, mode: stop, needs: 'stop', way: places, use: '0.85', minutes: 38 }
+          - { part: 'T 4, stored at 85', program: intake-costs, mode: stop, needs: 'stop', way: left, use: '0.85', minutes: 38 }
+          - { part: 'T 5, places at 110', program: intake-costs, mode: stop, needs: 'stop', way: places, use: '1.10', minutes: 38 }
+          - { part: 'T 6, stored at 110', program: intake-costs, mode: stop, needs: 'stop', way: left, use: '1.10', minutes: 38 }
+          - { part: 'U 1, the short model at 300', program: intake-costs, mode: rates, needs: 'rates', model: short, rates: '150,300,300,300', minutes: 38 }
+          - { part: 'U 2, the short model at 300', program: intake-costs, mode: rates, needs: 'rates', model: short, rates: '150,300,300,300', minutes: 38 }
     env:
       CI: "true"
       KIND: key
@@ -213,6 +220,7 @@ jobs:
           PROGRAM: ${{ matrix.program }}
           EXPECTS_RESULT: '1'
           MODEL: ${{ matrix.model }}
+          RATES: ${{ matrix.rates }}
           WAY: ${{ matrix.way }}
           USE: ${{ matrix.use }}
         run: |

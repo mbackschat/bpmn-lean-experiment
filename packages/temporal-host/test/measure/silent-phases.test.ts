@@ -22,7 +22,7 @@ test("a phase that holds another event says so", () => {
 });
 
 test("the use of a phase is that between its nearest readings, and the next rate follows from it", () => {
-  const sample = (atS: number, cpuS: number) => ({ atMs: atS * 1_000, used: new Map([["worker-0", { cpuS, heldBackS: 0, memoryMiB: 0 }], ["temporal", { cpuS: 99 * atS, heldBackS: 0, memoryMiB: 0 }]]), machine: { busy: atS * 2, disk: 0, all: atS * 4 }, loop: null as never, ownS: 0 });
+  const sample = (atS: number, cpuS: number) => ({ atMs: atS * 1_000, used: new Map([["worker-0", { cpuS, heldBackS: 0, memoryMiB: 0 }], ["temporal", { cpuS: 99 * atS, heldBackS: 0, memoryMiB: 0 }]]), machine: { busy: atS * 2, disk: 0, taken: 0, all: atS * 4 }, loop: null as never, ownS: 0 });
   const samples = [sample(0, 0), sample(10, 1), sample(20, 5), sample(30, 9)];
   assert.deepEqual(usedIn(samples, { fromMs: 9_000, toMs: 31_000 }), { processors: 0.4, machinePercent: 50 });
   assert.equal(usedIn(samples, { fromMs: 9_000, toMs: 11_000 }), null);

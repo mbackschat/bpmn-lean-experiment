@@ -45,6 +45,19 @@ export function pricesOf(rates: readonly Rate[]) {
     aMinuteAt: Object.fromEntries([50, 75, 90].map((percent) => [percent, Object.fromEntries([1, 2, 4].map((workers) => [workers, rateAt(percent, workers)]))])) };
 }
 
+/**
+ * Messages that ended well in one window, a minute, and what a Worker that is so busy at `perMinute` could do. Above its capacity open Messages cannot fall;
+ * the question is then how much of its work still ends in something.
+ */
+export function finishesOf(endedMs: readonly number[], fromMs: number, toMs: number, perMinute: number, use: number) {
+  const aMinute = endedMs.filter((ms) => ms >= fromMs && ms < toMs).length / ((toMs - fromMs) / 60_000);
+  const could = perMinute / use;
+  return { aMinute: rounded(aMinute), couldAMinute: Math.round(could), sharePercent: Math.round(aMinute / could * 100), isEnough: aMinute >= could * 2 / 3 };
+}
+/** Why a course says nothing of the model: the Worker was not as busy as it should have been, or the machine was full. Who wants more than a whole Worker gets a full one. */
+export const whyNoCourse = ({ wantedPercent, usedBeforeTheStopPercent, machinePercent }: { readonly wantedPercent: number; readonly usedBeforeTheStopPercent: number; readonly machinePercent: number }): readonly string[] =>
+  [...Math.abs(usedBeforeTheStopPercent - Math.min(100, wantedPercent)) > 10 ? [`the Worker was ${String(usedBeforeTheStopPercent)} % busy instead of ${String(wantedPercent)}`] : [], ...machinePercent > 85 ? [`the machine was ${String(machinePercent)} % busy`] : []];
+
 /** Open Messages at the return of a Worker that stood still, and each minute after it, as the first line of INTAKE-9 reads them. */
 export function falls(beforeTheStop: number, eachMinute: readonly number[]): boolean {
   return eachMinute.slice(1).every((open, before) => open < eachMinute[before]! || open <= beforeTheStop + 5);

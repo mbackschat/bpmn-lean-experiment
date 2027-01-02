@@ -98,3 +98,33 @@ Medians in ms of a processor, the two machines side by side:
 - **All entries cost the same whether a part holds 20 or 700,** and a stored Message costs the instance what a delivered one does. What is dear for a Worker is rebuilding: about 20 to 50 ms, seven to fifteen ordinary steps.
 - **A whole Message costs Temporal about three times what the intake's Workflows cost, and twice what both Workers cost together.** With the database it is three to four times the Workers' share. Temporal's price goes with each stored step and Signal (about 10 to 16 ms, and 5 to 8 ms of the database), not with what a Workflow does in it.
 - These are prices of one thing alone on an idle machine. Under load Temporal needs less for each: for a whole instance 264 ms at 75 a minute and 216 to 231 at 300 (U 1 and U 2), 334 and 266 (U 3). Sums of this table are upper limits for the server.
+
+## The second set: T in full, and U at 300 a minute again. Limits before the run
+
+Written on 2 January 2027 before any of it ran. What stands above for T and U goes on to hold; this adds what was open there.
+
+**Which uses.** The model with the prices of K (INTAKE-12) has version 9's places miss the first line at 85 % and hold it at 80 %, so by the rule above these two are run. D with D 7 gets the same two. **Both get 110 % as well,** since the model shows the large difference only there.
+
+**What the model says, open Messages at the return and 60, 120 and 180 s after it:**
+
+| Use | Version 9's places | D with D 7 |
+|---|---|---|
+| 80 % | 101 / 58 / 1 / 1 | 101 / 22 / 1 / 1 |
+| 85 % | 101 / 104 / 10 / 1 | 101 / 47 / 1 / 1 |
+| 110 % | 117 / 357 / 654 / 954, **2 a minute end well** | 123 / 181 / 209 / 230, 279 a minute |
+
+**At 110 % open Messages cannot fall,** so the first line says nothing there. Read instead is how many Messages a minute end with "committed" from 60 to 240 s after the return, against the 273 that the Worker could do. It still finishes if these are at least two thirds, 182 a minute; else it collapses. The Worker has to be at least 90 % busy before the stop, or the course says nothing.
+
+**What decides.**
+
+- **D with D 7 is refuted as the cure above capacity** if it finishes less than two thirds there.
+- **The reason to change falls** if version 9's places finish at least two thirds there.
+- **D with D 7 is refuted below capacity** if at 80 or 85 % its jam keeps itself going where that of the places ends.
+- A Message that an instance took twice, or one that is still open after the course although its Worker has a whole processor again for 150 s, is a fault of the prototype and named as one.
+- One course for each case is one reading. If places and D with D 7 lie on different sides of a line by less than a fifth of its value, the pair says nothing and is run again.
+
+**U at 300 a minute again.** The short model at 150 and then three times at 300, each measured for 120 s, on two machines. In the first set one of two machines missed 300 with half of its processors free. Each window now also tells the share of time in which the machine waited for its disk, the share that its host took away, a write of 4 KiB with a sync each second on the disk that holds the containers, and the mean time of one of the server's own writes of a Workflow.
+
+- **300 is held** if all six windows hold. The first that does not ends its course, and then the rate is "not always held", whatever the others say.
+- **The disk is the cause** if in the window that fails the median of the syncs or the mean of the server's writes is at least twice that of the windows that hold. **The host is the cause** if it took away at least 5 % there and less than half of that elsewhere. If neither is so, the cause stays open and is called that.
+- If all six hold, the failure of the first set stays unexplained, and it is said that one of eight windows at 300 failed.

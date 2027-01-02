@@ -5,8 +5,9 @@
  */
 import { execFile } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { availableParallelism, totalmem } from "node:os";
+import { open, readFile, rm, stat, type FileHandle } from "node:fs/promises";
+import { availableParallelism, tmpdir, totalmem } from "node:os";
+import { join } from "node:path";
 import { performance, type EventLoopUtilization } from "node:perf_hooks";
 import { promisify } from "node:util";
 
@@ -139,7 +140,8 @@ export interface Sample {
   readonly atMs: number;
   /** Seconds of processor time by container, and how long the container was held back at its share. */
   readonly used: ReadonlyMap<string, { readonly cpuS: number; readonly heldBackS: number; readonly memoryMiB: number }>;
-  readonly machine: { readonly busy: number; readonly disk: number; readonly all: number };
+  /** `taken` is the time in which the machine had work and its host gave it no processor; it is a part of `busy`. */
+  readonly machine: { readonly busy: number; readonly disk: number; readonly taken: number; readonly all: number };
   readonly loop: EventLoopUtilization;
   readonly ownS: number;
 }
@@ -167,8 +169,48 @@ export async function sampled(names: readonly string[]): Promise<Sample> {
     (await readFile("/proc/stat", "utf8")).split("\n")[0]!.trim().split(/\s+/u).slice(1).map(Number);
   const busy = user + nice + system + irq + softirq + steal;
   const own = process.cpuUsage();
-  return { atMs: Date.now(), used, machine: { busy, disk, all: busy + idle + disk }, loop: performance.eventLoopUtilization(), ownS: (own.user + own.system) / 1_000_000 };
+  return { atMs: Date.now(), used, machine: { busy, disk, taken: steal, all: busy + idle + disk }, loop: performance.eventLoopUtilization(), ownS: (own.user + own.system) / 1_000_000 };
 }
+
+/** Writes 4 KiB each second and waits until the disk has them, as a database does for each commit, and keeps how long that took. */
+export class Disk {
+  readonly #took: { readonly atMs: number; readonly ms: number }[] = [];
+  #isOver = false;
+  #ended: Promise<void> = Promise.resolve();
+  static readonly #path = join(tmpdir(), "intake-disk");
+  /** Says with it whether the containers' own files lie on the same disk; else it tells nothing of the database's. */
+  static async begin(): Promise<Disk> {
+    const disk = new Disk();
+    const file = await open(Disk.#path, "w");
+    const root = await docker("info", "--format", "{{.DockerRootDir}}");
+    const [own, theirs] = [(await stat(Disk.#path)).dev, await stat(root).then(({ dev }) => dev, () => null)];
+    console.log(`READING the disk that is tried is ${own === theirs ? "the one that holds the containers" : `NOT KNOWN TO BE the one that holds the containers (${String(own)}, ${String(theirs)})`}`);
+    disk.#ended = disk.#run(file);
+    return disk;
+  }
+  async #run(file: FileHandle): Promise<void> {
+    const block = Buffer.alloc(4_096, 1);
+    while (!this.#isOver) {
+      const from = performance.now();
+      await file.write(block, 0, block.length, 0);
+      await file.datasync();
+      const ms = performance.now() - from;
+      this.#took.push({ atMs: Date.now(), ms });
+      await sleep(Math.max(0, 1_000 - ms));
+    }
+    await file.close();
+    await rm(Disk.#path);
+  }
+  /** Milliseconds of each try that ended between the two. */
+  between(fromMs: number, toMs: number): readonly number[] { return this.#took.filter(({ atMs }) => atMs >= fromMs && atMs < toMs).map(({ ms }) => ms); }
+  async end(): Promise<void> { this.#isOver = true; await this.#ended; }
+}
+
+/** Milliseconds that one of the server's writes of a Workflow took, by its own counters. */
+export const writeMsOf = (more: Readonly<Record<string, number>>): number | null => {
+  const of = (what: string): number => Object.entries(more).filter(([key]) => key.includes(`persistence_latency`) && key.includes(`${what} `)).reduce((sum, [, value]) => sum + value, 0);
+  return of("_count") === 0 ? null : Math.round(of("_sum") / of("_count") * 100_000) / 100;
+};
 
 /** The processor time of each thread of a container so far, by its number and name; empty where the system does not tell. */
 export async function threadsOf(name: string): Promise<ReadonlyMap<string, number>> {
@@ -211,7 +253,7 @@ export function useOf(from: Sample, to: Sample, share: Shares) {
   const senders = performance.eventLoopUtilization(to.loop, from.loop).utilization;
   const mean = workers.reduce((sum, value) => sum + value, 0) / workers.length;
   const full: Full = machine >= 0.9 ? "the machine" : senders >= 0.8 ? "the senders" : mean >= 0.9 ? "the workers" : "nothing";
-  return { full, workerSeconds, workersOfTheirSharePercent: workers.map(percent), machinePercent: percent(machine), waitingForDiskPercent: percent((to.machine.disk - from.machine.disk) / all),
+  return { full, workerSeconds, workersOfTheirSharePercent: workers.map(percent), machinePercent: percent(machine), waitingForDiskPercent: percent((to.machine.disk - from.machine.disk) / all), takenByTheHostPercent: percent((to.machine.taken - from.machine.taken) / all),
     senders: { loopPercent: percent(senders), processors: Math.round((to.ownS - from.ownS) / seconds * 100) / 100, memoryMiB: Math.round(process.memoryUsage().rss / 1_048_576) }, parts };
 }
 export type Use = ReturnType<typeof useOf>;
