@@ -1,4 +1,4 @@
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery, PostgresqlQueryResult, PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { rowsOfInstances } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceRows } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -89,7 +89,7 @@ export async function pickInstancesToClear(
     some(false, `AND process.deleted_at_epoch_ms <= ${nowSql} - ${String(clearedAfterMs)}`),
     some(false, `AND process.deleted_at_epoch_ms > ${nowSql} + ${String(clearedAfterMs)}`),
   ].reduce((all, one) => `${all} UNION ALL ${one}`);
-  const { rows } = await session.query({
+  const query = {
     text: `
       SELECT encode(picked.process_instance_id, 'hex') AS key, picked.clearing_began AS is_begun, (${nowSql} - ${String(clearedAfterMs)} - picked.deleted_at_epoch_ms)::text AS behind_ms,
         COALESCE(picked.ended_at_epoch_ms <= ${nowSql} - (CASE kept.kind WHEN 'days' THEN kept.days WHEN 'none' THEN $1::integer END)::bigint * ${String(dayMs)}, false) AS is_due
@@ -97,10 +97,23 @@ export async function pickInstancesToClear(
       LEFT JOIN bpmn_platform.version_history_days AS kept ON kept.process_id = picked.process_id AND kept.version = picked.definition_version
     `,
     values: [inForce?.defaultDays ?? null, limit, ...only !== null ? [Buffer.from(only, "hex")] : except.length === 0 ? [] : [keyBytes(except)]],
-  });
+  };
+  // The one instance is found by its key, and nothing but all the others would come in order.
+  const { rows } = only === null ? await inOrderOfIndex(session, query) : await session.query(query);
   const found = rows.map(({ key, is_begun: isBegun, is_due: isDue, behind_ms: behindMs }) => ({ key: key as string, isBegun: isBegun === true, isDue: isDue === true, behindMs: Number(behindMs) }));
   const whole = found.filter(({ isBegun }) => !isBegun).slice(0, limit);
   return { begun: found.filter(({ isBegun }) => isBegun), whole, behindMs: whole.reduce((longest, { behindMs }) => Math.max(longest, behindMs), 0) };
+}
+
+/**
+ * Runs `query` while PostgreSQL may not sort, so that it takes the rows from an index in their order and ends at the limit. Left to choose, it reads and sorts all
+ * deleted instances where it takes them for few, as after a restore, and would do so again for each fifty of them.
+ */
+async function inOrderOfIndex(session: Session, query: PostgresqlQuery): Promise<PostgresqlQueryResult<PostgresqlRow>> {
+  const { rows: [before] } = await session.query({ text: "WITH before AS MATERIALIZED (SELECT current_setting('enable_sort') AS sorts) SELECT sorts, set_config('enable_sort', 'off', true) FROM before" });
+  const found = await session.query(query);
+  await session.query({ text: "SELECT set_config('enable_sort', $1, true)", values: [before?.sorts ?? "on"] });
+  return found;
 }
 
 /** Shows instances again whose data is whole, because the deletion was turned off or their version keeps them longer now. */
