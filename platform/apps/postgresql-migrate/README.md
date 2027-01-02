@@ -568,6 +568,12 @@ A model whose start Event has `camunda:initiator="starter"` now finds [the name 
 - The notice `engine.starterNotGiven` is new. It names a start at which the variable stays empty all the same, and what to change in the model.
 - The name is a value of the start like any other. So it also stands in the Event History of the instance in Temporal, for everybody who may open Temporal, and for as long as Temporal keeps that history.
 
+### People who sign in
+
+A shared server can now take from a web server in front of it who sends each request, so that people work under their own names. The [sign-in guide](../../../docs/SIGN-IN-GUIDE.md) says how to set that up, how to check it, and in which order an installation changes to it. No migration belongs to it.
+
+- **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
+
 ## Tests
 
 The ordinary package loop is database-free:

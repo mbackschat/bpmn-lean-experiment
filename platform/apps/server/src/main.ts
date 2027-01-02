@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFactLine, writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 
 import { createPlatformServer } from "./composition.js";
-import { PlatformIdentity, readPlatformServerConfig } from "./config.js";
+import { readPlatformServerConfig } from "./config.js";
 import type { PlatformServerConfig } from "./config.js";
 import { PlatformConfigurationError } from "./configuration-error.js";
 import { closeAfterFailure } from "./runtime.js";
@@ -34,7 +34,6 @@ export async function runPlatformServer(
   environment: NodeJS.ProcessEnv = process.env,
   overrides: PlatformServerMainOverrides = {},
 ): Promise<void> {
-  requireFinishedIdentity(environment);
   const config = readPlatformServerConfig(environment);
   tellWithoutOperator(config, overrides.writeLine);
   const runtime = await (overrides.createServer ?? createPlatformServer)(config);
@@ -84,15 +83,6 @@ export function tellWithoutOperator({ gateway, fakeActorGroups, operationsGroupI
     event: "nobodyIsOperator",
     message: "Nobody can deploy a process model, plan a start for a date, send a Message to a waiting instance, free a task that somebody else has claimed or repair an incident, and nobody sees a task for which the model names no group: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON.",
   }, writeLine);
-}
-
-/**
- * Ends a start with a gateway, which the server itself supports and an installation may not use yet: the page names no person with
- * a change, so each one would be refused.
- */
-function requireFinishedIdentity({ PLATFORM_IDENTITY }: NodeJS.ProcessEnv): void {
-  if (PLATFORM_IDENTITY !== PlatformIdentity.Gateway) return;
-  throw new PlatformConfigurationError("PLATFORM_IDENTITY gateway is not ready for use in this version: its web pages cannot make changes for a signed-in person; only singleUser can be used");
 }
 
 /** Tells the operator once why the server ended: a wrong setting in its own words, anything else as the HTTP log does. */
