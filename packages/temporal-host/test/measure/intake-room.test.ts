@@ -229,3 +229,29 @@ for (const [what, expected, events, hasTask, polled] of [
   ["its step fails", silence.silent, [due, { workflowTaskFailedEventAttributes: { failure: { message: "no" } } }, begun, due], true, [1_000]],
   ["a step failed before the last one that succeeded", silence.waits, [due, { workflowTaskCompletedEventAttributes: {} }, begun, due, { workflowTaskFailedEventAttributes: { failure: { message: "no" } } }], true, [1_000]],
 ] as const) test(`why an instance does not answer: ${what}`, async () => { assert.equal(await whyOf(events, hasTask, polled), expected); });
+
+test("whoever waits for an answer hears after two minutes that the Message is not delivered yet and still being tried, and the same identifier brings the answer", async () => {
+  const population = "pending";
+  const temporal = new TemporalStandIn({ workflows: Object.fromEntries(Object.entries(workflows).filter(([name]) => name.startsWith("runIntake"))) as never, scheduler: inOrder,
+    activities: { ...createIntakeActivities(undefined, true), ...createRoomLocalActivities(), findReceivers: async () => Date.now() - fromMs < 5 * minute ? { kind: "later", effort: noEffort, unasked: true } : { kind: "none", effort: noEffort } } as never });
+  const fromMs = temporal.now;
+  const heard: { readonly kind: string; readonly code: string | null; readonly afterS: number }[] = [];
+  const ask = async (): Promise<void> => {
+    const [before, sentMs] = [heard.length, temporal.now];
+    void temporal.as("a client", () => sendMessage(temporal.client(), population, "q", publicationOf("m-1", paid, "A"), true)).then(({ kind, code }) => { heard.push({ kind, code, afterS: (temporal.now - sentMs) / 1_000 }); });
+    await temporal.settle(() => heard.length > before, { patient: true, limit: 20_000 });
+  };
+  const shown = (): unknown => (temporal.run(`intake-command:${population}:m-1`)?.memo as Readonly<Record<string, unknown>>)["stillTried"];
+  await ask();
+  assert.deepEqual([heard[0]?.kind, heard[0]?.code], ["pending", "still-tried"]);
+  assert.ok(heard[0]!.afterS >= 120 && heard[0]!.afterS <= 125);
+  // Lists show it without a Worker, from the next try on.
+  void temporal.as("a clock", async () => { await new Promise((resolve) => { setTimeout(resolve, 31_000); }); });
+  const [atMs, made] = [temporal.now, temporal.history.length];
+  await temporal.settle(() => temporal.now >= atMs + 31_000, { patient: true, limit: 20_000 });
+  assert.deepEqual(shown(), { sinceMs: fromMs });
+  assert.deepEqual(temporal.history.slice(made).filter((label) => label.includes("result ")), [], "who has heard so much waits no longer, or its question would stay open at the server");
+  while (heard.at(-1)?.kind === "pending" && heard.length < 5) await ask();
+  assert.equal(heard.at(-1)?.kind, "noMatch");
+  assert.equal(shown(), null);
+});

@@ -106,7 +106,14 @@ export class World {
     return { program, population: this.name, deploymentId: answer.deploymentId, config };
   }
 
-  readonly send = (command: Parameters<typeof sendMessage>[3]): Promise<CommandOutcome> => sendMessage(this.client, this.name, this.name, command, this.setup.isCured);
+  /** As a program should: while nobody knows yet, or whether it was accepted at all, it asks again under the same identifier. */
+  readonly send = async (command: Parameters<typeof sendMessage>[3]): Promise<CommandOutcome> => {
+    for (;;) {
+      const outcome = await sendMessage(this.client, this.name, this.name, command, this.setup.isCured);
+      if (outcome.kind !== "pending" && outcome.code !== "send-again") return outcome;
+      if (outcome.kind !== "pending") await new Promise((resolve) => { setTimeout(resolve, 1_000); });
+    }
+  };
 
   load(name: string): Load {
     const engine: Engine = { processes: this.processes, send: this.send,

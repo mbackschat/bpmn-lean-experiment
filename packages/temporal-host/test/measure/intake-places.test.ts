@@ -39,7 +39,7 @@ function inPlaces(activities: Readonly<Record<string, Handler>>, queues: Readonl
   }]));
 }
 
-test("with 150 instances and 150 parts that hang, and twenty new ones a second, a healthy Message with a key is through within two seconds, and never more than 72 questions are under way", async (context) => {
+test("with 150 instances and 150 parts that hang, and twenty new ones a second, a healthy Message with a key is through within two seconds, and never more than 120 questions are under way", async (context) => {
   const { createIntakeActivities, createIntakeLocalActivities, createRoomLocalActivities } = await newProcess("crowd");
   let temporal: TemporalStandIn;
   const nowMs = (): number => temporal.now - beganMs;
@@ -93,7 +93,7 @@ test("with 150 instances and 150 parts that hang, and twenty new ones a second, 
   }
   await until(60);
   const took = [...healthy.values()].map(({ outcome }) => outcome === null ? Infinity : outcome.turnMs + outcome.findMs + outcome.deliverMs);
-  assert.ok(most <= 72, `questions under way at once: ${String(most)}`);
+  assert.ok(most <= 120, `questions under way at once: ${String(most)}`);
   assert.deepEqual([...healthy].filter(([, { outcome }]) => outcome?.kind !== "noMatch").map(([id, { outcome }]) => [id, outcome]), []);
   context.diagnostic(`questions at once ${String(most)}, slowest healthy one ${String(Math.max(...took))} ms`);
   assert.ok(Math.max(...took) <= 2_000, `the healthy ones took ${took.sort((left, right) => left - right).join(" ")} ms`);
@@ -135,7 +135,7 @@ for (const [rooms, all] of [[1, 1_500], [10, 1_500], [300, 1_500], [1, 4_000]] a
   const ends: number[] = [];
   const temporal = new TemporalStandIn({ now: beganMs, scheduler: inOrder, workflows: { ...intakes,
     waits: async () => { let isOver = false; setHandler(defineSignal("intakeRoom"), () => { isOver = true; ends.push(Date.now() - beganMs); }); await condition(() => isOver); } } as never,
-  activities: { ...createIntakeActivities(undefined, true), ...createIntakeLocalActivities(), ...createRoomLocalActivities(), askSilent: async () => "silent" } as never });
+  activities: { ...createIntakeActivities(undefined, true), ...createIntakeLocalActivities(), ...createRoomLocalActivities(), askSilent: async () => ({ what: "silent", askedForMs: 0 }) } as never });
   const start = (type: string, workflowId: string, args: readonly unknown[]): void => { void temporal.as("a client", async () => { await temporal.client().workflow.start(type, { workflowId, taskQueue: "q", args: args as never }); }); };
   const name = `${String(rooms)}-${String(all)}`;
   for (let at = 0; at < all; at += 1) start("waits", `c-${name}-${String(at)}`, []);

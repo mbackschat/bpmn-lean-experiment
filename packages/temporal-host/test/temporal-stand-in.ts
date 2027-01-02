@@ -200,7 +200,7 @@ export interface Run {
   readonly info: RunInfo;
   readonly type: string;
   readonly args: unknown;
-  readonly memo: unknown;
+  memo: unknown;
   /** The identifier of the client's request that began it, `null` for the next Run of a chain. */
   readonly requestId: string | null;
   /** Its place among the Runs of its Workflow ID, from 1. */
@@ -376,6 +376,9 @@ function pauseAfter(attempt: number, error: unknown, { initialInterval = "1s", b
 /** How often one Workflow Task may wake its Run or make it wait anew; one that goes on for ever fails with this in its error. */
 const wakesOfATask = 10_000;
 
+/** Ends a client's wait for a result. */
+const waitsUntil = new AsyncLocalStorage<AbortSignal>();
+
 /** The server, its Worker and its clients. */
 export class TemporalStandIn {
   now: number;
@@ -524,6 +527,7 @@ export class TemporalStandIn {
       }),
       result: async () => {
         for (;;) {
+          waitsUntil.getStore()?.throwIfAborted();
           const closed = await this.exchange(`result ${this.name(workflowId)}`, () => ({ outcome: this.known(workflowId, runId).closed }));
           if (closed !== null) {
             if ("error" in closed) throw closed.error;
@@ -608,7 +612,7 @@ export class TemporalStandIn {
       describeNamespace: async () => ({ config: { workflowExecutionRetentionTtl: null } }),
     };
     return {
-      workflow, workflowService, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(), withDeadline: (_until: number, call: () => Promise<unknown>) => call(),
+      workflow, workflowService, withAbortSignal: (signal: AbortSignal, call: () => Promise<unknown>) => waitsUntil.run(signal, call), withDeadline: (_until: number, call: () => Promise<unknown>) => call(),
       options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
     } as unknown as Client;
   }
@@ -1294,6 +1298,7 @@ function cancellable<T>(start: (run: Run, temporal: TemporalStandIn, resolve: (v
     scope?.own(cancel);
   });
 }
+export const upsertMemo = (memo: Readonly<Record<string, unknown>>): void => { const { run } = inWorkflow(); run.memo = { ...run.memo as object, ...copy(memo) as object }; };
 export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temporal, resolve) => {
   const actor = `timer of ${temporal.name(run.info.workflowId)}`;
   record(run, 1, 0);

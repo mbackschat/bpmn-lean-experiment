@@ -147,7 +147,7 @@ for (const [one, other, third] of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [
     const fills: Readonly<Record<Kind, () => Promise<unknown>[]>> = {
       looks: () => [...hangingParts].map((name) => find(name)),
       asks: () => hangingInstances.map((name) => find(name)),
-      rooms: () => Array.from({ length: 60 }, (_, at) => activities.askSilent(`room-${String(at)}`)),
+      rooms: () => Array.from({ length: 60 }, (_, at) => activities.askSilent(`room-${String(at)}`, false)),
     };
     // A look that comes late answers nobody's question here, so the one that must get through begins before them where it needs a part first.
     const early = third === "asks" ? find(well) : null;
@@ -156,7 +156,7 @@ for (const [one, other, third] of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [
     for (const kind of [one, other]) { hanging.push(...fills[kind]()); await rest(50); }
     const beganMs = Date.now();
     crowded();
-    const answer = early ?? (third === "looks" ? find(well) : activities.askSilent(well));
+    const answer = early ?? (third === "looks" ? find(well) : activities.askSilent(well, false).then(({ what }) => ({ kind: what })));
     const word = await Promise.race([answer, rest(1_000).then(() => "no answer in a second")]);
     const tookMs = Date.now() - beganMs;
     release();

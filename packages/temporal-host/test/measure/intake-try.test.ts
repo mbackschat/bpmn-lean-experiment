@@ -53,7 +53,10 @@ function world(population: string, program: JsonValue, scheduler: Scheduler = in
     temporal, sent,
     start: (id: string) => sent(() => processes.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start: startOf(id) })),
     complete: (id: string, task: string) => sent(() => processes.command(id, completionOf(id, task, 1, []))),
-    send: (command: Parameters<typeof sendMessage>[3]): { answer: CommandOutcome | null; error: unknown } => sent(() => sendMessage(client, population, "q", command, isCured)),
+    send: (command: Parameters<typeof sendMessage>[3]): { answer: CommandOutcome | null; error: unknown } => sent(async () => {
+      // Whoever hears that it is still being tried asks again under the same identifier.
+      for (;;) { const outcome = await sendMessage(client, population, "q", command, isCured); if (outcome.kind !== "pending") return outcome; }
+    }),
     /** One sender, who sends each only after the one before it was accepted, and then hears all answers. */
     inTurn: (...commands: readonly Parameters<typeof sendMessage>[3][]) => sent(async () => {
       const accepted: string[] = [];
@@ -569,7 +572,7 @@ test("order is promised for one business key alone: a Message that finds its ins
   all.fine();
 });
 
-test("a Message whose way into the line failed is not accepted, its repeat brings it there, and a repeat after the end opens nothing", async () => {
+test("whether a Message whose way into the line failed is accepted nobody knows, its repeat brings it there, and a repeat after the end opens nothing", async () => {
   const population = "line-fails";
   const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
   all.start("A");
@@ -579,7 +582,12 @@ test("a Message whose way into the line failed is not accepted, its repeat bring
   const workflow = new Proxy(client.workflow, { get: (of, name) => name === "signalWithStart" && fails ? async () => { throw new Error("the server is away"); } : Reflect.get(of, name) as unknown });
   const accept = (id: string) => all.sent(() => acceptMessage({ ...client, workflow } as never, population, "q", keyedPublicationOf(id, paid, keyOf("A")), true));
   const [failed] = [accept("first"), await all.until(undefined, false)];
-  assert.match(String(failed.error), /the server is away/u);
+  assert.match(String(failed.error), /unknown whether it is accepted.*same identifier/u);
+  // It was begun and may act at any time, so "not accepted" would be untrue.
+  assert.equal(all.temporal.run(`intake-command:${population}:first`)?.status, "RUNNING");
+  const told = all.sent(() => sendMessage({ ...client, workflow } as never, population, "q", keyedPublicationOf("first", paid, keyOf("A")), true));
+  await all.until(() => told.answer !== null || told.error !== null, false);
+  assert.deepEqual([told.answer?.kind, told.answer?.code], ["unknown", "send-again"]);
   fails = false;
   const repeated = accept("first");
   await all.until(() => repeated.answer !== null);

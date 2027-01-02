@@ -1,11 +1,11 @@
 /** PROBE, never merged: the part by name, the key and the command Workflow of the scalable intake (version 5). None of them holds a kernel. */
-import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandle, isCancellation, log, proxyActivities, proxyLocalActivities, setHandler, sleep, workflowInfo, type SignalDefinition } from "@temporalio/workflow";
+import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandle, isCancellation, log, proxyActivities, proxyLocalActivities, setHandler, sleep, upsertMemo, workflowInfo, type SignalDefinition } from "@temporalio/workflow";
 
 import { transportRetry } from "./activity-retry.js";
 import { canonicalBytes } from "./capacity.js";
 import {
   Asked, answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, enterSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, noTurnSignal, partBytes, provedSignal, roomSignal, standingQuery,
-  storedSignal, stuckSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId, patience, roomWorkflowId,
+  storedSignal, stuckSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId, patience, roomWorkflowId, stillTriedMember, stillTriedMs,
   type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId, type RoomArgs, type RoomLocalActivities, type RoomWord,
 } from "./intake.js";
 
@@ -383,6 +383,8 @@ export async function runIntakeKey(args: KeyArgs): Promise<void> {
 
 /** The pauses between two questions of a room: the first ones short, for an instance that was away for a moment; the last with nobody in it, below `silenceGapMs`, or the count would begin anew with each. */
 const roomPause = { first: 1_000, longest: 30_000, idle: 120_000 } as const;
+/** From the third question without an answer in a row on most are short, but each fifth has the whole time, for an instance that is slow and well. One Worker so keeps up with 424 rooms; with more each waits longer, and none stands still: 1,000 hear it within 40 minutes instead of 11. */
+const asksShort = { from: 2, whole: 5 } as const;
 /** So many commands hear at once what the room has to say; when the next ones may, its Worker tells for all its rooms together (`mayTell`). */
 const toldAtOnce = 10;
 /** An empty room is kept so long: whoever comes meanwhile need not wait the ten minutes again (`population-silent.ts`, `silenceKeptMs`). */
@@ -401,7 +403,7 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
   const rooms = args.asksOn === undefined ? activities : proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry, taskQueue: args.asksOn });
   interface Waits { sinceMs: number; readonly delivers: boolean; /** It came when the wait was over for all already. */ readonly isLate?: boolean }
   const waiting = new Map<string, Waits>(args.waiting.map(([command, sinceMs, delivers]) => [command, { sinceMs, delivers }]));
-  let { silentMs, waitsMs: queuedMs, askedMs, pauseMs } = args;
+  let { silentMs, waitsMs: queuedMs, askedMs, pauseMs, misses = 0 } = args;
   let emptyMs = Date.now();
   let isOverForAll = args.telling?.isForAll ?? false;
   /** The command that asks for real before the others do, with its count, and whether it was answered. */
@@ -417,7 +419,7 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
   const goesOn = async (telling?: RoomArgs["telling"]): Promise<never> => {
     await condition(allHandlersFinished);
     const { telling: _, ...rest } = args;
-    return await continueAsNew<typeof runIntakeRoom>({ ...rest, waiting: [...waiting].map(([command, { sinceMs, delivers }]) => [command, sinceMs, delivers] as const), silentMs, waitsMs: queuedMs, askedMs, pauseMs, ...telling === undefined ? {} : { telling } });
+    return await continueAsNew<typeof runIntakeRoom>({ ...rest, waiting: [...waiting].map(([command, { sinceMs, delivers }]) => [command, sinceMs, delivers] as const), silentMs, waitsMs: queuedMs, askedMs, pauseMs, misses, ...telling === undefined ? {} : { telling } });
   };
   const say = async (kind: "back" | "over", commands: readonly string[], isFirst = false): Promise<void> => {
     await Promise.all(commands.map(async (command) => {
@@ -449,11 +451,19 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
   if (args.telling !== undefined) await tell(args.telling, false);
   /** What the last question said that was asked; only what it says ends a wait. */
   let known: Asked | null = null;
-  const overdue = (): readonly string[] => [...waiting].filter(([, { sinceMs }]) => known === Asked.Silent ? silentMs >= silenceMs || silentMs - sinceMs >= silenceMs : known === Asked.Waits && queuedMs >= waitsMs).map(([command]) => command);
+  let wasShort = false;
+  const isDue = ({ sinceMs }: Waits): boolean => silentMs >= silenceMs || silentMs - sinceMs >= silenceMs;
+  /** Whose wait is over. */
+  const overdue = (): readonly string[] => [...waiting].filter(([, waits]) => known === Asked.Silent ? !wasShort && isDue(waits) : known === Asked.Waits && queuedMs >= waitsMs).map(([command]) => command);
   for (;;) {
     const fromMs = Date.now();
-    const what = await rooms.askSilent(instance);
+    // Nobody is refused on the word of a short question.
+    const isShort = misses >= asksShort.from && misses % asksShort.whole !== 0 && silentMs < silenceMs && ![...waiting.values()].some(isDue);
+    const { what, askedForMs } = await rooms.askSilent(instance, isShort);
     const now = Date.now();
+    // With many rooms a question waits for its place. Nobody asked in that time, so it is no silence, nor is it a gap that ends one.
+    if (askedMs !== null) askedMs += Math.max(0, now - fromMs - askedForMs);
+    misses = what === Asked.Silent ? misses + 1 : what === Asked.Unasked ? misses : 0;
     if (what === Asked.Unasked) known = null;
     else {
       if (askedMs !== null && counted(askedMs, now) === 0 && now !== askedMs) { beginAnew(); queuedMs = 0; }
@@ -494,6 +504,7 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
         }
       }
     }
+    wasShort = isShort && what === Asked.Silent;
     const saidMs = Date.now();
     const nextMs = saidMs + (waiting.size === 0 && overdueFor(known, silentMs, queuedMs) ? roomPause.idle : pauseMs);
     pauseMs = Math.min(roomPause.longest, 2 * pauseMs);
@@ -570,11 +581,17 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
     [waitedMs, backMs, isFirst] = [heard()?.waitedMs ?? waitedMs, Date.now(), heard()?.first === true];
     return heard()?.kind === "over";
   };
+  /** Who gets the whole time from now on: each gives way once at most, in whichever process. */
+  const slow = new Set<string>();
+  let isShown = false;
+  /** Lists show from now on that it is not delivered yet and still being tried, or no longer. */
+  const shows = (isTried: boolean): void => { if (isTried !== isShown) { isShown = isTried; upsertMemo({ [stillTriedMember]: isTried ? { sinceMs: beganMs } : null }); } };
   let found: Found = await search.findReceivers(args);
   /** The instance that the last search was sent back to. */
   let [backAt, wasFirst] = [null as string | null, false];
   for (let pauseMs = 1_000; found.kind === "later"; pauseMs = Math.min(30_000, pauseMs * 2)) {
     const back = found.silent;
+    shows(found.unasked === true && Date.now() - beganMs - turnMs >= stillTriedMs);
     if (found.silent !== undefined) {
       // It answers its room, but not this Message: that is no answer either, though the room may count for others.
       if (backAt === found.silent && backMs !== null && !wasFirst) waitedMs += Date.now() - backMs;
@@ -586,11 +603,13 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
       if (unheardMs >= silenceMs) return end("refused", "no-part", found.effort);
       await sleep(pauseMs * (0.5 + Math.random() / 2));
     }
-    const again = await search.findReceivers(back === undefined ? args : { ...args, back });
+    for (const to of [back, found.slow]) if (to !== undefined) slow.add(to);
+    const again = await search.findReceivers({ ...args, ...back === undefined ? {} : { back }, ...slow.size === 0 ? {} : { slow: [...slow] } });
     [backAt, wasFirst] = [back ?? null, back !== undefined && isFirst];
     if (wasFirst && back !== undefined && again.kind !== "later") await told(roomWorkflowId(population, back), provedSignal, workflowId);
     found = { ...again, effort: together(found.effort, again.effort) };
   }
+  shows(false);
   findMs = Date.now() - beganMs - turnMs;
   if (found.kind === "refused") return end("refused", found.code, found.effort);
   if (found.kind !== "one") return end(found.kind === "none" ? "noMatch" : "ambiguous", null, found.effort);

@@ -167,6 +167,8 @@ export interface CommandArgs {
   readonly patience?: Patience;
   /** The instance of which a room just said that it answers again. */
   readonly back?: string;
+  /** The parts and instances that had to give their place up to others, or that a room sent it back to: they get their whole time now, whichever process asks. */
+  readonly slow?: readonly string[];
 }
 
 /** Rule 11, which a trial shortens: so long somebody must have asked and heard nothing, and so long one waits for an instance that only waits to be rebuilt. */
@@ -181,13 +183,18 @@ export interface Effort { readonly looks: number; readonly parts: number; readon
   /** The commands that went in one question to an instance, and how often one met an instance that counts as silent and did not ask. */
   readonly beside: number; readonly metSilent: number }
 export const noEffort: Effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0, refused: 0, givenUp: 0, together: 0, beside: 0, metSilent: 0 };
+/** In the memo of a command that is not delivered yet and is still being tried, so that lists show it without a Worker: since when. */
+export const stillTriedMember = "stillTried";
+/** After so long a person or a program hears that, whatever holds the command up; the command goes on. */
+export const stillTriedMs = 120_000;
+
 export interface CommandOutcome { readonly kind: string; readonly code: string | null; /** The instance that did not answer. */ readonly silent?: string; readonly effort: Effort; readonly turnMs: number; readonly findMs: number; readonly deliverMs: number }
 
 export type Found =
   | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
   | { readonly kind: "none" | "several"; readonly effort: Effort }
   /** `silent` did not answer, so the command waits in its room (rule 32); without it a part did not, and the command comes back by itself. */
-  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string; /** It got no place to ask, which says nothing of whom it wanted to ask. */ readonly unasked?: true }
+  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string; /** It got no place to ask, which says nothing of whom it wanted to ask. */ readonly unasked?: true; /** It had to give its place up. */ readonly slow?: string }
   | { readonly kind: "refused"; readonly code: string; readonly effort: Effort };
 
 export interface KeyArgs {
@@ -217,9 +224,11 @@ export interface RoomArgs {
   /** The time in which the instance was silent and somebody could ask it, and the time in which it only waited to be rebuilt. */
   readonly silentMs: number;
   readonly waitsMs: number;
-  /** The last question that counts, `null` before the first and after a time without a Worker. */
+  /** The last question that counts, `null` before the first and after a time without a Worker; moved by the time in which later ones waited for their place. */
   readonly askedMs: number | null;
   readonly pauseMs: number;
+  /** So many questions in a row brought silence. */
+  readonly misses?: number;
 }
 
 export const entriesSignal = defineSignal<[EntriesMessage]>("intakeEntries");
@@ -261,7 +270,8 @@ export interface IntakeActivities {
   readonly findReceivers: (args: CommandArgs) => Promise<Found>;
   /** Opens the room of a silent instance and has the command wait there, in one request (rule 32). */
   readonly enterRoom: (population: string, instance: string, message: RoomMessage) => Promise<void>;
-  readonly askSilent: (instance: string) => Promise<Asked>;
+  /** One question of a room, a short one where `isShort`; `askedForMs` is the time in which the instance could answer, and the rest the question waited for its place. */
+  readonly askSilent: (instance: string, isShort: boolean) => Promise<{ readonly what: Asked; readonly askedForMs: number }>;
   /** Those of `workflowIds` whose chain Temporal calls ended for good (rules 2 and 19). */
   readonly endedOf: (workflowIds: readonly string[]) => Promise<readonly string[]>;
 }
