@@ -1,5 +1,5 @@
 name: Verify
-# A branch that is never merged: whether four processors carry 450,000 open instances with the cured list. .github/list-pages.md has the parts, the bars and what each result means, written before the first run.
+# A branch that is never merged: whether four processors carry 450,000 open instances with the cured list and the shorter numbering of the actions. .github/list-pages.md has the parts, the bars and what each result means, written before the first run.
 # small tries every part once; large begins unless the small one was worthless. The suites, the tests and the types wait for nothing and check out the product itself. Read the lines that begin with READING and BAR; a job never turns red.
 on:
   workflow_dispatch:
@@ -217,7 +217,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 8d3ee29d1142d309bf67eeee1063c8f598de1cfa
+          ref: b6c55615215072c0707f3468bd78b8cae6ff0bd7
 
       - name: Resolve pinned toolchain versions
         id: pins
@@ -270,7 +270,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 8d3ee29d1142d309bf67eeee1063c8f598de1cfa
+          ref: b6c55615215072c0707f3468bd78b8cae6ff0bd7
 
       - name: Resolve pinned toolchain versions
         id: pins
@@ -322,7 +322,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 8d3ee29d1142d309bf67eeee1063c8f598de1cfa
+          ref: b6c55615215072c0707f3468bd78b8cae6ff0bd7
 
       - name: Resolve pinned toolchain versions
         id: pins

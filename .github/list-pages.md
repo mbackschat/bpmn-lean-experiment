@@ -64,7 +64,7 @@ In trial 9 each action that got a number held the one row of `work_audit_source_
 | `IO:WalSync` or a lock for the log | the commit is most of it. The shorter numbering, which takes the row last, still holds it over the commit and brings little. Several entries would have to get their numbers at once |
 | the next statement of its program, or a statement without a wait | the statements between the number and the commit are most of it, and the shorter numbering takes them out of it |
 
-This version has the numbering as it is. A branch of its own (`measure/list-pages-10-numbering`) has the shorter one and is otherwise the same. The two do not run on the same computer, so a difference of a few per cent between them says nothing.
+This version has the shorter numbering (`112b6b283f`): an action looks first whether it is a repeat, then takes the row, and holds it for one statement and the commit. The branch `measure/list-pages-10` has the numbering as it was and is otherwise the same. The two do not run on the same computer, so a difference of a few per cent between them says nothing. What counts is what the one that has the row is at, and how long each claim takes.
 
 ## What is not as in the product
 
@@ -80,6 +80,6 @@ Only what would make its numbers worthless, in the small job: a part that was cu
 
 ## The tests
 
-The suites, the platform tests and the types run beside it, wait for nothing and check out the commit of the product itself, 8d3ee29d11: the branch `feat/list-pages-2` at `fca428989b` and the cure of the deadlock between two recovery Workers (`2f0707762b`). So nothing of this trial is in them, and the product's own `verify.yml` stands where a test reads it. In trial 9 a copy of it in the checkout had kept all platform tests from running.
+The suites, the platform tests and the types run beside it, wait for nothing and check out the commit of the product itself, b6c5561521: the branch `feat/list-pages-2` at `fca428989b`, the cure of the deadlock between two recovery Workers (`2f0707762b`) and the shorter numbering (`112b6b283f`). So nothing of this trial is in them, and the product's own `verify.yml` stands where a test reads it. In trial 9 a copy of it in the checkout had kept all platform tests from running.
 
 PostgreSQL is the image that the product ships, 18.7.
