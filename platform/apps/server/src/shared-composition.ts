@@ -359,6 +359,7 @@ function composeSharedPlatformServer(
     now: Date.now,
     confirmedInstances,
     locators: engine.processWork,
+    inPersonsTime: requestTime.inPersonsTime,
   });
   const messageStartService = new MessageStartPublicationService({
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.MessageStart, error),

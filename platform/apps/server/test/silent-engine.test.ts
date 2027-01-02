@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
-  claimedTasksPath, decodeWorkTaskSnapshot, definitionNoticesPath, definitionTimerStartPath, definitionVersionStartPath, definitionVersionsPath, enginePopulationPath, executionPublicationExportPath,
+  claimedTasksPath, decodeWorkTaskSnapshot, definitionNoticesPath, definitionScheduleOccurrencesPath, definitionSchedulePath, definitionSchedulesPath, definitionTimerStartPath, definitionVersionStartPath, definitionVersionsPath, enginePopulationPath, executionPublicationExportPath,
   executionPublicationPath, failingInstancesPath, flowNodeMetricsPath, freedClaimPath, incidentActionPath, incidentDetailPath, incidentsPath, instanceSearchPath, instanceWaitingStepsPath, operatorAuditExportPath,
   processInstancesPath, stoppedInstancesPath, timerStartsPath, unknownInstancesPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
@@ -69,9 +69,9 @@ test("what was stored and sent while the engine fell silent is told as open, and
 });
 
 /** A timer that nobody reads by itself within a test. */
-const daily = (name: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+const daily = (name: string, timer = "<timeCycle>R/P1D</timeCycle>"): string => `<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><process id="Daily" name="${name}" isExecutable="true">
-<startEvent id="S"><timerEventDefinition id="T"><timeCycle>R/P1D</timeCycle></timerEventDefinition></startEvent>
+<startEvent id="S"><timerEventDefinition id="T">${timer}</timerEventDefinition></startEvent>
 <sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`;
 
 test("a timer is told as stored and not confirmed while the engine answers nothing, also to whoever deploys its version, and is confirmed afterwards", { timeout: 30_000 }, async () => {
@@ -93,6 +93,49 @@ test("a timer is told as stored and not confirmed while the engine answers nothi
     const { status, body } = await send(...deploying("daily.bpmn", "cibseven-2.2.0", daily("two")));
     const { timerStart } = body as Readonly<{ timerStart?: Told }>;
     assert.deepEqual([status, timerStart?.pending], [201, true], JSON.stringify(body));
+    assert.deepEqual(failures.reports, []);
+  });
+});
+
+test("whoever plans a start or cancels one while the engine answers nothing is told what is stored, and the same press again ends it without doing anything twice", { timeout: 40_000 }, async () => {
+  await withSilenceableServer(async ({ engine, failures, send, deploy, restart }) => {
+    const { processId, version } = await deploy("daily.bpmn", "cibseven-2.2.0", daily("one", "<timeDuration>PT1H</timeDuration>"));
+    const dates = definitionScheduleOccurrencesPath(processId, version);
+    const { dueAt } = ((await send("GET", dates)).body as Readonly<{ occurrences: readonly Readonly<{ dueAt: string }>[] }>).occurrences[0]!;
+    await restart(answerLimitMs);
+    const path = definitionSchedulePath(processId, version, "first");
+    const plan = () => send("PUT", path, JSON.stringify({ dueAt }));
+    const told = async (answer: Promise<Answer>) => {
+      const { status, body } = await answer;
+      const { status: state, error } = body as Readonly<{ status?: string; error?: Readonly<{ code: string; message: string }> }>;
+      return [status, state ?? error?.code, error?.message];
+    };
+    const planned = async () => ((await send("GET", definitionSchedulesPath(processId, version))).body as Readonly<{ schedules: readonly Readonly<{ status: string }>[] }>).schedules.map(({ status }) => status);
+
+    engine.fallSilent();
+    assert.deepEqual(await told(plan()), [503, "engineUnanswered",
+      "The engine does not answer at the moment, so nobody can say whether it has this date. Nothing was planned by this request. Try again in a moment, with the same ID."]);
+    assert.deepEqual(await told(send("GET", dates)), [503, "engineUnanswered", "The engine does not answer at the moment, so the dates cannot be told. Nothing was changed. Try again in a moment."]);
+    engine.answerAgain();
+    assert.deepEqual(await planned(), [], "a question that was given up plans nothing later");
+
+    engine.fallSilent((name) => name === "create" || name === "describe");
+    const open = [503, "startUndecided",
+      'The planned start "first" is stored, but the engine has not answered yet, so nobody can say whether the engine has it. Do not count on its date until it is told as scheduled. Send the same request again in a moment, with the same ID and date: it tells how it stands, and plans nothing twice.'];
+    assert.deepEqual(await told(plan()), open);
+    assert.deepEqual(await told(plan()), open);
+    const unread = [503, "engineUnanswered", "The engine does not answer at the moment, so nobody can say how what is planned stands. Nothing was changed. Try again in a moment."];
+    assert.deepEqual(await told(send("GET", path)), unread);
+    assert.deepEqual(await told(send("GET", definitionSchedulesPath(processId, version))), unread);
+    engine.answerAgain();
+    assert.deepEqual(await told(plan()), [200, "scheduled", undefined]);
+    assert.deepEqual(await planned(), ["scheduled"]);
+
+    engine.fallSilent();
+    assert.deepEqual(await told(send("DELETE", path)), [503, "startUndecided",
+      'The cancellation of the planned start "first" is stored, but the engine has not answered yet, so the start may still begin its instance at its date. Cancel it again in a moment: that tells how it stands, and does nothing twice.']);
+    engine.answerAgain();
+    assert.deepEqual(await told(send("DELETE", path)), [200, "cancelled", undefined]);
     assert.deepEqual(failures.reports, []);
   });
 });

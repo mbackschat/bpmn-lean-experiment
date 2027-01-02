@@ -481,6 +481,7 @@ async function createLocalPlatformServer(
       now: Date.now,
       confirmedInstances,
       locators: engineRuntime.processWork,
+      inPersonsTime,
     });
     await scheduleService.reconcileAll({
       reportFailure: (error) => reportInternalFailure({

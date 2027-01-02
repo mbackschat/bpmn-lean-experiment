@@ -14,6 +14,7 @@ import {
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotInForceError,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleValidationError,
   definitionScheduleIdTaken,
   definitionScheduleUnconfirmed,
@@ -272,6 +273,21 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
       recorded.reports.map((report) => report.error),
       status === 500 ? [error] : [],
     );
+  }
+});
+
+test("an engine that does not answer has one code where nothing is stored and another where something is, and only a failure fills the log", async () => {
+  for (const cause of [undefined, new Error("private Temporal failure")]) {
+    for (const [record, code] of [[null, PublicApiErrorCode.EngineUnanswered], [takenRecord, PublicApiErrorCode.StartUndecided]] as const) {
+      const recorded = recordingInternalFailures();
+      const error = new DefinitionScheduleUnansweredError(record, cause === undefined ? {} : { cause });
+      const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
+      const { error: told } = decodePublicApiErrorResponse(await response!.json(), DefinitionScheduleApiErrorCodes);
+      assert.deepEqual([response?.status, response?.headers.get("retry-after"), told.code], [503, "5", code]);
+      assert.match(told.message, record === null ? /Nothing was planned by this request/u : /^The planned start "evening" is stored/u);
+      assert.doesNotMatch(told.message, /private|Temporal/u);
+      assert.deepEqual(recorded.reports.map((report) => report.error), cause === undefined ? [] : [cause]);
+    }
   }
 });
 

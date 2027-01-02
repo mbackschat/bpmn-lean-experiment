@@ -1,7 +1,7 @@
 import type { DefinitionResourceSelection, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
+import type { InPersonsTime, PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionMetadata,
   DefinitionReference,
@@ -387,6 +387,20 @@ export class DefinitionScheduleNotInForceError extends DiagnosedFailure {
   }
 }
 
+/**
+ * The engine gave no answer while the person waited. `record` is the row that is stored all the same, `null` where the request had stored none
+ * and stores none later. Without a `cause` only the person's time was over, which is no failure of the server.
+ */
+export class DefinitionScheduleUnansweredError extends Error {
+  readonly record: DefinitionScheduleRecord | null;
+
+  constructor(record: DefinitionScheduleRecord | null, options: Readonly<{ cause?: unknown }> = {}) {
+    super(`the engine gave no answer about a planned start${options.cause instanceof Error ? `: ${options.cause.message}` : ""}`, options);
+    this.name = "DefinitionScheduleUnansweredError";
+    this.record = record;
+  }
+}
+
 export class DefinitionScheduleIntegrityError extends Error {
   constructor(message: string) {
     super(message);
@@ -422,4 +436,6 @@ export type DefinitionScheduleServiceDependencies = Readonly<{
   locators: ProcessWorkLocatorFactory;
   /** Told why a host call had no answer where a later failure is the one that is thrown. */
   reportFailure: FailureReport;
+  /** How long whoever plans, reads or cancels a start waits for the engine. Absent where nobody does. */
+  inPersonsTime?: InPersonsTime;
 }>;

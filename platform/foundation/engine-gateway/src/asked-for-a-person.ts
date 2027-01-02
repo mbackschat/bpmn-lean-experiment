@@ -14,9 +14,9 @@ type Methods<Host> = Readonly<Record<{ [Name in keyof Host]: Host[Name] extends 
 type Parts = "processes" | "population" | "timers" | "schedules";
 
 const sends: Kept = { because: "it changes something and is never taken back, so whoever sends it tells the person in time that its end is open" };
-const ofTimers: Kept = { because: "what a person wants of a timer is stored before the engine is told. It waits ten seconds for a Worker, and for Temporal itself as long as that is silent, so its request ends at the server's own limit then" };
+const ofTimers: Kept = { because: "what a person wants of a timer is stored before the engine is told. Whoever waits is told it as not confirmed in time, and the order goes on" };
 const ofDeployments: Kept = { because: "deployments and starts ask it, which have windows and answers of their own, and the rounds of the server, for which nobody waits" };
-const ofPlannedStarts: Kept = { because: "the answer about a planned start has no word for an engine that did not answer, so its request ends at the server's own limit" };
+const ofPlannedStarts: Kept = { because: "they belong to what is done for a planned start that is stored, which goes on once its person was told that its end is open" };
 
 /**
  * What each call of the engine is for whoever waits for it. A new one does not compile until it stands here. The gateways of deployments,

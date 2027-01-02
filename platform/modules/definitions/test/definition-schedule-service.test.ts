@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionArtifactIntegrityError,
@@ -14,6 +15,7 @@ import {
   DefinitionScheduleNotInForceError,
   DefinitionScheduleService,
   DefinitionScheduleState,
+  DefinitionScheduleUnansweredError,
   DefinitionScheduleValidationError,
   InMemoryConfirmedProcessInstanceRepository,
   KeptBackStart,
@@ -135,10 +137,8 @@ test("restart completes terminal cleanup after a successful delete response is l
   });
   fixture.host.failNextDeleteAfterSuccess = true;
 
-  await assert.rejects(
-    fixture.service.put({ ...reference(), dueAt }),
-    /delete response lost/u,
-  );
+  assert.equal((await fixture.service.put({ ...reference(), dueAt })).schedule.status, DefinitionScheduleState.Started, "what the engine did not answer changes nothing about the start");
+  assert.deepEqual(fixture.failures.map(String), ["Error: delete response lost"]);
   assert.equal((await fixture.schedules.get(reference()))?.cleanupComplete, false);
 
   await fixture.restartedService().reconcileAll({ reportFailure: assert.ifError });
@@ -160,6 +160,76 @@ test("a start recovers every schedule but the one whose row does not decode, whi
 
   assert.deepEqual(reported, [undecodable]);
   assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Cancelled);
+});
+
+/** Whoever waits is told after `waits` that the time is over; what goes on then is in `going`. */
+function impatient(waits: () => Promise<unknown>) {
+  const going: Promise<unknown>[] = [];
+  const inPersonsTime: InPersonsTime = async (work, late) => {
+    const working = work(Infinity);
+    going.push(working.catch(() => undefined));
+    const isLate = Symbol("late");
+    const first = await Promise.race([working, waits().then(() => isLate)]);
+    return typeof first === "symbol" ? late() : first as Awaited<typeof working>;
+  };
+  return { inPersonsTime, going };
+}
+const unanswered = (isStored: boolean, cause?: RegExp) => (error: unknown): boolean => error instanceof DefinitionScheduleUnansweredError
+  && (error.record !== null) === isStored && (cause === undefined ? error.cause === undefined : cause.test(String(error.cause)));
+
+test("an engine that fails to answer is told as such, with whether the planned start is stored", async () => {
+  const fixture = createFixture();
+  fixture.host.occurrencesOnce = async () => { throw new Error("dates lost"); };
+  await assert.rejects(fixture.service.put({ ...reference(), dueAt }), unanswered(false, /dates lost/u));
+  assert.equal(await fixture.schedules.get(reference()), null);
+  const { createOrCompare, inspect } = fixture.host;
+  fixture.host.createOrCompare = async () => { throw new Error("creation lost"); };
+  await assert.rejects(fixture.service.put({ ...reference(), dueAt }), unanswered(true, /creation lost/u));
+  fixture.host.createOrCompare = createOrCompare;
+  assert.equal((await fixture.service.put({ ...reference(), dueAt })).schedule.status, DefinitionScheduleState.Scheduled);
+  fixture.host.inspect = async () => { throw new Error("inspection lost"); };
+  await assert.rejects(fixture.service.list(reference()), unanswered(true, /inspection lost/u));
+  fixture.host.inspect = inspect;
+  assert.deepEqual(fixture.failures, [], "the route tells them, which knows the request");
+});
+
+test("a planned start that is stored goes on once its person was told that its end is open, and a failure of it then is reported", async () => {
+  const gate = Promise.withResolvers<void>();
+  const stored = Promise.withResolvers<void>();
+  const { inPersonsTime, going } = impatient(async () => await stored.promise);
+  const fixture = createFixture(timerDefinition(), inPersonsTime);
+  const { createOrCompare } = fixture.host;
+  fixture.host.createOrCompare = async (request) => {
+    stored.resolve();
+    await gate.promise;
+    return await createOrCompare.call(fixture.host, request);
+  };
+  await assert.rejects(fixture.service.put({ ...reference(), dueAt }), unanswered(true));
+  assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.CreatingHost);
+  gate.resolve();
+  await Promise.all(going);
+  assert.deepEqual([(await fixture.schedules.get(reference()))?.state, fixture.host.createCalls.length], [DefinitionScheduleState.Scheduled, 1]);
+  const lost = Promise.withResolvers<void>();
+  fixture.host.inspect = async () => {
+    await lost.promise;
+    throw new Error("inspection lost");
+  };
+  await assert.rejects(fixture.service.get(reference()), unanswered(true));
+  lost.resolve();
+  await Promise.all(going);
+  assert.deepEqual(fixture.failures.map(String), ["Error: inspection lost"]);
+});
+
+test("a planned start that has its outcome by the time its person is told something is told with it", async () => {
+  const over = Promise.withResolvers<void>();
+  const { inPersonsTime } = impatient(async () => await over.promise);
+  const fixture = createFixture(timerDefinition(), inPersonsTime);
+  await fixture.service.put({ ...reference(), dueAt });
+  fixture.host.delete = async () => {
+    over.resolve();
+    return await new Promise<never>(() => undefined);
+  };
+  assert.equal((await fixture.service.delete(reference()))?.status, DefinitionScheduleState.Cancelled);
 });
 
 test("a changed occurrence under one public key conflicts without a Schedule host call", async () => {
@@ -515,7 +585,7 @@ test("missing exact definition remains distinct from validation failure", async 
   assert.deepEqual(fixture.host.scheduleCalls, []);
 });
 
-function createFixture(definition: DefinitionMetadata = timerDefinition()) {
+function createFixture(definition: DefinitionMetadata = timerDefinition(), inPersonsTime?: InPersonsTime) {
   const definitions = new MemoryDefinitionRepository(definition);
   const schedules = new MemoryScheduleRepository();
   const host = new MemoryHost(definition);
@@ -545,6 +615,7 @@ function createFixture(definition: DefinitionMetadata = timerDefinition()) {
       failures.push(error);
       throw new Error("no schedule may depend on its report");
     },
+    ...inPersonsTime === undefined ? {} : { inPersonsTime },
     artifacts,
     definitions,
     schedules,

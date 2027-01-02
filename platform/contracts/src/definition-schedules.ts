@@ -12,10 +12,13 @@ import type { PublicProcessInstanceIdentity } from "./process-instances.js";
  * before an operator acts; `scheduleIdTaken` (409) where the schedule is stored and the engine has not got it, because another
  * installation on the same engine, or an earlier one of its own, planned one with the same ID, process and version number;
  * `scheduleNotInForce` (409) where the schedule or its cancellation is stored for any other reason without standing in the engine as
- * stored. A reading tells such a schedule as `idTaken`, `unserved` or `unconfirmed` instead.
+ * stored; `engineUnanswered` (503) where the engine did not answer in time and this request stored nothing and stores nothing later;
+ * `startUndecided` (503) where it did not and the schedule or its cancellation is stored, so that the same request again tells how it
+ * stands and does nothing twice. A reading tells such a schedule as `idTaken`, `unserved` or `unconfirmed` instead.
  */
 export const DefinitionScheduleApiErrorCodes = [
   ...LegacyPublicApiErrorCodes, PublicApiErrorCode.Forbidden, PublicApiErrorCode.OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce,
+  PublicApiErrorCode.EngineUnanswered, PublicApiErrorCode.StartUndecided,
 ] as const;
 
 export type DefinitionScheduleApiErrorCode = typeof DefinitionScheduleApiErrorCodes[number];

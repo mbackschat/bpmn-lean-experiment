@@ -405,6 +405,7 @@ While Temporal itself gives no answer, the requests below are answered at the la
 
 - **The failing instances**, `GET /api/v1/failing-instances`: 503 `engineUnanswered` with `Retry-After`, where nobody can say whether there are any. A strict reader of the former answers refuses the code.
 - **Holding or resuming a timer**, `PUT …/versions/{version}/timer-start`: 200 with the timer and `pending` `true`, as where the engine refuses a connection. What is wanted is stored, and the platform orders it from the engine until that confirms it. A deployment of a version with a timer is 201 with such a timer, where it was that 500 although the version was deployed.
+- **Planned starts**, under `…/versions/{version}/schedules` and `…/schedule-occurrences`: 503 with `Retry-After` and one of two codes that are new there. `engineUnanswered` means that nothing was planned, or that nothing could be read. `startUndecided` means that the planned start or its cancellation is stored and the engine has not confirmed it: the same request again tells how it stands and does nothing twice. The same two answers replace 500 `internalFailure` where the call of the engine failed, as while nobody can connect to Temporal. A strict reader of the former answers refuses both codes.
 
 ### Completions of an instance that waits for a service
 
