@@ -103,7 +103,7 @@ What to know before changing the setting or the days of a version:
 
 - **An instance of whose data nothing went yet comes back whole:** soon after the deletion is turned off, and at the end of its hour when its version keeps its instances longer by then. One that waits by then, as one that failed, comes back when it is tried again, a day later at most. At most 50 come back in a second, so after an hour in which 50 a second were decided on it takes up to an hour until all are seen again.
 - **An instance whose data began to go stays deleted,** also when the days become longer. While the deletion is off the rest of its data waits.
-- **The note of the start stays for good.** It is the one thing that stops a repeated start under the same ID from running a second time. Nothing removes it in this release. A million notes take about 0.7 GB with their index (calculated for a process with one start event and an ID of 53 characters).
+- **The note of the start stays for good.** It is the one thing that stops a repeated start under the same ID from running a second time. Nothing removes it in this release. A million notes take about 0.8 GB with their index (calculated for a process with one start event and an ID of 53 characters).
 
 One line in the log with the `family` `operate.instance-deletion` and a `step` names an instance that could not be deleted:
 
