@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, test } from "node:test";
 
 import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionTimerStartRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
-import { askHeldBackAgain, OperatePostgresqlRecoveryFamily, PostgresqlFlowNodeMetricsReader, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
+import { askHeldBackAgain, OperatePostgresqlRecoveryFamily, pickInstancesToClear, PostgresqlFlowNodeMetricsReader, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -21,6 +21,7 @@ const { decideDeletions } = await import(new URL("../../dist/deletion-decision.j
 const { InstanceDeletion } = await import(new URL("../../dist/deletion-turn.js", import.meta.url).href) as typeof import("../../src/deletion-turn.ts");
 
 type Options = ConstructorParameters<typeof InstanceDeletion>[0];
+type Listed = Awaited<ReturnType<PostgresqlOperateRecoveryCandidateSource["listCandidateKeys"]>>;
 type Failed = Readonly<{ key: string; step: string; tries: number | null; cause: Readonly<{ code?: string }> }>;
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -42,7 +43,7 @@ if (baseUrl === undefined) {
   beforeEach(empty);
 
   /** The Worker's loop over the family, with its failures. */
-  const worker = (options: Partial<Options> = {}) => {
+  const worker = (options: Partial<Options> = {}, listed: Listed | null = null) => {
     const [reported, failures]: [Failed[], unknown[]] = [[], []];
     const deletion = new InstanceDeletion({
       retention: { read: async () => ({ retentionMs: dayMs, failure: null }) }, reportFailure: (error) => { reported.push(error as Failed); }, ...options,
@@ -51,7 +52,7 @@ if (baseUrl === undefined) {
     const loop = new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
       family: OperatePostgresqlRecoveryFamily.InstanceDeletion, workerId: Buffer.from(randomUUID()), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 10_000,
       retryDelayMs: 0, concurrency: 1, pollingDelayMs: 1, createLeaseToken: randomUUID,
-      listCandidateKeys: async () => await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.InstanceDeletion, 10),
+      listCandidateKeys: async () => listed ?? await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.InstanceDeletion, 10),
       handle: async (_lease, context) => await deletion.turn(context), reportFailure: (error) => { failures.push(error); },
     });
     return { reported, failures, turn: async () => await loop.runOnce() };
@@ -257,6 +258,38 @@ if (baseUrl === undefined) {
       await rested();
     }
     assert.deepEqual([await left(), most, rows, two.flatMap(({ reported, failures }) => [...reported, ...failures])], [[], 1, 120, []]);
+  });
+
+  test("a Worker that looked for work before the turn of another ended keeps the pause which that one left", async () => {
+    await many(20);
+    await decide();
+    await hourLater();
+    const listed = await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.InstanceDeletion, 10);
+    assert.equal(listed.length, 1);
+    await worker().turn();
+    const rest = async () => await ask("SELECT rests_until_epoch_ms::text AS until FROM bpmn_platform.operate_history_deletion_rest");
+    const before = await rest();
+    let steps = 0;
+    const count = async (): Promise<never> => { steps += 1; throw new Error("nobody is to decide or clear now"); };
+    const second = worker({ steps: { decide: count, clear: count } }, listed);
+    assert.deepEqual(await second.turn(), { ...none, claimed: 1, completed: 1 });
+    assert.deepEqual([steps, await rest(), second.failures], [0, before, []]);
+  });
+
+  test("of the instances that are partly cleared the one decided on first is the first, whatever PostgreSQL joins them with", async () => {
+    await many(30);
+    await decide();
+    await hourLater();
+    // The first ones of the order are those that were stored last.
+    await ask("UPDATE bpmn_platform.operate_process_instances SET clearing_began = true, deleted_at_epoch_ms = deleted_at_epoch_ms - ordinal");
+    const expected = (await ask("SELECT encode(process_instance_id, 'hex') AS key FROM bpmn_platform.operate_process_instances ORDER BY deleted_at_epoch_ms")).map(({ key }) => key);
+    for (const settings of ["", "SET LOCAL enable_nestloop = off; SET LOCAL enable_mergejoin = off", "SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off"]) {
+      const picked = await runtime.transaction(async (session) => {
+        if (settings !== "") await session.query({ text: settings });
+        return await pickInstancesToClear(session, { inForce: { defaultDays: null }, limit: 50, only: null });
+      });
+      assert.deepEqual(picked.begun.map(({ key }) => key), expected, settings);
+    }
   });
 
   test("an instance with very many rows goes in parts, holds up no other, and once begun goes on whatever the days say", async () => {

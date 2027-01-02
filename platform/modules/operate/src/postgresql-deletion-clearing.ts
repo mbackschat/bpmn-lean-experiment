@@ -101,6 +101,8 @@ export async function pickInstancesToClear(
   // The one instance is found by its key, and nothing but all the others would come in order.
   const { rows } = only === null ? await inOrderOfIndex(session, query) : await session.query(query);
   const found = rows.map(({ key, is_begun: isBegun, is_due: isDue, behind_ms: behindMs }) => ({ key: key as string, isBegun: isBegun === true, isDue: isDue === true, behindMs: Number(behindMs) }));
+  // Each part came from the index in order, and PostgreSQL may have mixed them when it joined the days.
+  found.sort((one, other) => other.behindMs - one.behindMs);
   const whole = found.filter(({ isBegun }) => !isBegun).slice(0, limit);
   return { begun: found.filter(({ isBegun }) => isBegun), whole, behindMs: whole.reduce((longest, { behindMs }) => Math.max(longest, behindMs), 0) };
 }
