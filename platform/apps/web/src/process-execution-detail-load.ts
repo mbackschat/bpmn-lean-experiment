@@ -4,7 +4,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { cameOld } from "./answer-age.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { isLeft } from "./process-stop-label.ts";
-import { readAgainAfterMs } from "./read-again.ts";
+import { pauseAfterFailures, readAgainAfterMs } from "./read-again.ts";
 import { ProcessExecutionApiError, ProcessExecutionForeignAnswerError, ProcessExecutionProtocolError, ProcessExecutionUnavailableError } from "./process-execution-api.ts";
 import type { ProcessExecutionApi, ShownExecution } from "./process-execution-api.ts";
 
@@ -88,7 +88,8 @@ export function failedLoad(
 /** A reading stays current for 30 seconds in the shipped setting. */
 const longestRereadDelayMs = 8_000;
 
-const delayAfterFailures = (failures: number, isBroken: boolean): number => isBroken ? readAgainAfterMs.quiet : Math.min(1_000 * 2 ** failures, longestRereadDelayMs);
+const delayAfterFailures = (failures: number, isBroken: boolean): number => isBroken
+  ? pauseAfterFailures(readAgainAfterMs.quiet, failures) : pauseAfterFailures(2_000, failures, longestRereadDelayMs);
 
 /** What came this old is not awaited from one moment to the next: nothing newer ever comes of an instance that the engine has deleted. */
 const oldForLongMs = 600_000;

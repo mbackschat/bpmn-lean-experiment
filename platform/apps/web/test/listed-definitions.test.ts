@@ -69,7 +69,7 @@ test("a deployment that succeeded shows its version and closes its form, also wh
   assert.deepEqual(shown(), { ...kept, notReadSinceMs: readAtMs });
   server.isAway = false;
   server.stored = [definition("Order", 1), definition("Order", 2), definition("Order", 3)];
-  await pass(5_000);
+  await pass(10_000);
   assert.deepEqual(shown(), { ...kept, versions: [1, 2, 3], notReadSinceMs: null });
   page.leave();
 });
@@ -136,7 +136,7 @@ test("what is chosen stays when the lists cannot be read again on the return to 
       assert.deepEqual(shown(), { ...chosen, notReadSinceMs: readAtMs });
       server.isAway = false;
       server.stored = structuredClone(server.stored);
-      await pass(5_000);
+      await pass(10_000);
       assert.deepEqual(shown(), chosen);
       assert.equal(page.result.selected, chosenObject, "a form below the version that is read once more does not begin anew");
       page.leave();

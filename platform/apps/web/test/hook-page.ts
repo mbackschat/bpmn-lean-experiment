@@ -26,8 +26,9 @@ export async function settled(): Promise<void> {
 // All of a browser that React asks for before it draws an element; set here, since React decides at its import whether it is in one.
 Object.assign(globalThis, { window: { event: undefined, HTMLIFrameElement: class {} } });
 
-/** The tab of a browser, seen at first, that `look` goes to another one from and comes back to. It is gone after the test `t`. */
+/** The tab of a browser, seen at first, that `look` goes to another one from and comes back to. It is gone after the test `t`, in which chance adds nothing to a pause. */
 export function visibleBrowser(t: TestContext) {
+  t.mock.method(Math, "random", () => 0);
   const listeners = new Set<() => void>();
   const tab = {
     visibilityState: "visible",

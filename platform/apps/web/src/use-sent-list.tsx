@@ -37,6 +37,7 @@ export function useSentList<Sent extends Listed>({ noun, queryKey, read, resultT
   });
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: page.isFetching, isOn: isActive, readAtMs: page.data === undefined ? null : page.dataUpdatedAt, afterMs: readAgainAfterMs.quiet,
+    failuresBefore: page.data === undefined && page.isError ? 1 : 0,
     read: async () => await page.refetch({ cancelRefetch: false, throwOnError: true }),
   });
   const isForbidden = page.error instanceof DefinitionApiError && page.error.code === PublicApiErrorCode.Forbidden;

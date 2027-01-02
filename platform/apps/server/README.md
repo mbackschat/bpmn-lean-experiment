@@ -237,6 +237,13 @@ With Kubernetes:
 - **For the readiness probe use `/readyz`.** While the database does not answer, the server gets no requests.
 - **For the liveness probe use `/`.** With `PLATFORM_WEB_ASSET_DIRECTORY` the server answers it from its memory, so it fails only if the server itself hangs. Without that setting nothing is served there, so ask `/readyz` and allow more failures in a row than your database needs for a restart: each outage that lasts longer restarts healthy servers.
 
+## When the database is slow
+
+Open pages ask again by themselves, so a slow PostgreSQL meets more and more of their questions. In shared mode two rules keep them from taking the place of what people do.
+
+- **Looks have six of a server's sixteen connections.** Two more are for what one look reads for everybody, such as which instances the list of tasks lacks. The other eight always stay with what people do and with `/readyz`. A look that gets no connection within five seconds is answered as any failure of the database is: 503 for the lists of tasks and incidents, 500 elsewhere.
+- **A page that got no answer waits longer each time.** After the first failure it waits as long as usual and after each further one twice as long, up to 30 seconds, and each time up to half as long again by chance, so that pages that failed together do not come back together. A list that is read every 5 seconds so asks at most four times in the first minute without an answer. The page of one instance waits from 2 up to 12 seconds. Whoever presses **Refresh** or comes back to the page does not wait.
+
 ## A page that is older than the server
 
 A web page that was left open over an update says that the platform was updated, at the first answer it gets from the new server, and that reloading loses what was entered and what the page knows of actions whose outcome is open, except the IDs of [starts and Messages without an answer](../../../docs/BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses), where the browser lets the page store them. It keeps saying so, and it never reloads by itself. A page loaded from a version without this cannot say it.

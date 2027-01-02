@@ -53,6 +53,7 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   const isRefused = refusal !== null;
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: tasks.isFetching, isOn: true, readAtMs: list === undefined ? null : tasks.dataUpdatedAt,
+    failuresBefore: tasks.data === undefined && tasks.isError ? 1 : 0,
     // The server orders every claimed task for each look, so an open page looks seldom unless more is to come soon.
     afterMs: tasks.isError ? readAgainAfterMs.waiting : isRefused ? null
       : awaitsReadings(list?.unread) || list?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(list?.age, readAgainAfterMs.quiet),

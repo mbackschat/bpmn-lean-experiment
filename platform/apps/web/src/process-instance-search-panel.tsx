@@ -252,8 +252,8 @@ export function ProcessInstanceSearchPanel({
         || findProcessShowcase(detail.instance.definition)?.showcase?.mode === "guided");
     const delay = rereadDelay(detail, polled);
     if (delay === null) return;
-    // Nobody reads a page that is not seen.
-    return readAgainWhileSeen(document, delay, async () => { await detailLoader.current.refresh(detail, executionApi, setDetail); });
+    // Nobody reads a page that is not seen. `delay` counts the failures already, and each reading gives another `detail`.
+    return readAgainWhileSeen(document, delay, async () => { await detailLoader.current.refresh(detail, executionApi, setDetail); return true; });
   }, [detail, executionApi, isActive]);
 
   useEffect(() => () => {

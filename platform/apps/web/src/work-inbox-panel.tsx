@@ -85,6 +85,7 @@ export function WorkInboxPanel({
   });
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    failuresBefore: tasks.data === undefined && tasks.isError ? 1 : 0,
     read: async (isRepeated) => await beginReading(repeats, isRepeated, () => tasks.refetch({ cancelRefetch: false, throwOnError: true })),
   });
   // The page's own first reading is not one of the clock, which so does not count its failure.

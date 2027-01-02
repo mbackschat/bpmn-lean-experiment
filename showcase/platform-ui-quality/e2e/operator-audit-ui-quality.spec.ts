@@ -80,6 +80,8 @@ test("the Operator history is read anew when the reader returns from another tab
 });
 
 test("the Operator history stays on a return at which it cannot be read, and says since when", async ({ page }) => {
+  // Chance makes the pause after a failure longer, by half of it at most.
+  await page.addInitScript(() => { Math.random = () => 0; });
   await openProcessDetail(page);
   await selectOperatorHistoryWithKeyboard(page);
   const history = page.locator('[data-ui="operator-history"]');

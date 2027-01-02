@@ -9,6 +9,13 @@ import { createQueryClient } from "../src/query-client.ts";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery } from "../src/task-detail-reading.ts";
 import type { TaskDetailReading } from "../src/task-detail-reading.ts";
 
+test("a task that misses an entry is read again soon, and later and not at the same moment as on other pages where it could not be read", () => {
+  const { refetchInterval } = taskDetailQuery({ getTask: () => Promise.reject(new Error("Unexpected reading")) }, null);
+  const after = (kind: "missing" | "ready", status: "success" | "error", errorUpdatedAt: number): number | false =>
+    refetchInterval({ state: { data: { detail: { emptyCompletion: { kind } }, refusalsBefore: 0 } as unknown as TaskDetailReading, status, errorUpdatedAt } });
+  assert.deepEqual([after("missing", "success", 0), after("missing", "error", 1_200), after("missing", "error", 8_388_001), after("ready", "error", 1_200)], [5_000, 11_200, 13_001, false]);
+});
+
 test("each task keeps its own outdated details until it is read again, while others are refused and left", async (context) => {
   const inbox = openInbox(context);
   const [a, b] = [inbox.task("A", 1), inbox.task("B", 1)];

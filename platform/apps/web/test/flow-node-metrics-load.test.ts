@@ -99,7 +99,7 @@ test("what was read stays on the return to the tab until the new answer, and whe
   asked[2]!.reject(new Error("away"));
   await settle();
   assert.deepEqual(shown(), { ...read, notReadSinceMs: readAtMs });
-  await settle(5_000);
+  await settle(10_000);
   asked[3]!.resolve(available(first, 2));
   await settle();
   assert.deepEqual(shown(), { ...nothing, shown: available(first, 2).snapshot });
@@ -189,7 +189,7 @@ test("metrics that came old are read again every 30 seconds until they are fresh
   asked[4]!.reject(new TypeError("fetch failed"));
   await settle();
   assert.deepEqual(shown(), { ...read, notReadSinceMs: readAtMs + 60_000 });
-  await settle(5_000);
+  await settle(10_000);
   asked[5]!.resolve({ ...available(first, 2), age: fresh });
   await settle();
   assert.deepEqual(shown(), { ...nothing, shown: { ...available(first, 2).snapshot, age: fresh } });

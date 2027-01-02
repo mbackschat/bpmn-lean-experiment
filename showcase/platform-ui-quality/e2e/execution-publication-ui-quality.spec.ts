@@ -221,6 +221,8 @@ test("an instance of which only an old state is there is shown with its age at t
 });
 
 test("a page that reads by itself keeps what it shows, and the reader's control and tab, through a reading without an answer", async ({ page }) => {
+  // Chance makes the pause after a failure longer, by half of it at most.
+  await page.addInitScript(() => { Math.random = () => 0; });
   await openExecutionDetail(page, ExecutionPublicationFixtureState.SequentialAlpha);
   const notRead = page.locator('[data-ui="not-read-again"]');
   const overview = page.getByRole("tab", { name: "Overview" });

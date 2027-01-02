@@ -18,7 +18,7 @@ type TaskDetailQueryKey = readonly ["work", "task", string, number | null];
 export function taskDetailQuery(api: Pick<WorkApiClient, "getTask">, task: PublicWorkTask | null): Readonly<{
   queryKey: TaskDetailQueryKey;
   queryFn: QueryFunction<TaskDetailReading, TaskDetailQueryKey> | SkipToken;
-  refetchInterval: (query: Readonly<{ state: Readonly<{ data: TaskDetailReading | undefined }> }>) => number | false;
+  refetchInterval: (query: Readonly<{ state: Readonly<{ data: TaskDetailReading | undefined; status: string; errorUpdatedAt: number }> }>) => number | false;
 }> {
   const queryKey: TaskDetailQueryKey = ["work", "task", task === null ? "none" : workTaskRowId(task), task?.claimGeneration ?? null];
   return {
@@ -30,7 +30,9 @@ export function taskDetailQuery(api: Pick<WorkApiClient, "getTask">, task: Publi
         return { detail: await api.getTask(task.task.id), refusalsBefore };
       },
     // Only what a task still misses comes without the person doing anything.
-    refetchInterval: ({ state }) => state.data?.detail.emptyCompletion?.kind === "missing" ? 5_000 : false,
+    refetchInterval: ({ state }) => state.data?.detail.emptyCompletion?.kind !== "missing" ? false
+      // Later after a failure, and not by chance: the query asks for this at each drawing and begins the wait anew where it changed.
+      : state.status === "error" ? 10_000 + state.errorUpdatedAt % 5_000 : 5_000,
   };
 }
 

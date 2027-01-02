@@ -31,12 +31,13 @@ export function useSignedInPerson(origin: string): Readonly<{ me: PublicMe | nul
   const [me, setMe] = useState<PublicMe | null>(null);
   const isKnown = me !== null;
   const begun = useRef(0);
-  const read = useCallback(async (): Promise<void> => {
+  const read = useCallback(async (): Promise<boolean> => {
     const own = begun.current += 1;
     // `pagePerson` learns from the answer why nobody can be told, and the parts of the page tell a server that is away.
     const told = await readSignedInPerson(origin).catch(() => null);
     // One that answers after a later one would take back what that told.
     if (own === begun.current && told !== null) setMe(told);
+    return told !== null;
   }, [origin]);
   useEffect(() => {
     if (!isKnown) void read();

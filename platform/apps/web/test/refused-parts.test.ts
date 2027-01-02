@@ -69,7 +69,7 @@ test("the timers go, whether the person or the page itself read them again", asy
     (page.props().onReload as () => void)();
     await page.settle();
   });
-  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await read(async (page) => {
     t.mock.timers.tick(20_000);
     await page.settle();

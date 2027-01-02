@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { ExecutionPublicationUnavailableMessage, LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
@@ -9,6 +9,9 @@ import type { ProcessExecutionApi, ShownExecution } from "../src/process-executi
 import { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "../src/process-execution-detail-load.ts";
 import type { ProcessExecutionDetailSelection } from "../src/process-execution-detail-load.ts";
 import type { ProcessInstanceExecutionDetailBoundaryProps } from "../src/process-instance-execution-detail.tsx";
+
+// Chance makes a pause longer, which `read-again.test.ts` holds.
+mock.method(Math, "random", () => 0);
 
 const instance = { processInstanceId: "instance", definition: { processId: "Process" } } as unknown as PublicProcessInstanceIdentity;
 

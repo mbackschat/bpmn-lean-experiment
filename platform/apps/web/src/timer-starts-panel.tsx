@@ -8,6 +8,7 @@ import type { RefObject } from "react";
 
 import { failureSentence } from "./failure-sentence.ts";
 import { LatestRequest } from "./latest-request.ts";
+import { readAgainWhileSeen } from "./read-again.ts";
 import { isRefusedReading } from "./refused-reading.ts";
 import { changeNotice, inShownOrder, noticeOfReading } from "./timer-start-notices.ts";
 import type { TimerChange, TimerNotice } from "./timer-start-notices.ts";
@@ -93,36 +94,30 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
   const isWaiting = !busy && read !== null && read.list.timerStarts.some(({ pending }) => pending);
   useEffect(() => {
     if (!isWaiting) return;
-    let isReading = false;
-    const readAgain = async (): Promise<void> => {
-      if (isReading || document.visibilityState !== "visible") return;
-      isReading = true;
+    return readAgainWhileSeen(document, readAgainMs, async () => {
       const generation = requests.current.begin();
       try {
         const list = await api.list();
-        if (!requests.current.isCurrent(generation)) return;
+        if (!requests.current.isCurrent(generation)) return true;
         setRead((shown) => ({ list: { ...list, timerStarts: inShownOrder(shown?.list.timerStarts ?? [], list.timerStarts) }, nowMs: Date.now() }));
         setUnread(null);
         const change = pendingChange.current;
-        if (change === null) return;
+        if (change === null) return true;
         const later = noticeOfReading(change, list);
         setNotice((shown) => shown?.message === later.message ? shown : later);
         if (!list.timerStarts.some((timer) => timer.pending && timerName(timer) === timerName(change.timer))) pendingChange.current = null;
       } catch (cause: unknown) {
-        if (!requests.current.isCurrent(generation)) return;
+        if (!requests.current.isCurrent(generation)) return true;
         if (!isRefusedReading(cause)) {
           setUnread(failureSentence(cause));
-          return;
+          return false;
         }
         setRead(null);
         setUnread(null);
         setNotice({ tone: "error", message: notReadText(cause) });
-      } finally {
-        isReading = false;
       }
-    };
-    const timer = setInterval(() => { void readAgain(); }, readAgainMs);
-    return () => { clearInterval(timer); };
+      return true;
+    });
   }, [api, isWaiting]);
 
   return (
