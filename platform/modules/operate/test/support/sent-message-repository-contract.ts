@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { SentMessageRecovery, openAskedAtOnce } from "@bpmn-lean/platform-operate";
+import { SentMessageRecovery, openAskedInOneStep } from "@bpmn-lean/platform-operate";
 import type { SentMessageRepository, SentMessageToStore, SentSignalRepository } from "@bpmn-lean/platform-operate";
 
 export const second = 1_000;
@@ -85,7 +85,7 @@ export async function exerciseTurnsBesideBadOnes({ repository, age }: SentMessag
   const silent = Array.from({ length: 5 }, (_, number) => `silent ${String(number)}`);
   const failing = Array.from({ length: 5 }, (_, number) => `failing ${String(number)}`);
   for (const before of [0, 20]) {
-    const good = Array.from({ length: openAskedAtOnce - 10 }, (_, number) => `good ${String(before)} ${String(number)}`);
+    const good = Array.from({ length: openAskedInOneStep - 10 }, (_, number) => `good ${String(before)} ${String(number)}`);
     const ids = [...good.slice(0, before), ...silent, ...failing, ...good.slice(before)];
     for (const id of ids) await repository.take(message(id));
     for (const id of ids) await age(id, 2 * hour);

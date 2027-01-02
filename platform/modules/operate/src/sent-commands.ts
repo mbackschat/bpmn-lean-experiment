@@ -68,7 +68,7 @@ export const openAskedAfterMs = 30_000;
 export const openAskedAtLeastEveryMs = 3_600_000;
 
 /** How many commands one step of the recovery asks for, and how many of them at once. */
-export const openAskedAtOnce = 50;
+export const openAskedInOneStep = 50;
 const questionsAtOnce = 5;
 
 /** How much sooner than Temporal forgets an answer the platform counts it as forgotten: the clocks differ, and a sending takes its time. */
@@ -250,7 +250,7 @@ export class SentCommandRecovery<Receivers extends SentReceivers, Final extends 
     let read: ReturnType<EngineRetention["read"]> | undefined;
     const readOnce = { read: () => read ??= retention.read() };
     const ask = async (): Promise<void> => {
-      while (!noneIsLeft && asked < openAskedAtOnce && failedInARow < questionsAtOnce && Date.now() < lastQuestionEpochMs) {
+      while (!noneIsLeft && asked < openAskedInOneStep && failedInARow < questionsAtOnce && Date.now() < lastQuestionEpochMs) {
         asked += 1;
         try {
           const [next] = await repository.takeDue(1);

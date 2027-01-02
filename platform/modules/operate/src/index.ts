@@ -302,7 +302,7 @@ export type {
 } from "./postgresql-incident-audit-recovery-step.js";
 export { PostgresqlSentMessageRepository, PostgresqlSentSignalRepository } from "./postgresql-sent-command-repository.js";
 export { SqliteSentMessageRepository, SqliteSentSignalRepository } from "./sqlite-sent-command-repository.js";
-export { openAskedAfterMs, openAskedAtLeastEveryMs, openAskedAtOnce, stepOfEveryKind } from "./sent-commands.js";
+export { openAskedAfterMs, openAskedAtLeastEveryMs, openAskedInOneStep, stepOfEveryKind } from "./sent-commands.js";
 export { SentSignalRecovery, SentSignalService } from "./sent-signals.js";
 export type { SendSignalAnswer, SentSignalRepository, SentSignalServiceOptions, SignalSender } from "./sent-signals.js";
 export { SentSignalHttpRoutes } from "./sent-signal-http-routes.js";

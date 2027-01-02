@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 
 import type { FinalMessageResult, FinalSignalResult, SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
 import {
-  SentMessageRecovery, SentMessageService, SentSignalRecovery, SentSignalService, SqliteSentMessageRepository, SqliteSentSignalRepository, openAskedAtOnce, stepOfEveryKind,
+  SentMessageRecovery, SentMessageService, SentSignalRecovery, SentSignalService, SqliteSentMessageRepository, SqliteSentSignalRepository, openAskedInOneStep, stepOfEveryKind,
 } from "@bpmn-lean/platform-operate";
 import type { MessageSender, SignalSender } from "@bpmn-lean/platform-operate";
 
@@ -98,7 +98,7 @@ test("a Signal that no answer tells of is asked for, and in the end nobody knows
 
 test("questions for Signals that nobody answers hold back no Message, however many, nor those for Messages a Signal", { timeout: 20_000 }, async (context) => {
   const { at, engine, signalsOf, messagesOf, step } = platform(context);
-  const many = openAskedAtOnce + 10;
+  const many = openAskedInOneStep + 10;
   engine.signal = async () => ({ kind: "undecided" });
   for (let number = 0; number < many; number += 1) {
     await signalsOf().send(`s${String(number)}`, prices);
