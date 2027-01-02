@@ -6,6 +6,7 @@ import { ActionHistoryCheck, PostgresqlAuditRepository, readActionHistoryCheck }
 import type { HistoryReading } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { printedStatements } from "../../../../../scripts/backup-guide-commands.ts";
 import { workItem } from "../support/audit-repository-contract.ts";
 import { createOwnDatabase, filledBeforeIndexed, storedStreams } from "../support/postgresql-audit-harness.ts";
 
@@ -116,6 +117,39 @@ if (baseUrl === undefined) {
       assert.ok(statements < 400, `${String(statements)} statements`);
       const ofInstance = await repository.snapshotHostingProcessInstance(`instance-${String(older % instances)}`, { maxEvents: 100, maxStoredBytes: 1_000_000 });
       assert.deepEqual([ofInstance.events.length, ofInstance.marks.filter(({ kind }) => kind === "unreadable")], [entries / instances - 1, [{ kind: "unreadable", position: 2, count: 1 }]]);
+
+      // Both tables refuse the whole, and in parts, as the guide says, they name between them every entry that one of them still has.
+      const [setting, statement, ...rest] = await printedStatements("When the database cannot read one of the two");
+      assert.ok(statement !== undefined && rest.length === 0);
+      const found = new Set<number>();
+      for (const table of [source, sink]) {
+        let refusals = 0;
+        const askPart = async (from: number, to: number): Promise<void> => {
+          const text = [[source, table], ["SELECT 1)", `SELECT ${String(from)})`], ["SELECT 1000000)", `SELECT ${String(to)})`], ["the ID of the instance", `instance-${String(older % instances)}`]]
+            .reduce((asked, [printed, own]) => {
+              assert.equal(asked.split(printed!).length, 2, printed);
+              return asked.replace(printed!, own!);
+            }, statement);
+          const answer = await runtime.transaction(async (session) => {
+            await session.query({ text: setting!.replace("SET ", "SET LOCAL ") });
+            return (await session.query({ text })).rows;
+          }).catch((error: Error & { code?: string }) => {
+            if (error.code !== "XX001") throw error;
+            return null;
+          });
+          if (answer !== null) for (const { ordinal } of answer) found.add(Number(ordinal));
+          else {
+            refusals += 1;
+            if (from === to) return;
+            const middle = Math.floor((from + to) / 2);
+            await askPart(from, middle);
+            await askPart(middle + 1, to);
+          }
+        };
+        await askPart(1, entries);
+        assert.ok(refusals > 1 && refusals < 200, `${String(refusals)} refusals`);
+      }
+      assert.deepEqual([...found].toSorted((one, other) => one - other), Array.from({ length: entries / instances }, (_, index) => older % instances + index * instances).filter((ordinal) => !isLostInBoth(ordinal)));
 
       assert.deepEqual(await checked(runtime), { entries, damaged: isLost.size, missing: 0, unmarked: 0, isLate: false, isCompared: true, indexLosses: [], uncountedTables: [sink, source] },
         "no index is named for a page of its table, which building it anew does not bring back");

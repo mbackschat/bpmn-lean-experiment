@@ -39,7 +39,7 @@ The platform keeps each recorded action twice. A look at **Action history** comp
 - **Your own task actions in one process instance take longer if that instance has very many.** So that an entry which only one record lost shows there at once, a look goes through all entries of the instance. With 150,000 of them in one instance, somebody who did little or nothing there waited 1.7 seconds after a restart of the database and 0.2 later (measured on 2027-01-01, with 13 million entries in all). From about 400,000 in one instance on such a look can be refused after a restart (derived). Nobody else waits for it.
 - **While the daily check knows of many damaged entries,** the history of one instance reads each of them, since nobody can say whose it was. With 1,000 known ones that took 0.65 seconds after a restart of the database and 0.07 later (measured there too), and it ends with the damage.
 - **If one of the two records lost many entries in a row,** a look at one person or one instance has to find out which they are, one small question to the database after the other, and then shows them from the other record. That can take 16,000 questions at worst, so it depends on how far away the database is: with a millisecond for each they would take 16 seconds. Each question that the database refuses is also a line in its log. The look stops finding out which they are 20 seconds after it began, or from about 2,000 lost entries around those that the page shows. It then reads the other record alone, which the next paragraph describes, and the sentence on top says so. If its time was over and the other record cannot be shown alone either, the page says that the database took too long. It stays so until the disk is repaired, for everybody whose page lies beside the lost entries.
-- **If only one of the two records can be used,** a look still reads all of that one and takes longer with every action ever recorded. Once a question to the database takes more than five seconds, the look is refused, which has to be expected from about a million entries. The page then says that the database took too long. Nothing is lost and everything else goes on. Then ask the database: `SELECT event_json FROM bpmn_platform.audit_work_events ORDER BY ordinal DESC LIMIT 100;` for tasks, and the same from `bpmn_platform.audit_incident_events` for what operators did. [Who acted on an instance](#who-acted-on-an-instance) asks for one instance.
+- **If only one of the two records can be used,** a look still reads all of that one and takes longer with every action ever recorded. Once a question to the database takes more than five seconds, the look is refused, which has to be expected from about a million entries. The page then says that the database took too long. Nothing is lost and everything else goes on. Then ask the database: `SELECT event_json FROM bpmn_platform.audit_work_events ORDER BY ordinal DESC LIMIT 100;` for tasks, and the same from `bpmn_platform.audit_incident_events` for what operators did. [Who acted on an instance](#who-acted-on-an-instance) asks for one instance. If PostgreSQL answers with an error, [ask the other table of the pair](#when-the-database-cannot-read-one-of-the-two).
 - **An action stands in both records a moment after it was taken,** once the recovery Worker has copied it. A look waits up to two seconds for that. Then it shows what is not copied yet from the first record. Such an entry is safe and its place is kept: the recovery Worker takes each only behind the one before it. The look marks it and says so on top, and the server's log names the delay once: the recovery Worker does not run, or reports why it fails. In local mode the look copies what is missing itself.
 
 ## What may be put back
@@ -327,6 +327,22 @@ FROM bpmn_platform.audit_incident_events WHERE strpos(event_json, '"the ID of th
 ```
 
 Compare them with the third and the first answer [above](#who-acted-on-an-instance), event by event. What both say alike is certain. An event that only one of them has was lost in the other, or it is so new that the history has not taken it over.
+
+### When the database cannot read one of the two
+
+Where the disk lost a part of a table, PostgreSQL refuses every statement that reads that part, with an error such as “invalid page in block”. All other entries are still there. So ask the other table of the pair: `work_audit_outbox` and `audit_work_events` hold the same actions with tasks, `operate_incident_action_audit_outbox` and `audit_incident_events` the same of operators. If both refuse, ask in parts, here for tasks:
+
+```sql
+SET enable_seqscan = off;
+
+SELECT ordinal, event_json
+FROM bpmn_platform.work_audit_outbox
+WHERE ordinal BETWEEN (SELECT 1) AND (SELECT 1000000) AND strpos(event_json, '"the ID of the instance"') > 0 ORDER BY ordinal;
+```
+
+Go on with other numbers in place of 1 and 1000000 until you have asked for all. `SELECT head FROM bpmn_platform.work_audit_source_head;` names the last one, and `operate_incident_action_audit_source_head` that of operators. Halve each part that is refused and ask for both halves, until what is left is small. Ask the other table for that in the same way. What both refuse can be read only in a backup from before.
+
+Leave the `SELECT` beside each number. Without it PostgreSQL reads the last entry to plan the statement, and if that is a lost one, it refuses whole parts near the end.
 
 ### When entries of the action history are damaged
 
