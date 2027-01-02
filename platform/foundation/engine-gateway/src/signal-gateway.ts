@@ -112,8 +112,10 @@ export class BpmnSignalGateway {
   }
 }
 
+type FailedEntry = Extract<EngineFanOutEntry, { kind: "failed" }>;
+
 /** As many of those that failed as an answer has room for, called ones without their host as yet. */
-function namedFailed(failed: readonly Extract<EngineFanOutEntry, { kind: "failed" }>[]): readonly FailedReceiver[] {
+function namedFailed(failed: readonly FailedEntry[]): readonly FailedReceiver[] {
   const named: FailedReceiver[] = [];
   let bytes = 0;
   for (const { receiver, outcome, code } of failed) {
@@ -127,7 +129,7 @@ function namedFailed(failed: readonly Extract<EngineFanOutEntry, { kind: "failed
   return named;
 }
 
-function failedReceiver(receiver: EngineFanOutEntry["receiver"], refusal: EngineRefusal): FailedReceiver {
+function failedReceiver(receiver: FailedEntry["receiver"], refusal: EngineRefusal): FailedReceiver {
   if (receiver.kind === "start") return { instance: null, startEventId: receiver.startEventId, refusal };
   const { processInstanceId } = receiver.occurrence;
   return { instance: { processInstanceId, hostingProcessInstanceId: engineCallersOf(processInstanceId).length === 0 ? processInstanceId : null }, startEventId: null, refusal };
