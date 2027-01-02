@@ -436,7 +436,7 @@ Excluded from the one-shot schedule:
 - Process cancellation after start, incidents, migration, or Continue-As-New;
 - new BPMN source admission, profile semantics, IL operation, runtime state, command, observation, Lean proof, CIB claim, or A12 surface.
 
-The current fake identity boundary permits every caller as the [platform proposal](BPM-PLATFORM-PROPOSAL.md) specifies. This increment owns the future authorization point on every schedule route but does not select an authentication or authorization provider.
+Only the operations group plans a start for a date or cancels it, as the [human work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization) has it. This increment selects no authentication or authorization provider.
 
 ## Acceptance and stop conditions
 

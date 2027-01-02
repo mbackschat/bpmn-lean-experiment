@@ -76,7 +76,7 @@ The RC acceptance-host repair was classified non-material: it applied the delete
 - shared-database high availability, automated backup/restore, online schema rollback or mixed-version compatibility, read replicas, external poolers, partitioning, object storage, tenant isolation, measured throughput, percentile latency, saturation, failover time, cost, and a production capacity claim
 - Adjustable metric periods, running pseudo-duration, charts, heatmaps, metric export, post-retention archive, and cross-instance semantic ordering
 
-- a production identity provider, directory synchronization, administrator role, claim delegation, or authorization model beyond the exact fake actor and group policy
+- an identity provider, accounts or passwords of the platform's own, directory synchronization, administrator role, claim delegation, or an authorization model beyond the one operations group and the groups that [the customer's gateway names](SIGN-IN-GUIDE.md)
 - separately deployed or arbitrary rendered forms, nested structured values, BPMN data associations, or assignment expressions beyond the implemented metadata and fake-identity boundary
 - a generalized form library, themed component framework, virtualization, visual form builder, arbitrary or nested form schema, remote options, persistent draft storage, attachments, or validation/computation involving I/O or user-authored expressions
 - complete discovery of engine Process instances started outside Product 2

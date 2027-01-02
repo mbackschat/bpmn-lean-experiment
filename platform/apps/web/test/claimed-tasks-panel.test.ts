@@ -19,7 +19,8 @@ import { pageOf, visibleBrowser } from "./hook-page.ts";
 
 type Props = Parameters<typeof import("../src/claimed-tasks-panel.tsx").ClaimedTasksPanel>[0];
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit", "@tanstack/react-query", "@tanstack/react-router"] as const;
-const { ClaimedTasksPanel } = await loadPart<{ ClaimedTasksPanel: ComponentType<Props> }>("claimed-tasks-panel.tsx");
+// The panel knows an error by its class, and a bundle has classes of its own.
+const { ClaimedTasksPanel, WorkApiError: PanelError } = await loadPart<{ ClaimedTasksPanel: ComponentType<Props>; WorkApiError: typeof WorkApiError }>("claimed-tasks-panel.tsx", "work-tasks-api.ts");
 const { taskHistoryRow } = await loadPart<Pick<typeof import("../src/action-history-stream.tsx"), "taskHistoryRow">>("action-history-stream.tsx");
 
 const taskId = { processInstanceId: "credit", elementId: "Check", activation: 1 };
@@ -51,14 +52,15 @@ test("where the model names no group, the row says so and the question and the a
   assert.match(freedText(ofNoGroup), /Now every member of the operations group can claim it\./u);
 });
 
-/** The page with the answers of `api`, on which a person presses the button of the first row and confirms. */
-async function opened(t: TestContext, api: Props["api"]) {
+/** The page with the answers of `api`, on which a person presses the button of the first row and confirms; `searched.find` is what they search for. */
+async function opened(t: TestContext, api: Props["api"], searched: { find: string | undefined } = { find: undefined }) {
   visibleBrowser(t);
   const client = createQueryClient();
   let ids = 0;
-  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => `free-${String(ids += 1)}`, find: undefined, onFind: () => undefined }),
+  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => `free-${String(ids += 1)}`, find: searched.find, onFind: () => undefined }),
     (children) => createElement(QueryClientProvider, { client, children }));
   const settle = async (): Promise<void> => {
+    page.draw();
     do {
       await new Promise((resolve) => setTimeout(resolve, 5));
       await page.settle();
@@ -75,6 +77,10 @@ async function opened(t: TestContext, api: Props["api"]) {
       (propsOf(page.result).find(({ children }: { children?: unknown }) => children === "Refresh claimed tasks") as Readonly<{ onPress: () => void }>).onPress();
       await settle();
     },
+    settle,
+    /** Draws at once what is there, before any answer. */
+    draw: () => { page.draw(); },
+    alerts: () => propsOf(page.result).filter((props) => (props as { role?: string }).role === "alert").map((props) => (props as { children?: unknown }).children),
     isListed: () => shown("columns") !== undefined,
     dialog: () => shown<Readonly<{ isOpen: boolean }>>("onConfirm")!,
     told: () => (propsOf(page.result).findLast((props) => ["alert", "status"].includes((props as { role?: string }).role ?? "")) as { children?: unknown }).children,
@@ -130,6 +136,59 @@ test("once the platform refuses the list, the names, the buttons, the question a
   isOperator = true;
   await page.refresh();
   assert.deepEqual([page.offered(), page.dialog().isOpen], [everything, false]);
+});
+
+const refusal = new PanelError(403, "forbidden", "Only operators see who holds a task.");
+
+test("an earlier search brings no name back once the platform has refused the list", async (t) => {
+  let isOperator = true;
+  const searched: { find: string | undefined } = { find: "anna" };
+  const page = await opened(t, {
+    listClaimedTasks: async () => {
+      if (!isOperator) throw refusal;
+      return { tasks: [held] };
+    },
+    freeTask: async () => assert.fail("nobody confirmed"),
+  }, searched);
+  assert.equal(page.isListed(), true);
+  searched.find = undefined;
+  await page.settle();
+  isOperator = false;
+  await page.refresh();
+  assert.equal(page.isListed(), false);
+  searched.find = "anna";
+  page.draw();
+  assert.equal(page.isListed(), false, "before the server has answered");
+  await page.settle();
+  assert.equal(page.isListed(), false);
+});
+
+test("a refused list whose next reading gets no answer is soon read again", async (t) => {
+  const waits = t.mock.method(globalThis, "setTimeout");
+  const answers = [async () => ({ tasks: [held] }), async () => { throw refusal; }, async () => { throw new TypeError("fetch failed"); }];
+  const page = await opened(t, { listClaimedTasks: async () => await answers.shift()!(), freeTask: async () => assert.fail("nobody confirmed") });
+  await page.refresh();
+  waits.mock.resetCalls();
+  await page.refresh();
+  assert.ok(waits.mock.calls.some(({ arguments: [, ms] }) => ms === 5_000));
+});
+
+test("a refused freeing tells its reason once, although the list is refused with it", async (t) => {
+  let isOperator = true;
+  const page = await opened(t, {
+    listClaimedTasks: async () => {
+      if (!isOperator) throw refusal;
+      return { tasks: [held] };
+    },
+    freeTask: async () => {
+      isOperator = false;
+      throw refusal;
+    },
+  });
+  await page.ask();
+  await page.confirm();
+  assert.equal(page.isListed(), false);
+  assert.deepEqual(page.alerts(), [refusal.message]);
 });
 
 test("a second try after a lost answer is the same action, and the claim after it gets one of its own", async (t) => {
@@ -209,12 +268,18 @@ function markup(snapshot: object): string {
   }) }));
 }
 
-async function loadPart<Part>(file: string): Promise<Part> {
+async function loadPart<Part>(...files: readonly string[]): Promise<Part> {
+  const entry = "virtual:part";
   const built = await build({
     configFile: false, logLevel: "silent",
+    plugins: [{
+      name: "part",
+      resolveId: (id) => id === entry ? id : null,
+      load: (id) => id === entry ? files.map((file) => `export * from ${JSON.stringify(fileURLToPath(new URL(`../src/${file}`, import.meta.url)))};`).join("\n") : null,
+    }],
     build: {
-      minify: false, ssr: fileURLToPath(new URL(`../src/${file}`, import.meta.url)), target: "esnext", write: false,
-      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+      minify: false, ssr: true, target: "esnext", write: false,
+      rollupOptions: { input: entry, external: (id) => dependencies.includes(id as typeof dependencies[number]) },
     },
   });
   if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected claimed tasks build result.");

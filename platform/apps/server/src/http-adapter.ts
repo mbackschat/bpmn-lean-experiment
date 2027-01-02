@@ -110,35 +110,35 @@ export function createPlatformHttpServerFromValidatedOrigin(
       unanswered,
       incoming,
       outgoing,
-      isRead(incoming.method) ? server.signalOfRead(outgoing) : null,
+      server.signalOf(outgoing),
     );
   });
   return server;
 }
 
-/** Tells each read when nobody waits for its answer any more, and when the server stops, which waits for the requests under way. */
+/** Tells each request when nobody waits for its answer any more, and when the server stops, which waits for the requests under way. */
 class PlatformHttpServer extends Server {
-  readonly #reads = new Set<AbortController>();
+  readonly #underWay = new Set<AbortController>();
   #stopping = false;
 
   override close(closed?: (error?: Error) => void): this {
     this.#stopping = true;
-    for (const read of this.#reads) read.abort();
+    for (const request of this.#underWay) request.abort();
     return super.close(closed);
   }
 
-  signalOfRead(outgoing: ServerResponse): AbortSignal {
-    const read = new AbortController();
+  signalOf(outgoing: ServerResponse): AbortSignal {
+    const request = new AbortController();
     if (this.#stopping) {
-      read.abort();
-      return read.signal;
+      request.abort();
+      return request.signal;
     }
-    this.#reads.add(read);
+    this.#underWay.add(request);
     outgoing.once("close", () => {
-      this.#reads.delete(read);
-      read.abort();
+      this.#underWay.delete(request);
+      request.abort();
     });
-    return read.signal;
+    return request.signal;
   }
 }
 
@@ -156,8 +156,9 @@ async function serveIncomingRequest(
   unansweredReply: UnansweredReply,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
-  signal: AbortSignal | null,
+  over: AbortSignal,
 ): Promise<void> {
+  const signal = isRead(incoming.method) ? over : null;
   // Read from the raw message: the Fetch request may be the thing that failed to exist.
   const report = (error: unknown): void => {
     if (isRequestBrokenOff(error) || isReadGivenUp(error, signal)) return;
@@ -174,7 +175,7 @@ async function serveIncomingRequest(
     const url = requestUrl(publicOrigin, incoming.url ?? "/");
     if (url === null || incoming.method === "TRACE") {
       reportUnreadable(new DiagnosedFailure(url === null ? FailureDiagnosis.RequestAddressUnreadable : FailureDiagnosis.RequestMethodUnsupported));
-      await writeFetchResponse(incoming.method ?? "GET", unreadableResponse(url === null), outgoing);
+      await writeFetchResponse(incoming, unreadableResponse(url === null), outgoing, over);
       return;
     }
     body = isRead(incoming.method) ? null : requestBody(incoming);
@@ -182,7 +183,7 @@ async function serveIncomingRequest(
     const response = await answerWithin(answerLimitMs, incoming, answerOf(openRoutes, personal, request, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     body?.discard();
-    await writeFetchResponse(request.method, response, outgoing);
+    await writeFetchResponse(incoming, response, outgoing, over);
   } catch (error: unknown) {
     body?.discard();
     report(error);
@@ -199,7 +200,7 @@ async function serveIncomingRequest(
       isUnanswered(error) ? "The request got no answer in time. It may still take effect." : "Internal server error.",
     );
     try {
-      await writeFetchResponse(incoming.method ?? "GET", response, outgoing);
+      await writeFetchResponse(incoming, response, outgoing, over);
     } catch {
       if (!outgoing.destroyed) {
         outgoing.destroy();
@@ -389,15 +390,19 @@ async function dispatch(
 }
 
 async function writeFetchResponse(
-  requestMethod: string,
+  incoming: IncomingMessage,
   response: Response,
   outgoing: ServerResponse,
+  over: AbortSignal,
 ): Promise<void> {
   if (outgoing.destroyed) {
     // The client hung up before.
     await response.body?.cancel();
     return;
   }
+  // A read has no body, and its answer can be too long to be held here.
+  const isEarly = !outgoing.shouldKeepAlive && !incoming.complete && !isRead(incoming.method);
+  const early = isEarly ? new Uint8Array(await response.arrayBuffer()) : null;
   outgoing.statusCode = response.status;
   // An answer shows what one person may see, and a cache would give it to the next one. Only the files of the web build, the same for all, say otherwise.
   outgoing.setHeader("cache-control", "no-store");
@@ -410,9 +415,13 @@ async function writeFetchResponse(
   if (cookies.length > 0) {
     outgoing.setHeader("set-cookie", cookies);
   }
+  if (early !== null) {
+    await writeEarly(incoming, early, outgoing, over);
+    return;
+  }
   outgoing.flushHeaders();
 
-  if (requestMethod === "HEAD") {
+  if (incoming.method === "HEAD") {
     await response.body?.cancel();
     outgoing.end();
     return;
@@ -426,6 +435,20 @@ async function writeFetchResponse(
   } catch (error: unknown) {
     if (!isHangUp(error)) throw error;
   }
+}
+
+/**
+ * Writes the whole `answer` to a request that still comes in on a connection that is not kept, and closes only once the rest was taken,
+ * its client is gone or the server stops. Node closes such a connection as soon as the answer ends, and a client that still sends then
+ * can lose it. The answer tells its length, since a web server in front may send nothing more once it has the head: each side would wait
+ * for the end of the other.
+ */
+async function writeEarly(incoming: IncomingMessage, answer: Uint8Array, outgoing: ServerResponse, over: AbortSignal): Promise<void> {
+  outgoing.setHeader("content-length", answer.byteLength);
+  outgoing.flushHeaders();
+  outgoing.write(answer);
+  await new Promise<void>((resolve) => { finished(incoming.resume(), { writable: false, signal: over }, () => { resolve(); }); });
+  outgoing.end();
 }
 
 /** Whether the client hung up within the answer. A body that fails has an error of its own. */
