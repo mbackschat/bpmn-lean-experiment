@@ -138,6 +138,15 @@ if (baseUrl === undefined) {
     assert.deepEqual(await numbers(), { revision: 1, due: 8, dueSoon: 14, ...kept });
   });
 
+  test("a version without a record of its days lets no instance go, whatever the default is", async () => {
+    await keep("Order", 2, "none");
+    await store("Order", 1, 3, 9_000);
+    await store("Order", 2, 1, 9_000);
+    assert.equal((await new HistoryDeletionService({ repository, canBeTurnedOn: false }).change("anna", 1, { isOn: false, defaultDays: 0 })).kind, "changed");
+    await turn();
+    assert.deepEqual(await numbers(), { revision: 1, due: 1, dueSoon: 0, notUnderstood: { instances: 0, versions: [] }, notRead: 3, notWhole: 0 });
+  });
+
   test("the numbers are made anew after ten minutes, and where the clock was set back", async () => {
     await turn();
     for (const [by, expected] of [[-590_000, false], [-610_000, true], [60_000, true]] as const) {

@@ -137,6 +137,9 @@ const endedSql = (of: string, range = ""): string => `(
  * All numbers of a count. The versions are found by one step through the index from each to the next, whatever the number of their instances, and
  * no number reads more entries than it can tell. The instances that are open, and those within their days, are not read. Each part asks for the
  * order of that index, or PostgreSQL could take another one, which holds the open instances too.
+ *
+ * A version without a record of its days is joined only to be told as one that was not read. Whatever deletes joins the record inward: taken
+ * for a version without days it could lose its instances to the default.
  */
 export const historyDeletionCountSql = `
   WITH RECURSIVE ended_version AS (
