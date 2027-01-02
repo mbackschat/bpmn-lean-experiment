@@ -70,7 +70,8 @@ export type InstanceToClear = Readonly<{ key: string; isBegun: boolean; /** Whet
 export type PickedToClear = Readonly<{ begun: readonly InstanceToClear[]; whole: readonly InstanceToClear[]; behindMs: number }>;
 
 /**
- * Picks up to `limit` instances of which some data went, and as many whose data is whole, those decided on first at the front. While the deletion is
+ * Picks up to `limit` instances of which some data went, and as many whose data is whole, those decided on first at the front and those of one time by
+ * their keys. The index has no key, so which of one time the limit takes is open: each of the others is picked as soon as those before it are gone. While the deletion is
  * on, the latter are those whose hour is over, and one decided on in a time to come is from before the clock was put back. While it is off
  * they are all those that are to come back, and none of the former. `only` is the one instance to look at, where there is one, and else those of `except`
  * are passed over.
@@ -101,8 +102,8 @@ export async function pickInstancesToClear(
   // The one instance is found by its key, and nothing but all the others would come in order.
   const { rows } = only === null ? await inOrderOfIndex(session, query) : await session.query(query);
   const found = rows.map(({ key, is_begun: isBegun, is_due: isDue, behind_ms: behindMs }) => ({ key: key as string, isBegun: isBegun === true, isDue: isDue === true, behindMs: Number(behindMs) }));
-  // Each part came from the index in order, and PostgreSQL may have mixed them when it joined the days.
-  found.sort((one, other) => other.behindMs - one.behindMs);
+  // Each part came from the index in order, and PostgreSQL may have mixed them when it joined the days. Those of one decision have the same time.
+  found.sort((one, other) => other.behindMs - one.behindMs || (one.key < other.key ? -1 : 1));
   const whole = found.filter(({ isBegun }) => !isBegun).slice(0, limit);
   return { begun: found.filter(({ isBegun }) => isBegun), whole, behindMs: whole.reduce((longest, { behindMs }) => Math.max(longest, behindMs), 0) };
 }

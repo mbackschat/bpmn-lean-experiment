@@ -96,11 +96,12 @@ test("an instance is marked in all three records or in none, one that cannot go 
   assert.equal(sent.length, 15, "whatever the number of instances");
 });
 
-test("of the instances that are partly cleared, the one that was decided on first has a fifth of each transaction for itself, however many others there are and in whatever order PostgreSQL tells them", async () => {
+test("of the instances that are partly cleared, always the same one of those decided on together has a fifth of each transaction for itself, however many others there are and in whatever order PostgreSQL tells them", async () => {
   for (const [others, each] of [[2, 1_000 / 2], [11, Math.floor(5_000 / 11)]] as const) {
     const [first, ...rest] = Array.from({ length: others + 1 }, (_, index) => `begun-${String(index)}`);
-    const { session, sent } = answering(isOn, [/AS is_begun/u, [...rest, first!].map((name) => ({ key: key(name), is_begun: true, is_due: true, behind_ms: name === first ? "1000" : "0" }))]);
+    const { session, sent } = answering(isOn, [/AS is_begun/u, [...rest, first!].map((name) => ({ key: key(name), is_begun: true, is_due: true, behind_ms: "0" }))]);
     await clearDeletions(session, { only: null, onPicked: () => undefined, retentionMs: null });
+    rest.sort();
     const shares = sent.filter(({ text }) => text.includes("DELETE FROM bpmn_platform.operate_flow_node_occurrences WHERE")).map(({ values }) => [names(values?.[0]), values?.[1]]);
     assert.deepEqual(shares, [[[first], 1_000], [rest, each]]);
   }

@@ -280,9 +280,9 @@ if (baseUrl === undefined) {
     await many(30);
     await decide();
     await hourLater();
-    // The first ones of the order are those that were stored last.
-    await ask("UPDATE bpmn_platform.operate_process_instances SET clearing_began = true, deleted_at_epoch_ms = deleted_at_epoch_ms - ordinal");
-    const expected = (await ask("SELECT encode(process_instance_id, 'hex') AS key FROM bpmn_platform.operate_process_instances ORDER BY deleted_at_epoch_ms")).map(({ key }) => key);
+    // The first ones of the order are those that were stored last, and ten each have the same time, as those of one decision have.
+    await ask("UPDATE bpmn_platform.operate_process_instances SET clearing_began = true, deleted_at_epoch_ms = deleted_at_epoch_ms - ordinal / 10");
+    const expected = (await ask("SELECT encode(process_instance_id, 'hex') AS key FROM bpmn_platform.operate_process_instances ORDER BY deleted_at_epoch_ms, process_instance_id")).map(({ key }) => key);
     for (const settings of ["", "SET LOCAL enable_nestloop = off; SET LOCAL enable_mergejoin = off", "SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off"]) {
       const picked = await runtime.transaction(async (session) => {
         if (settings !== "") await session.query({ text: settings });
