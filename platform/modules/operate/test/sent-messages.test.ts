@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { FinalMessageResult, MessageResult, SendMessageRequest } from "@bpmn-lean/platform-contracts";
-import { SentMessageRecovery, SentMessageService, SqliteSentMessageRepository, openAskedAtOnce } from "@bpmn-lean/platform-operate";
+import { SentMessageRecovery, SentMessageService, SqliteSentMessageRepository, openAskedInOneStep } from "@bpmn-lean/platform-operate";
 import type { MessageSender } from "@bpmn-lean/platform-operate";
 
 const second = 1_000;
@@ -259,7 +259,7 @@ test("a question that fails each time takes no other Message its turn", async (c
   const { at, engine, server } = platform(context);
   const { service, settle } = server();
   engine.send = async () => answered(undecided);
-  for (let number = 0; number < openAskedAtOnce + 1; number += 1) await service.send(`m${String(number)}`, waits);
+  for (let number = 0; number < openAskedInOneStep + 1; number += 1) await service.send(`m${String(number)}`, waits);
   const unreadable = new Error("the answer cannot be read");
   engine.settled = async (commandId) => {
     await new Promise((resolve) => setImmediate(resolve));
@@ -268,10 +268,10 @@ test("a question that fails each time takes no other Message its turn", async (c
   };
   at.now += 2 * day;
   const { again, failure } = await settle();
-  assert.deepEqual([again, failure?.error, engine.asked.length], [true, unreadable, openAskedAtOnce]);
+  assert.deepEqual([again, failure?.error, engine.asked.length], [true, unreadable, openAskedInOneStep]);
   assert.equal(engine.retentionAsked, 0);
   await settle();
-  const open = await Promise.all(Array.from({ length: openAskedAtOnce + 1 }, async (_, number) => (await service.find(`m${String(number)}`))?.result.kind === "undecided"));
+  const open = await Promise.all(Array.from({ length: openAskedInOneStep + 1 }, async (_, number) => (await service.find(`m${String(number)}`))?.result.kind === "undecided"));
   assert.deepEqual(open.flatMap((isOpen, number) => isOpen ? [number] : []), [0, 1, 2, 3]);
   engine.settled = async () => null;
   await service.send("m51", waits);
@@ -286,17 +286,17 @@ test("one step of the recovery asks for so many at most, and while the engine do
   const { at, engine, server } = platform(context);
   const { service, settle } = server();
   engine.send = async () => answered(undecided);
-  for (let number = 0; number < openAskedAtOnce + 10; number += 1) await service.send(`m${String(number)}`, waits);
+  for (let number = 0; number < openAskedInOneStep + 10; number += 1) await service.send(`m${String(number)}`, waits);
   at.now += 31 * second;
   assert.equal((await settle()).again, true);
-  assert.equal(engine.asked.length, openAskedAtOnce);
+  assert.equal(engine.asked.length, openAskedInOneStep);
   assert.equal((await settle()).again, false);
-  assert.equal(engine.asked.length, openAskedAtOnce + 10, "the others come next, and none twice");
+  assert.equal(engine.asked.length, openAskedInOneStep + 10, "the others come next, and none twice");
   at.now += hour;
   engine.asked.length = 0;
   const silence = new Error("Temporal does not answer");
   engine.settled = async () => { await new Promise((resolve) => setImmediate(resolve)); throw silence; };
-  for (let number = 0; number < openAskedAtOnce; number += 1) await service.send(`later${String(number)}`, waits);
+  for (let number = 0; number < openAskedInOneStep; number += 1) await service.send(`later${String(number)}`, waits);
   at.now += 31 * second;
   const { again, failure } = await settle();
   assert.deepEqual([again, failure?.error], [false, silence]);

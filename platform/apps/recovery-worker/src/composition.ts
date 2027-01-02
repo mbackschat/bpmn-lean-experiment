@@ -51,12 +51,15 @@ import {
   InstanceSearchService,
   EngineRetention,
   SentMessageRecovery,
+  SentSignalRecovery,
+  stepOfEveryKind,
   takingUp,
   enginePopulationLines,
   PostgresqlEnginePopulationRepository,
   PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
   PostgresqlSentMessageRepository,
+  PostgresqlSentSignalRepository,
   PostgresqlInstanceHistory,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
@@ -343,9 +346,11 @@ function createDomainRecoveryBindings(
     reportDamaged: (failure) => reportFailure(RecoveryWorkerFamily.OperateInstanceSearch, failure),
     takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
-  const sentMessages = new SentMessageRecovery({
-    repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention: new EngineRetention(engine.processOperations),
-  });
+  const retention = new EngineRetention(engine.processOperations);
+  const sentCommands = [
+    new SentMessageRecovery({ repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention }),
+    new SentSignalRecovery({ repository: new PostgresqlSentSignalRepository(database), sender: engine.signals, retention }),
+  ];
   const instanceLook = new InstanceLookService({
     repository: new PostgresqlInstanceLookRepository(database),
     ...listRequests.look,
@@ -542,7 +547,7 @@ function createDomainRecoveryBindings(
         OperatePostgresqlRecoveryFamily.SentMessages,
         config.candidateLimit,
       ),
-      handle: async (_lease, context) => await handleStepOfMany(sentMessages, context),
+      handle: async (_lease, context) => await handleStepOfMany({ step: async (deadlineEpochMs) => await stepOfEveryKind(sentCommands, deadlineEpochMs) }, context),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
-import type { SentMessageRepository, SentMessageToStore } from "@bpmn-lean/platform-operate";
+import { SentMessageRecovery, openAskedInOneStep } from "@bpmn-lean/platform-operate";
+import type { SentMessageRepository, SentMessageToStore, SentSignalRepository } from "@bpmn-lean/platform-operate";
 
 export const second = 1_000;
 export const hour = 3_600 * second;
@@ -75,9 +76,45 @@ export async function exerciseTurns({ repository, age, turnIn }: SentMessageStor
   near(await turnIn("new"), 30 * second);
 }
 
+/**
+ * Each Message is asked for within three steps although the engine never answers for five of them and fails for five others, wherever in the order
+ * those ten stand. All are so old that they have their turns an hour apart, at which a turn that was taken and not used would meet the same ten
+ * before it again. A step ends early only once it has met five of the ten, so there are two such steps at most.
+ */
+export async function exerciseTurnsBesideBadOnes({ repository, age }: SentMessageStore): Promise<void> {
+  const silent = Array.from({ length: 5 }, (_, number) => `silent ${String(number)}`);
+  const failing = Array.from({ length: 5 }, (_, number) => `failing ${String(number)}`);
+  for (const before of [0, 20]) {
+    const good = Array.from({ length: openAskedInOneStep - 10 }, (_, number) => `good ${String(before)} ${String(number)}`);
+    const ids = [...good.slice(0, before), ...silent, ...failing, ...good.slice(before)];
+    for (const id of ids) await repository.take(message(id));
+    for (const id of ids) await age(id, 2 * hour);
+    const unasked = new Set(ids);
+    let steps = 0;
+    while (unasked.size > 0 && steps < 24) {
+      const halfMs = 1_500;
+      const begun = Date.now();
+      await new SentMessageRecovery({
+        repository,
+        sender: { settled: async (id) => {
+          unasked.delete(id);
+          await new Promise((resolve) => { setTimeout(resolve, silent.includes(id) ? Math.max(0, begun + halfMs + 50 - Date.now()) : 0); });
+          if (failing.includes(id)) throw new Error("the answer cannot be read");
+          return silent.includes(id) ? null : { kind: "answered", result: nobody };
+        } },
+        retention: { read: async () => ({ retentionMs: 72 * hour, failure: null }) },
+      }).step(begun + 2 * halfMs);
+      steps += 1;
+      for (const id of ids) await age(id, hour);
+    }
+    assert.deepEqual([[...unasked], steps <= 3], [[], true], `after ${String(steps)} steps, with ${String(before)} before the ten`);
+    for (const id of ids) await repository.withdraw(id, "ab".repeat(32));
+  }
+}
+
 /** The Messages sent last come first, in pages that neither repeat nor miss one while others are sent, and a row that cannot be read hides no other. */
 export async function exerciseNewest({ repository, age, damage }: SentMessageStore): Promise<void> {
-  assert.deepEqual(await repository.newest(2, null), { messages: [], next: null });
+  assert.deepEqual(await repository.newest(2, null), { sent: [], next: null });
   const agesInSeconds = [["at once/\u{1F4B6}", 50], ["at once/a", 50], ["at once/b", 50], ["at once/c", 50], ["older", 100], ["oldest", 200]] as const;
   for (const [id, seconds] of agesInSeconds) {
     await repository.take(message(id, { businessKey: id === "older" ? null : "4711" }));
@@ -88,20 +125,20 @@ export async function exerciseNewest({ repository, age, damage }: SentMessageSto
   await damage("at once/b");
   const first = await repository.newest(4, null);
   // Those of one moment stand in the order of their identifiers, whatever the store; in PostgreSQL they were taken one after the other.
-  assert.equal(first.messages.length, 4);
-  assert.equal(first.messages.filter((each) => each === null).length, 1, "the damaged one is counted and not told");
-  assert.deepEqual(first.messages.flatMap((each) => each === null ? [] : [each.commandId]).sort(), ["at once/a", "at once/c", "at once/\u{1F4B6}"]);
+  assert.equal(first.sent.length, 4);
+  assert.equal(first.sent.filter((each) => each === null).length, 1, "the damaged one is counted and not told");
+  assert.deepEqual(first.sent.flatMap((each) => each === null ? [] : [each.commandId]).sort(), ["at once/a", "at once/c", "at once/\u{1F4B6}"]);
   await repository.take(message("sent while somebody reads"));
-  const { messages, next } = await repository.newest(4, first.next);
-  assert.deepEqual(messages.map((each) => each === null ? null : [each.commandId, each.actorId, each.name, each.receivers, each.businessKey, each.result]), [
+  const { sent, next } = await repository.newest(4, first.next);
+  assert.deepEqual(sent.map((each) => each === null ? null : [each.commandId, each.actorId, each.name, each.receivers, each.businessKey, each.result]), [
     ["older", "shop\u0000", "payment received \u{1F4B6}", "waitingOrStart", null, delivered],
     ["oldest", "shop\u0000", "payment received \u{1F4B6}", "waitingOrStart", "4711", null],
   ]);
   assert.equal(next, null);
-  assert.equal((await repository.newest(1, null)).messages[0]?.commandId, "sent while somebody reads");
+  assert.equal((await repository.newest(1, null)).sent[0]?.commandId, "sent while somebody reads");
   const single: string[] = [];
   for (let page = await repository.newest(1, null); ; page = await repository.newest(1, page.next)) {
-    single.push(...page.messages.map((each) => each?.commandId ?? "damaged"));
+    single.push(...page.sent.map((each) => each?.commandId ?? "damaged"));
     if (page.next === null) break;
   }
   assert.deepEqual([single.length, new Set(single).size], [7, 7], "each once, one page each");
@@ -128,4 +165,27 @@ export async function exerciseDamage({ repository, damage }: SentMessageStore): 
   await assert.rejects(repository.find("damaged"));
   await assert.rejects(repository.take(message("damaged")));
   assert.equal((await repository.take(message("whole"))).result, null);
+}
+
+/** A Signal is kept in the same table and is none of the Messages, whichever statement asks. */
+export async function exerciseKinds({ repository, age }: SentMessageStore, signals: SentSignalRepository): Promise<void> {
+  const reached = { kind: "broadcast", delivered: 2, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 1 } as const;
+  const { businessKey, processInstanceId, receivers, ...both } = message("both", { valueNames: { variables: ["percent"] } });
+  assert.deepEqual([businessKey, processInstanceId, receivers], ["", null, "waitingOrStart"]);
+  const signal = { ...both, actorId: "prices", businessKey: null, processInstanceId: null, receivers: null };
+  await repository.take(message("both"));
+  assert.equal(await signals.find("both"), null);
+  const taken = await signals.take(signal);
+  assert.deepEqual([taken.actorId, taken.receivers, taken.result], ["prices", null, null]);
+  await age("both", 100 * second);
+  assert.deepEqual((await signals.takeDue(10)).map(({ commandId }) => commandId), ["both"]);
+  assert.deepEqual((await repository.takeDue(10)).map(({ commandId }) => commandId), ["both"], "the Message keeps its own turn");
+  assert.deepEqual(await signals.answer("both", "ab".repeat(32), reached), reached);
+  assert.equal((await repository.find("both"))?.result, null);
+  await signals.withdraw("both", "ab".repeat(32));
+  await repository.withdraw("both", "ab".repeat(32));
+  assert.deepEqual([await repository.find("both"), (await signals.find("both"))?.result], [null, reached]);
+  await repository.take(message("a Message alone"));
+  assert.deepEqual((await signals.newest(10, null)).sent.map((each) => each?.commandId), ["both"]);
+  assert.deepEqual((await repository.newest(10, null)).sent.map((each) => each?.commandId), ["a Message alone"]);
 }

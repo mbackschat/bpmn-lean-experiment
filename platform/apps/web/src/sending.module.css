@@ -150,3 +150,26 @@
     align-items: start;
   }
 }
+
+.failed {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  margin: 0;
+  padding-left: var(--ui-space-5);
+}
+
+.failed > li {
+  min-width: 0;
+}
+
+.choice {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+  margin-bottom: var(--ui-space-6);
+}
+
+.choice p {
+  margin: 0;
+}

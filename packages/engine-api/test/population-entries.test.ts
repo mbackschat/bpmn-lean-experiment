@@ -15,6 +15,7 @@ import {
   EnginePopulationResolutionKind,
   EnginePopulationResultStatus,
   broadcastEngineSignal,
+  engineSignalContentSha256,
   compileBpmnDefinition,
   engineDefinitionNotDeployedCode,
   engineProcessLocatorForCanonicalProcess,
@@ -159,6 +160,18 @@ test("a repeat reaches nobody again; other content or another kind of command un
   assert.deepEqual(await evaluateEngineStartConditions(evaluation(host, { commandId: "broadcast-1" })), conflict);
   assert.deepEqual(told(await broadcastEngineSignal(shiftClosed(host, { commandId: "broadcast-2" }))),
     ["delivered later/CatchShiftClosed", "started 2/StartShiftClosed"]);
+});
+
+test("the digest of a broadcast reads back its own answer, and no other content's", async () => {
+  const host = await hosting(till);
+  await start(host, till, "a-waits");
+  const { host: _, ...broadcast } = shiftClosed(host, { variables: [{ name: "amount", value: integer(1) }] });
+  await broadcastEngineSignal({ host, ...broadcast });
+  const observed = async (over: Partial<typeof broadcast>) =>
+    (await observeEnginePopulationResult({ host, commandId: "broadcast-1", contentSha256: engineSignalContentSha256({ ...broadcast, ...over }) })).status;
+  assert.equal(await observed({}), EnginePopulationResultStatus.Settled);
+  assert.equal(await observed({ variables: [] }), EnginePopulationResultStatus.OtherContent);
+  assert.equal(await observed({ signal: { kind: "name", name: "shift-opened" } }), EnginePopulationResultStatus.OtherContent);
 });
 
 test("a Signal nobody waits for is answered without entries, and one without a name is no request", async () => {

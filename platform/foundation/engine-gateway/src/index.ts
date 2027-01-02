@@ -78,6 +78,7 @@ import {
 import { BpmnProcessReadingGateway } from "./process-reading-gateway.js";
 import { BpmnProcessWorkGateway, type RefusedCompletion } from "./process-work-gateway.js";
 import { BpmnMessageGateway } from "./message-gateway.js";
+import { BpmnSignalGateway } from "./signal-gateway.js";
 import { BpmnTimerStartGateway } from "./timer-start-gateway.js";
 import { BpmnDefinitionUserTaskGateway, definitionUserTask, type DefinitionUserTask } from "./user-task-gateway.js";
 
@@ -517,6 +518,7 @@ export class BpmnEngineGatewayRuntime {
   readonly scheduleHost: BpmnDefinitionScheduleGateway;
   readonly timerStarts: BpmnTimerStartGateway;
   readonly messages: BpmnMessageGateway;
+  readonly signals: BpmnSignalGateway;
   readonly messageStartHost: BpmnDefinitionMessageStartGateway;
   readonly correlatedMessageHost: BpmnDefinitionCorrelatedMessageGateway;
   readonly userTasks: BpmnDefinitionUserTaskGateway;
@@ -547,6 +549,7 @@ export class BpmnEngineGatewayRuntime {
     this.scheduleHost = new BpmnDefinitionScheduleGateway(context);
     this.timerStarts = new BpmnTimerStartGateway(host);
     this.messages = new BpmnMessageGateway(host);
+    this.signals = new BpmnSignalGateway(host);
     this.messageStartHost = new BpmnDefinitionMessageStartGateway(context);
     this.correlatedMessageHost = new BpmnDefinitionCorrelatedMessageGateway(context);
     this.userTasks = new BpmnDefinitionUserTaskGateway(context);
@@ -632,6 +635,7 @@ export {
   type DefinitionTimerOrder,
 } from "./timer-start-gateway.js";
 export { BpmnMessageGateway, messageCommandId, type MessageHost, type MessageSending } from "./message-gateway.js";
+export { BpmnSignalGateway } from "./signal-gateway.js";
 export { engineRefusalReason } from "./refusal-reason.js";
 export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-lean/engine-api";
 export {

@@ -155,7 +155,7 @@ test("a Signal that left somebody out tells how many it reached, who waits still
   const cut = { at: "2026-12-01T00:00:00.000Z", instance, reached: 1_000 };
   const html = render(CutSignalsSection, saying({ cutSignals: [cut, { ...cut, instance: null }] }));
   for (const text of ["reaches about 1,000 waiting instances at most", "together with the Signals that those send in turn", "How many is not known", "A waiting instance that was left out still waits", "a Process that the Signal starts may not have begun", "start it yourself",
-    "These pages cannot send a Signal", "only where all its steps may happen twice", "then begins once more as well", "1,000, and left others out", "Only the newest are kept, eight at most", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
+    "The operations group can send the Signal again under Messages and Signals", "reaches everybody who waits by then, about 1,000 at most again", "begins once more as well", "carries no values of the instance", "1,000, and left others out", "Only the newest are kept, eight at most", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
   for (const quiet of [null, "unknown" as const, saying({}), saying({ cutSignals: [{ ...cut, at: "2026-11-30T00:00:00.000Z" }] })]) assert.equal(render(CutSignalsSection, quiet), "");
 });
 
@@ -169,8 +169,8 @@ test("a Signal whose receiver failed tells what it was for, why, how often, and 
   const told = (...lines: Ingress["failedSignals"]) => render(FailedSignalsSection, saying({ failedSignals: lines }), () => undefined);
   const both = told(failed({ count: 1_200 }), failed({ receiver: beginning, process: shipping(2), elementId: "Begin" }));
   for (const text of ["was told nothing and went on", "names the last of them", "Only the newest causes are kept, eight at most", "1,200 times since", "was left waiting at <code>Paid</code>",
-    "<code>Shipping</code> version 2 was not started at <code>Begin</code>", "every instance of the same version that waits at the same step may be one of the others", "reaches those who wait for it, about 1,000 at most", "reads data that is not there", "Open Process instance order-1", "Open Process instance invoice-7",
-    "Nothing sends the Signal again, and these pages cannot", "only where all its steps may happen twice"]) assert.ok(both.includes(text), text);
+    "<code>Shipping</code> version 2 was not started at <code>Begin</code>", "every instance of the same version that waits at the same step may be one of the others", "reaches everybody who waits by then, about 1,000 at most again", "reads data that is not there", "Open Process instance order-1", "Open Process instance invoice-7",
+    "Nothing sends the Signal again by itself", "The operations group can send the Signal again under Messages and Signals", "carries no values of the instance"]) assert.ok(both.includes(text), text);
   const [waits, begins] = [/These pages cannot change its data.*complete that task first.*Cancel Process on its page/u, /deploy a corrected version, so that the next Signal starts it.*start it yourself/u];
   assert.match(told(failed()), waits);
   assert.doesNotMatch(told(failed()), begins);
@@ -234,7 +234,7 @@ test("an instance that did not answer is told as one that may have missed the Si
   const html = render(FailedSignalsSection, saying({ failedSignals: [line({ count: 3 })] }), () => undefined);
   for (const text of ["Open Process instance order-1", "did not answer and may have missed it", "nobody knows whether it waited for it", "for at least ten minutes, longer if there are many", "it waits for only two attempts, as long as no more instances are silent than it gave up before", "only waited to be rebuilt in another engine Worker",
     "An instance with nothing wrong can be among them", "broken instances beside it took the time", "counts how often an instance was left out", "names the last one alone", "these pages cannot tell the others", "The log of the engine Worker names them, ten at most each time some are left out", "it needs the Signal once more", "3 times since", "The instance did not answer the engine in time",
-    "Nothing sends the Signal again", "a Process that it starts begins once more as well"]) assert.ok(html.includes(text), text);
+    "Nothing sends the Signal again", "a Process that it starts, or a step that reacts to it each time, begins once more as well"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /was left waiting|was not started|These pages cannot change its data|The version named here/u);
   assert.ok(render(FailedSignalsSection, saying({ failedSignals: [line({ receiver: { kind: "mayWait", instance: null } })] })).includes("An instance that the platform cannot name did not answer"));
   const note = renderToStaticMarkup(createElement(SignalFailureNotes, { view: saying({ failedSignals: [line()] }), processInstanceId: "order-1" })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");

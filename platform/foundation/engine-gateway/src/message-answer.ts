@@ -45,15 +45,21 @@ export type MessageAnswer =
   | (UnsettledMessage & Readonly<{ kind: "notTaken" | "notAccepted" }>);
 
 export function messageAnswer(published: EnginePopulationCommandAnswer): MessageAnswer {
-  switch (published.status) {
+  return published.status === EnginePopulationCommandStatus.Resolved
+    ? { kind: "settled", ordinal: published.result.ingressOrdinal, settled: settledMessage(published.result.resolution) } : unresolvedAnswer(published);
+}
+
+/** An answer without a result, which is the same for whatever was submitted. */
+export function unresolvedAnswer(
+  submitted: Exclude<EnginePopulationCommandAnswer, { status: EnginePopulationCommandStatus.Resolved }>,
+): Exclude<MessageAnswer, { kind: "settled" }> {
+  switch (submitted.status) {
     case EnginePopulationCommandStatus.IdentityConflict:
       return { kind: "identityConflict" };
     case EnginePopulationCommandStatus.Refused:
-      return { kind: "notAccepted", code: published.failure.code };
+      return { kind: "notAccepted", code: submitted.failure.code };
     case EnginePopulationCommandStatus.NotTaken:
-      return { kind: needsOperator(published.code) ? "notAccepted" : "notTaken", code: published.code };
-    case EnginePopulationCommandStatus.Resolved:
-      return { kind: "settled", ordinal: published.result.ingressOrdinal, settled: settledMessage(published.result.resolution) };
+      return { kind: needsOperator(submitted.code) ? "notAccepted" : "notTaken", code: submitted.code };
   }
 }
 

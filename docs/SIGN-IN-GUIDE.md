@@ -18,7 +18,7 @@ This works in [shared mode](../platform/apps/server/README.md#running-the-server
 
 - **Choose the name by which the platform knows a person,** and take one that never changes and is never given to somebody else, such as the login name. The claims of tasks and the action history keep it for good, and a model that [names a person](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) has to write it in the same way. It has 1 to 255 bytes in UTF-8 and no control character. Letter case counts: `Anna` and `anna` are two people, so the gateway has to send a name always in the same spelling, whatever somebody typed when they signed in. `demo-user` and `*` are refused.
 - **Send the groups as your models write them** in `camunda:candidateGroups`, letter case included. Send only those that the models and the platform need: the server refuses a request whose headers have more than 16 KB together.
-- **Choose the group of the operators.** [They alone](BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization) deploy models, plan starts for a date, send Messages to waiting instances, deal with incidents, and free a task whose holder is ill or has left.
+- **Choose the group of the operators.** [They alone](BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization) deploy models, plan starts for a date, send Messages to waiting instances and Signals to everybody, deal with incidents, and free a task whose holder is ill or has left.
 - **Know what everybody else may do.** Whoever can sign in reads all deployed models, sees the list of all process instances, without their business keys and without who started them, and starts every process. The platform has no finer rights yet, so let the gateway admit only people who may do that.
 
 ## 1. Set the platform up
@@ -69,7 +69,7 @@ The gateway has to do all of this. The names in the last column are for whoever 
 
 It may compress answers. Its own log should [leave out the query of an address](../platform/apps/server/README.md#what-a-proxy-may-log). If something watches the server, let it ask [`/readyz`](../platform/apps/server/README.md#who-watches-the-server) at the server itself and not through the gateway.
 
-**A program signs in at the gateway too,** under a name of its own. It then needs the operations group if it deploys, plans or sends Messages to waiting instances. With that group it can also do everything else that operators may, cancel instances and repair incidents included, so give it only to programs that need it. Without `Origin` and `Bpmn-Page-Person`, which only browsers and the page send, its requests are taken as they are.
+**A program signs in at the gateway too,** under a name of its own. It then needs the operations group if it deploys, plans or sends Messages to waiting instances or Signals to everybody. With that group it can also do everything else that operators may, cancel instances and repair incidents included, so give it only to programs that need it. Without `Origin` and `Bpmn-Page-Person`, which only browsers and the page send, its requests are taken as they are.
 
 ### An example for nginx
 
