@@ -119,7 +119,7 @@ export class DefinitionScheduleService {
   /**
    * What `work` brings the stored row to, for as long as the person waits; it goes on after that, since what is stored stays wanted. Where a call
    * of the engine gave no answer or failed otherwise, `tell` says what a row tells that has its outcome by now, and any other one is thrown as
-   * stored without an outcome, whatever the failure: it can still start or cancel an instance. Others may have cancelled it or taken it away
+   * stored without an outcome, whichever call failed: it can still take effect. Others may have cancelled it or taken it away
    * meanwhile, so it is told as it is stored then.
    */
   async #inTime<Told>(stored: DefinitionScheduleRecord, work: () => Promise<Told>, tell: (record: DefinitionScheduleRecord) => Told): Promise<Told> {
