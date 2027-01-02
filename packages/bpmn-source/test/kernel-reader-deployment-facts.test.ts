@@ -226,9 +226,8 @@ const withDays = (value: string): string => model(plain).replace(`<bpmn:process 
 
 test("a Process's days of history are a number, none or not understood, and no other answer passes for none", async () => {
   for (const [value, days] of [["P180D", 180], ["5", 5], ["+5", 5], ["007", 7], ["0", 0], ["-0", 0], ["P0D", 0], ["2147483647", 2147483647]] as const) {
-    const answer = await daysOf(withDays(value));
-    assert.deepEqual(answer, [{ kind: "days", days }, []], value);
-    assert.ok(Object.is((answer as [{ days: number }])[0].days, days), `${value} is no negative zero`);
+    // The strict comparison tells a negative zero from zero.
+    assert.deepEqual(await daysOf(withDays(value)), [{ kind: "days", days }, []], value);
   }
   assert.deepEqual(await daysOf(model(plain)), [{ kind: "none" }, []], "only an attribute that is not there is none");
   for (const text of ["P1Y", "", " 5", "-1", "P5d", "2147483648", "${days}"]) {
@@ -288,7 +287,8 @@ test("days under a name that the profile does not read are not understood, and l
   const programOf = async (xml: string): Promise<unknown> => {
     const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay, profile: "history-days", limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([]));
     assert.ok(read.kind === "read", JSON.stringify(read));
-    return { ...read.program, identity: { ...read.program.identity, sourceSha256: "" } };
+    const program = read.program as Readonly<{ identity: Readonly<Record<string, unknown>> }>;
+    return { ...program, identity: { ...program.identity, sourceSha256: "" } };
   };
   assert.deepEqual(await programOf(other(foreign)), await programOf(other("")), "what an overlay declares inert is neither in the program nor refused");
 });

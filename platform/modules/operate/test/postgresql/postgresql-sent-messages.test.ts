@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
-import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSource, PostgresqlSentMessageRepository } from "@bpmn-lean/platform-operate";
+import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSource, PostgresqlSentMessageRepository, PostgresqlSentSignalRepository } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { exerciseBounds, exerciseDamage, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, message } from "../support/sent-message-repository-contract.ts";
+import { exerciseBounds, exerciseDamage, exerciseKinds, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, exerciseTurnsBesideBadOnes, message } from "../support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "../support/sent-message-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 
@@ -36,11 +36,13 @@ if (baseUrl === undefined) {
 
   test("one identifier has one Message and one answer, the first", async () => { await exerciseOneAnswerEach(store); });
   test("the recovery gets what has no answer when its turn has come", async () => { await exerciseTurns(store); });
+  test("every Message is asked for within three steps, however the engine treats ten others", async () => { await exerciseTurnsBesideBadOnes(store); });
   test("a damaged row fails whoever asks for it alone", async () => { await exerciseDamage(store); });
   test("the Messages sent last come first, page by page", async () => { await exerciseNewest(store); });
+  test("a Signal is none of the Messages", async () => { await exerciseKinds(store, new PostgresqlSentSignalRepository(runtime)); });
   test("a text is stored up to what a request can carry, and none beyond", async () => { await exerciseBounds(store); });
 
-  test("the recovery Workers are told of open Messages once the turn of one has come, and of no answered one", async () => {
+  test("the recovery Workers are told of open Messages and Signals once the turn of one has come, and of no answered one", async () => {
     const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
     const listed = async () => (await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.SentMessages, 10)).map((key) => Buffer.from(key).toString());
     for (const id of ["open", "answered"]) await store.repository.take(message(id));
@@ -51,6 +53,12 @@ if (baseUrl === undefined) {
     await store.age("open", 60_000);
     assert.deepEqual(await listed(), ["messages"]);
     await store.repository.takeDue(1);
+    assert.deepEqual(await listed(), []);
+    const signals = new PostgresqlSentSignalRepository(runtime);
+    await signals.take({ ...message("a Signal"), businessKey: null, receivers: null });
+    await store.age("a Signal", 60_000);
+    assert.deepEqual(await listed(), ["messages"], "a Signal wakes them too");
+    await signals.takeDue(1);
     assert.deepEqual(await listed(), []);
   });
 
@@ -88,7 +96,7 @@ if (baseUrl === undefined) {
     assert.equal((await watched.takeDue(50)).length, 50);
     const sendings = asked.length;
     const page = await watched.newest(50, null);
-    assert.equal((await watched.newest(50, page.next)).messages.length, 50);
+    assert.equal((await watched.newest(50, page.next)).sent.length, 50);
     await watched.newest(50, { sentAtEpochMs: 1_700_000_000_000 + 50_000, commandId: "seeded 50000" });
     for (const [index, query] of asked.entries()) {
       const { rows } = await runtime.query<{ "QUERY PLAN": unknown }>({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });

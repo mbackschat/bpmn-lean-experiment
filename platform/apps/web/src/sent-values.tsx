@@ -1,12 +1,12 @@
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { useRef } from "react";
 
-import { entryKinds } from "./message-entries.ts";
-import type { EntryKind, ValueEntry } from "./message-entries.ts";
-import styles from "./messages-panel.module.css";
+import { entryKinds } from "./value-entries.ts";
+import type { EntryKind, ValueEntry } from "./value-entries.ts";
+import styles from "./sending.module.css";
 
 /** Named values that a person adds one by one, each with its kind, since a number and a text with the same digits are not the same value. */
-export function MessageValues({ title, help, add, entries, isDisabled, onChange }: Readonly<{
+export function SentValues({ title, help, add, entries, isDisabled, onChange }: Readonly<{
   title: string;
   help: string;
   /** What the button that adds one says, which no other button of the form may say. */

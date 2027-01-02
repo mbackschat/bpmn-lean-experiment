@@ -6,16 +6,18 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
-import { SqliteSentMessageRepository } from "@bpmn-lean/platform-operate";
+import { SqliteSentMessageRepository, SqliteSentSignalRepository } from "@bpmn-lean/platform-operate";
 
-import { exerciseBounds, exerciseDamage, exerciseNewest, exerciseOneAnswerEach, exerciseTurns } from "./support/sent-message-repository-contract.ts";
+import { exerciseBounds, exerciseDamage, exerciseKinds, exerciseNewest, exerciseOneAnswerEach, exerciseTurns, exerciseTurnsBesideBadOnes } from "./support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "./support/sent-message-repository-contract.ts";
 
 for (const [name, exercise] of [
   ["one identifier has one Message and one answer, the first", exerciseOneAnswerEach],
   ["the recovery gets what has no answer when its turn has come", exerciseTurns],
+  ["every Message is asked for within three steps, however the engine treats ten others", exerciseTurnsBesideBadOnes],
   ["a damaged row fails whoever asks for it alone", exerciseDamage],
   ["the Messages sent last come first, page by page", exerciseNewest],
+  ["a Signal is none of the Messages", exerciseKinds],
   ["a text is stored up to what a request can carry, and none beyond", exerciseBounds],
 ] as const) {
   test(name, async () => {
@@ -23,6 +25,7 @@ for (const [name, exercise] of [
     const databaseFile = join(directory, "operate.sqlite");
     const now = 1_000 * 86_400_000;
     const repository = new SqliteSentMessageRepository(databaseFile, () => now);
+    const signals = new SqliteSentSignalRepository(databaseFile, () => now);
     const ask = (sql: string, ...values: SQLInputValue[]) => {
       const database = new DatabaseSync(databaseFile);
       try { return database.prepare(sql).all(...values); } finally { database.close(); }
@@ -35,9 +38,10 @@ for (const [name, exercise] of [
       damage: async (id) => { ask("UPDATE sent_commands SET result_json = '{\"kind\":\"undecided\"}' WHERE command_id = ?", id); },
     };
     try {
-      await exercise(store);
+      await exercise(store, signals);
     } finally {
       repository.close();
+      signals.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

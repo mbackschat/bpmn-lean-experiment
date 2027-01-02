@@ -49,7 +49,7 @@ export { PopulationGoneError, PopulationStandsError, populationAbsentCode, popul
 export { actionFailedCode, chainGoneCode, instanceIdentityBoundCode, instanceIdentityInUseCode, startRefusalCodes } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
-export { configurationConflictCode, handOffsWaitingCode, historyBudgetCode, populationCapacity, queueFullCode } from "./population.js";
+export { configurationConflictCode, fanOutCapacityCode, handOffsWaitingCode, historyBudgetCode, populationCapacity, queueFullCode } from "./population.js";
 export {
   calledOvertakenCode, deploymentCapacityCode, deploymentContentCodes, deploymentKeysBoundCode, deploymentMessageStartsBoundCode, deploymentRequestConflictCode, messageStartNameBoundCode,
   messageStartSubscribersBoundCode, modelRefusal, processKeyBoundCode, registrationCapacityCode,

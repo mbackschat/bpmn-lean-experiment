@@ -1,0 +1,131 @@
+/** What becomes of a Signal sent by its name, each answer met by models or by the engine's own word, and what the platform says of it. */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+
+import { NotTakenError, PopulationStandsError, engineFanOutCutCodes } from "@bpmn-lean/engine-api";
+import { fanOutCutCodes } from "@bpmn-lean/platform-contracts";
+import type { SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
+import { BpmnEngineGateway, BpmnSignalGateway, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+
+import { limits, register, scenarioBytes, sha256, testHost } from "./support.ts";
+
+type Profile = Readonly<{ id: string; bpmn: Readonly<{ relationships: readonly string[] }> }>;
+const profileOf = async (id: string) => JSON.parse(await readFile(new URL(`../../../../profiles/${id}/profile.json`, import.meta.url), "utf8")) as Profile;
+const [cib, standard] = [await profileOf("cibseven-2.2.0"), await profileOf("bpmn-2.0.2")];
+const amount = { name: "amount", value: { kind: "integer", value: 7 } } as const;
+const own = (processInstanceId: string) => ({ processInstanceId, hostingProcessInstanceId: processInstanceId });
+
+const caller = new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
+  <process id="Caller" isExecutable="true"><startEvent id="Start"/><callActivity id="Call" calledElement="Process_ShiftCatchAudit"/><endEvent id="End"/>
+  <sequenceFlow id="a" sourceRef="Start" targetRef="Call"/><sequenceFlow id="b" sourceRef="Call" targetRef="End"/></process></definitions>`);
+
+const models = {
+  waits: [await scenarioBytes("open-rows/signal-broadcast-population/shift-awaiting.bpmn"), "Process_ShiftTill", cib],
+  fails: [await scenarioBytes("open-rows/signal-broadcast-population/failing-shift-catch.bpmn"), "Process_ShiftCatchAudit", cib],
+  starts: [await scenarioBytes("open-rows/signal-start-compositions/shift-signals.bpmn"), "Process_ShiftSignals", cib],
+  standardStarts: [await scenarioBytes("open-rows/signal-start-compositions/duplicate-signal-starts.bpmn"), "Process_DuplicateShift", standard],
+  calls: [caller, "Caller", cib],
+} as const;
+
+async function engineWith(...deployed: readonly (keyof typeof models)[]) {
+  const host = testHost();
+  const engine = new BpmnEngineGateway({ ...limits, host, profileRelations: (id) => [cib, standard].find((profile) => profile.id === id)?.bpmn.relationships ?? null });
+  const version = async (model: keyof typeof models) => {
+    const [bytes, expectedProcessId, profile] = models[model];
+    return { bytes, resources: [], sourceId: model, expectedSha256: await sha256(bytes), semanticProfile: profile.id, expectedProcessId, version: 1 };
+  };
+  for (const model of deployed) await register(engine, await version(model));
+  const start = async (model: keyof typeof models, processInstanceId: string) => {
+    const started = await engine.startDefinitionVersion({ ...await version(model), processInstanceId, initialVariables: [] });
+    assert.equal(started.status, DefinitionStartStatus.Started, JSON.stringify(started));
+  };
+  const failures: unknown[] = [];
+  const sending = (asked: typeof host) => async (commandId: string, request: Partial<SendSignalRequest> = {}) => {
+    const sent = await new BpmnSignalGateway(asked).send(commandId, { name: "shift-closed", ...request }, (error) => { failures.push(error); });
+    return sent.kind === "answered" ? sent.result : sent.kind;
+  };
+  const settling = (asked: typeof host) => async (commandId: string, request: Partial<SendSignalRequest> = {}) => {
+    const gateway = new BpmnSignalGateway(asked);
+    const told = await gateway.settled(commandId, gateway.contentSha256(commandId, { name: "shift-closed", ...request }));
+    return told?.kind === "answered" ? told.result : told?.kind ?? null;
+  };
+  return { host, start, send: sending(host), sending, settled: settling(host), settling, failures };
+}
+
+const broadcast = (over: Partial<Extract<SignalResult, { kind: "broadcast" }>> = {}) =>
+  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0, ...over });
+
+test("a Signal reaches all who wait and every process that begins with it, and its repeat reaches nobody again", async () => {
+  const { send, start, settled } = await engineWith("waits", "starts");
+  for (const id of ["a", "b"]) await start("waits", id);
+  assert.equal(await settled("s"), null);
+  const reached = broadcast({ delivered: 2, started: 1 });
+  assert.deepEqual(await send("s", { variables: [amount] }), reached);
+  await start("waits", "later");
+  assert.deepEqual(await send("s", { variables: [amount] }), reached, "whoever waits since is not reached by the repeat");
+  assert.deepEqual([await send("s"), await settled("s")], ["conflict", "conflict"]);
+  assert.deepEqual(await settled("s", { variables: [amount] }), reached);
+  assert.deepEqual(await send("another"), broadcast({ delivered: 1, started: 1 }));
+  assert.deepEqual(await send("nobody", { name: "price list changed" }), broadcast());
+});
+
+test("a name reaches the model made for CIB Seven and never the one under the BPMN profile beside it, and the answer names neither", async () => {
+  const { send } = await engineWith("starts", "standardStarts");
+  assert.deepEqual(await send("s", { name: "shift-opened", variables: [amount] }), broadcast({ started: 1 }), "its two starts of that name stay asleep, and its refusal of values with them");
+  const { send: toStandardAlone } = await engineWith("standardStarts");
+  assert.deepEqual(await toStandardAlone("s", { name: "shift-opened" }), broadcast());
+});
+
+test("one that fails is named and holds up no other, a called one with the instance that has a page", async () => {
+  const { send, start } = await engineWith("fails", "waits", "calls");
+  await start("fails", "a");
+  await start("calls", "caller");
+  await start("waits", "b");
+  const result = await send("s");
+  assert.ok(typeof result === "object" && result.kind === "broadcast", JSON.stringify(result));
+  assert.deepEqual([result.delivered, result.failed, result.cutShort], [1, 2, false]);
+  assert.deepEqual(result.firstFailed.map(({ instance }) => instance?.hostingProcessInstanceId).sort(), ["a", "caller"]);
+  const called = result.firstFailed.find(({ instance }) => instance?.hostingProcessInstanceId === "caller");
+  assert.notEqual(called?.instance?.processInstanceId, "caller");
+  assert.ok(result.firstFailed.every(({ refusal }) => refusal.code !== null));
+  assert.deepEqual(await send("again"), broadcast({ failed: 2, firstFailed: result.firstFailed }), "they wait on");
+});
+
+test("an answer that settles nothing or reached nobody says what would help", async () => {
+  const { host, sending, failures } = await engineWith("waits");
+  const answering = (population: object) => sending({ ...host, population: { ...host.population, ...population } });
+  const resolved = (resolution: object, more: object = {}) => answering({ command: async () => ({ commandId: "s", ordinal: 1, atMs: 1, chain: null, resolution, ...more }) })("s");
+  const rejected = (code: string) => resolved({ kind: "rejected", code });
+  assert.deepEqual(await rejected("host.population.fanOutCapacity"), { kind: "tooManyReceivers" });
+  assert.deepEqual(await rejected("host.population.receiverUnanswered"), { kind: "instanceSilent" });
+  for (const code of ["host.population.historyBudget", "host.population.deploymentLost"]) assert.deepEqual(await rejected(code), { kind: "engineUnable", code });
+  assert.deepEqual(await rejected("broadcast-variables-not-admitted"), { kind: "refused", refusal: { outcome: "rejected", code: "broadcast-variables-not-admitted" } });
+
+  const start = (number: number, code: string) => ({ kind: "failed", target: { kind: "start", deploymentId: 1, startEvent: `Start_${String(number).padStart(4, "0")}` }, outcome: "unsupported", code });
+  assert.deepEqual([...fanOutCutCodes].sort(), [...engineFanOutCutCodes].sort(), "the page knows each of the engine's");
+  for (const code of fanOutCutCodes) {
+    const entries = [{ kind: "skipped", target: { processInstanceId: "gone", elementId: "Catch", activation: 1 } }, start(0, code)];
+    const result = await resolved({ kind: "fanOut", entries }, { lostDeployments: { count: 2, first: 1 } });
+    assert.deepEqual(result, broadcast({ noLongerWaiting: 1, failed: 1, cutShort: true, startsNotAsked: 2, firstFailed: [{ instance: null, startEventId: "Start_0000", refusal: { outcome: "unsupported", code } }] }));
+  }
+  const many = await resolved({ kind: "fanOut", entries: Array.from({ length: 1_000 }, (_, number) => start(number, "x")) });
+  assert.ok(typeof many === "object" && many.kind === "broadcast");
+  assert.deepEqual([many.failed, many.firstFailed.length, many.cutShort], [1_000, 20, false]);
+
+  const throwing = (error: Error) => answering({ command: async () => { throw error; } })("s");
+  assert.deepEqual(await throwing(new NotTakenError("host.capacity.queue")), { kind: "notTaken", code: "host.capacity.queue" });
+  assert.equal(failures.length, 0);
+  assert.deepEqual(await throwing(new PopulationStandsError("host.population.receiverUnanswered", "P")), { kind: "operatorNeeded", code: "host.population.receiverUnanswered" });
+  assert.deepEqual(await throwing(new Error("the connection broke")), { kind: "undecided" });
+  assert.equal(failures.length, 2);
+  const tooLarge = (told: object) => answering({ command: async () => ({ refused: "host.capacity.stimulus" }), result: async () => told })("s");
+  const refused = await tooLarge({ kind: "unknown" });
+  assert.ok(typeof refused === "object" && refused.kind === "refused" && refused.refusal.code === "host.capacity.stimulus", JSON.stringify(refused));
+  assert.deepEqual(await tooLarge({ kind: "pending" }), { kind: "undecided" });
+});
+
+test("a Signal under way is not settled, however long it takes", async () => {
+  const { host, settling } = await engineWith("waits");
+  assert.equal(await settling({ ...host, population: { ...host.population, result: async () => ({ kind: "pending" }) as never } })("s"), null);
+});

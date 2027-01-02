@@ -1,5 +1,5 @@
 /**
- * The requests that no answer has decided: a start by hand, a start by Message, a Message to waiting instances and one sent by its name, each with the
+ * The requests that no answer has decided: a start by hand, a start by Message, a Message to waiting instances, a Message and a Signal sent by its name, each with the
  * identity under which the same values sent again ask what became of it and do nothing twice.
  *
  * They are kept in the tab's `sessionStorage`, so a reload does not lose them, and nowhere that outlives the tab: somebody else who
@@ -22,6 +22,7 @@ export const OpenRequestKind = {
   MessageStart: "messageStart",
   CorrelatedMessage: "correlatedMessage",
   SentMessage: "sentMessage",
+  SentSignal: "sentSignal",
 } as const;
 
 export type OpenRequestKind = typeof OpenRequestKind[keyof typeof OpenRequestKind];
@@ -29,7 +30,7 @@ export type OpenRequestKind = typeof OpenRequestKind[keyof typeof OpenRequestKin
 /** The version that a request is for. */
 export type RequestedVersion = Readonly<Pick<DeployedDefinitionVersion, "processId" | "version">>;
 
-/** In the place of a version for a Message sent by its name, which is for none. No process has an empty ID. */
+/** In the place of a version for what is sent by its name, which is for none. No process has an empty ID. */
 export const noVersion: RequestedVersion = { processId: "", version: 0 };
 
 /** What is kept of one request: `sentAt` is when it was first sent, `digest` stands for its values. */

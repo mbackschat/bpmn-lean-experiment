@@ -29,6 +29,8 @@ export enum OperationsAuthorizationSurface {
   /** Whether and after how long ended instances are deleted, and how many would go. */
   HistoryDeletion = "historyDeletion",
   HistoryDeletionChange = "historyDeletionChange",
+  /** Sending a Signal, which reaches everybody who waits for it, and seeing which were sent. */
+  Signals = "signals",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -82,6 +84,7 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.Messages:
       case OperationsAuthorizationSurface.HistoryDeletion:
       case OperationsAuthorizationSurface.HistoryDeletionChange:
+      case OperationsAuthorizationSurface.Signals:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

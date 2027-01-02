@@ -530,14 +530,14 @@ Drop each of these seven that the answer names with `DROP INDEX CONCURRENTLY`, a
 
 A database from before migration 0052 lacks the column of the last two, so these two statements fail there. The update builds both, and if that takes too long, it ends at migration 0060 with all before it carried out. An update that ended there goes on the same way: run the statements, now with the platform stopped, and then the update again.
 
-### Messages sent by their names
+### Messages and Signals sent by their names
 
-With migration 0061 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). The migration adds one empty table with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
+With migration 0061 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). An operator or a program of the operations group can send a Signal to everybody who waits for it ([`PUT /api/v1/signals/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#signals-sent-by-their-names)). The migration adds one empty table for both with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
 
-- A Message that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
-- The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages whose sending told no answer.
-- The table grows by one row for each Message and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages and of variables, business keys and who sent them, and no value.
-- The service failures in the log have one more family, `sentMessage`.
+- A Message or a Signal that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
+- The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages and Signals whose sending told no answer.
+- The table grows by one row for each Message and Signal and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages, Signals and variables, business keys and who sent them, and no value.
+- The service failures in the log have two more families, `sentMessage` and `sentSignal`.
 
 ### Deploying and planning need the operations group
 
@@ -568,6 +568,12 @@ A model whose start Event has `camunda:initiator="starter"` now finds [the name 
 - The notice `engine.starterNotGiven` is new. It names a start at which the variable stays empty all the same, and what to change in the model.
 - The name is a value of the start like any other. So it also stands in the Event History of the instance in Temporal, for everybody who may open Temporal, and for as long as Temporal keeps that history.
 
+### People who sign in
+
+A shared server can now take from a web server in front of it who sends each request, so that people work under their own names. The [sign-in guide](../../../docs/SIGN-IN-GUIDE.md) says how to set that up, how to check it, and in which order an installation changes to it. No migration belongs to it.
+
+- **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
+
 ### How long ended instances are kept
 
 The page of each version now says how long its model lets [ended instances](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names) be kept. Nothing is deleted yet. Migration 0063 belongs to it. It adds one table about the stored versions and changes no other. Stop all servers and recovery Workers, as always.
@@ -585,12 +591,6 @@ The page Incidents now tells the operations group [how many ended instances are 
 - The page names the last 20 changes of the setting. All of them stay in the database, with who made them: `SELECT revision, convert_from(actor_id, 'UTF8') AS actor, to_timestamp(changed_at_epoch_ms / 1000.0) AS changed, is_on, default_days FROM bpmn_platform.operate_history_deletion_changes ORDER BY revision;`
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time. For a million of them that took 5 minutes and added about 6 GB to PostgreSQL's write-ahead log (hosted runner with 4 processors, 2027-01-02). Plan for it where the log is archived or sent to a replica.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
-
-### People who sign in
-
-A shared server can now take from a web server in front of it who sends each request, so that people work under their own names. The [sign-in guide](../../../docs/SIGN-IN-GUIDE.md) says how to set that up, how to check it, and in which order an installation changes to it. No migration belongs to it.
-
-- **A shared server does not start any more without `PLATFORM_IDENTITY`.** Set `PLATFORM_IDENTITY=singleUser` before the update, and everybody is the one configured person as before. The project's `compose.yaml` has the setting.
 
 ## Tests
 

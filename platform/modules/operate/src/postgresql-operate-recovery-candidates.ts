@@ -6,7 +6,7 @@ import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime
 import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
 import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js";
 import { historyDeletionDueSql } from "./postgresql-history-deletion.js";
-import { sentMessagesDueSql } from "./postgresql-sent-message-repository.js";
+import { sentCommandsDueSql } from "./postgresql-sent-command-repository.js";
 import { historyBacklogSql } from "./postgresql-instance-history-state.js";
 import { countingWishSql, readingWishesTable } from "./postgresql-reading-wishes.js";
 import { instancesOutsideTotals, isUncountedSql } from "./postgresql-step-statistics.js";
@@ -88,7 +88,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
       case OperatePostgresqlRecoveryFamily.InstanceSearch:
         return await this.#pager.singleton(this.runtime, instanceSearchKey, instanceSearchDueSql);
       case OperatePostgresqlRecoveryFamily.SentMessages:
-        return await this.#pager.singleton(this.runtime, sentMessagesKey, sentMessagesDueSql);
+        return await this.#pager.singleton(this.runtime, sentMessagesKey, sentCommandsDueSql);
       case OperatePostgresqlRecoveryFamily.HistoryDeletion:
         return await this.#pager.singleton(this.runtime, historyDeletionKey, historyDeletionDueSql);
       default:

@@ -276,7 +276,7 @@ const engineStartObjects: ReadonlyArray<readonly [string, string]> = [
   `],
 ];
 
-/** What was sent from outside by a name, each once under its identifier (`sent-messages.ts`). */
+/** What was sent from outside by a name, each once under its identifier (`sent-commands.ts`). */
 const sentCommandObjects: ReadonlyArray<readonly [string, string]> = [
   ["sent_commands", `
     CREATE TABLE sent_commands (

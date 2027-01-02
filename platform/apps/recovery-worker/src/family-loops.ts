@@ -284,7 +284,7 @@ export async function handleEnginePopulation(population: Pick<EnginePopulationSe
 }
 
 /**
- * Takes the search for instances without a record, or the questions for Messages without an answer, one step further. The family's next poll
+ * Takes the search for instances without a record, or the questions for Messages and Signals without an answer, one step further. The family's next poll
  * goes on while more of it is due, also after a failure that the step tells does not hold up the rest.
  */
 export async function handleStepOfMany(work: Pick<InstanceSearchService | SentMessageRecovery, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {

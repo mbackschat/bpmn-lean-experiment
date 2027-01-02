@@ -48,6 +48,7 @@ test("grants every Operations surface to the exact operators group", () => {
     "messages",
     "historyDeletion",
     "historyDeletionChange",
+    "signals",
   ]);
   for (const surface of surfaces) {
     assert.equal(
