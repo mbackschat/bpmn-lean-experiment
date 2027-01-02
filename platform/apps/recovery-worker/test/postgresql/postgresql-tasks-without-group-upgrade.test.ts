@@ -1,5 +1,6 @@
 /** Migration 0059 over a database that holds the notice of a task with a form field and no group, which the lists now show as a task. */
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -12,11 +13,20 @@ if (baseUrl === undefined) {
 } else {
   const database = migratedDatabase(baseUrl, "tasks-without-group-upgrade");
   const { runtime } = database;
-  before(async () => {
-    await database.create();
-    await database.migrate(58);
-  });
+  before(async () => { await database.createMigrated(); });
   after(async () => { await database.drop(); });
+
+  /**
+   * The platform of this release stores what stood there before and reads what the migration left, and it knows only its own tables. So the
+   * statements of the migration run over these, and not the migration itself over older ones, which each later column would break.
+   */
+  const upgrade = async () => {
+    const directory = new URL("../../../../modules/work/migrations/", import.meta.url);
+    const text = await readFile(new URL((await readdir(directory)).find((name) => name.startsWith("0059_"))!, directory), "utf8");
+    const [changes, ...rest] = text.split("ALTER TABLE bpmn_platform_meta.schema_epoch");
+    assert.ok(rest.length === 2 && changes!.includes("UPDATE bpmn_platform.work_instance_readings"), "what follows is the number of the migration alone");
+    for (const statement of changes!.split(/(?<=;)\n/u)) if (statement.trim() !== "") await runtime.query({ text: statement });
+  };
 
   test("the notice goes without the other tasks and notices of its instance, one that had nothing else is told as not read yet, and all are due at once", async () => {
     const p = openLists(runtime);
@@ -45,7 +55,7 @@ if (baseUrl === undefined) {
     };
     assert.deepEqual(await told(), [["plain"], { unreadable: 3 }], "before it, the task of a group vanishes with the notice beside it");
 
-    await database.migrate();
+    await upgrade();
     assert.deepEqual(await told(), [["both", "plain"], { notReadYet: 1, unreadable: 1 }]);
     const { rows } = await runtime.query({
       text: `SELECT convert_from(process_instance_id, 'UTF8') AS id, unsupported_tasks_json AS notices, has_part
