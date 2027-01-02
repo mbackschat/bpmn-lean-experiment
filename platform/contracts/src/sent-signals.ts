@@ -18,8 +18,11 @@ export type SendSignalRequest = Readonly<{ name: string; variables?: readonly Va
 /** How many of those that failed the list of Signals names for each, and every answer at least. */
 export const listedFailedReceivers = 20;
 
-/** How many bytes of JSON those that failed may take in the answer to one Signal, which names all for whom it has room: 1,000 with UUIDs take about 230,000. */
-export const failedReceiversByteLimit = 262_144;
+/**
+ * How many bytes of JSON those that failed may take in the answer to one Signal. It names everybody whom the engine's own answer names, which
+ * takes 192 KiB at most: here an instance stands with its host and so with two identities, in less than twice the bytes.
+ */
+export const failedReceiversByteLimit = 393_216;
 
 /** The codes by which the engine ends a Signal because of its many receivers, whichever of its limits it met first. */
 export const fanOutCutCodes: readonly string[] = Object.freeze(["population-cascade-bound", "host.population.fanOutCapacity", "host.population.historyBudget"]);
@@ -37,7 +40,8 @@ export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
  * end too: a Signal is kept for nobody, and that none was there proves not that none waited. `noLongerWaiting` went on or ended before it came
  * to them, `failed` stayed as they were, and each of the others moved all the same. `firstFailed` names all of them for whom
  * `failedReceiversByteLimit` has room, in the list of Signals only `listedFailedReceivers`, so those not named are the difference to `failed`. `cutShort`: a command reaches 1,000 at most, and
- * fewer where the identifiers are long, and these were more with the Signals of its receivers, so others were left out, unnamed. `startsNotAsked`
+ * fewer where the identifiers are long or many fail, and these were more, or became more with the Signals of its receivers, so others were left
+ * out, whom the engine neither counts nor names. `startsNotAsked`
  * processes may begin with a Signal that a receiver sent and could not be asked, since the engine has lost their versions; where it met such a one
  * for this Signal itself, nobody was reached (`engineUnable`).
  * `tooManyReceivers`: more than that at the outset, so nobody was reached. The other kinds are those of a Message.

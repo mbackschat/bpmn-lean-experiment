@@ -97,7 +97,7 @@ test("no press sends a Signal: it asks first, and only the answer to that questi
 
 test("a Signal that reached nobody can be sent again at once, and one that may have reached somebody cannot", async (t) => {
   const { page, answers, enter, press, confirm, counts } = formPage(t);
-  for (const [result, isSent] of [[broadcast(), false], [broadcast({ failed: 1, cutShort: true }), false], [{ kind: "tooManyReceivers" }, false], [broadcast({ started: 1 }), true], [{ kind: "mayHaveBeenDelivered" }, true]] as const) {
+  for (const [result, isSent] of [[broadcast(), false], [broadcast({ failed: 1, firstFailed: [{ instance: null, startEventId: "Start", refusal: { outcome: "rolledBack", code: null } }], cutShort: true }), false], [{ kind: "tooManyReceivers" }, false], [broadcast({ started: 1 }), true], [{ kind: "mayHaveBeenDelivered" }, true]] as const) {
     enter(JSON.stringify(result));
     answers.push(result);
     press();

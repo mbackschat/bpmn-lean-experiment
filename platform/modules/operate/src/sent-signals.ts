@@ -53,7 +53,7 @@ function signalOf({ commandId, sentAt, name, result }: SentSignal): SentSignal {
   return { commandId, sentAt, name, result };
 }
 
-/** A page of Signals of which each named all that failed would have up to 13 million bytes, so the others are read with one Signal. */
+/** A page of Signals of which each named all that failed could have 20 million bytes, so the others are read with one Signal. */
 function listed(result: SignalResult): SignalResult {
   return result.kind === "broadcast" ? { ...result, firstFailed: result.firstFailed.slice(0, listedFailedReceivers) } : result;
 }

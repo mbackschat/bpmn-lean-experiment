@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { NotTakenError, PopulationStandsError, engineFanOutCutCodes } from "@bpmn-lean/engine-api";
-import { fanOutCutCodes } from "@bpmn-lean/platform-contracts";
+import { failedReceiversByteLimit, fanOutCutCodes } from "@bpmn-lean/platform-contracts";
 import type { SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
 import { BpmnEngineGateway, BpmnSignalGateway, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 
@@ -125,6 +125,45 @@ test("an answer that settles nothing or reached nobody says what would help", as
   assert.deepEqual(await tooLarge({ kind: "pending" }), { kind: "undecided" });
 });
 
+test("everybody is named whom the engine's own answer can name, however long the identities are", async () => {
+  const { host, start, send } = await engineWith("fails");
+  // The engine ends a Signal once its whole answer would take more than this (`chainCapacity.queryBytes`), so no other limit may come before it.
+  const engineAnswerBytes = 192 * 1_024;
+  const numbered = (number: number, length: number) => String(number).padStart(4, "0").padStart(length, "x");
+  const called = (number: number, length: number) => { const caller = numbered(number, length - 16); return `call:${String(caller.length)}:${caller}:1:C:1`; };
+  const receivers = {
+    uuid: (number: number) => ({ kind: "occurrence", occurrence: { activation: 1, elementId: "C", processInstanceId: numbered(number, 36) } }),
+    long: (number: number) => ({ kind: "occurrence", occurrence: { activation: 1, elementId: "C", processInstanceId: numbered(number, 200) } }),
+    longest: (number: number) => ({ kind: "occurrence", occurrence: { activation: 1, elementId: "C", processInstanceId: numbered(number, 1_024) } }),
+    escaped: (number: number) => ({ kind: "occurrence", occurrence: { activation: 1, elementId: "C", processInstanceId: `${"\u0001".repeat(1_020)}${numbered(number, 4)}` } }),
+    called: (number: number) => ({ kind: "occurrence", occurrence: { activation: 1, elementId: "C", processInstanceId: called(number, 1_024) } }),
+    starts: (number: number) => ({ kind: "start", deploymentId: 1, startEvent: numbered(number, 200) }),
+  };
+  for (const [what, receiver] of Object.entries(receivers)) {
+    const entries: object[] = [];
+    for (let bytes = 0; ; ) {
+      const entry = { code: "x", kind: "failed", outcome: "unsupported", target: receiver(entries.length) };
+      bytes += Buffer.byteLength(JSON.stringify(entry)) + 1;
+      if (bytes > engineAnswerBytes) break;
+      entries.push(entry);
+    }
+    const sent = await new BpmnSignalGateway({
+      ...host,
+      population: { ...host.population, command: async () => ({ commandId: "s", ordinal: 1, atMs: 1, chain: null, resolution: { kind: "fanOut", entries } }) as never },
+      processes: { ...host.processes, describe: async () => null },
+    }).send("s", { name: "shift-closed" }, (error) => { throw error; });
+    assert.ok(sent.kind === "answered" && sent.result.kind === "broadcast", what);
+    assert.deepEqual([sent.result.failed, sent.result.firstFailed.length], [entries.length, entries.length], what);
+    assert.ok(Buffer.byteLength(JSON.stringify(sent.result.firstFailed)) <= failedReceiversByteLimit, what);
+  }
+
+  for (let number = 0; number < 160; number += 1) await start("fails", numbered(number, 1_024));
+  const result = await send("s");
+  assert.ok(typeof result === "object" && result.kind === "broadcast", JSON.stringify(result).slice(0, 300));
+  assert.equal(result.cutShort, true, "its own answer is full, and it says so");
+  assert.ok(result.failed > 150 && result.firstFailed.length === result.failed, `${String(result.firstFailed.length)} of ${String(result.failed)}`);
+});
+
 test("all who did not take a Signal are named, as far as an answer has room, and the callers of called ones are asked for with a limit", async (t) => {
   const { host } = await engineWith("waits");
   const waiting = (processInstanceId: string) => ({ kind: "failed", target: { kind: "occurrence", occurrence: { processInstanceId, elementId: "Catch", activation: 1 } }, outcome: "rolledBack", code: "x" });
@@ -146,10 +185,11 @@ test("all who did not take a Signal are named, as far as an answer has room, and
   assert.deepEqual(all.firstFailed.map(({ instance }) => instance), numbered(1_000).map(own));
   assert.deepEqual(describe.asked, [], "one that somebody started has its own page");
 
+  // More than the engine ever answers.
   const long = await sending(numbered(1_000).map((number) => number.padStart(200, "x")));
   const size = Buffer.byteLength(JSON.stringify(long.firstFailed));
   assert.equal(long.failed, 1_000);
-  assert.ok(size <= 256 * 1_024 && size > 255 * 1_024 && long.firstFailed.length < 1_000, `${String(long.firstFailed.length)} in ${String(size)} bytes`);
+  assert.ok(size <= failedReceiversByteLimit && size > failedReceiversByteLimit - 1_024 && long.firstFailed.length < 1_000, `${String(long.firstFailed.length)} in ${String(size)} bytes`);
   assert.equal((await sending(numbered(30).map((number) => number.padStart(20_000, "x")))).firstFailed.length, 20, "the list needs so many");
 
   const calledBy = (caller: string, activation: number) => `call:${String(caller.length)}:${caller}:4:Call:${String(activation)}`;

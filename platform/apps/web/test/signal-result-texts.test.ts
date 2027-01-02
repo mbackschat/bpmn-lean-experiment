@@ -56,7 +56,7 @@ test("a Signal that somebody did not take is no plain success, and nobody is adv
   assert.doesNotMatch(signalResultText(broadcast({ delivered: 3, ...failing(20) })).text, /at first 20/u);
   assert.match(signalResultText(broadcast({ delivered: 3, ...failing(1) })).text, /1 did not take it and stays as it was\. It stands below\./u);
   const cut = signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(1) })).text;
-  assert.match(cut, /at most 1,000 receivers, and fewer where the IDs are long.*others were left out.*How many is not known/u);
+  assert.match(cut, /at most 1,000 receivers, and fewer where the IDs are long or many do not take it.*others were left out.*How many is not known/u);
   assert.doesNotMatch(cut, /1 did not take it/u, "the one that failed stands for all that were left out");
   assert.match(signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(2) })).text, /Some did not take it for a reason of their own/u);
   assert.match(signalResultText(broadcast({ started: 1, startsNotAsked: 1 })).text, /lost the deployed version of 1 process, so nobody knows whether a Signal that a receiver sent should have begun it\./u);

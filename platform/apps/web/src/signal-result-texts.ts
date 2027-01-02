@@ -71,7 +71,7 @@ function broadcastText(result: Broadcast): SendResultText {
   /** Those whom it did not reach although they were there. Where it was cut short, its one failure stands for all that were left out. */
   function leftOut({ failed }: Broadcast): readonly string[] {
     return [
-      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long. Those whom its receivers reach by Signals of their own count with them, and there were more: others were left out, who wait on or did not begin. How many is not known.",
+      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long or many do not take it. Those whom its receivers reach by Signals of their own count with them. This one came to its end before all: others were left out, who wait on or did not begin. How many is not known.",
         ...failed > 1 ? ["Some did not take it for a reason of their own, which stands below."] : []]
         : failed === 0 ? []
         : [failed === 1 ? "1 did not take it and stays as it was. It stands below." : `${number(failed)} did not take it and stay as they were. They stand below${failed > listedFailedReceivers ? `, at first ${String(listedFailedReceivers)} of them` : ""}.`],
