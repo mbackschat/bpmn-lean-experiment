@@ -240,9 +240,19 @@ export const leaving = (workflow: Workflow, leave: Leave): Workflow => ({
   },
 });
 
-/** What is rebuilt one at a time: the instances, and the Workflows of the intake, of which one Worker holds hundreds. */
-const gated: ReadonlySet<string> = new Set([workflowType, "runIntakePart", "runIntakeKey", "runIntakeCommand", "runIntakeRoom"]);
-export const passesGate = (type: string | null | undefined): boolean => gated.has(type ?? "");
+/**
+ * Every Workflow is rebuilt one at a time, of which one Worker may hold hundreds, but for those named here with their reason: a new kind that
+ * nobody thought of is rather slow than in the way of all others.
+ */
+const ungated: Readonly<Record<string, string>> = {
+  runPopulationIngress: "every command of its population waits for it",
+  runRegistryShard: "every Message waits for it",
+  runKeyShard: "every start and Message with a key waits for it",
+  runDeployment: "every start of its process waits for it",
+  runTimerDriver: "there is one for each population, and its Timers are due",
+  runTimerStartFiring: "it ends with its first answer",
+};
+export const passesGate = (type: string | null | undefined): boolean => !Object.hasOwn(ungated, type ?? "");
 
 /** `JudgingWorker`, whose declaration would name a type that the SDK keeps to itself. */
 export const EngineWorker: typeof DiscardableWorker = JudgingWorker;

@@ -192,7 +192,9 @@ test("a Workflow that a Worker gave back is named once it fails by itself, and t
   assert.deepEqual(lines, [[1, "A", "this release cannot continue it"], [11, "A", "this release cannot continue it"], [12, "A", "the step failed"], [12, "B", "the step failed"]]);
 });
 
-test("the intake's Workflows pass the gate of the rebuilds as the instances do, and the others do not", () => {
-  const types = ["runProcess", "runIntakePart", "runIntakeKey", "runIntakeCommand", "runIntakeRoom", "runTrialReceiver", undefined];
-  assert.deepEqual(types.map(passesGate), [true, true, true, true, true, false, false]);
+test("every Workflow passes the gate of the rebuilds, one that nobody thought of too, but for those that are named with their reason", () => {
+  const types = ["runProcess", "runIntakePart", "runIntakeKey", "runIntakeCommand", "runIntakeRoom", "a kind of tomorrow", "toString", undefined];
+  assert.deepEqual(types.filter((type) => !passesGate(type)), []);
+  const exceptions = ["runPopulationIngress", "runRegistryShard", "runKeyShard", "runDeployment", "runTimerDriver", "runTimerStartFiring"];
+  assert.deepEqual(exceptions.filter(passesGate), []);
 });
