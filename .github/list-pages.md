@@ -180,3 +180,24 @@ What is expected, and no bar: "behind" grows by about 8 microseconds for each in
 ### What can keep the large parts from beginning
 
 Nothing of the new load, the new statements and the search has run over PostgreSQL before. The types are checked, and the texts of the three statements were read as the product makes them. The small part runs each part once and stops the large ones if fewer than 9/10 of the readings were stored or of the tasks done, if a free task was refused, if a statement has no plan, or if PostgreSQL's counts are not there.
+
+## The trial after that, written on 2 January 2027 before its first run
+
+Run 53275347920 had a small part that did everything and was not whole, so the large parts did not begin. What it found, and what this trial changes:
+
+- **The load is more than four processors carry.** 51 readings a second came through in place of 80, at 97 % used. Of the 3.9 processors the database took 2.2 and the recovery Workers with their stand-ins 0.6. The program that carries each byte over a published port took 0.38: the trial now speaks to the database at its own address. The clock rests 0.4 seconds between two rounds and no longer 0.05.
+- **Much of the database's time goes into planning.** The product has every statement planned anew each time. Of the time that the statements of the recovery Workers took, 34 of 85 seconds were planning, and 18 of 54 of those of the people. So **people** is measured twice for 10 minutes: as the product is, and then with connections that keep the plan of each statement, for all programs of the trial. The bars b1, b4, b6 and b11 are told for each of the two. The **backup** is measured with the plans kept alone. Everything else is as the product is.
+- **Ended instances are no longer among those that are behind** in the proposed form: its index leaves them out. In the product the list keeps the last step of an ended instance until a whole look finds it gone, so they are the oldest of all that are behind.
+- **The whole look is played**, which was number 5 of the table above: a page of 500 three times a second for 300 seconds, then a rest of 149, and each row written anew by the product's own statement. Ended instances stay for 5 to 12 minutes by their place, which was number 2. The arithmetic of the trial before had pages of 1,000.
+- **Today's list** is asked in **others**, for 5 minutes at most.
+- **The row that numbers the recorded actions**: those who do tasks waited 110 ms on average for it in the small part, at 104 actions a second. Each action holds it over four more statements and its commit. In **others** 16 claims at the same time go on for 30 seconds with nothing beside them, once as the product is and once with that row taken last, for one statement and the commit. A flag in the surroundings of the program (`TRIAL_TAKES_HEAD_LAST`) decides it, on this branch alone. How many come through in a second is told without a bar.
+
+The bars stay as they are, and none is added.
+
+### What keeps the large parts from beginning
+
+Only what is wrong with the arrangement: another number of something than there has to be, a part that is cut off or fails, a program that reports an error, a statement without a plan. That less was done than was meant depends on how much the computer can do and on the cold beginning of a short part. Such a part says TOO LITTLE, its times decide no bar, and the large parts begin all the same. The same holds for a large part: where fewer than 9/10 of the readings were stored, the line TOO LITTLE stands there, and its bars are those of another load than was wanted.
+
+### What is expected, and no bar
+
+At 80 readings a second and with plans made anew the programs need about 4.3 processors by the numbers of the small part, so this half will probably say TOO LITTLE. With the plans kept it should be about 3.4. Then the bars for times are still those of a computer used to more than 70 %. What a database on a computer of its own would need is told apart, as PostgreSQL's part of the processors.

@@ -15,9 +15,12 @@ export type Forms = Readonly<Record<StatementName, Readonly<Record<FormName, Pos
 /** One statement as it was asked once. `found` is how many instances it told of, and `failure` why it told nothing. */
 export type Asked = Readonly<{ at: number; name: StatementName; form: FormName; ms: number; found: number | null; failure?: string }>;
 
-/** The index that the proposed form for what is behind needs: in the order of time, where the product's is in the order of the keys. */
+/**
+ * The index that the proposed form for what is behind needs: in the order of time, where the product's is in the order of the keys, and without the instances that have
+ * ended. Of those the list shows the last step until a whole look finds them gone, so they would be the oldest of all and each of them looked up and left out.
+ */
 export const proposedIndexSql = `
-  CREATE INDEX trial_behind_since_idx ON bpmn_platform.instance_readings (behind_since_epoch_ms) WHERE behind_since_epoch_ms IS NOT NULL
+  CREATE INDEX trial_behind_since_idx ON bpmn_platform.instance_readings (behind_since_epoch_ms) WHERE behind_since_epoch_ms IS NOT NULL AND read_mark <> 'missing'
 `;
 
 const tables = { registrations: "bpmn_platform.work_processes", part: "bpmn_platform.work_instance_readings" } as const;
@@ -35,11 +38,11 @@ const behind = `
   SELECT
     (SELECT count(*) FROM (
       SELECT 1 FROM ${readings} AS reading
-      WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0) AND (SELECT ${nowSql} - $1::bigint) AND reading.read_at_epoch_ms <= ${nowSql} + 1000 AND ${isListed}
+      WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0) AND (SELECT ${nowSql} - $1::bigint) AND reading.read_mark <> 'missing' AND reading.read_at_epoch_ms <= ${nowSql} + 1000 AND ${isListed}
       ORDER BY reading.behind_since_epoch_ms LIMIT ${most}
     ) AS old) AS aged,
     (SELECT reading.behind_since_epoch_ms FROM ${readings} AS reading
-      WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0) AND (SELECT ${String(Number.MAX_SAFE_INTEGER)}) AND reading.read_at_epoch_ms <= ${nowSql} + 1000 AND ${isListed}
+      WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0) AND (SELECT ${String(Number.MAX_SAFE_INTEGER)}) AND reading.read_mark <> 'missing' AND reading.read_at_epoch_ms <= ${nowSql} + 1000 AND ${isListed}
       ORDER BY reading.behind_since_epoch_ms LIMIT 1) AS oldest_epoch_ms
 `;
 

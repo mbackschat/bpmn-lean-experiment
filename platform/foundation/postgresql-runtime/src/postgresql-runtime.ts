@@ -1,3 +1,5 @@
+import { hash } from "node:crypto";
+
 import pg from "pg";
 
 export type PostgresqlRow = Readonly<Record<string, unknown>>;
@@ -39,6 +41,8 @@ export type PostgresqlRuntimeOptions = Readonly<{
   statementTimeoutMs: number;
   lockTimeoutMs: number;
   idleInTransactionSessionTimeoutMs: number;
+  /** Each connection keeps the plan of a statement that it was asked before, where PostgreSQL otherwise plans every statement anew each time. */
+  keepsPlans?: boolean;
 }>;
 
 /** Raised before pool creation when a connection bound is absent or unsafe. */
@@ -58,7 +62,7 @@ type DriverQueryResult = Readonly<{
 }>;
 
 type PoolClientLike = Readonly<{
-  query: (text: string, values?: unknown[]) => Promise<DriverQueryResult>;
+  query: (text: string | Readonly<{ name: string; text: string; values: unknown[] }>, values?: unknown[]) => Promise<DriverQueryResult>;
   /** With an error the pool throws the connection away. */
   release: (error?: Error) => void;
   on: (event: "error", listener: (error: Error) => void) => unknown;
@@ -71,9 +75,9 @@ export type PostgresqlPoolLike = Readonly<{
 }>;
 
 export function createPostgresqlRuntimeWithPool(
-  pool: PostgresqlPoolLike,
+  pool: PostgresqlPoolLike, keepsPlans = false,
 ): PostgresqlRuntime {
-  return new PoolBackedPostgresqlRuntime(pool);
+  return new PoolBackedPostgresqlRuntime(pool, keepsPlans);
 }
 
 export function createPostgresqlRuntime(
@@ -101,14 +105,14 @@ export function createPostgresqlRuntime(
   // the process. The next query opens a fresh connection, and the holder of a checked-out client is told of its
   // error (`withDedicatedSession`), so this event has nothing left to recover.
   pool.on("error", () => undefined);
-  return createPostgresqlRuntimeWithPool(pool);
+  return createPostgresqlRuntimeWithPool(pool, options.keepsPlans);
 }
 
 class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   readonly #pool: PostgresqlPoolLike;
   #closePromise: Promise<void> | null = null;
 
-  constructor(pool: PostgresqlPoolLike) {
+  constructor(pool: PostgresqlPoolLike, private readonly keepsPlans: boolean) {
     this.#pool = pool;
   }
 
@@ -164,7 +168,7 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
         ): Promise<PostgresqlQueryResult<Row>> => {
           if (cut !== null) throw cut;
           try {
-            return await executeQuery<Row>(client, query);
+            return await executeQuery<Row>(client, query, this.keepsPlans);
           } catch (error: unknown) {
             if (!isConnectionKept(error)) cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
             throw error;
@@ -220,11 +224,17 @@ function isConnectionKept(error: unknown): boolean {
   return state !== null && !/^(?:08|57P|25P0[34]|25006)/u.test(state);
 }
 
+/** What PostgreSQL plans. Everything else, as the beginning and the end of a transaction, has no plan to keep. */
+const isPlanned = /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b/u;
+
 async function executeQuery<Row extends PostgresqlRow>(
   executor: Pick<PoolClientLike, "query">,
   query: PostgresqlQuery,
+  keepsPlans: boolean,
 ): Promise<PostgresqlQueryResult<Row>> {
-  const result = await executor.query(query.text, [...(query.values ?? [])]);
+  const values = [...(query.values ?? [])];
+  // PostgreSQL knows a statement by a name of at most 63 bytes, and the driver refuses another text under the same one.
+  const result = await (keepsPlans && isPlanned.test(query.text) ? executor.query({ name: hash("sha256", query.text).slice(0, 60), text: query.text, values }) : executor.query(query.text, values));
   return {
     rows: result.rows as readonly Row[],
     rowCount: result.rowCount,
@@ -258,7 +268,7 @@ function validateNonemptyString(
 
 function validateBoundedInteger(
   options: PostgresqlRuntimeOptions,
-  option: Exclude<keyof PostgresqlRuntimeOptions, "connectionString" | "applicationName">,
+  option: Exclude<keyof PostgresqlRuntimeOptions, "connectionString" | "applicationName" | "keepsPlans">,
   maximum: number,
 ): void {
   const value = options[option];

@@ -265,7 +265,9 @@ export async function writeOutbox(
 ): Promise<void> {
   const exact = snapshotAuditEvent(event);
   const encoded = JSON.stringify(exact);
-  await session.query({
+  // Of the trial alone: the row that gives the numbers is taken last and held for one statement and the end of the transaction, in place of four statements more.
+  const takesHeadLast = process.env.TRIAL_TAKES_HEAD_LAST === "yes";
+  if (!takesHeadLast) await session.query({
     text: `
       SELECT head FROM bpmn_platform.work_audit_source_head
       WHERE singleton = true FOR UPDATE
@@ -298,6 +300,17 @@ export async function writeOutbox(
         `audit outcome ${exact.action.actionId}/${exact.action.outcome} conflicts`,
       );
     }
+    return;
+  }
+  if (takesHeadLast) {
+    await session.query({
+      text: `
+        WITH allocated AS (UPDATE bpmn_platform.work_audit_source_head SET head = head + 1 WHERE singleton = true RETURNING head)
+        INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+        SELECT head, $1, $2, $3, $4, false, $5 FROM allocated
+      `,
+      values: [text(exact.eventId, "eventId"), text(exact.action.actionId, "actionId"), exact.action.outcome, encoded, text(exact.hostingProcessInstanceId, "hostingProcessInstanceId")],
+    });
     return;
   }
   const allocation = await session.query({

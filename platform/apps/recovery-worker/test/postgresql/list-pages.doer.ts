@@ -16,7 +16,7 @@ export type DoerReport = Readonly<{ isReady?: true; done: readonly string[]; ref
 
 const database = createPostgresqlRuntime({
   connectionString: process.argv[2]!, applicationName: "pages-doer", maxConnections: 16, connectionTimeoutMs: 5_000, idleTimeoutMs: 30_000, queryTimeoutMs: 5_000,
-  statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000,
+  statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000, keepsPlans: process.argv[3] === "keepsPlans",
 });
 const { work, start } = openLists(database, () => performance.now());
 

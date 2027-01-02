@@ -26,6 +26,10 @@ export type ServerTask = Readonly<{
    * start until all is counted. `today`: the list as every server has it until the pages are there, which reads all open instances for each look.
    */
   how: "people" | "clock" | "starts" | "today"; starts?: number; plansEveryMs?: number;
+  /** As the option of the same name of the product's connections. */
+  keepsPlans?: boolean;
+  /** For so long the clock rests between two rounds. */
+  restMs?: number;
   /** A look may fail, which is then what the part is about and no fault of the trial. */
   mayFail?: boolean;
 }>;
@@ -65,7 +69,7 @@ async function serve(task: ServerTask): Promise<void> {
   // As the product's server has it, unless a statement may take longer here.
   const connect = (name = `pages-${task.how}`, longestMs = 5_000): PostgresqlRuntime => createPostgresqlRuntime({
     connectionString: task.connectionString, applicationName: name, maxConnections: 16, connectionTimeoutMs: 5_000, idleTimeoutMs: 30_000, queryTimeoutMs: longestMs,
-    statementTimeoutMs: longestMs, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: Math.max(5_000, longestMs),
+    statementTimeoutMs: longestMs, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: Math.max(5_000, longestMs), keepsPlans: task.keepsPlans === true && name !== "pages-plans",
   });
   let runtime = connect();
   const asking = new AsyncLocalStorage<Person>();
@@ -200,7 +204,7 @@ async function serve(task: ServerTask): Promise<void> {
         plansAt = Date.now();
         await explainAll();
       }
-      await pause(50);
+      await pause(task.restMs ?? 50);
     }
     if (task.plansEveryMs !== undefined) await explainAll();
     await list.settled();
@@ -257,7 +261,7 @@ async function serve(task: ServerTask): Promise<void> {
       const person = task.people[today.length]!;
       const service = new PostgresqlWorkSnapshotService({
         actors: new FakeActorResolver({ id: person.id, groups: [...person.groups] }), authorization: new TaskAuthorizationPolicy(operations), operationsAuthorization: new OperationsAuthorizationPolicy(operations),
-        reader: new PostgresqlWorkSnapshotReader({ runtime: timing, maxAgeMs: task.maxAgeMs, reportUnread: (failure) => { reported.push(failureOf(failure)); } }), shownTasks: 500,
+        reader: new PostgresqlWorkSnapshotReader({ runtime: timing, maxAgeMs: task.maxAgeMs, reportUnread: (failure) => { reported.push(failureOf(failure)); } }), shownTasks: 500, countedTasks: Number.MAX_SAFE_INTEGER,
         lookup: { find: async () => null }, registrations: { getProcessRegistration: async () => null, getClaim: async () => { throw new Error("no claim is asked for"); } }, callersOf: () => [], withoutRecord: async () => "none",
       });
       const keys = new TaskBusinessKeys({
@@ -266,7 +270,7 @@ async function serve(task: ServerTask): Promise<void> {
       const began = performance.now();
       const memoryMb = () => process.memoryUsage().rss / 1_048_576;
       try {
-        const { tasks } = await keys.addTo((await service.listTasks(undefined, WorkTaskList.Inbox)).value);
+        const { tasks } = await keys.addTo((await service.listTasks()).value);
         today.push({ limitMs, ms: performance.now() - began, statements: own, tasks: tasks.length, memoryMb: memoryMb() });
       } catch (error: unknown) {
         today.push({ limitMs, ms: performance.now() - began, statements: own, tasks: null, memoryMb: memoryMb(), failure: failureOf(error) });

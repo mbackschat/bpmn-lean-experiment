@@ -13,7 +13,7 @@ import type { RecoveryCandidatePage, RecoveryHandlerContext, RecoveryHandlerOutc
 import { readingFamily } from "../support/open-lists.ts";
 import { groupOf, readingOver } from "./list-pages.engine.ts";
 
-export type WorkerTask = Readonly<{ connectionString: string; readsOnlyNamed: boolean; number: number }>;
+export type WorkerTask = Readonly<{ connectionString: string; readsOnlyNamed: boolean; keepsPlans: boolean; number: number }>;
 /** Why an instance was read: the list showed a step, it had just started, somebody completed a task of it, its step was read and the list did not show it yet, or its turn had come. */
 export type Reason = "told" | "new" | "done" | "again" | "turn";
 export type WorkerReport = Readonly<{ isReady?: true; reasons: Readonly<Partial<Record<Reason, number>>>; stored: number; notStored: number; waits: readonly number[]; failures: readonly string[] }>;
@@ -24,7 +24,7 @@ const task = JSON.parse(process.argv[2]!) as WorkerTask;
 // As the product's recovery Worker has it (`config.ts`).
 const database = createPostgresqlRuntime({
   connectionString: task.connectionString, applicationName: `pages-worker-${String(task.number)}`, maxConnections: 16, connectionTimeoutMs: 5_000, idleTimeoutMs: 30_000, queryTimeoutMs: 5_000,
-  statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000,
+  statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000, keepsPlans: task.keepsPlans,
 });
 const steps = new Map<string, number>();
 const { lists, reading } = readingOver(database, (id) => [{ activation: steps.get(id) ?? 1, group: groupOf(id) }], () => 60);

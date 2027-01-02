@@ -6,11 +6,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-list-pages-6-${{ github.ref }}
+  group: measure-list-pages-7-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   small:
-    name: small 12000
+    name: small 18000
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -74,6 +74,10 @@ jobs:
           for _ in $(seq 1 60); do docker exec "$container" pg_isready -U postgres -h 127.0.0.1 && break; sleep 1; done
           docker exec "$container" psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_stat_statements" -c "ALTER SYSTEM SET pg_stat_statements.track_planning = on" -c "SELECT pg_reload_conf()"
           docker exec "$container" psql -U postgres -c "SELECT version()" -c "SHOW pg_stat_statements.track_planning"
+          # Over the published port each byte would go through a program of its own (docker-proxy), which used 0.38 of a processor in the run before.
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          docker exec "$container" pg_isready -U postgres -h "$address"
+          printf 'postgresql://postgres:postgres@%s:5432/postgres' "$address" > "$RUNNER_TEMP/database-url"
 
       - name: Measure
         id: measure
@@ -81,6 +85,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
+          export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 1620 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts try 18000 20000 1560 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING try 18000 20000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
           test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
@@ -321,6 +326,10 @@ jobs:
           for _ in $(seq 1 60); do docker exec "$container" pg_isready -U postgres -h 127.0.0.1 && break; sleep 1; done
           docker exec "$container" psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_stat_statements" -c "ALTER SYSTEM SET pg_stat_statements.track_planning = on" -c "SELECT pg_reload_conf()"
           docker exec "$container" psql -U postgres -c "SELECT version()" -c "SHOW pg_stat_statements.track_planning"
+          # Over the published port each byte would go through a program of its own (docker-proxy), which used 0.38 of a processor in the run before.
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          docker exec "$container" pg_isready -U postgres -h "$address"
+          printf 'postgresql://postgres:postgres@%s:5432/postgres' "$address" > "$RUNNER_TEMP/database-url"
 
       - name: Measure
         id: measure
@@ -328,6 +337,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
+          export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 2520 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts people 450000 1000000 2460 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING people 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
           test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
@@ -405,6 +415,10 @@ jobs:
           for _ in $(seq 1 60); do docker exec "$container" pg_isready -U postgres -h 127.0.0.1 && break; sleep 1; done
           docker exec "$container" psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_stat_statements" -c "ALTER SYSTEM SET pg_stat_statements.track_planning = on" -c "SELECT pg_reload_conf()"
           docker exec "$container" psql -U postgres -c "SELECT version()" -c "SHOW pg_stat_statements.track_planning"
+          # Over the published port each byte would go through a program of its own (docker-proxy), which used 0.38 of a processor in the run before.
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          docker exec "$container" pg_isready -U postgres -h "$address"
+          printf 'postgresql://postgres:postgres@%s:5432/postgres' "$address" > "$RUNNER_TEMP/database-url"
 
       - name: Measure
         id: measure
@@ -412,6 +426,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
+          export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 3960 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts backup 450000 1000000 3900 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING backup 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
           test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
@@ -489,6 +504,10 @@ jobs:
           for _ in $(seq 1 60); do docker exec "$container" pg_isready -U postgres -h 127.0.0.1 && break; sleep 1; done
           docker exec "$container" psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_stat_statements" -c "ALTER SYSTEM SET pg_stat_statements.track_planning = on" -c "SELECT pg_reload_conf()"
           docker exec "$container" psql -U postgres -c "SELECT version()" -c "SHOW pg_stat_statements.track_planning"
+          # Over the published port each byte would go through a program of its own (docker-proxy), which used 0.38 of a processor in the run before.
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          docker exec "$container" pg_isready -U postgres -h "$address"
+          printf 'postgresql://postgres:postgres@%s:5432/postgres' "$address" > "$RUNNER_TEMP/database-url"
 
       - name: Measure
         id: measure
@@ -496,6 +515,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
+          export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 2280 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts others 450000 1000000 2220 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING others 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
           test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
@@ -573,6 +593,10 @@ jobs:
           for _ in $(seq 1 60); do docker exec "$container" pg_isready -U postgres -h 127.0.0.1 && break; sleep 1; done
           docker exec "$container" psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_stat_statements" -c "ALTER SYSTEM SET pg_stat_statements.track_planning = on" -c "SELECT pg_reload_conf()"
           docker exec "$container" psql -U postgres -c "SELECT version()" -c "SHOW pg_stat_statements.track_planning"
+          # Over the published port each byte would go through a program of its own (docker-proxy), which used 0.38 of a processor in the run before.
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          docker exec "$container" pg_isready -U postgres -h "$address"
+          printf 'postgresql://postgres:postgres@%s:5432/postgres' "$address" > "$RUNNER_TEMP/database-url"
 
       - name: Measure
         id: measure
@@ -580,6 +604,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
+          export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 2280 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts outage 450000 1000000 2220 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING outage 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
           test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
