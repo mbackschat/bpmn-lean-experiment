@@ -1,16 +1,17 @@
 /**
  * Whether a part that leaves its unsaid words to the next Run ends the standstills, and once more whether one silent instance slows the others; the limits
- * were written before, in `INTAKE-4-CARRIES.md`.
+ * were written before, in `INTAKE-4-CARRIES.md`, those on short Runs (arm f) in `INTAKE-5-SHORT.md`.
  *   first    proves that what the others count is counted. They begin only if it is whole.
  *   small    a small round of each arrangement of `change` or `silent` (SMALL a or b), which begin only if it came through.
- *   change   one part on busy Workers, by each of ARMS (a, b, e) in turn, and what each change of its Run costs.
+ *   change   one part on busy Workers, by each of ARMS (a, b, e, f) in turn, and what each change of its Run costs.
+ *   whole    the same with a whole processor for each Worker, which are not busy.
  *   silent   one silent instance and ASKS commands that ask it, by each of ARMS in turn.
  * Never merged.
  */
 import { foundNobody, refusedOf, silentOne } from "./intake-service.ts";
 import { leastMessages, limitMs, messageTimes } from "./intake-judgement.ts";
 import { World, kind, measured, mode, output, reading, rounded, secondsLeft, setting, within } from "./intake-world.ts";
-import { End, carryWord, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, standstillMs, tasksIn, type Gap, type Run } from "./task-rows.ts";
+import { End, carryWord, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, shortWord, standstillMs, tasksIn, type Gap, type Run } from "./task-rows.ts";
 import { kindOf, paced, sleep, steadily } from "./throughput-load.ts";
 import { paid, publicationOf } from "./throughput-model.ts";
 import { docker, grown, logsOf, prepared, refusals, useOf } from "./throughput-parts.ts";
@@ -113,7 +114,7 @@ class Entries {
   }
 
   /** The part begins as the Activity of an instance begins it, but for its limits and the time of its Tasks. */
-  async begin(taskS: number, runEvents: number, more: { readonly carries?: boolean; readonly brakeMs?: number } = {}): Promise<void> {
+  async begin(taskS: number, runEvents: number, more: { readonly carries?: boolean; readonly brakeMs?: number; readonly bytesAnEvent?: number; readonly settleMs?: number } = {}): Promise<void> {
     await Promise.all(this.#receivers.map((workflowId) => this.#world.client.workflow.start("runTrialReceiver", { workflowId, taskQueue: `nobody-${this.#world.name}` })));
     const args: PartArgs = { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents, ...more }, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 };
     const { firstExecutionRunId } = await this.#world.client.workflow.start("runIntakePart", { workflowId: this.id, taskQueue: this.queue, args: [args], ...taskS === 10 ? {} : { workflowTaskTimeout: taskS * 1_000 } });
@@ -177,7 +178,7 @@ const { intakeQueue } = await load("handler-queue") as typeof import("../../src/
 
 const told = ({ run, event, ms, refused, late, notFetched, hidden, isOpen }: Gap) => ({ run: run + 1, event, seconds: rounded(ms / 1_000, 1), refused, late, notFetched, hidden, ...isOpen ? { stillOpen: true } : {} });
 
-interface Arm { readonly name: string; readonly arm: string; readonly isSmall: boolean; readonly runEvents: number | null; readonly carries: boolean; readonly brakeMs?: number; readonly perSecond: number; readonly seconds: number; readonly rounds: number; readonly perMinute: number | null }
+interface Arm { readonly name: string; readonly arm: string; readonly isSmall: boolean; readonly runEvents: number | null; readonly carries: boolean; readonly brakeMs?: number; readonly perSecond: number; readonly seconds: number; readonly rounds: number; readonly perMinute: number | null; readonly share?: number }
 
 /** What one arm of A needs, from its Workers' start to its last line. */
 const armS = 760;
@@ -189,15 +190,44 @@ async function change(): Promise<void> {
   for (const [at, arm] of arms.entries()) {
     const name = `A, arm ${arm}, ${at === 0 ? "first" : "second"} in its job`;
     await within(name, armS - (at === 0 ? 0 : 80), async () => {
-      const done = await changeOf({ name, arm, isSmall: false, runEvents: arm === "a" ? null : 1_000, carries: arm === "e", perSecond: Number(setting("PER_SECOND", "5")), seconds: 500, rounds: 8, perMinute });
+      const done = await changeOf({ name, arm, isSmall: false, runEvents: linesOf[arm] ?? null, carries: arm === "e" || arm === "f", perSecond: Number(setting("PER_SECOND", "5")), seconds: 420, rounds: 8, perMinute });
       perMinute = done.perMinute;
     });
   }
 }
 
-async function changeOf({ name, arm, isSmall, runEvents, carries, brakeMs, perSecond, seconds, rounds, perMinute: known }: Arm) {
+/** Where each arm ends a Run, in Events of its own. */
+const linesOf: Readonly<Record<string, number>> = { b: 1_000, e: 1_000, f: 250 };
+/** The third part of rule 3 (arm f). */
+const third = { bytesAnEvent: 1_200, settleMs: 1_000 } as const;
+
+/** What a refused end costs where each Worker has a whole processor, as the guide will ask for. */
+async function wholeProcessor(): Promise<void> {
+  for (const [at, arm] of setting("ARMS", "e,f").split(",").entries()) {
+    const name = `A with whole processors, arm ${arm}, ${at === 0 ? "first" : "second"} in its job`;
+    await within(name, 520, async () => { await changeOf({ name, arm, isSmall: false, runEvents: linesOf[arm] ?? null, carries: true, perSecond: 10, seconds: 240, rounds: 0, perMinute: 150, share: 1 }); });
+  }
+}
+
+/** The Worker that has the part is killed, while the part has nothing beside it: how long it completes nothing. */
+async function killed(world: World, entries: Entries): Promise<{ readonly home: string; readonly seconds: number | null; readonly tasks: unknown }> {
+  const home = await world.homeOf(entries.id);
+  const atMs = Date.now();
+  await docker("kill", home);
+  let found: { readonly gap: Gap; readonly runs: readonly Run[] } | null = null;
+  await until(90, async () => {
+    const { runs, gaps } = await readNow(world, entries.id, entries.firstRunId);
+    const gap = gaps.find(({ fromMs, ms, isOpen }) => !isOpen && fromMs <= atMs + 500 && fromMs + ms > atMs + 500);
+    if (gap !== undefined) found = { gap, runs };
+    return found !== null;
+  });
+  const its = found as { readonly gap: Gap; readonly runs: readonly Run[] } | null;
+  return { home, seconds: its === null ? null : rounded(its.gap.ms / 1_000, 1), tasks: its === null ? null : tasksIn(its.runs, its.gap) };
+}
+
+async function changeOf({ name, arm, isSmall, runEvents, carries, brakeMs, perSecond, seconds, rounds, perMinute: known, share = eighth }: Arm) {
   const result = isSmall ? reading : resultLine;
-  const world = await World.open("part", "plain", 2, eighth, patient);
+  const world = await World.open("part", "plain", 2, share, patient);
   let [isOver, isCrowded] = [false, true];
   const beganMs = Date.now();
   try {
@@ -212,7 +242,7 @@ async function changeOf({ name, arm, isSmall, runEvents, carries, brakeMs, perSe
     for (let round = 0; round < (known === null ? rounds : 3); round += 1) {
       const from = await world.sample();
       await sleep(15_000);
-      const use = useOf(from, await world.sample(), eighth).workersOfTheirSharePercent;
+      const use = useOf(from, await world.sample(), share).workersOfTheirSharePercent;
       const now = use.reduce((sum, each) => sum + each, 0) / use.length;
       reading(`${name}: getting busy`, { perMinute: rounded(perMinute, 0), workersPercent: use });
       if (known !== null) continue;
@@ -222,25 +252,33 @@ async function changeOf({ name, arm, isSmall, runEvents, carries, brakeMs, perSe
     await warm.stop();
 
     const entries = new Entries(world);
-    await entries.begin(10, runEvents ?? 0, { carries, ...brakeMs === undefined ? {} : { brakeMs } });
+    await entries.begin(10, runEvents ?? 0, { carries, ...arm === "f" ? third : {}, ...brakeMs === undefined ? {} : { brakeMs } });
     entries.send(perSecond);
     const watching = (async () => { while (!isOver) { await entries.look().catch(() => undefined); await sleep(500); } })();
     const [from, refusedBefore] = [await world.sample(), await refusals()];
     const fromMs = Date.now();
     await sleep(seconds * 1_000);
-    const use = useOf(from, await world.sample(), eighth);
+    const use = useOf(from, await world.sample(), share);
     const counted = grown(refusedBefore, await refusals());
     const measuredMs = Date.now();
+    const calmEntries = entries.sentMs.size;
+    // The others stop, so that only the death of the Worker counts and not that the other one has all their work.
+    isCrowded = false;
+    await sleep(10_000);
+    const death = arm === "e" || arm === "f" ? await killed(world, entries) : null;
+    if (death !== null) reading(`${name}: the part's Worker was killed`, death);
     await entries.stop();
     await sleep(15_000);
-    let words = await entries.words();
-    if (words.wordless > 0) { await sleep(45_000); words = await entries.words(); }
+    let words = await entries.words(measuredMs);
+    if (words.wordless > 0) { await sleep(45_000); words = await entries.words(measuredMs); }
     isOver = true;
     await watching;
 
-    const { runs, gaps } = await readNow(world, entries.id, entries.firstRunId);
+    const all = await readNow(world, entries.id, entries.firstRunId);
     const holds = await entries.holds();
-    isCrowded = false;
+    // What came after the measured time is no part of it.
+    const gaps = all.gaps.filter(({ fromMs: since }) => since < measuredMs);
+    const runs = all.runs.filter(({ beganMs: begun }) => begun < measuredMs);
     const changes = changesOf(runs, gaps, runEvents);
     for (const each of changes) reading(`${name}: change`, { ...each, run: each.run + 1, standstillMs: undefined, standstillS: rounded(each.standstillMs / 1_000, 1), carried: runs[each.run]?.carried ?? null });
     const others = elsewhere(gaps, changes, runs, runEvents, 5_000);
@@ -249,17 +287,24 @@ async function changeOf({ name, arm, isSmall, runEvents, carries, brakeMs, perSe
     if (longest !== null) reading(`${name}: the longest time between two completed Tasks, and its Tasks`, { ...told(longest), tasks: tasksIn(runs, longest) });
     const lengths = changes.map(({ standstillMs: ms }) => ms);
     const carried = runs.flatMap((run) => run.carried === null || run.carried.receivers === 0 ? [] : [run.carried]);
+    const longestMs = Math.max(0, ...gaps.map(({ ms }) => ms));
+    const refusedBy = runs.flatMap((run) => run.refusedBy);
     const numbers = { entriesASecond: perSecond, taskS: [...new Set(runs.map((run) => run.taskS))], changes: changes.length, refusedChanges: changes.filter(({ refused }) => refused > 0).length,
       refusedInHistory: changes.reduce((sum, { refused }) => sum + refused, 0), refusedByServerLog: await refusedByLog(entries.id, beganMs).catch(kindOf), lostTasks: changes.reduce((sum, { lost }) => sum + lost, 0),
       attemptsWithoutEvents: changes.reduce((sum, { hidden }) => sum + hidden, 0), mostInARow: Math.max(0, ...changes.map(({ inARow }) => inARow)), mostAttemptsSeen: entries.mostAttempts,
       standstillsOf10S: lengths.filter((ms) => ms >= standstillMs).length, standstillS: { median: rounded((spread(lengths).medianMs ?? 0) / 1_000, 1), longest: rounded(Math.max(0, ...lengths) / 1_000, 1) },
-      eventsAtTheEnd: spread(changes.map(({ events }) => events)), elsewhereOver5S: others.length, changesThatCarried: carried.length, mostReceiversCarried: Math.max(0, ...carried.map(({ receivers }) => receivers)), mostWordsCarried: Math.max(0, ...carried.map(({ words: each }) => each)),
-      wordMs: spread(words.ms), entries: entries.sentMs.size, wordless: words.wordless, wordsHeardTwice: entries.twice, holds, shouldHold: entries.shouldHold, signalsSentAgain: entries.repeats, signalsGivenUp: entries.unsent,
+      eventsAtTheEnd: spread(changes.map(({ events }) => events)), elsewhereOver5S: others.length, longestS: rounded(longestMs / 1_000, 1), refusedBy: Object.fromEntries([...new Set(refusedBy)].map((kind) => [kind, refusedBy.filter((each) => each === kind).length])), stoodAfterRefusalsS: rounded(changes.filter(({ refused }) => refused > 0).reduce((sum, { standstillMs: ms }) => sum + ms, 0) / 1_000, 1), afterTheKillS: death?.seconds ?? null, changesThatCarried: carried.length, mostReceiversCarried: Math.max(0, ...carried.map(({ receivers }) => receivers)), mostWordsCarried: Math.max(0, ...carried.map(({ words: each }) => each)),
+      wordMs: spread(words.ms), entries: calmEntries, wordless: words.wordless, wordsHeardTwice: entries.twice, holds, shouldHold: entries.shouldHold, signalsSentAgain: entries.repeats, signalsGivenUp: entries.unsent,
       workersPercent: use.workersOfTheirSharePercent, machinePercent: use.machinePercent, besideAMinute: rounded(perMinute, 0), minutes: rounded((measuredMs - fromMs) / 60_000, 1) };
     result(`${name}:`, numbers);
     if (arm === "a") result(`THE FAULT, ${name}:`, hypothesisWord(changes));
     if (arm === "b") result(`SHORT RUNS ALONE, ${name}:`, cureWord(changes, words.wordless));
     if (arm === "e") result(`CARRIED WORDS, ${name}:`, carryWord(changes, { wordless: words.wordless, carried: carried.length, holds, shouldHold: entries.shouldHold }));
+    if (arm === "f") {
+      const { p95Ms, maxMs } = spread(words.ms);
+      // 250 Events, 21 for the 100 entries that it holds, two words for each of 60 receivers twice, and what one second brings.
+      result(`SHORT RUNS, ${name}:`, shortWord(changes, { wordless: words.wordless, carried: carried.length, holds, shouldHold: entries.shouldHold }, { longestMs, p95Ms, maxMs, mostEvents: 700 }));
+    }
     reading(`${name}: Temporal refused or dropped`, counted);
     if (numbers.standstillsOf10S > 0 || numbers.attemptsWithoutEvents > 0) reading(`${name}: what the server's log says of the part`, await saidOf(entries.id, beganMs).catch(kindOf));
     const others_ = { begun: beside.book.journeys.length, finished: beside.book.journeys.filter(({ finishedMs }) => finishedMs !== null).length, lost: beside.book.journeys.filter(({ lostMs }) => lostMs !== null).length };
@@ -500,16 +545,17 @@ function whole(name: string, what: string): void {
 /** Both ways to change a Run on busy Workers, with Runs so short that there are many; the words of the second are held back, so that some must be carried. */
 async function smallChanges(): Promise<void> {
   let perMinute: number | null = null;
-  for (const arm of ["b", "e"] as const) {
+  for (const arm of ["e", "f"] as const) {
     const name = `SMALL ROUND, NOT A RESULT: A, arm ${arm}, short Runs`;
-    const done = await changeOf({ name, arm, isSmall: true, runEvents: 150, carries: arm === "e", ...arm === "e" ? { brakeMs: 300 } : {}, perSecond: 5, seconds: 60, rounds: 2, perMinute });
+    const done = await changeOf({ name, arm, isSmall: true, runEvents: 150, carries: true, ...arm === "e" ? { brakeMs: 300 } : {}, perSecond: 5, seconds: 60, rounds: 2, perMinute });
     perMinute = done.perMinute;
     const { numbers } = done;
     fact(`${name}: changes`, numbers.changes);
     fact(`${name}: words heard`, done.heard);
     fact(`${name}: Task time, s`, numbers.taskS.length === 1 ? numbers.taskS[0] : null, (value) => value === 10);
     fact(`${name}: entries that the part says it holds`, numbers.holds);
-    fact(`${name}: changes that carried words`, numbers.changesThatCarried, (value) => arm === "e" ? value > 0 : value === 0);
+    if (arm === "e") fact(`${name}: changes that carried words`, numbers.changesThatCarried); else seen(`${name}: changes that carried words`, numbers.changesThatCarried, "few, since a Run lets them arrive");
+    fact(`${name}: seconds without a completed Task after its Worker was killed`, numbers.afterTheKillS);
     fact(`${name}: instances beside it that finished`, done.beside.finished);
     fact(`${name}: percent of its share that a Worker used`, Math.max(...numbers.workersPercent));
     seen(`${name}: entries without a word`, numbers.wordless, "0");
@@ -538,7 +584,7 @@ async function small(): Promise<void> {
   whole(`whole_${which}`, `SMALL ROUND OF ${which.toUpperCase()}`);
 }
 
-const modes: Readonly<Record<string, () => Promise<void>>> = { first, small, change, silent };
+const modes: Readonly<Record<string, () => Promise<void>>> = { first, small, change, silent, whole: wholeProcessor };
 const chosen = modes[mode];
 if (chosen === undefined) throw new Error(`no such mode: ${mode}`);
 await prepared().then(chosen).catch((error: unknown) => { resultLine(`${mode} ${setting("ARM", "")}: FAILED`, error instanceof Error ? `${error.message} ${String(error.cause ?? "")}`.replaceAll("\n", " ").slice(0, 900) : String(error)); process.exitCode = 1; });

@@ -200,6 +200,7 @@ export const asksQuery = defineQuery<readonly AskAnswer[], [asks: readonly (read
 /** For the measurement: `taken` counts the entries of this Run, `isBusy` tells that some receiver has not heard yet that its entry is stored. */
 export const standingQuery = defineQuery<Readonly<{ entries: number; children: Children | null; cleared: number; taken: number; isBusy: boolean }>>("intakeStanding");
 export const trialNumberSignal = defineSignal<[number: number]>("trialNumber");
+export const trialTextSignal = defineSignal<[text: string]>("trialText");
 export const trialGoSignal = defineSignal<[]>("trialGo");
 export const trialSeenQuery = defineQuery<readonly number[]>("trialSeen");
 

@@ -40,6 +40,8 @@ export interface Setup {
   readonly isCured?: boolean;
   /** Questions to an instance by the same rules. */
   readonly sharesAsks?: boolean;
+  /** Commands that met a silent instance come back by rule 32. */
+  readonly spreads?: boolean;
   /** So many models, each with Message names of its own. */
   readonly names?: number;
   readonly people?: People;
@@ -74,8 +76,8 @@ export class World {
     const world = new World(`${what}-${randomUUID().slice(0, 8)}`, of, await Connection.connect({ address }), { ...usual, ...more });
     try {
       await setUpEnginePopulation(world.client, world.name);
-      const { isCured = false, sharesAsks = false, names = 1, ownWorkers = 0, every } = world.setup;
-      await world.workers.start(world.name, workers, (index) => ({ INTAKE_CURE: isCured ? "1" : "", INTAKE_ASKS: sharesAsks ? "1" : "", INTAKE_ROLE: ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances" }));
+      const { isCured = false, sharesAsks = false, spreads = false, names = 1, ownWorkers = 0, every } = world.setup;
+      await world.workers.start(world.name, workers, (index) => ({ INTAKE_CURE: isCured ? "1" : "", INTAKE_ASKS: sharesAsks ? "1" : "", INTAKE_SPREAD: spreads ? "1" : "", INTAKE_ROLE: ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances" }));
       const suffixes = names === 1 ? [""] : suffixesOf(of === "plain" ? 1 : names, partNumber);
       // One after the other: the population takes a few at a time and refuses the rest.
       const deployed: Deployed[] = [];

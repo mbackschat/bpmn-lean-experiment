@@ -6,8 +6,8 @@ import { commandWorkflowId, type CommandArgs, type CommandOutcome } from "./inta
 import { lookOf, populationPort } from "./population-port.js";
 import type { JsonValue } from "./port.js";
 
-/** Starts the command, which is its acceptance, and waits for its outcome; a repeat hears the same one. */
-export async function sendMessage(client: Client, population: string, engineQueue: string, command: JsonValue & { readonly commandId: string }, isCured = false): Promise<CommandOutcome> {
+/** Starts the command, which is its acceptance, and answers the name of its Workflow; a repeat begins nothing. */
+export async function acceptMessage(client: Client, population: string, engineQueue: string, command: JsonValue & { readonly commandId: string }, isCured = false): Promise<string> {
   // Throws for a malformed one, before anything is started (rule 4).
   const { command: read } = populationPort.decodeCommand("publish", command);
   const look = lookOf(read);
@@ -19,5 +19,10 @@ export async function sendMessage(client: Client, population: string, engineQueu
   } catch (error) {
     if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
   }
-  return await client.workflow.getHandle(workflowId).result() as CommandOutcome;
+  return workflowId;
+}
+
+/** Accepts the command and waits for its outcome; a repeat hears the same one. */
+export async function sendMessage(client: Client, population: string, engineQueue: string, command: JsonValue & { readonly commandId: string }, isCured = false): Promise<CommandOutcome> {
+  return await client.workflow.getHandle(await acceptMessage(client, population, engineQueue, command, isCured)).result() as CommandOutcome;
 }

@@ -21,7 +21,7 @@ export interface Task {
   readonly why: string;
 }
 /** `carried`: the words that a part left to its next Run (rule 3, second wording), `null` while it has none. */
-export interface Run { readonly runId: string; readonly events: number; readonly taskS: number; readonly beganMs: number; readonly tasks: readonly Task[]; readonly carried: { readonly receivers: number; readonly words: number } | null }
+export interface Run { readonly runId: string; readonly events: number; readonly taskS: number; readonly beganMs: number; /** The kind of the first Event that kept each refused Task from being completed. */ readonly refusedBy: readonly string[]; readonly tasks: readonly Task[]; readonly carried: { readonly receivers: number; readonly words: number } | null }
 
 /** `temporal.api.enums.v1`: WORKFLOW_TASK_FAILED_CAUSE_UNHANDLED_COMMAND and TIMEOUT_TYPE_SCHEDULE_TO_START. */
 const [unhandledCommand, scheduleToStart] = [1, 2];
@@ -37,7 +37,8 @@ function carriedOf(event: Event | undefined): Run["carried"] {
 
 export function runOf(runId: string, events: readonly Event[]): Run {
   const tasks: Task[] = [];
-  let open: Task | null = null;
+  let [open, isRefused] = [null as Task | null, false];
+  const refusedBy: string[] = [];
   const ends = (end: End, event: Event, why = ""): void => {
     if (open !== null) tasks.push({ ...open, end, endMs: msOf(event), why });
     open = null;
@@ -49,10 +50,13 @@ export function runOf(runId: string, events: readonly Event[]): Run {
     else if (event.workflowTaskCompletedEventAttributes != null) ends(End.Completed, event);
     else if (late != null) ends(late.timeoutType === scheduleToStart ? End.NotFetched : End.Late, event);
     else if (failed != null) ends(failed.cause === unhandledCommand ? End.Refused : End.Failed, event, failed.failure?.message ?? "");
+    // The server kept it back while the Task was under way, so it stands directly behind the refusal.
+    if (isRefused) refusedBy.push(Object.keys(event).find((key) => key.endsWith("EventAttributes") && event[key as keyof Event] != null)?.replace("EventAttributes", "") ?? "nothing");
+    isRefused = failed?.cause === unhandledCommand;
   }
   if (open !== null) tasks.push(open);
   const [first] = events;
-  return { runId, events: Number(events.at(-1)?.eventId ?? 0), taskS: Number(first?.workflowExecutionStartedEventAttributes?.workflowTaskTimeout?.seconds ?? 0), beganMs: first === undefined ? 0 : msOf(first), tasks, carried: carriedOf(events.at(-1)) };
+  return { runId, events: Number(events.at(-1)?.eventId ?? 0), taskS: Number(first?.workflowExecutionStartedEventAttributes?.workflowTaskTimeout?.seconds ?? 0), beganMs: first === undefined ? 0 : msOf(first), refusedBy, tasks, carried: carriedOf(events.at(-1)) };
 }
 
 /** The time from one completed Task to the next one, in the same Run or the one behind it, and what came to nothing between them. */
@@ -176,4 +180,17 @@ export function carryWord(changes: readonly Change[], { wordless, carried, holds
   if (wrong.length > 0) return { word: "REFUTED", why: wrong.join("; ") };
   if (word === "SAYS NOTHING") return { word, why };
   return { word: "NOT REFUTED", why: carried === 0 ? "but never tried: no Run ended while it owed a word" : "" };
+}
+
+/** What a short Run may cost (`INTAKE-5-SHORT.md`, A), in ms: the longest time without a completed Task, and the wait for a word. */
+export const shortLimits = { standstillMs: 5_000, wordP95Ms: 2_000, wordMaxMs: 5_000 } as const;
+/** The arm with the third part of rule 3. `longestMs` is the longest time between two completed Tasks anywhere in the measured time. */
+export function shortWord(changes: readonly Change[], carried: Carried, { longestMs, p95Ms, maxMs, mostEvents }: { readonly longestMs: number; readonly p95Ms: number | null; readonly maxMs: number | null; readonly mostEvents: number }): Word {
+  const { word, why } = carryWord(changes, carried);
+  const wrong = [...(word === "REFUTED" ? [why] : []), ...(longestMs > shortLimits.standstillMs ? [`nothing was completed for ${String(longestMs)} ms`] : []),
+    ...(p95Ms === null || p95Ms > shortLimits.wordP95Ms ? [`95 % of the words took up to ${String(p95Ms)} ms`] : []), ...(maxMs === null || maxMs > shortLimits.wordMaxMs ? [`one word took ${String(maxMs)} ms`] : []),
+    ...(Math.max(0, ...changes.map(({ events }) => events)) > mostEvents ? [`a Run had more than ${String(mostEvents)} Events`] : [])];
+  if (wrong.length > 0) return { word: "REFUTED", why: wrong.join("; ") };
+  // It lets its words arrive, so one that carries none has still been tried.
+  return word === "NOT REFUTED" ? { word, why: changes.every(({ refused }) => refused === 0) ? "but never tried: no change was refused" : "" } : { word, why };
 }

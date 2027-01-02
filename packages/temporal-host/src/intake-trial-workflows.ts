@@ -1,7 +1,8 @@
 /** PROBE, never merged: small Workflows that ask the real server for what the design takes for granted (rules 1, 7 and 17). */
-import { condition, getExternalWorkflowHandle, setHandler, workflowInfo } from "@temporalio/workflow";
+import { condition, continueAsNew, getExternalWorkflowHandle, setHandler, workflowInfo } from "@temporalio/workflow";
 
-import { trialNumberSignal, trialGoSignal, trialSeenQuery } from "./intake.js";
+import { trialGoSignal, trialNumberSignal, trialSeenQuery, trialTextSignal } from "./intake.js";
+import { told, type Told } from "./intake-workflows.js";
 
 /** Keeps the numbers that reach it, in the order in which they come. */
 export async function runTrialReceiver(): Promise<void> {
@@ -36,4 +37,24 @@ export async function runTrialUntrue({ rounds }: { readonly rounds: number }): P
   let sum = 0;
   for (let round = 0; round < rounds; round += 1) sum = (sum + round * 7) % 1_000_003;
   return sum < 0 ? sum : noted;
+}
+
+/** Sends one Signal, by the protocol's own `told` and once more to see the error itself. */
+export async function runTrialTells({ to, bytes }: { readonly to: string; readonly bytes: number }): Promise<{ readonly told: Told; readonly name: string; readonly error: string }> {
+  const text = "x".repeat(bytes);
+  const what = await told(to, trialTextSignal, text);
+  try {
+    await getExternalWorkflowHandle(to).signal(trialTextSignal, text);
+    return { told: what, name: "", error: "" };
+  } catch (error) {
+    return { told: what, name: (error as Error).name, error: (error as Error).message };
+  }
+}
+
+/** The start times that two Runs of one chain are told. */
+export async function runTrialLives({ earlier }: { readonly earlier: readonly unknown[] }): Promise<readonly unknown[]> {
+  const { startTime, runStartTime } = workflowInfo();
+  const all = [...earlier, { startTime: startTime.getTime(), runStartTime: runStartTime.getTime() }];
+  if (all.length < 2) { await condition(() => false, 2_000); await continueAsNew<typeof runTrialLives>({ earlier: all }); }
+  return all;
 }

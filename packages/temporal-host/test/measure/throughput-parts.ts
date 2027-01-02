@@ -29,7 +29,7 @@ export const workerEnvironment = (queue: string, index: number): Readonly<Record
   BPMN_TEMPORAL_ADDRESS: address, BPMN_TEMPORAL_TLS: "off", BPMN_TEMPORAL_NAMESPACE: namespace, BPMN_TEMPORAL_TASK_QUEUE: queue,
   BPMN_WORKER_IDENTITY: `worker-${String(index)}`, BPMN_WORKER_HEALTH_PORT: String(9_100 + index), BPMN_WORKER_SCRIPT_TIMEOUT_MS: "5000",
   BPMN_WORKER_EFFECTS_JSON: effects,
-  ...Object.fromEntries(["INTAKE_MOST", "INTAKE_REST", "INTAKE_PER_SECOND", "INTAKE_BRAKE_MS", "INTAKE_RUN_EVENTS", "INTAKE_CARRIES"].flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])) });
+  ...Object.fromEntries(["INTAKE_MOST", "INTAKE_REST", "INTAKE_PER_SECOND", "INTAKE_BRAKE_MS", "INTAKE_RUN_EVENTS", "INTAKE_CARRIES", "INTAKE_BYTES_AN_EVENT", "INTAKE_SETTLE_MS"].flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])) });
 /** One word for the workflow, by the name that the job gives it. */
 export const output = (name: string, word: string): void => { if (name !== "" && process.env["GITHUB_OUTPUT"] !== undefined) appendFileSync(process.env["GITHUB_OUTPUT"], `${name}=${word}\n`); };
 

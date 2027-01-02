@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { End, carryWord, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, tasksIn, type Change } from "./task-rows.ts";
+import { End, carryWord, changesOf, cureWord, elsewhere, gapsOf, hypothesisWord, runOf, shortWord, tasksIn, type Change } from "./task-rows.ts";
 
 /** Events from short words, each `after` seconds behind the one before. */
 function history(...steps: readonly (readonly [after: number, kind: string, attempt?: number])[]) {
@@ -112,4 +112,20 @@ test("the arm that carries words is judged by the limits of the cure, and by wha
   for (const holds of [99, 101]) assert.match(carryWord(many(20), { ...told, holds }).why, /holds/u);
   assert.match(carryWord(many(20), { ...told, holds: null }).why, /does not say/u);
   assert.equal(carryWord(many(20), { ...told, shouldHold: null }).word, "NOT REFUTED", "a Signal that was sent again may come behind its removal, so the number says nothing");
+});
+
+test("what kept a refused Task back is the Event directly behind the refusal", () => {
+  assert.deepEqual(runOf("one", first).refusedBy, ["workflowTaskScheduled"]);
+  assert.deepEqual(runOf("one", history([0, "begin"], [0, "task"], [0, "start"], [0, "refused"], [0, "signal"], [0, "task"], [0, "start"], [1, "done"])).refusedBy, ["workflowExecutionSignaled"]);
+});
+
+test("the arm with short Runs is refuted by each of its own limits, and by those of the arm before it", () => {
+  const change: Change = { run: 0, events: 280, standstillMs: 1_900, refused: 1, lost: 0, hidden: 0, inARow: 1 };
+  const many = Array.from({ length: 30 }, () => change);
+  const [told, times] = [{ wordless: 0, carried: 0, holds: 100, shouldHold: 100 }, { longestMs: 4_900, p95Ms: 1_900, maxMs: 4_900, mostEvents: 700 }];
+  assert.deepEqual(shortWord(many, told, times), { word: "NOT REFUTED", why: "" });
+  for (const wrong of [{ longestMs: 5_001 }, { p95Ms: 2_001 }, { p95Ms: null }, { maxMs: 5_001 }, { mostEvents: 279 }]) assert.equal(shortWord(many, told, { ...times, ...wrong }).word, "REFUTED", JSON.stringify(wrong));
+  assert.equal(shortWord([...many, { ...change, lost: 1 }], told, times).word, "REFUTED");
+  assert.match(shortWord(many.map((each) => ({ ...each, refused: 0 })), told, times).why, /no change was refused/u);
+  assert.equal(shortWord(many.slice(0, 5), told, times).word, "SAYS NOTHING");
 });

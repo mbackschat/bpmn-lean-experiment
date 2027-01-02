@@ -1,14 +1,14 @@
 name: Verify
-# A branch that is never merged: whether a part that leaves its unsaid words to the next Run ends the standstills, and once more whether one silent instance slows
-# the others. What refutes and what does not was written before anything ran, in packages/temporal-host/test/measure/INTAKE-4-CARRIES.md. Nothing that is found
-# turns the job red: read the lines that begin with RESULT, then those that begin with READING. `first` proves the counting and tries a small round of A and of B;
-# each of the two begins only if what it needs is whole. A limit counts from the start of a job on its machine, never its waiting for one.
+# A branch that is never merged: whether short Runs end the pauses of a part whose end Temporal refused, and whether rule 32 keeps silent instances from slowing the
+# others. What refutes and what does not was written before anything ran, in packages/temporal-host/test/measure/INTAKE-5-SHORT.md. Nothing that is found
+# turns the job red: read the lines that begin with RESULT, then those that begin with READING. `first` tries a small round of each and asks the server for its
+# words; A and S begin only if the round they need is whole. A limit counts from the start of a job on its machine, never its waiting for one.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-carries-1-${{ github.ref }}
+  group: measure-intake-silent-1-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -17,26 +17,27 @@ jobs:
     timeout-minutes: 14
     outputs:
       # Each name is set by one part alone.
-      whole_counting: ${{ steps.measure.outputs.whole_counting }}
       whole_a: ${{ steps.measure.outputs.whole_a }}
-      whole_b: ${{ steps.measure.outputs.whole_b }}
-      rate: ${{ steps.measure.outputs.rate }}
+      whole_with: ${{ steps.measure.outputs.whole_with }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'first, the counting', mode: first, small: '', log: info }
-          - { part: 'first, small round of A', mode: small, small: 'a', log: info }
-          - { part: 'first, small round of B', mode: small, small: 'b', log: warn }
+          - { part: 'first, the words of the server', program: intake-silent, mode: words, small: '', arm: '', log: warn }
+          - { part: 'first, small round of A', program: intake-carries, mode: small, small: 'a', arm: '', log: info }
+          - { part: 'first, small round of S', program: intake-silent, mode: small, small: '', arm: 'with', log: warn }
     env:
       CI: "true"
       KIND: key
       SERVER_LOG: ${{ matrix.log }}
       SMALL: ${{ matrix.small }}
+      ARM: ${{ matrix.arm }}
       INTAKE_PER_SECOND: '10'
-      # The parts that the Workers begin by themselves, those of B, carry their words as the arm e of A does.
+      # The parts that the Workers begin by themselves follow the third part of rule 3, as the arm f of A does.
       INTAKE_CARRIES: '1'
-      INTAKE_RUN_EVENTS: '1000'
+      INTAKE_RUN_EVENTS: '250'
+      INTAKE_BYTES_AN_EVENT: '1200'
+      INTAKE_SETTLE_MS: '1000'
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -87,9 +88,9 @@ jobs:
           timeout 240 ./.github/temporal-with-postgresql.sh
 
       - name: the measurement's own rules
-        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'first' }}
+        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'words' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 120 72 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_PER_SECOND node --test --test-timeout=30000 packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
+        run: node .github/trial-part.mjs part "rules" 180 50 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=30000 --test-skip-pattern='^rule 32' packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -98,10 +99,11 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           MODE: ${{ matrix.mode }}
+          PROGRAM: ${{ matrix.program }}
         run: |
           left=$(( 840 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/intake-carries.ts $MODE"
+          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
 
       - name: Name what did not run
         if: always()
@@ -116,28 +118,30 @@ jobs:
   a:
     name: ${{ matrix.part }}
     needs: first
-    if: ${{ !cancelled() && needs.first.outputs.whole_counting == 'true' && needs.first.outputs.whole_a == 'true' }}
+    if: ${{ !cancelled() && needs.first.outputs.whole_a == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'A a then e', mode: change, arms: 'a,e', asks: '150', log: info }
-          - { part: 'A e then a', mode: change, arms: 'e,a', asks: '150', log: info }
-          - { part: 'A b then e', mode: change, arms: 'b,e', asks: '150', log: info }
-          - { part: 'A e then b', mode: change, arms: 'e,b', asks: '150', log: info }
+          - { part: 'A 1, e then f', program: intake-carries, mode: change, arms: 'e,f', log: info }
+          - { part: 'A 2, f then e', program: intake-carries, mode: change, arms: 'f,e', log: info }
+          - { part: 'A 3, e then f', program: intake-carries, mode: change, arms: 'e,f', log: info }
+          - { part: 'A 4, f then e', program: intake-carries, mode: change, arms: 'f,e', log: info }
+          - { part: 'A 5, whole processors', program: intake-carries, mode: whole, arms: 'e,f', log: info }
     env:
       CI: "true"
       KIND: key
       ARMS: ${{ matrix.arms }}
-      ASKS: ${{ matrix.asks }}
-      PER_SECOND: ${{ needs.first.outputs.rate }}
+      PER_SECOND: '5'
       SERVER_LOG: ${{ matrix.log }}
       INTAKE_PER_SECOND: '10'
-      # The parts that the Workers begin by themselves, those of B, carry their words as the arm e of A does.
+      # The parts that the Workers begin by themselves follow the third part of rule 3, as the arm f of A does.
       INTAKE_CARRIES: '1'
-      INTAKE_RUN_EVENTS: '1000'
+      INTAKE_RUN_EVENTS: '250'
+      INTAKE_BYTES_AN_EVENT: '1200'
+      INTAKE_SETTLE_MS: '1000'
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -194,10 +198,11 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           MODE: ${{ matrix.mode }}
+          PROGRAM: ${{ matrix.program }}
         run: |
           left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/intake-carries.ts $MODE"
+          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
 
       - name: Name what did not run
         if: always()
@@ -209,31 +214,34 @@ jobs:
         if: always()
         run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 1680 s"
 
-  b:
+  s:
     name: ${{ matrix.part }}
     needs: first
-    if: ${{ !cancelled() && needs.first.outputs.whole_counting == 'true' && needs.first.outputs.whole_b == 'true' }}
+    if: ${{ !cancelled() && needs.first.outputs.whole_with == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'B 1, without then with', mode: silent, arms: 'without,with', asks: '150', log: warn }
-          - { part: 'B 2, with then without', mode: silent, arms: 'with,without', asks: '150', log: warn }
-          - { part: 'B 3, without then with', mode: silent, arms: 'without,with', asks: '150', log: warn }
-          - { part: 'B 4, with then without', mode: silent, arms: 'with,without', asks: '150', log: warn }
+          - { part: 'S 1, control', program: intake-silent, mode: arm, arm: control, silent: '0', log: warn }
+          - { part: 'S 2, control', program: intake-silent, mode: arm, arm: control, silent: '0', log: warn }
+          - { part: 'S 3, one silent, with', program: intake-silent, mode: arm, arm: with, silent: '1', log: warn }
+          - { part: 'S 4, one silent, with', program: intake-silent, mode: arm, arm: with, silent: '1', log: warn }
+          - { part: 'S 5, one silent, without', program: intake-silent, mode: arm, arm: without, silent: '1', log: warn }
+          - { part: 'S 6, ten silent, with', program: intake-silent, mode: arm, arm: with, silent: '10', log: warn }
     env:
       CI: "true"
       KIND: key
-      ARMS: ${{ matrix.arms }}
-      ASKS: ${{ matrix.asks }}
-      PER_SECOND: ${{ needs.first.outputs.rate }}
+      ARM: ${{ matrix.arm }}
+      SILENT: ${{ matrix.silent }}
       SERVER_LOG: ${{ matrix.log }}
       INTAKE_PER_SECOND: '10'
-      # The parts that the Workers begin by themselves, those of B, carry their words as the arm e of A does.
+      # The parts that the Workers begin by themselves follow the third part of rule 3, as the arm f of A does.
       INTAKE_CARRIES: '1'
-      INTAKE_RUN_EVENTS: '1000'
+      INTAKE_RUN_EVENTS: '250'
+      INTAKE_BYTES_AN_EVENT: '1200'
+      INTAKE_SETTLE_MS: '1000'
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -290,10 +298,11 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           MODE: ${{ matrix.mode }}
+          PROGRAM: ${{ matrix.program }}
         run: |
           left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/intake-carries.ts $MODE"
+          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
 
       - name: Name what did not run
         if: always()
