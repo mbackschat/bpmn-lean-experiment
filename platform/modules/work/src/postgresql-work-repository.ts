@@ -352,7 +352,7 @@ export class PostgresqlWorkRepository {
           `,
           values: [...taskSqlValues(binding.task), binding.claimGeneration],
         });
-        if (active.rows.length !== 0) return { kind: "conflict" };
+        if (active.rows.length !== 0) return { kind: "completionUnderway" };
         await session.query({
           text: `
             INSERT INTO bpmn_platform.work_completions (

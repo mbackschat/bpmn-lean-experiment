@@ -449,12 +449,12 @@ test("completion retry keeps its exact operation and returns focus to the collec
   await expect(retry).toBeFocused();
   await retry.click();
   await expect(page.getByText(
-    "Completion is indeterminate. Retry the exact completion request.",
+    "The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself. Ask again how it stands: nothing is done twice.",
     { exact: true },
   )).toBeVisible();
-  const indeterminateRetry = page.getByRole("button", { name: "Retry completion" });
-  await expect(indeterminateRetry).toBeFocused();
-  await indeterminateRetry.click();
+  const askAgain = page.getByRole("button", { name: "Ask again", exact: true });
+  await expect(askAgain).toBeFocused();
+  await askAgain.click();
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeFocused();
 });
 
@@ -466,7 +466,7 @@ test("known completion conflicts are not presented as unknown delivery", async (
   await expect(page.getByRole("alert")).toHaveText(
     "Completion was not accepted because the task claim is no longer current. The task may be done, or an operator may have freed it. What you entered is still on this page.",
   );
-  await expect(page.getByRole("button", { name: "Retry completion" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(?:Retry completion|Ask again)$/u })).toHaveCount(0);
   await expect(page.getByText(/delivery is unknown/iu)).toHaveCount(0);
 });
 

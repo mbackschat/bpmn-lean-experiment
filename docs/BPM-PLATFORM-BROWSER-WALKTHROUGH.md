@@ -252,7 +252,7 @@ Open the task's **Form** view and enter:
 - Risk flags: **Missing receipt** and **Policy exception**
 - Notify requester: **True**
 
-Choose **Approve**. A committed completion closes the detail and, after the background projection refresh, the Work collection reports **No current tasks**. If the response was transport-indeterminate, use the offered **Retry completion** control because it resubmits the retained command identity rather than creating a different completion.
+Choose **Approve**. A committed completion closes the detail and, after the background projection refresh, the Work collection reports **No current tasks**. If no answer came, or the answer says that the end is not known yet, use the offered **Retry completion** or **Ask again**: both send the same completion under its own identity again and not a second one.
 
 ![Claimed Review exception task showing its completed structured approval form](assets/bpm-platform-browser-walkthrough/09-expense-structured-form.png)
 

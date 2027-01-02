@@ -5,11 +5,10 @@ import type { ActorContext, ActorResolver, OperationsAuthorizationPolicy } from 
 import { EngineRetention, SentMessageHttpRoutes, SentMessageService, SentSignalHttpRoutes, SentSignalService } from "@bpmn-lean/platform-operate";
 import type { SentMessageRepository, SentSignalRepository } from "@bpmn-lean/platform-operate";
 
+import { engineShare } from "./request-time.js";
 import { ServiceFailureFamily } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 
-/** The part of a request's time in which the engine has to answer what was sent, so that its sender is told that nobody knows yet and not nothing. */
-const engineShare = 0.8;
 
 /** The routes of sent Messages and Signals, the same in both modes but for the stores. */
 export function createSentCommandRoutes({ messages, signals, engine, actors, authorization, answerLimitMs, reportServiceFailure, reportInternalFailure }: Readonly<{

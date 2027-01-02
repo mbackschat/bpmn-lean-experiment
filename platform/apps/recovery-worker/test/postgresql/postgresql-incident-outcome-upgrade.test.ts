@@ -163,6 +163,7 @@ if (baseUrl === undefined) {
       },
       repository: actions,
       gateway: {
+        observeIncidents: async () => assert.fail("only a refused Cancel of an incident asks how the instance stands"),
         submitIncidentOperation: async ({ stimulus: { commandId } }) => ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" }),
         releaseHeldStep: async () => assert.fail("an incident is no held step"),
         cancelInstance: async () => assert.fail("an incident is not cancelled as an instance"),

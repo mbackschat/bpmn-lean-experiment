@@ -77,6 +77,7 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
   assert.equal(config.retryDelayMs, 1_000);
   assert.equal(config.concurrencyPerFamily, 1);
   assert.deepEqual([config.readingsAtOnce, config.questionsAtMost], [4, 80]);
+  assert.deepEqual([config.sendingsAtOnce, config.sendingQuestionsAtMost], [2, 40]);
   assert.equal(config.pollingDelayMs, 250);
   assert.equal(config.auditBatchSize, 100);
   assert.equal(config.maxWorkTasksPerProcess, 1_000);
@@ -101,6 +102,13 @@ test("the readings have as many places as all families where those have more, an
   assert.deepEqual(limitsOf({ PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY: "8", PLATFORM_RECOVERY_READINGS_AT_ONCE: "2" }), [2, 40]);
   assert.deepEqual(limitsOf({ PLATFORM_RECOVERY_QUESTIONS_AT_MOST: "4" }), [4, 4]);
   assert.throws(() => limitsOf({ PLATFORM_RECOVERY_QUESTIONS_AT_MOST: "3" }), /PLATFORM_RECOVERY_QUESTIONS_AT_MOST must be at least as high as PLATFORM_RECOVERY_READINGS_AT_ONCE/u);
+});
+
+test("actions and completions have two places each at least, as many as all families where those have more, and twenty questions for each place", () => {
+  for (const [each, places, questions] of [["1", 2, 40], ["2", 2, 40], ["5", 5, 100]] as const) {
+    const { sendingsAtOnce, sendingQuestionsAtMost } = readRecoveryWorkerConfig({ ...required, PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY: each });
+    assert.deepEqual([sendingsAtOnce, sendingQuestionsAtMost], [places, questions]);
+  }
 });
 
 test("rejects unsafe bounds and inconsistent batch and lease relationships", () => {

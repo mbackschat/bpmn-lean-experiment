@@ -4,25 +4,38 @@ import { fileURLToPath } from "node:url";
 
 import pg from "pg";
 
+/**
+ * The jobs of the hosted workflow, by owned contract: what the modules, the migration and the server keep in the database, and what goes on by
+ * itself, which is the recovery Worker with its runtime and, as steps of that job, the whole installations.
+ */
+export const platformPostgresqlParts = ["modules", "recovery"] as const;
+
 /** A suite is all real-database tests of a package, or those of them that `script` names where one contract of the package has a suite of its own. */
-type PlatformPostgresqlSuite = Readonly<{ label: string; packageName: string; script?: string }>;
+type PlatformPostgresqlSuite = Readonly<{ label: string; part: typeof platformPostgresqlParts[number]; packageName: string; script?: string }>;
 
 export const platformPostgresqlSuites: readonly PlatformPostgresqlSuite[] = Object.freeze([
-  Object.freeze({ label: "runtime", packageName: "@bpmn-lean/platform-postgresql-runtime" }),
-  Object.freeze({ label: "artifact", packageName: "@bpmn-lean/platform-artifact-store" }),
-  Object.freeze({ label: "definitions", packageName: "@bpmn-lean/platform-definitions" }),
-  Object.freeze({ label: "operate", packageName: "@bpmn-lean/platform-operate" }),
-  Object.freeze({ label: "work", packageName: "@bpmn-lean/platform-work" }),
-  Object.freeze({ label: "audit", packageName: "@bpmn-lean/platform-audit" }),
-  Object.freeze({ label: "recovery", packageName: "@bpmn-lean/platform-recovery-runtime" }),
-  Object.freeze({ label: "migrate", packageName: "@bpmn-lean/platform-postgresql-migrate" }),
-  Object.freeze({ label: "worker", packageName: "@bpmn-lean/platform-recovery-worker" }),
+  Object.freeze({ label: "runtime", part: "modules", packageName: "@bpmn-lean/platform-postgresql-runtime" }),
+  Object.freeze({ label: "artifact", part: "modules", packageName: "@bpmn-lean/platform-artifact-store" }),
+  Object.freeze({ label: "definitions", part: "modules", packageName: "@bpmn-lean/platform-definitions" }),
+  Object.freeze({ label: "operate", part: "modules", packageName: "@bpmn-lean/platform-operate" }),
+  Object.freeze({ label: "work", part: "modules", packageName: "@bpmn-lean/platform-work" }),
+  Object.freeze({ label: "audit", part: "modules", packageName: "@bpmn-lean/platform-audit" }),
+  Object.freeze({ label: "recovery", part: "recovery", packageName: "@bpmn-lean/platform-recovery-runtime" }),
+  Object.freeze({ label: "migrate", part: "modules", packageName: "@bpmn-lean/platform-postgresql-migrate" }),
+  Object.freeze({ label: "worker", part: "recovery", packageName: "@bpmn-lean/platform-recovery-worker" }),
   // Which instances are to be read, and when.
-  Object.freeze({ label: "readings", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:readings:built" }),
+  Object.freeze({ label: "readings", part: "recovery", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:readings:built" }),
   // The two shared lists that are made of these readings.
-  Object.freeze({ label: "lists", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:lists:built" }),
-  Object.freeze({ label: "server", packageName: "@bpmn-lean/platform-server" }),
+  Object.freeze({ label: "lists", part: "recovery", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:lists:built" }),
+  Object.freeze({ label: "server", part: "modules", packageName: "@bpmn-lean/platform-server" }),
 ]);
+
+/** The suites of `part`, and all of them without one. Any other name is refused, since it would run nothing and end green. */
+export function platformPostgresqlSuitesOf(part: string | undefined): readonly PlatformPostgresqlSuite[] {
+  if (part === undefined) return platformPostgresqlSuites;
+  if (!platformPostgresqlParts.some((known) => known === part)) throw new TypeError(`POSTGRESQL_PART must be ${platformPostgresqlParts.join(" or ")}`);
+  return platformPostgresqlSuites.filter((suite) => suite.part === part);
+}
 
 /** What one suite may take on a hosted runner. */
 export const platformPostgresqlSuiteBudgetMs = 60_000;
@@ -44,6 +57,7 @@ const projectRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 export async function runPlatformPostgresqlSuites(
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
+  const suites = platformPostgresqlSuitesOf(environment.POSTGRESQL_PART);
   const baseUrl = environment.BPMN_TEST_POSTGRES_URL;
   if (baseUrl === undefined || baseUrl.length === 0) {
     throw new TypeError("BPMN_TEST_POSTGRES_URL is required");
@@ -61,7 +75,7 @@ export async function runPlatformPostgresqlSuites(
     if (!/^18[0-9]{4}$/u.test(version.rows[0]?.server_version_num ?? "")) {
       throw new TypeError("the platform PostgreSQL suites require PostgreSQL 18");
     }
-    await runEverySuite(platformPostgresqlSuites, (suite, index) => runIsolatedSuite(admin, baseUrl, suite, index, environment));
+    await runEverySuite(suites, (suite, index) => runIsolatedSuite(admin, baseUrl, suite, index, environment));
   } finally {
     await admin.end();
   }

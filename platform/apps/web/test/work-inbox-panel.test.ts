@@ -715,13 +715,6 @@ test("falls back to the collection heading when the selected task disappears", (
   );
 });
 
-test("surfaces a complete task snapshot failure without hidden query retries", () => {
-  assert.match(
-    workInboxSource,
-    /queryFn: \(\) => api\.listTasks\(find, after, repeats\.current\),[\s\S]*retry: false,/u,
-  );
-});
-
 test("retains one immutable action and byte-equivalent request after transport failure", async () => {
   const detail = claimedBooleanDetail();
   let minted = 0;
@@ -786,8 +779,9 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
   assert.deepEqual(calls, [calls[0], calls[0]]);
 
   const html = renderPage(resolution.view, detail);
-  assert.match(html, /Completion is indeterminate/u);
-  assert.match(html, />Retry completion</u);
+  assert.match(html, />The completion was sent, and it is not known yet whether the engine took it\. The platform goes on by itself\. Ask again how it stands: nothing is done twice\.</u);
+  assert.match(html, />Ask again</u);
+  assert.doesNotMatch(html, /indeterminate|Retry/u);
   assert.match(html, /approved/u);
 });
 
@@ -885,14 +879,13 @@ test("a closed way back always comes with what resolves the completion, whatever
       const html = renderPage(view, detail);
       const back = /<button[^>]*>← Back to tasks<\/button>/u.exec(html)?.[0];
       assert.ok(back !== undefined, `${kind}, ${name}`);
-      const retry = /<button[^>]*>Retry completion<\/button>/u.exec(html)?.[0];
+      const retry = /<button[^>]*>(?:Retry completion|Ask again)<\/button>/u.exec(html)?.[0];
       const resolves = (retry !== undefined && !/ disabled=/u.test(retry)) || html.includes("The completion is being submitted.");
       assert.equal(/ disabled=/u.test(back), resolves, `${kind}, ${name}`);
     }
   }
-  for (const kind of ["transportFailed", "indeterminate"] as const) {
-    assert.match(renderPage(completionViews[kind], null), />Retry completion</u);
-  }
+  assert.match(renderPage(completionViews.indeterminate, null), />Ask again</u);
+  assert.match(renderPage(completionViews.transportFailed, null), />Retry completion</u);
   assert.match(renderPage(completionViews.transportFailed, null), />Completion delivery is unknown\. Retry the exact completion request\.</u);
   assert.match(renderPage(completionViews.notAccepted, refreshedDetails.unclaimed!), /Not accepted\./u);
 });

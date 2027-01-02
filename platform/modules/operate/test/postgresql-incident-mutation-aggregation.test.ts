@@ -265,7 +265,7 @@ function mutationService(
     reportFailure: () => undefined,
     aggregation,
     repository,
-    gateway,
+    gateway: { observeIncidents: async () => assert.fail("no refusal here has to be explained"), ...gateway },
     outbox: new IncidentActionAuditOutboxService(repository, {
       record: async () => 1,
     }),

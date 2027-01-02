@@ -12,7 +12,7 @@ import { movedOnUntilOver, stoppedClock } from "./support/stopped-clock.ts";
 const kinds = ["news", "unsettled", "again", "histories", "wished", "atRest"] as const;
 type Kind = typeof kinds[number];
 type Listed = () => readonly number[] | Promise<readonly number[]>;
-type Terms = Readonly<{ places?: number; attemptsAtMost?: number; pageSize?: number; retryDelayMs?: number; store?: ClockedStore; confirmStore?: () => Promise<void> }>;
+type Terms = Readonly<{ places?: number; attemptsAtMost?: number; pageSize?: number; retryDelayMs?: number; store?: ClockedStore; confirmStore?: () => Promise<void>; news?: RecoveryShares["listNews"] }>;
 
 const keyOf = (id: number): Uint8Array => Uint8Array.of(id >> 8, id & 255);
 const idOf = (key: Uint8Array): number => key[0]! * 256 + key[1]!;
@@ -24,12 +24,12 @@ const range = (first: number, count: number): number[] => Array.from({ length: c
 /** A loop with the pauses and deadlines of the readings. */
 function loopOver(
   lists: Partial<Record<Kind, Listed>>, handle: (id: number) => Promise<RecoveryHandlerOutcome>,
-  { places = 4, attemptsAtMost = 80, pageSize = 1_000, retryDelayMs = 1_000, store = new ClockedStore(), confirmStore }: Terms = {},
+  { places = 4, attemptsAtMost = 80, pageSize = 1_000, retryDelayMs = 1_000, store = new ClockedStore(), confirmStore, news }: Terms = {},
 ) {
   const reported: unknown[] = [];
   const list = (kind: Kind) => async () => (await lists[kind]?.() ?? []).map(keyOf) as unknown as RecoveryCandidatePage;
   const shares: RecoveryShares = {
-    listNews: list("news"), listUnsettled: list("unsettled"), listWished: list("wished"), listAtRest: list("atRest"),
+    listNews: news ?? list("news"), listUnsettled: list("unsettled"), listWished: list("wished"), listAtRest: list("atRest"),
     listOthers: [{ list: list("again"), places: Math.max(1, Math.floor(places / 2)) }, { list: list("histories"), places: Math.max(1, Math.floor(places / 4)) }], pageSize, attemptsAtMost,
   };
   const { listCandidateKeys: _, ...options } = loopOptions();
@@ -71,6 +71,50 @@ for (const kind of kinds) {
     assert.ok(Math.max(...readAt.values()) <= 3_000, `the last one was read after ${String(Math.max(...readAt.values()))} ms`);
   });
 }
+
+for (const [places, answerMs] of [[2, 30], [2, 300], [8, 30]] as const) {
+  test(`what a list holds back until others have their answer follows without a rest: ${String(places)} places, answers after ${String(answerMs)} ms`, async (context) => {
+    stoppedClock(context);
+    const store = new ClockedStore();
+    const unread = new Set(range(1, 60));
+    const underWay = { now: 0, most: 0 };
+    let looks = 0;
+    const { loop } = loopOver({}, async (id) => {
+      underWay.most = Math.max(underWay.most, underWay.now += 1);
+      await after(answerMs);
+      underWay.now -= 1;
+      unread.delete(id);
+      return complete;
+    }, { places, store, news: async () => {
+      looks += 1;
+      const [fresh, tried] = [[...unread].filter((id) => store.isNew(keyOf(id))), [...unread].filter((id) => !store.isNew(keyOf(id)))];
+      const room = Math.max(0, 3 - tried.length);
+      return Object.assign(fresh.slice(0, room).map(keyOf), { holdsBack: room > 0 && fresh.length > room }) as unknown as RecoveryCandidatePage;
+    } });
+    let lastMs = 0;
+    const watch = () => { if (unread.size === 0) lastMs = Date.now(); else setTimeout(watch, 10); };
+    watch();
+    await runFor(context, loop, 20_000);
+    const atOnce = Math.min(places, 3);
+    context.diagnostic(`60 after ${String(lastMs)} ms, ${String(underWay.most)} at once, ${String(looks)} looks`);
+    assert.equal(unread.size, 0);
+    assert.ok(underWay.most <= 3, `${String(underWay.most)} at once`);
+    assert.ok(lastMs <= 1.5 * 60 / atOnce * (answerMs + 10) + 500, `${String(lastMs)} ms`);
+  });
+}
+
+test("a list that holds something back is not asked again and again while nothing is answered", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  let looks = 0;
+  const { loop } = loopOver({}, async () => { await after(7_500); return unsettled; }, { places: 2, store, news: async () => {
+    looks += 1;
+    return Object.assign(range(1, 3).map(keyOf).filter((key) => store.isNew(key)), { holdsBack: true }) as unknown as RecoveryCandidatePage;
+  } });
+  await runFor(context, loop, 5_000);
+  // One for each pause of 250 ms, and one at the beginning.
+  assert.ok(looks <= 22, `${String(looks)} looks`);
+});
 
 test("one of four claims is for what somebody asks for and one for the lists beside the news in turns", async (context) => {
   stoppedClock(context);

@@ -78,7 +78,7 @@ type ReleaseServiceResult =
 type CompletionServiceResult =
   | WorkCompletionResult
   | Readonly<{ kind: "result"; result: WorkCompletionResult }>
-  | Readonly<{ kind: "conflict" | "notFound" | "formValueIncompatible" }>
+  | Readonly<{ kind: "completionUnderway" | "conflict" | "notFound" | "formValueIncompatible" }>
   | Readonly<{
       kind: "formValidationFailed";
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
@@ -270,6 +270,9 @@ export class WorkHttpRoutes {
     switch (serviceResult.kind) {
       case "result":
         return completionResponse(serviceResult.result);
+      case "completionUnderway":
+        return errorResponse(409, PublicApiErrorCode.CompletionUnderway,
+          "An earlier completion of this task is on its way, and it is not known yet whether the engine took it. This one was not stored, and nothing of it was sent. The earlier one goes on by itself; sent again under its own action ID, it tells how it ended.");
       case "conflict":
         return conflict();
       case "notFound":
@@ -476,7 +479,7 @@ function unavailableMessage(error: WorkSnapshotUnavailableError): string {
     return "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform.";
   }
   return error instanceof WorkTaskNotKnownError
-    ? "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is."
+    ? "This task cannot be read at the moment. Nothing was changed, and a claim on it stays as it is. Try again in a moment."
     : "The current Work snapshot is unavailable.";
 }
 

@@ -1,6 +1,7 @@
-import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
+import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
+  InPersonsTime,
   LegacyWorkCompletionRequest,
   PublicEmptyCompletion,
   PublicFormField,
@@ -20,7 +21,7 @@ import type {
   WorkSubmittedField,
   WorkTaskReference,
 } from "./work-contracts.js";
-import { WorkCompletionSubmission } from "./work-completion-submission.js";
+import { indeterminateResult, WorkCompletionSubmission } from "./work-completion-submission.js";
 import type { WorkCompletionSubmissionOptions } from "./work-completion-submission.js";
 import { recoverCompletion } from "./work-completion-recovery.js";
 import type { WorkCompletionRecoveryRepository } from "./work-completion-recovery.js";
@@ -39,7 +40,7 @@ import {
 
 export type WorkCompletionServiceResult =
   | Readonly<{ kind: "result"; result: WorkCompletionResult }>
-  | Readonly<{ kind: "conflict" | "notFound" | "formValueIncompatible" }>
+  | Readonly<{ kind: "completionUnderway" | "conflict" | "notFound" | "formValueIncompatible" }>
   | Readonly<{
       kind: "formValidationFailed";
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
@@ -57,6 +58,8 @@ export type WorkCompletionServiceOptions = WorkCompletionSubmissionOptions & Rea
   details: Pick<WorkTaskDetailService, "findVisibleTaskDetail">;
   actors: ActorResolver;
   repository: WorkCompletionRepository;
+  /** Ends the wait of the person who completes a task. Absent where nobody waits. */
+  inPersonsTime?: InPersonsTime;
   /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. Nothing is stored for it then, not even that somebody asked again. */
   refuseDeleted?(processInstanceId: string): Promise<void>;
 }>;
@@ -86,7 +89,7 @@ export class WorkCompletionService {
         return { kind: "conflict" };
       }
       await this.options.refuseDeleted?.(retained.binding.task.hostingProcessInstanceId);
-      return submissionResult(await this.#thenDelivered(this.#submission.advanceRetained(retained)));
+      return submissionResult(await this.#inTime(retained.binding, () => this.#submission.advanceRetained(retained)));
     }
 
     const visible = await this.options.details.findVisibleTaskDetail(
@@ -163,15 +166,33 @@ export class WorkCompletionService {
       }),
     });
     switch (reservation.kind) {
+      case "completionUnderway":
+        return { kind: "completionUnderway" };
       case "conflict":
       case "notFound":
         return { kind: "conflict" };
       case "reserved":
       case "retained":
         return submissionResult(
-          await this.#thenDelivered(this.#submission.advance(reservation.action, visible.registration.locator)),
+          await this.#inTime(binding, () => this.#submission.advance(reservation.action, visible.registration.locator)),
         );
     }
+  }
+
+  /** What `submit` comes to, or that its end is open once the person must be told something: it is stored, goes on and records its end by itself. */
+  async #inTime(binding: WorkCompletionBinding, submit: () => Promise<WorkCompletionResult | null>): Promise<WorkCompletionResult | null> {
+    let isTold = false;
+    return await (this.options.inPersonsTime ?? withoutPerson)(async () => {
+      try {
+        return await this.#thenDelivered(submit());
+      } catch (error: unknown) {
+        if (isTold) this.options.reportFailure(error);
+        throw error;
+      }
+    }, () => {
+      isTold = true;
+      return indeterminateResult(binding);
+    });
   }
 
   /** What `submission` comes to, after one delivery of all its events: while the history's file is locked, each delivery holds up the whole local server. */

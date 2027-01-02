@@ -16,12 +16,15 @@ import type {
   IncidentOperationsGateway,
   StoredIncidentAction,
 } from "./incident-contracts.js";
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
+import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { answerWithinAttempt, deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import { answerOrSilence, answerWithinAttempt, deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
+import { incidentIdsEqual } from "./incident-subjects.js";
 import type { PublishedInteraction } from "./incident-subjects.js";
 import {
   auditSubject,
@@ -29,6 +32,7 @@ import {
   sameJson,
   snapshotAuditEvent,
   snapshotIncidentActionRequest,
+  snapshotObservationResult,
 } from "./incident-values.js";
 
 export type IncidentMutationAggregation = Pick<
@@ -47,11 +51,13 @@ export type IncidentMutationDeliveryMode =
 export type IncidentMutationServiceOptions = Readonly<{
   aggregation: IncidentMutationAggregation;
   repository: IncidentActionRepository;
-  gateway: Pick<IncidentOperationsGateway, "submitIncidentOperation" | "releaseHeldStep" | "cancelInstance">;
+  gateway: Pick<IncidentOperationsGateway, "observeIncidents" | "submitIncidentOperation" | "releaseHeldStep" | "cancelInstance">;
   outbox: Pick<IncidentActionAuditOutboxService, "reconcileAll">;
   auditEvents: IncidentAuditEventFactory;
   recovery?: IncidentActionRecoveryRepository;
   deliveryMode?: IncidentMutationDeliveryMode;
+  /** Ends the wait of the person who acts. Absent where nobody waits. */
+  inPersonsTime?: InPersonsTime;
   /** Told why the engine gave no answer to a request, which the action records only as `indeterminate`. */
   reportFailure: FailureReport;
   /** Whether an operator released the instance, which the engine did not know: it is asked for no more, and nobody learns what became of the action. */
@@ -86,6 +92,8 @@ const EarlierSubmission = Object.freeze({
 } as const);
 
 type EarlierSubmission = typeof EarlierSubmission[keyof typeof EarlierSubmission];
+
+type IncidentActionRefusal = Extract<IncidentActionResult, { state: "rejected" }>["engineResult"];
 
 type IncidentMutationSuccess = Extract<IncidentMutationResult, { kind: "result" }>;
 
@@ -167,12 +175,14 @@ export class IncidentMutationService {
   ): Promise<IncidentMutationSuccess> {
     switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
       case IncidentMutationDeliveryMode.Immediate:
-        try {
-          return await this.#advance(action.binding.actionId);
-        } finally {
-          // Once, for all events of the action: while the history's file is locked, each delivery holds up the whole local server.
-          await this.deliverEvents();
-        }
+        return await this.#inTime(action.binding, async () => {
+          try {
+            return await this.#advance(action.binding.actionId);
+          } finally {
+            // Once, for all events of the action: while the history's file is locked, each delivery holds up the whole local server.
+            await this.deliverEvents();
+          }
+        });
       case IncidentMutationDeliveryMode.BackgroundRecovery:
         switch (action.state) {
           case "committed":
@@ -182,16 +192,25 @@ export class IncidentMutationService {
           case "reserved":
           case "submitting":
           case "indeterminate":
-            return {
-              kind: "result",
-              result: {
-                state: "indeterminate",
-                actionId: action.binding.actionId,
-                interaction: structuredClone(action.binding.interaction),
-              },
-            };
+            return { kind: "result", result: indeterminateResult(action.binding) };
         }
     }
+  }
+
+  /** What `submit` comes to, or that its end is open once the person must be told something: it is stored, goes on and records its end by itself. */
+  async #inTime(binding: IncidentActionBinding, submit: () => Promise<IncidentMutationSuccess>): Promise<IncidentMutationSuccess> {
+    let isTold = false;
+    return await (this.#options.inPersonsTime ?? withoutPerson)(async () => {
+      try {
+        return await submit();
+      } catch (error: unknown) {
+        if (isTold) this.#reportFailure(error);
+        throw error;
+      }
+    }, () => {
+      isTold = true;
+      return { kind: "result", result: indeterminateResult(binding) };
+    });
   }
 
   /** Delivers the events that wait, whatever becomes of it. */
@@ -347,7 +366,8 @@ export class IncidentMutationService {
 
   /**
    * A refusal tells how the first and only submission ended. After an uncertain one it tells only that the engine does not
-   * remember a commit: its memory of an instance's inputs is bounded, so the earlier submission may still have committed.
+   * remember a commit: its memory of an instance's inputs is bounded, so the earlier submission may still have committed. Only
+   * of a Cancel can the instance itself tell more.
    */
   async #requestOutcome(
     binding: IncidentActionBinding,
@@ -365,7 +385,7 @@ export class IncidentMutationService {
       // No limit: a user's request has the action for no stated time, and whoever takes it over expects a late one (`EarlierSubmission`).
       const result = attempt === undefined ? await ask(Infinity) : await answerWithinAttempt(ask, attempt);
       return {
-        result: result.state === "rejected" && earlier === EarlierSubmission.Uncertain
+        result: result.state === "rejected" && earlier === EarlierSubmission.Uncertain && !await this.#hasCancelledNothing(binding, result.engineResult, attempt)
           ? { state: "outcomeUnknown", actionId: result.actionId, interaction: result.interaction }
           : result,
         cause: null,
@@ -373,6 +393,30 @@ export class IncidentMutationService {
     } catch (error: unknown) {
       return { result: indeterminateResult(binding), cause: { error } };
     }
+  }
+
+  /**
+   * Whether the engine itself shows that no submission of this Cancel was carried out or ever will be: the instance runs, which a
+   * Cancel would have ended, and the incident that it names is over and never comes back. Throws where the instance gives no answer
+   * at all, which decides nothing, so the action stays open and is looked at again after the next refusal. A repeat is refused
+   * without this question once the instance has ended, so at the latest then it is decided.
+   */
+  async #hasCancelledNothing(binding: IncidentActionBinding, refusal: IncidentActionRefusal, attempt?: IncidentActionRecoveryAttempt): Promise<boolean> {
+    if (binding.interaction.kind !== "cancelIncidentProcess" || refusal.kind !== "semantic") return false;
+    const { locator, hostingInstance: { processInstanceId }, interaction: { incidentId } } = binding;
+    const look = () => this.#options.gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+    const answer = attempt === undefined ? await answerOrSilence(look) : await answerWithinAttempt(look, attempt);
+    let observed: ReturnType<typeof snapshotObservationResult> | null;
+    try {
+      observed = answer === null ? null : snapshotObservationResult(answer, processInstanceId);
+    } catch (error: unknown) {
+      this.#reportFailure(error);
+      return false;
+    }
+    if (observed === null || observed.status === "unavailable") throw new Error("the instance did not say whether a refused Cancel had cancelled it");
+    const { effectId } = incidentId;
+    return observed.status === "observed" && !observed.incidents.some(({ incident }) => incidentIdsEqual(incident.id, incidentId)) &&
+      !observed.unsupportedIncidents.some((entry) => entry.processInstanceId === effectId.processInstanceId && entry.elementId === effectId.elementId);
   }
 
   async #submit(binding: BoundIncidentAction, sendBeforeEpochMs: number): Promise<IncidentActionResult> {

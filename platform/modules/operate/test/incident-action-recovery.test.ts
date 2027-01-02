@@ -188,6 +188,34 @@ test("only the lease that moved an action from reserved may take a refusal for i
   }
 });
 
+test("recovery tells a refused Cancel of an incident as refused where the instance runs on, and waits for that answer no longer than its attempt and then asks again in a later one", async (context) => {
+  for (const [what, look, stored] of [
+    ["the instance runs without the incident", undefined, "rejected"],
+    ["the instance does not say", () => { setImmediate(() => context.mock.timers.tick(750)); return new Promise(() => undefined); }, "indeterminate"],
+  ] as const) await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const retry = incidentBinding("cancel-beside-a-retry");
+    if (retry.interaction.kind !== "retryIncident") assert.fail(retry.interaction.kind);
+    const binding = { ...retry, interaction: { kind: "cancelIncidentProcess", processInstanceId: "incident-instance", incidentId: retry.interaction.incidentId } } as const;
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    await incidents.beginSubmission(binding.actionId, binding);
+    await incidents.recordOutcome(binding, indeterminate(binding), incidentAudit(binding, "indeterminate"));
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const { reconciliation } = recoveryFixture(processes, incidents, async (commandId) =>
+      ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" }), undefined, look);
+    const submission = await reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: 1_000 });
+    if (submission.kind !== "submission") assert.fail(submission.kind);
+    await submission.apply(unusedSession);
+    const outcome = await submission.continue();
+    context.mock.timers.reset();
+    if (outcome.kind === "submission") assert.fail(what);
+    assert.deepEqual([outcome.kind, outcome.cause === null], stored === "indeterminate" ? ["undecided", false] : ["complete", true], what);
+    await outcome.apply(unusedSession);
+    assert.equal((await incidents.get(binding.actionId))?.state, stored, what);
+  });
+});
+
 test("a lease that finds another has moved the action on takes no refusal for its fate", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -552,6 +580,7 @@ function recoveryFixture(
   incidents: SqliteIncidentActionRepository,
   answer?: (commandId: string, sendBeforeEpochMs: number) => Promise<unknown>,
   isReleased = async (_processInstanceId: string) => false,
+  observeIncidents: () => Promise<unknown> = async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -562,7 +591,7 @@ function recoveryFixture(
     },
   });
   const gateway = {
-    observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
+    observeIncidents,
     submitIncidentOperation: async (request: unknown, sendBeforeEpochMs: number) => {
       gatewayCalls.push(structuredClone(request));
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;

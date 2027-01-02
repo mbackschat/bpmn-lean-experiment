@@ -31,7 +31,15 @@ const settlementMessage = {
   correlationKeyId: "CorrelationKey_SettlementReference",
 };
 
-/** What the entries are told that can be repeated without a second effect. */
+const unknownSubject = [503, { error: { code: "incidentSnapshotUnavailable", message: "Whether this incident or held step is still current is not known at the moment. Try again in a moment." } }] as const;
+/** What the entries are told that ask the engine something first, or have stored what they send, before their time is over. */
+const toldInTime = (processInstanceId: string): Readonly<Record<string, readonly [number, object]>> => ({
+  "incident action": unknownSubject,
+  "one more attempt": unknownSubject,
+  cancellation: [202, { state: "indeterminate", actionId: "cancel", interaction: { kind: "cancelInstance", processInstanceId } }],
+  "task completion": [503, { error: { code: "workSnapshotUnavailable", message: "This task cannot be read at the moment. Nothing was changed, and a claim on it stays as it is. Try again in a moment." } }],
+});
+/** What the entries are told at the limit that can be repeated without a second effect. */
 const unansweredWith: Readonly<Record<string, readonly [number, object]>> = {
   start: [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can." } }],
   "Message start": [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same PUT again: that cannot start a second instance. Another publication ID can." } }],
@@ -70,10 +78,11 @@ test("every entry is answered in time while the engine answers nothing, and the 
     };
     await restart(answerLimitMs);
     engine.fallSilent();
+    const inTime = toldInTime(processInstanceId);
     for (const [entry, sent] of Object.entries(entries)) {
       const asked = engine.unanswered();
       const { status, body } = await send(...sent);
-      assert.deepEqual([entry, status, body], [entry, ...unansweredWith[entry] ?? [500, { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]]);
+      assert.deepEqual([entry, status, body], [entry, ...inTime[entry] ?? unansweredWith[entry] ?? [500, { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]]);
       // The request goes on after its answer, so on a slow computer it may ask only then.
       for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(10);
       assert.ok(engine.unanswered() > asked, `${entry} asked the engine nothing`);
@@ -86,7 +95,7 @@ test("every entry is answered in time while the engine answers nothing, and the 
       ? error.diagnosis === FailureDiagnosis.RequestUnanswered
       : route === "DefinitionHttpRoutes" && error.diagnosis === FailureDiagnosis.EngineVersionsUntold);
     assert.deepEqual(failures.reports.filter((report) => !isOfDelay(report)).map(({ method, path }) => `${method} ${path}`),
-      Object.values(entries).map(([method, path]) => `${method} ${path.split("?")[0]!}`));
+      Object.entries(entries).filter(([entry]) => inTime[entry] === undefined).map(([, [method, path]]) => `${method} ${path.split("?")[0]!}`));
 
     // One request still waits when the server is told to close, as at a signal. It is another cancellation: one of the same action ID shares the first one's
     // submission, which still waits for the engine, and asks nothing itself.
@@ -97,7 +106,7 @@ test("every entry is answered in time while the engine answers nothing, and the 
     const begun = performance.now();
     await close();
     assert.ok(performance.now() - begun < answerLimitMs * 3, "closing waited for the engine");
-    assert.equal((await waiting).status, 500);
+    assert.equal((await waiting).status, 202);
   });
 });
 

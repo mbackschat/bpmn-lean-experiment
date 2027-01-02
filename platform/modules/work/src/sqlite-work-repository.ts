@@ -400,7 +400,8 @@ export class SqliteWorkRepository {
           JSON.stringify(binding),
         );
       } catch (error: unknown) {
-        if (isUniqueConstraint(error)) return { kind: "conflict" };
+        // No action has this ID, as read above, so only the one open completion that each claim may have is in the way.
+        if (isUniqueConstraint(error)) return { kind: "completionUnderway" };
         throw error;
       }
       this.#outbox(input.audit);

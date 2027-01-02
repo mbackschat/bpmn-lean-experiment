@@ -256,7 +256,7 @@ export function registerWorkRepositoryContract(
       assert.equal((await harness.second.reserveCompletion({
         binding: { ...binding, actionId: "completion-two" },
         audit: completionAudit({ ...binding, actionId: "completion-two" }, "reserved"),
-      })).kind, "conflict");
+      })).kind, "completionUnderway");
       const submissions = await Promise.all([
         harness.first.beginCompletionSubmission(binding.actionId, binding),
         harness.second.beginCompletionSubmission(binding.actionId, binding),
@@ -304,7 +304,7 @@ export function registerWorkRepositoryContract(
         assert.equal((await harness.second.recordCompletionOutcome(unproven(uncertain, outcome))).kind, "retained");
         assert.deepEqual((await harness.first.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
         assert.equal((await harness.first.getProcessRegistration(task.hostingProcessInstanceId))?.observation, "indeterminate");
-        assert.equal((await reserve(once)).kind, "conflict");
+        assert.equal((await reserve(once)).kind, "completionUnderway");
 
         const proven = await harness.first.recordCompletionOutcome({
           binding: uncertain, outcome: { kind: "semanticRejected", outcome: "rejected" }, audit: completionAudit(uncertain, "rejected"),
@@ -348,7 +348,7 @@ export function registerWorkRepositoryContract(
       assert.equal((await harness.first.resumeCompletionSubmission(later.actionId, later)).kind, "acquired");
       const kept = await harness.second.recordCompletionOutcome(notTaken(later));
       assert.equal(kept.kind === "recorded" ? kept.action.state : kept.kind, "indeterminate");
-      assert.equal((await reserve(harness.first, completionBinding("completion-third"))).kind, "conflict");
+      assert.equal((await reserve(harness.first, completionBinding("completion-third"))).kind, "completionUnderway");
       await harness.first.beginCompletionSubmission(later.actionId, later);
       const again = await harness.first.recordCompletionOutcome(notTaken(later));
       assert.equal(again.kind === "recorded" ? again.action.state : again.kind, "indeterminate");

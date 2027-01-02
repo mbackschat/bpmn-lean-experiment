@@ -444,6 +444,15 @@ test("an entered value stays when the stored one changes, and both stored values
   assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [700]);
 });
 
+test("entries stay while the task cannot be read, and the same press submits them once it was read again", () => {
+  const page = opened(amount(500));
+  page.enter("approvedAmount", "700");
+  page.press("Approve");
+  page.read(amount(500), []);
+  page.press("Approve");
+  assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [700, 700]);
+});
+
 test("a value that changes again between the first stop and the second press stops once more", () => {
   for (const refusal of [undefined, [changedAmount]]) {
     for (const entered of [undefined, "700"]) {

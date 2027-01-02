@@ -34,7 +34,6 @@ export function useSentList<Sent extends Listed>({ noun, queryKey, read, resultT
     queryFn: () => read(before ?? undefined),
     enabled: isActive,
     refetchOnWindowFocus: false,
-    retry: false,
   });
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: page.isFetching, isOn: isActive, readAtMs: page.data === undefined ? null : page.dataUpdatedAt, afterMs: readAgainAfterMs.quiet,

@@ -162,9 +162,10 @@ declare const pagedByRecoveryRuntime: unique symbol;
 
 /**
  * One bounded candidate page, which only `RecoveryCandidatePager` makes: a loop takes nothing else, so
- * no family can page in a way that keeps part of its population from its turn.
+ * no family can page in a way that keeps part of its population from its turn. With `holdsBack` the list has more items, which it names only once
+ * others have their answer (`RecoveryCandidatePopulation`).
  */
-export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByRecoveryRuntime]: true }>;
+export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByRecoveryRuntime]: true; holdsBack?: true }>;
 
 /**
  * How a loop shares its places among several lists of due items, instead of taking one page after the other as a batch. An item that gets
