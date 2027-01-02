@@ -17,6 +17,7 @@ import {
   DefinitionsRecoveryFamily,
   PostgresqlConfirmedRegistrationRecoveryStep,
   PostgresqlEngineRegistrationRecoveryStep,
+  PostgresqlHistoryDaysRecoveryStep,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRecoveryStep,
@@ -379,6 +380,7 @@ function createDomainRecoveryBindings(
     defaultWish: TimerStartWish.Held,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
   }));
+  const historyDays = new PostgresqlHistoryDaysRecoveryStep({ runtime: database, artifacts, compiler: engine.gateway });
   const directStart = new PostgresqlDirectStartRecoveryStep({
     runtime: database,
     host: directStartHost,
@@ -488,6 +490,14 @@ function createDomainRecoveryBindings(
       timerStarts.prepare.bind(timerStarts),
       config.candidateLimit,
       timerStarts.neededBy.bind(timerStarts),
+    ),
+    definitionsBinding(
+      RecoveryWorkerFamily.DefinitionsHistoryDays,
+      DefinitionsRecoveryFamily.HistoryDays,
+      definitionsCandidates,
+      historyDays.prepare.bind(historyDays),
+      config.candidateLimit,
+      null,
     ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
