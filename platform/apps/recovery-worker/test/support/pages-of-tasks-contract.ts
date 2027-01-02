@@ -6,6 +6,7 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { takingUp } from "@bpmn-lean/platform-operate";
+import { PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 import { ClaimsForbiddenError, WorkSnapshotUnavailableError, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "@bpmn-lean/platform-work";
 
@@ -419,6 +420,46 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     await list.settled();
     const second = (await list.read(WorkTaskList.Inbox)).value;
     assert.deepEqual([second.lostRecordsNotCounted, second.lostRecords, second.aged?.processInstances, second.aged?.ofProcessInstances], [undefined, 1, 1, 2]);
+  },
+
+  "however many are too old, no more than a thousand and one are counted, and the oldest is told, whether the looks go on or stand still": async (runtime) => {
+    const p = openLists(runtime);
+    const ids = Array.from({ length: 1_010 }, (_, index) => `i-${String(index).padStart(4, "0")}`);
+    await p.start(...ids);
+    await p.turn();
+    await p.turn();
+    await p.look();
+    await p.pass(2 * maxAgeMs);
+    p.engine.step(...ids);
+    await p.look();
+    const agedOf = async () => {
+      const { list } = tasksFor(runtime, maxAgeMs, ada);
+      await list.read(WorkTaskList.Inbox);
+      await list.settled();
+      return (await list.read(WorkTaskList.Inbox)).value.aged!;
+    };
+    const { rows: [behind] } = await runtime.query({ text: "SELECT min(behind_since_epoch_ms) AS oldest FROM bpmn_platform.instance_readings" });
+    const going = await agedOf();
+    assert.deepEqual([going.processInstances, going.ofProcessInstances, going.oldestEpochMs, going.nothingReadSinceEpochMs], [1_001, 1_010, Number(behind!.oldest), null]);
+    p.engine.isListed = false;
+    await p.pass(2 * maxAgeMs);
+    const standing = await agedOf();
+    assert.deepEqual([standing.processInstances, standing.ofProcessInstances, standing.oldestEpochMs], [1_001, 1_010, Number(behind!.oldest) - 2 * maxAgeMs]);
+    assert.ok(standing.nothingReadSinceEpochMs !== null);
+  },
+
+  "while only pages of the engine's list come through, the list names the last of them as the last that was heard": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b");
+    await p.turn();
+    await p.look();
+    await p.pass(2 * maxAgeMs);
+    const { rows: [read] } = await runtime.query({ text: "SELECT max(read_at_epoch_ms) AS at FROM bpmn_platform.instance_readings" });
+    const askedAt = Number(read!.at) + maxAgeMs / 2;
+    await new PostgresqlInstanceLookRepository(runtime).writePage(null, { beganAtEpochMs: askedAt, endedAtEpochMs: askedAt + 10, listed: [{ processInstanceId: "a", mark: "run:1", listedAtEpochMs: askedAt }] });
+    const { aged } = (await look(runtime, ada))[0].value;
+    assert.deepEqual([aged?.processInstances, aged?.nothingReadSinceEpochMs], [2, askedAt]);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
   },
 
   "more than a thousand instances without a reading are only told to be more than that, and a hundred are named": async (runtime) => {

@@ -64,6 +64,11 @@ ALTER TABLE bpmn_platform.work_open_tasks SET (autovacuum_vacuum_scale_factor = 
 CREATE INDEX work_instance_readings_unread_idx ON bpmn_platform.work_instance_readings (unread_cause, unread_since_epoch_ms) WHERE unread_cause IS NOT NULL;
 CREATE INDEX work_instance_readings_notices_idx ON bpmn_platform.work_instance_readings (process_instance_id) WHERE unsupported_tasks_json <> '[]';
 
+-- How old a list is: the instances that the engine's list showed with another step than was read, the one that is behind for longest first, and when a page of
+-- that list was asked for last. For both, every look went through all that are behind, or all readings there are while the looks stand still.
+CREATE INDEX instance_readings_behind_since_idx ON bpmn_platform.instance_readings (behind_since_epoch_ms) WHERE behind_since_epoch_ms IS NOT NULL;
+ALTER TABLE bpmn_platform.instance_look ADD COLUMN listed_at_epoch_ms bigint CHECK (listed_at_epoch_ms BETWEEN 0 AND 9007199254740991);
+
 ANALYZE bpmn_platform.work_processes;
 
 ALTER TABLE bpmn_platform_meta.schema_epoch

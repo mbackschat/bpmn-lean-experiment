@@ -19,7 +19,6 @@ const [open, held] = [20_000, 5_000];
 const [shownTasks, countedTasks] = [100, 1_000];
 /** What is counted of one cause at the most, twice of what a list counts, with the rows of a page. */
 const mostRows = 2 * (countedTasks + 1) + shownTasks + 1;
-/** No reading here is too old, as an outage has a statement of its own that reads all, twice a minute at the most. */
 const maxAgeMs = 86_400_000;
 
 if (baseUrl === undefined) {
@@ -47,7 +46,17 @@ if (baseUrl === undefined) {
       await session.query({ text: `UPDATE bpmn_platform.work_open_tasks SET holder = ${holder} WHERE place <= $1`, values: [held] });
     });
     await p.look();
-    for (const table of [...tablesOfOne, "work_claims"]) await runtime.query({ text: `VACUUM (ANALYZE) bpmn_platform.${table}` });
+    // As many actions are long known to the readings.
+    await runtime.transaction(async (session) => {
+      for (const text of [
+        "SET LOCAL session_replication_role = replica",
+        `INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id, reading_owed)
+          SELECT number, convert_to('event-' || number, 'UTF8'), convert_to('action-' || number, 'UTF8'), 'committed', '{}', true, convert_to('open-' || number - 1, 'UTF8'), false FROM generate_series(1, ${String(open)}) AS number`,
+        `INSERT INTO bpmn_platform.work_audit_source_head (singleton, head) VALUES (true, ${String(open)}) ON CONFLICT (singleton) DO UPDATE SET head = excluded.head`,
+        `UPDATE bpmn_platform.instance_readings SET work_action_head = ${String(open)}`,
+      ]) await session.query({ text });
+    });
+    for (const table of [...tablesOfOne, "work_claims", "work_audit_outbox"]) await runtime.query({ text: `VACUUM (ANALYZE) bpmn_platform.${table}` });
   });
   after(async () => { await database.drop(); });
 
@@ -62,15 +71,18 @@ if (baseUrl === undefined) {
     "a later page of the claimed tasks": [WorkTaskList.Claimed, { part: TaskPart.Claimed, holderKey: boundedKey("person-5"), order: { ...middle, place: held / 2 } }, shownTasks],
   };
 
-  /** The statements that `ask` sends of a list with their plans, each in all installations that are unlike this one, without the count of the lost records, which goes through all of them every ten minutes and not for a look. */
-  async function explained(ask: (list: PostgresqlWorkTaskList) => Promise<void>) {
+  /**
+   * The statements that `ask` sends of a list with their plans, each in all installations that are unlike this one, without the two counts that go through all
+   * instances beside the looks: of the lost records every ten minutes, and of the open instances twice a minute while some are old.
+   */
+  async function explained(ask: (list: PostgresqlWorkTaskList, sent: PostgresqlQuery[]) => Promise<void>, more: Parameters<typeof tasksFor>[3] = {}) {
     const sent: PostgresqlQuery[] = [];
     const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
-    const { list, reported } = tasksFor(over, maxAgeMs, person, { shownTasks, countedTasks });
-    await ask(list);
+    const { list, reported } = tasksFor(over, maxAgeMs, person, { shownTasks, countedTasks, ...more });
+    await ask(list, sent);
     assert.deepEqual(reported, []);
     const plans: Readonly<{ setting: string; query: PostgresqlQuery; nodes: readonly PlanNode[]; ms: number }>[] = [];
-    for (const query of sent.filter(({ text }) => !text.includes("population_ordinal >"))) {
+    for (const query of sent.filter(({ text }) => !text.includes("population_ordinal >") && !text.includes("AS open_instances"))) {
       for (const [setting, statement] of Object.entries(planSettings([]))) {
         if (setting.startsWith("histories")) continue;
         const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, statement);
@@ -125,4 +137,52 @@ if (baseUrl === undefined) {
       if (which === WorkTaskList.Inbox) assert.deepEqual(large.map((node) => [node["Node Type"], node["Index Name"], node["Heap Fetches"]]), [["Index Only Scan", "work_open_tasks_text_idx", 0]]);
     });
   }
+
+  test("what was done after a number is found without going through the actions before it", async (context) => {
+    const plans = await explained(async (list, sent) => {
+      for (let looks = 0; looks < 2; looks += 1) {
+        sent.length = 0;
+        await list.read(WorkTaskList.Inbox);
+      }
+      assert.equal(sent.length, 2, "the page, and what was done after the number of the reading that the looks share");
+    }, { sharedForMs: 600_000, doneSharedForMs: 600_000 });
+    for (const plan of plans) context.diagnostic(told(plan));
+    assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > mostRows).map(told), []);
+  });
+
+  // The last tests, as they leave the instances old.
+  test("of the instances that are behind no more are looked at than are counted, and only the first one where none is too old", async (context) => {
+    await runtime.query({
+      text: `
+        UPDATE bpmn_platform.instance_readings SET listed_mark = 'run:2', behind_since_epoch_ms = read_at_epoch_ms - 3600000 - numbered.number
+        FROM (SELECT process_instance_id AS id, row_number() OVER () AS number FROM bpmn_platform.instance_readings) AS numbered
+        WHERE process_instance_id = numbered.id AND numbered.number <= $1
+      `,
+      values: [held],
+    });
+    await runtime.query({ text: "VACUUM (ANALYZE) bpmn_platform.instance_readings" });
+    for (const [ageMs, aged, most] of [[maxAgeMs, undefined, 1], [600_000, countedTasks + 1, countedTasks + 1]] as const) {
+      const plans = await explained(async (list) => { assert.equal((await list.read(WorkTaskList.Inbox)).value.aged?.processInstances, aged); }, { maxAgeMs: ageMs });
+      const ofBehind = plans.filter(({ query }) => query.text.includes("AS behind"));
+      assert.ok(ofBehind.length > 0);
+      for (const plan of ofBehind) context.diagnostic(told(plan));
+      assert.deepEqual(ofBehind.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > most).map(told), []);
+    }
+  });
+
+  test("while the looks at the engine's list stand still, no more readings are looked at than are counted", async (context) => {
+    await runtime.query({ text: `UPDATE bpmn_platform.instance_look SET began_at_epoch_ms = began_at_epoch_ms - ${String(2 * maxAgeMs)}, listed_at_epoch_ms = listed_at_epoch_ms - ${String(2 * maxAgeMs)}` });
+    await runtime.query({ text: `UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - ${String(2 * maxAgeMs)}, listed_at_epoch_ms = listed_at_epoch_ms - ${String(2 * maxAgeMs)}` });
+    await runtime.query({ text: "VACUUM (ANALYZE) bpmn_platform.instance_readings" });
+    const plans = await explained(async (list) => {
+      await list.read(WorkTaskList.Inbox);
+      await list.settled();
+      const { aged } = (await list.read(WorkTaskList.Inbox)).value;
+      assert.deepEqual([aged?.processInstances, aged?.ofProcessInstances], [countedTasks + 1, open]);
+    });
+    const ofAges = plans.filter(({ query }) => query.text.includes("AS old"));
+    assert.ok(ofAges.length > 0);
+    for (const plan of ofAges) context.diagnostic(told(plan));
+    assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > mostRows).map(told), []);
+  });
 }

@@ -43,7 +43,11 @@ type SharedActedOn = Readonly<{ heads: readonly [work: unknown, operate: unknown
 /** For how long after it ended one reading of what was done serves every look, and for how much longer while the next one runs or fails. */
 export type ActedOnSharing = Readonly<{ sharedForMs: number; meanwhileForMs: number }>;
 
-/** While the looks at the engine's list stand still every open instance is old, and only reading through all of them tells how old. So often that is done, and no look waits for it. */
+/**
+ * While the looks at the engine's list stand still every open instance is old but for those that were read or confirmed one by one, and only going through
+ * the readings tells which those are. So often that is done, and no look waits for it. It ends with the thousandth old one, but where nearly
+ * all are confirmed it goes through all of them.
+ */
 const wholeEveryMs = 30_000;
 
 /**
@@ -67,7 +71,7 @@ export class PostgresqlListFacts {
     this.#whole = new HeldReading({
       read: async () => {
         const { rows: [row] } = await runtime.query({ text: wholeSql(options), values: [maxAgeMs] });
-        return { aged: Number(row!.aged), oldestEpochMs: timeOrNull(row!.oldest_epoch_ms), lastListedEpochMs: timeOrNull(row!.last_listed_at_epoch_ms) };
+        return { aged: Number(row!.aged), nowEpochMs: Number(row!.now_epoch_ms), oldestFoundEpochMs: timeOrNull(row!.oldest_found_epoch_ms), oldestBehindEpochMs: timeOrNull(row!.oldest_behind_epoch_ms) };
       },
       heldForMs: wholeEveryMs, reportFailure,
     });
@@ -89,19 +93,18 @@ export class PostgresqlListFacts {
     // None of the instances at rest is older than this, which is what the view `fresh_readings` calculates for each of them.
     const atRestUntilEpochMs = earliest(latestOf(firstReadEpochMs, earliest(lookedAtEpochMs, timeOrNull(state.unshown_since_epoch_ms))), silentSinceEpochMs);
 
-    let lastListedEpochMs: number | null = null;
     let age: Readonly<{ aged: number; oldestEpochMs: number | null }> = { aged: 0, oldestEpochMs: null };
     if (firstReadEpochMs !== null && atRestUntilEpochMs !== null) {
       if (isOld(atRestUntilEpochMs)) {
         // Until all ages are read for the first time all instances are told as old, as they are but for those that were read one by one meanwhile.
-        const whole = this.#whole.look() ?? { aged: await this.#open.need(), oldestEpochMs: atRestUntilEpochMs, lastListedEpochMs: null };
-        [age, lastListedEpochMs] = [whole, whole.lastListedEpochMs];
+        const whole = this.#whole.look();
+        age = whole === null ? { aged: await this.#open.need(), oldestEpochMs: atRestUntilEpochMs } : { aged: whole.aged, oldestEpochMs: oldestOf(whole, atRestUntilEpochMs, maxAgeMs) };
       } else {
         const { rows: [behind] } = await runtime.query({ text: behindSql(this.options), values: [maxAgeMs] });
         age = { aged: Number(behind!.aged), oldestEpochMs: earliest(atRestUntilEpochMs, timeOrNull(behind!.oldest_epoch_ms)) };
       }
     }
-    const lastReadingEpochMs = Math.min(nowEpochMs, silentSinceEpochMs ?? latestOf(lookedAtEpochMs, lastReadEpochMs, lastListedEpochMs) ?? nowEpochMs);
+    const lastReadingEpochMs = Math.min(nowEpochMs, silentSinceEpochMs ?? latestOf(lookedAtEpochMs, lastReadEpochMs, timeOrNull(state.listed_at_epoch_ms)) ?? nowEpochMs);
     const { rows } = await runtime.query({ text: lackedSql(this.options) });
     const isFailure = ({ cause }: PostgresqlRow) => cause !== UnreadCause.NotReadYet;
     return {
@@ -168,7 +171,15 @@ function actedOnOf(instances: ActedInstances): ActedOn {
   return { ended: new Set([...instances].flatMap(([key, { isEnded }]) => isEnded ? [key] : [])), causes: [...causes.values()] };
 }
 
-type WholeAge = Readonly<{ aged: number; oldestEpochMs: number | null; lastListedEpochMs: number | null }>;
+/** How many instances are too old, `countedInstances` and one more at the most, and the oldest of these and of all that are behind. */
+type WholeAge = Readonly<{ aged: number; nowEpochMs: number; oldestFoundEpochMs: number | null; oldestBehindEpochMs: number | null }>;
+
+/** Since when no instance has changed in the list, where the looks stand still. None at rest is older than `atRestUntilEpochMs`. */
+function oldestOf({ aged, nowEpochMs, oldestFoundEpochMs, oldestBehindEpochMs }: WholeAge, atRestUntilEpochMs: number, maxAgeMs: number): number {
+  if (aged > 0 && aged <= countedInstances && oldestFoundEpochMs !== null) return oldestFoundEpochMs;
+  const noneIsOlder = earliest(atRestUntilEpochMs, oldestBehindEpochMs) ?? atRestUntilEpochMs;
+  return aged === 0 ? Math.max(noneIsOlder, nowEpochMs - maxAgeMs) : noneIsOlder;
+}
 
 const timeOrNull = (value: unknown): number | null => value === null || value === undefined ? null : Number(value);
 const known = (times: readonly (number | null)[]): readonly number[] => times.filter((time) => time !== null);
@@ -192,26 +203,39 @@ const stateSql = (tables: ListTables): string => `
     EXISTS (SELECT 1 FROM ${look} WHERE began_at_epoch_ms IS NOT NULL) OR EXISTS (SELECT 1 FROM ${readings} WHERE read_at_epoch_ms IS NOT NULL) AS has_begun,
     (SELECT began_at_epoch_ms FROM ${look} WHERE began_at_epoch_ms <= ${latest}) AS looked_at_epoch_ms,
     (SELECT unshown_since_epoch_ms FROM ${look}) AS unshown_since_epoch_ms,
+    (SELECT listed_at_epoch_ms FROM ${look} WHERE listed_at_epoch_ms <= ${latest}) AS listed_at_epoch_ms,
     (SELECT since_epoch_ms FROM bpmn_platform.engine_silence) AS silent_since_epoch_ms,
     (SELECT max(read_at_epoch_ms) FROM ${readings} WHERE read_at_epoch_ms <= ${latest}) AS last_read_at_epoch_ms,
     (SELECT reading.read_at_epoch_ms FROM ${readings} AS reading WHERE reading.read_at_epoch_ms <= ${latest} AND ${isListed(tables)} ORDER BY reading.read_at_epoch_ms LIMIT 1) AS first_read_at_epoch_ms
 `;
 
-/** Of the instances of which the engine's list has shown another step than was read: how many are older than `$1` and how old the oldest is. */
+/**
+ * Since when the instances are behind of which the engine's list has shown another step than was read, the first `atMost` of them up to the time `until`.
+ * A range for the reason of `anyKeySql`, over an index in the order of these times that has them alone. `isReadSql` keeps PostgreSQL from
+ * taking the index of the times of the readings beside it, and with that all of them.
+ */
+const behindFirstSql = (tables: ListTables, until: string, atMost: number): string => `
+  SELECT reading.behind_since_epoch_ms FROM ${readings} AS reading
+  WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0::bigint) AND (SELECT ${until}) AND ${isReadSql("reading")} AND ${isListed(tables)}
+  ORDER BY reading.behind_since_epoch_ms LIMIT ${String(atMost)}
+`;
+const oldestBehindSql = (tables: ListTables): string => `(${behindFirstSql(tables, `${String(Number.MAX_SAFE_INTEGER)}::bigint`, 1)})`;
+
+/** How many of them are older than `$1`, `countedInstances` and one more at the most, and how old the oldest is. */
 const behindSql = (tables: ListTables): string => `
-  SELECT count(*) FILTER (WHERE reading.behind_since_epoch_ms < ${nowSql} - $1::bigint) AS aged, min(reading.behind_since_epoch_ms) AS oldest_epoch_ms
-  FROM ${readings} AS reading
-  WHERE reading.behind_since_epoch_ms IS NOT NULL AND ${anyKeySql("reading.process_instance_id")} AND reading.read_at_epoch_ms <= ${latest} AND ${isListed(tables)}
+  SELECT (SELECT count(*) FROM (${behindFirstSql(tables, `${nowSql} - $1::bigint - 1`, countedInstances + 1)}) AS behind) AS aged,
+    ${oldestBehindSql(tables)} AS oldest_epoch_ms
 `;
 
-/** The same of all instances that the list has. */
-const wholeSql = ({ registrations, part }: ListTables): string => `
-  SELECT count(*) FILTER (WHERE fresh.fresh_at_epoch_ms < ${nowSql} - $1::bigint) AS aged, min(fresh.fresh_at_epoch_ms) AS oldest_epoch_ms,
-    (SELECT max(listed_at_epoch_ms) FROM ${readings} WHERE listed_at_epoch_ms <= ${latest}) AS last_listed_at_epoch_ms
-  FROM ${registrations} AS process
-  JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = process.process_instance_id
-  JOIN ${part} AS part ON part.process_instance_id = process.process_instance_id AND part.unread_cause IS NULL
-  WHERE ${isOpen}
+/** The same of all instances that the list has. Those that were read longest ago come first, as they are the likeliest to be old. */
+const wholeSql = (tables: ListTables): string => `
+  SELECT count(*) AS aged, min(old.fresh_at_epoch_ms) AS oldest_found_epoch_ms, ${nowSql} AS now_epoch_ms, ${oldestBehindSql(tables)} AS oldest_behind_epoch_ms
+  FROM (
+    SELECT fresh.fresh_at_epoch_ms FROM ${readings} AS reading
+    ${joinByKeySql("bpmn_platform.fresh_readings", "fresh", "fresh.process_instance_id = reading.process_instance_id")}
+    WHERE reading.read_at_epoch_ms BETWEEN (SELECT 0::bigint) AND (SELECT ${latest}) AND fresh.fresh_at_epoch_ms < ${nowSql} - $1::bigint AND ${isListed(tables)}
+    ORDER BY reading.read_at_epoch_ms LIMIT ${String(countedInstances + 1)}
+  ) AS old
 `;
 
 /**

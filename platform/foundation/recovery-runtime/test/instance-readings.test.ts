@@ -31,6 +31,8 @@ const created = (await migrationOf("0052")).match(/^CREATE (?:TABLE|VIEW) [\s\S]
   .map((statement) => inSqlite(statement).replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
 /** SQLite stores no calculated column that is added later, but it calculates one. */
 const calculated = (await migrationOf("0056")).match(/^ALTER TABLE bpmn_platform\.instance_(?:readings|look)\n[\s\S]*?;$/gmu)!.join("\n").replace("STORED;", "VIRTUAL;");
+/** When a page of the list was asked for last, in the row of the look. */
+const noted = (await migrationOf("0067")).match(/^ALTER TABLE bpmn_platform\.instance_look ADD COLUMN .*;$/mu)![0];
 
 for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
@@ -175,6 +177,7 @@ function sqliteStore(): InstanceReadingsStore {
     CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB, next_attempt_at INTEGER, lease_expires_at INTEGER, attempt_count INTEGER);
     ${created.reduce((all, statement) => all + statement, "")}
     ${calculated}
+    ${noted}
   `);
   const session = {
     query: async ({ text, values = [] }: { text: string; values?: readonly unknown[] }) => {

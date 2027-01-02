@@ -181,7 +181,7 @@ async function tellReadings(session: Pick<PostgresqlSession, "query">, after: nu
  * time the second waits there, and only its later statements see what the first one stored.
  */
 export async function recordPage(session: Pick<PostgresqlSession, "query">, after: number | null, page: ListedPage): Promise<void> {
-  await holdLook(session);
+  await holdLook(session, page.beganAtEpochMs);
   await session.query({
     text: `
       WITH ${toldSql("true")}, missed (since_epoch_ms) AS (SELECT ${missedSinceSql("true")})
@@ -197,9 +197,18 @@ export async function recordPage(session: Pick<PostgresqlSession, "query">, afte
   await tellReadings(session, after, page);
 }
 
-/** Whoever writes the row of the look and those of readings in one transaction begins with the former, or two of them could wait for each other for ever. */
-async function holdLook(session: Pick<PostgresqlSession, "query">): Promise<void> {
-  await session.query({ text: `INSERT INTO ${lookTable} (singleton) VALUES (true) ON CONFLICT (singleton) DO UPDATE SET singleton = true` });
+/**
+ * Whoever writes the row of the look and those of readings in one transaction begins with the former, or two of them could wait for each other for ever.
+ * A page also notes in it when it was asked for, so that nobody has to look for the last one among all readings. A time to come is from before the clock was put back.
+ */
+async function holdLook(session: Pick<PostgresqlSession, "query">, listedAtEpochMs: number | null = null): Promise<void> {
+  await session.query({
+    text: `
+      INSERT INTO ${lookTable} AS stored (singleton, listed_at_epoch_ms) VALUES (true, CAST($1 AS bigint))
+      ON CONFLICT (singleton) DO UPDATE SET listed_at_epoch_ms = GREATEST(CASE WHEN stored.listed_at_epoch_ms <= ${latestTimeSql(nowSql)} THEN stored.listed_at_epoch_ms END, excluded.listed_at_epoch_ms)
+    `,
+    values: [listedAtEpochMs],
+  });
 }
 
 /** The first and the last key of some neighbours among the stored readings. */
