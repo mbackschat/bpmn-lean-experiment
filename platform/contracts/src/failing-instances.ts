@@ -225,10 +225,12 @@ export type PublicFailingInstances = DeepReadonly<{
   engine: { parts: PublicStandingEnginePart[]; more: boolean; ingress: PublicEngineIngress };
 }>;
 
+/** `engineUnanswered` (503): the engine, which alone knows them, did not tell them. */
 export const FailingInstancesApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.EngineUnanswered,
   PublicApiErrorCode.InternalFailure,
 ] as const;
 

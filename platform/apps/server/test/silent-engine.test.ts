@@ -87,8 +87,7 @@ test("every page that only reads is answered with what is known, or with 503, be
       const answer = await send("GET", path);
       if ((answer.status !== 200 && answer.status !== 503) || !inTime(JSON.stringify(answer.body))) failed.push([name, answer.status, answer.body]);
     }
-    // This list alone has no word for a silent engine; its routes know a 500 and no 503.
-    assert.deepEqual(failed, [["failing", 500, { error: { code: "internalFailure", message: "The failing instances could not be read." } }]]);
+    assert.deepEqual(failed, []);
     assert.deepEqual(failures.reports.filter(({ error }) => !inTime(String(error))), []);
   });
 });

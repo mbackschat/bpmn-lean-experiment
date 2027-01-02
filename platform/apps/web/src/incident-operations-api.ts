@@ -152,7 +152,7 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
   async listFailingInstances(): Promise<PublicFailingInstances> {
     const response = await this.#get(failingInstancesPath());
     const decoded = await decodeJson(response, decodeFailingInstancesApiResponse, "Failing instances response");
-    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, failingErrorStatus);
     requireStatus(response.status, 200, "Failing instances");
     return decoded;
   }
@@ -342,7 +342,7 @@ const actionErrorStatus: ErrorStatus = {
   incidentSnapshotUnavailable: 503,
   internalFailure: 500,
 };
-/** Also that of the failing instances and of the history losses. */
+/** Also that of the history losses. */
 const auditErrorStatus: ErrorStatus = {
   invalidRequest: 400,
   methodNotAllowed: 405,
@@ -350,6 +350,7 @@ const auditErrorStatus: ErrorStatus = {
   operatorNeeded: 503,
   internalFailure: 500,
 };
+const failingErrorStatus: ErrorStatus = { ...auditErrorStatus, engineUnanswered: 503 };
 
 const releaseErrorStatus: ErrorStatus = { ...auditErrorStatus, unsupportedMediaType: 415, payloadTooLarge: 413, conflict: 409, engineUnanswered: 503 };
 const deletionErrorStatus: ErrorStatus = { ...auditErrorStatus, unsupportedMediaType: 415, payloadTooLarge: 413, conflict: 409, deletionNotAvailable: 409 };

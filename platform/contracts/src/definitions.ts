@@ -230,6 +230,9 @@ export const DefinitionStartApiErrorCodes = [
 /** The pause before a start answered with `startUndecided` is repeated, in seconds: the `Retry-After` of that answer. */
 export const undecidedStartRetrySeconds = 5;
 
+/** When a request may be sent again that stored and sent nothing because the engine did not answer its question. */
+export const unansweredRetrySeconds = 5;
+
 export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[number];
 
 /**

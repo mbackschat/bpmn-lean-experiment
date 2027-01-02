@@ -399,6 +399,12 @@ While the engine does not answer for an instance, opening, claiming, giving back
 - **How a program learns the end of a 202.** Send the same request again under the same identifier, as often as you like: it is never carried out twice. The answer stays 202 while the end is open, and is 200 once it is known, also where the engine refused it: `state` tells which.
 - **A second completion of a task whose first one is not decided** is refused with the code `completionUnderway`, with the status 409 as before, where it was `conflict`. Nothing of it was stored or sent. Do not take a new `actionId` for the same completion: the one of the first tells how it ended. A strict reader of the former answer refuses the code.
 
+### Other requests while Temporal does not answer
+
+While Temporal itself gives no answer, the requests below are answered at the latest 24 seconds after they came in, in words of their own. Before, they were 500 `internalFailure` after 30 seconds, whose message left open whether anything had happened. No migration belongs to it.
+
+- **The failing instances**, `GET /api/v1/failing-instances`: 503 `engineUnanswered` with `Retry-After`, where nobody can say whether there are any. A strict reader of the former answers refuses the code.
+
 ### Completions of an instance that waits for a service
 
 The `engineResult` of a refused completion with the kind `notTaken` can have the new member `waitsForService`, which is always `true`: the instance takes the completion only after all its services have answered. A strict reader of the former answer refuses it. No migration belongs to it, and refusals stored before keep their words. Replace all servers and recovery Workers together, since one of the version before takes a completion stored with the new member for damaged. So does the version before if you go back to it, which therefore needs the [backup from before the update](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#taking-a-backup). Reload the pages that are open.
