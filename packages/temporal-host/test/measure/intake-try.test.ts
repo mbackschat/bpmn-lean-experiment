@@ -9,6 +9,7 @@ import type { CommandOutcome, EntriesMessage, Found, HeldEntry, Look, PartArgs, 
 import type { EffectResult, JsonValue } from "../../src/port.ts";
 import { queryClient } from "../fixtures/query-service.ts";
 import { TemporalStandIn, allHandlersFinished, condition, defineSignal, getExternalWorkflowHandle, inOrder, setHandler, type Scheduler } from "../temporal-stand-in.ts";
+import { standingIn } from "./slow-rows.ts";
 import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, suffixesOf, waiter, type Kind } from "./throughput-model.ts";
 
 Object.assign(process.env, { INTAKE_MOST: "6", INTAKE_REST: "4", INTAKE_PER_SECOND: "1000" });
@@ -775,6 +776,18 @@ test("Must 4: no Signal passes 200 KB and no Run begins with more than 448, howe
   assert.ok(begun[0]![0] <= 448 * 1_024, `a Run begins with ${JSON.stringify(begun[0])}`);
   assert.equal(below(part.temporal, "wide"), 1_400);
   for (let id = 300; id < 1_400; id += 1) assert.ok(part.heard.some(({ ids }) => ids.includes(id)), `the word for ${String(id)}`);
+  part.fine();
+});
+
+test("a part that 1,155 instances stand in holds none of them itself once it has divided, and its halves hold them all", async () => {
+  const part = partAlone("full count", inOrder, { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents: 250, carries: true } });
+  await part.begin();
+  for (let at = 0; at < 1_155; at += 35) part.tell({ from: "I0", puts: Array.from({ length: 35 }, (_, each) => ({ id: at + each, entry: { ...held(at + each), key: String(at + each) } })), removals: [] });
+  await part.settled();
+  const ask = async (id: string) => part.temporal.peek(id, "intakeStanding") as Awaited<ReturnType<Parameters<typeof standingIn>[0]>>;
+  assert.equal((await ask("full count")).entries, 0);
+  const { entries, parts, largest } = await standingIn(ask, "full count");
+  assert.deepEqual([entries, parts >= 2, largest <= 700], [1_155, true, true], JSON.stringify({ entries, parts, largest }));
   part.fine();
 });
 

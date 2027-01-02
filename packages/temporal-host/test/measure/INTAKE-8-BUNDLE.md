@@ -46,6 +46,10 @@ As before, with its own bundle alone. The two jobs are put together and judged b
 
 **REFUTED if** one Message that was sent before the return is open two minutes after it, or if any ends otherwise than with its instance. SAYS NOTHING with fewer than 90 Messages in the 20 s, or if the share is not two to four times the need. Over the stand-in the slowest takes 85 s, at 12 a second with 30 answers a second. I expect NOT REFUTED in both with 80 %.
 
+**Added on 2 January 2027 after run 53267587014 and before the next one; no limit is changed.** S 1 and 2 measured nothing there. 1,155 instances wait for one name, a part holds at most 700, and so it divided. The trial asked the first part alone, which holds none itself from then on. Now the halves are counted, and the first Message is sent once all stand and no part holds more than 700, so that no such division runs in the measured time. The small round has as many instances. At the end the trial tells how many parts there are; one may still divide because Messages come quickly. I expect what stands above.
+
+**P, the first parts, one job, added on 2 January 2027.** The next version of the design begins all 1,024 first parts of a population before its first command. The job tells how long that takes, with 32 and with 128 starts at once, also after a beginning that broke off at part 600, and what it costs the processors. It judges nothing and holds nothing back. I expect 5 to 20 s for all with 32 at once, and that the second beginning is as fast as the first.
+
 **S 3, slow parts.** The same Workers; every part takes three seconds to answer, as the places for the questions see it (the trial holds the question back before it is sent, so Temporal's own places do not feel it). **REFUTED if** one is open two minutes after the last was sent or finds anybody. The old code left 900 of 900 open over the stand-in. I expect NOT REFUTED with 90 %.
 
 ## V1 and O. The order of one key

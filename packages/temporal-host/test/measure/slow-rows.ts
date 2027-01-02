@@ -15,6 +15,15 @@ export interface Slow {
   /** How many times what it needs the slow one could do. */
   readonly times: number;
 }
+interface Standing { readonly entries: number; readonly children: { readonly ids: readonly [string, string] } | null }
+export interface Stood { readonly entries: number; readonly parts: number; readonly largest: number }
+/** All that stand in part `id`: one that has divided holds nothing itself and names the two that do (rule 19). */
+export async function standingIn(ask: (id: string) => Promise<Standing>, id: string): Promise<Stood> {
+  const { entries, children } = await ask(id);
+  if (children === null) return { entries, parts: 1, largest: entries };
+  const [left, right] = [await standingIn(ask, children.ids[0]), await standingIn(ask, children.ids[1])];
+  return { entries: left.entries + right.entries, parts: left.parts + right.parts, largest: Math.max(left.largest, right.largest) };
+}
 /** One that is open two minutes after the end of the trouble refutes, and so does any that is refused or ends otherwise, whenever that is. */
 export function slowWord({ endings, later, expected, untilMs, least, sentInIt, times }: Slow): Word {
   const late = endings.filter(({ endedMs }) => endedMs === null || endedMs > untilMs).length;
