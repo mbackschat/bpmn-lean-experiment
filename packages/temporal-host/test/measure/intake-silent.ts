@@ -1,7 +1,7 @@
 /**
  * Whether the waiting room keeps one silent instance, or ten, from slowing the others; the limits were written before, in `INTAKE-6-FULL.md`.
  *   small   a short round with two silent instances, with which the long ones are held back or let go.
- *   arm     SILENT instances that answer nothing get 150 Messages a minute together for ten minutes beside healthy ones, then they are ended.
+ *   arm     SILENT instances whose step throws on the instances' own Worker get 150 Messages a minute together for ten minutes beside healthy ones, then they are ended.
  * ARM is `room`, or `control`: the same time without a silent instance, which tells how much the measure moves by itself. Never merged.
  */
 import { mostWithin, unansweredOf } from "./full-rows.ts";
@@ -37,7 +37,7 @@ async function armOf({ arm, silent, isSmall, calmS, fillS, perMinute }: Long) {
     const before = await measured(`${name}, before`, world, current, calmS);
     const calm = spread(messageTimes(current.book, calmFrom, Date.now()));
 
-    await silentOnes(world, silent, () => isOver);
+    await silentOnes(world, silent, () => isOver, "throws");
     let [sent, unsent] = [0, 0];
     const beganMs = Date.now();
     const sending = (async () => {

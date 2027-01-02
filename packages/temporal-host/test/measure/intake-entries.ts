@@ -9,7 +9,7 @@ import { paid, publicationOf } from "./throughput-model.ts";
 import { namespace, useOf } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
-const { entriesSignal, partId, standingQuery, trialGoSignal } = await load("intake") as typeof import("../../src/intake.ts");
+const { entriesSignal, partId, standingQuery, trialGoSignal, trialNumberSignal } = await load("intake") as typeof import("../../src/intake.ts");
 const { intakeQueue } = await load("handler-queue") as typeof import("../../src/handler-queue.ts");
 const { lookOf, populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const { worked } = await load("intake-trial-workflows") as typeof import("../../src/intake-trial-workflows.ts");
@@ -117,16 +117,21 @@ export class Entries {
 export const orderOfSilent = (at: number): string => `silent-order-${String(at)}`;
 export const silentId = (world: World, at: number): string => `silent-${String(at)}-${world.name}`;
 
-/** Instances whose Worker takes each Task and never answers, so that each question waits until the one who asks gives up; the time of a Task is an instance's. */
-export async function silentOnes(world: World, count: number, isOver: () => boolean): Promise<void> {
+/**
+ * Instances that answer nothing; the time of a Task is an instance's. `hangs`: their Worker takes each Task and never answers, so a question waits until
+ * the one who asks gives up. `throws`: the instances' own Worker runs a step that throws. It reports the first attempt alone and lets each later one run
+ * out (`should_report` in Core's `managed_run.rs`), as every Worker of ours does.
+ */
+export async function silentOnes(world: World, count: number, isOver: () => boolean, by: "hangs" | "throws" = "hangs"): Promise<void> {
   const queue = `nobody-${world.name}`;
   for (let at = 0; at < count; at += 1) {
     const id = silentId(world, at);
-    await world.client.workflow.start("runTrialReceiver", { workflowId: id, taskQueue: queue, workflowTaskTimeout: "30s" });
+    await world.client.workflow.start(by === "throws" ? "runTrialThrows" : "runTrialReceiver", { workflowId: id, taskQueue: by === "throws" ? world.name : queue, workflowTaskTimeout: "30s" });
+    if (by === "throws") await world.client.workflow.getHandle(id).signal(trialNumberSignal, 1);
     const look = lookOf(populationPort.decodeCommand("publish", publicationOf("m", paid, orderOfSilent(at))).command);
     await world.client.workflow.getHandle(partId(world.name, paid)).signal(entriesSignal, { from: id, removals: [], puts: [{ id: 1, entry: { instance: id, life: 1, revision: 1, wait: "Waits 1 ", name: paid, key: `key-silent-${String(at)}`, vars: look?.vars ?? null } }] });
   }
-  void (async () => {
+  if (by === "hangs") void (async () => {
     while (!isOver()) await world.client.withDeadline(Date.now() + 65_000, () => world.client.workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue, kind: 1 }, identity: "a Worker that hangs" })).catch(() => sleep(1_000));
   })();
 }

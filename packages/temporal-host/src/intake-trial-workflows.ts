@@ -13,6 +13,14 @@ export async function runTrialReceiver(): Promise<void> {
   await condition(() => isOver);
 }
 
+/** Its step throws from the first number on, in each attempt, as that of an instance whose model or program is broken; the real Worker then answers as it always does. */
+export async function runTrialThrows(): Promise<void> {
+  let isBroken = false;
+  setHandler(trialNumberSignal, () => { isBroken = true; });
+  await condition(() => isBroken);
+  throw new Error("the step of this trial throws");
+}
+
 /** Sends the numbers from 0 on to one receiver, each after the one before was stored or all at once. */
 export async function runTrialSender({ to, count, awaits }: { readonly to: string; readonly count: number; readonly awaits: boolean }): Promise<void> {
   const receiver = getExternalWorkflowHandle(to);

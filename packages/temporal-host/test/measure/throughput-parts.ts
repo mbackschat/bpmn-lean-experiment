@@ -64,6 +64,8 @@ const shareOf = (share: Shares, at: number): number => typeof share === "number"
 /** The engine Workers of one phase, the product's own program in the product's own base image. */
 export class Workers {
   readonly names: string[] = [];
+  /** Those that the trial itself ended and did not start again. */
+  readonly #ended = new Set<string>();
   readonly #image: string;
 
   constructor(image: string) { this.#image = image; }
@@ -86,9 +88,9 @@ export class Workers {
     }
   }
   /** Ends these, by a kill or as an operator stops them; each keeps its container and its share, and `again` starts it. */
-  async halt(names: readonly string[], how: "kill" | "stop"): Promise<void> { await Promise.all(names.map(async (name) => await docker(how, name))); }
+  async halt(names: readonly string[], how: "kill" | "stop"): Promise<void> { for (const name of names) this.#ended.add(name); await Promise.all(names.map(async (name) => await docker(how, name))); }
   async again(names: readonly string[]): Promise<void> {
-    for (const name of names) await docker("start", name);
+    for (const name of names) { await docker("start", name); this.#ended.delete(name); }
     for (const name of names) await this.#ready(name, Date.now() + 90_000);
   }
 
@@ -123,10 +125,12 @@ export class Workers {
   async stop(): Promise<void> {
     for (const name of this.names) {
       const state = await docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name).catch(() => "gone");
-      if (!/^(running|paused) /u.test(state)) console.log(`READING ${name} ENDED BY ITSELF: ${state} ${await docker("logs", "--tail", "20", name).catch(() => "")}`);
+      if (this.#ended.has(name)) console.log(`READING ${name} was ended by the trial and not started again: ${state}`);
+      else if (!/^(running|paused) /u.test(state)) console.log(`READING ${name} ENDED BY ITSELF: ${state} ${await docker("logs", "--tail", "20", name).catch(() => "")}`);
       await docker("rm", "--force", name).catch(() => "");
     }
     this.names.length = 0;
+    this.#ended.clear();
   }
 }
 

@@ -60,6 +60,6 @@ export async function runProcess(args: RunProcessArgs, verdict: ProgramVerdict):
   return run(args, verdict);
 }
 
-export { runTrialFeeds, runTrialFills, runTrialLives, runTrialReceiver, runTrialSender, runTrialTells, runTrialUntrue } from "./intake-trial-workflows.js";
+export { runTrialFeeds, runTrialFills, runTrialLives, runTrialReceiver, runTrialSender, runTrialTells, runTrialThrows, runTrialUntrue } from "./intake-trial-workflows.js";
 export { runIntakeCommand, runIntakeKey, runIntakePart, runIntakeRoom } from "./intake-workflows.js";
 export type { ProcessResult, ProgramVerdict, RunProcessArgs } from "./protocol.js";

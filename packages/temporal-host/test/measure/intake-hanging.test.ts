@@ -203,6 +203,18 @@ for (const needsS of [20, 70, 600]) test(`whoever sends during a stop waits for 
   all.fine();
 });
 
+test("the time in which a Worker that is cut off still counts as there goes back to nothing, and does not merely stand still", async () => {
+  // As run 53248305136 showed a paused Worker: silent from 10 s to 150 s, and only then unserved. Later the instance itself is broken.
+  const all = world("cut-off", () => "refuses", (ms) => ms < 2.5 * minute || ms >= 8 * minute ? "silent" : "away");
+  all.send("waits", "X");
+  // With 140 s kept from before it would be refused after 15.7 minutes.
+  await all.until(17.5);
+  assert.deepEqual(all.kinds(), { open: 1 });
+  await all.until(19.5);
+  assert.deepEqual(all.kinds(), { "no-answer": 1 });
+  all.fine();
+});
+
 test("20 commands at an instance that answers its room and never a Message are refused after ten minutes, with few questions", async () => {
   const all = world("answers-its-room", (_, _ms, real) => real.length > 0 ? "hangs" : "answers");
   for (let at = 0; at < 20; at += 1) all.send(`c-${String(at)}`, "X");
