@@ -26,9 +26,10 @@ const mayReadMore: Readonly<Record<string, string>> = {
 /** More than the 5,000 that one statement of a whole look at the engine's list takes. */
 const [few, many] = [6_000, 24_000];
 /**
- * PostgreSQL goes through a whole table where that is cheaper than some hundred lookups by key, which it is up to about 100,000 instances, and does
- * no harm. So it plans here as beside this many: it takes the tables to have so many rows, a page read in order costs as much more as there
- * would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
+ * Beside few instances PostgreSQL may ask by key where it goes through whole tables beside many, so a test of this size would see nothing: the
+ * list of what somebody waits for took about 2 ms beside 6,000, 24,000 and 112,500 instances and 345 ms beside 450,000, before it asked by
+ * key itself (hosted, 2027-01-02). So it plans here as beside this many: it takes the tables to have so many rows, a page read in order costs as
+ * much more as there would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
  */
 const planned = 450_000;
 const p = "bpmn_platform";
