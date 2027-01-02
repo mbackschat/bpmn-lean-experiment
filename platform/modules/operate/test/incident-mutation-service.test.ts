@@ -21,7 +21,7 @@ import type {
   IncidentAuditOutboxItem,
 } from "@bpmn-lean/platform-operate";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
-import { decodeIncidentActionResult } from "@bpmn-lean/platform-contracts";
+import { decodeIncidentActionResult, withoutPerson } from "@bpmn-lean/platform-contracts";
 
 for (const actionIndex of [0, 1] as const) {
   for (const matches of [true, false]) {
@@ -543,6 +543,7 @@ function service(
     outcomeUnknown: "2026-08-14T00:00:00.005Z",
   } as const;
   return new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     reportFailure,
     aggregation: new IncidentAggregationService({ repository: processRepository, gateway, hasUnrecordedInstances: async () => false, reportUnread: () => undefined }),
     repository: actionRepository,

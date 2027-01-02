@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { NotTakenError, PopulationGoneError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
 import { EnginePopulationTrouble, createBpmnEngineGatewayRuntime, populationTrouble } from "@bpmn-lean/platform-engine-gateway";
 import { EngineSightingKind, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
@@ -46,6 +46,7 @@ test("which population the address leads to is told as it is, a missing one too,
 
 test("the platform's own registration of a version with a population that nobody created says so", async () => {
   const runtime = createBpmnEngineGatewayRuntime({
+    inPersonsTime: withoutPerson,
     ...limits, profileRelations, reportFailure: () => undefined, reportRefusedCompletion: () => undefined,
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,

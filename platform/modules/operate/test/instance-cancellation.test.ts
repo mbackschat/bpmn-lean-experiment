@@ -20,7 +20,7 @@ import type {
   IncidentOperationSubmission,
   InstanceCancellation,
 } from "@bpmn-lean/platform-operate";
-import { decodeIncidentActionResult } from "@bpmn-lean/platform-contracts";
+import { decodeIncidentActionResult, withoutPerson } from "@bpmn-lean/platform-contracts";
 
 import { heldStepBinding, incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -82,6 +82,7 @@ type Stores = Readonly<{ processes: SqliteProcessInstanceRepository; actions: Sq
 
 function service({ processes, actions }: Stores, gateway: Engine, record: (event: IncidentAuditEvent) => void = () => undefined) {
   return new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     reportFailure: () => undefined,
     aggregation: new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: () => undefined }),
     repository: actions,

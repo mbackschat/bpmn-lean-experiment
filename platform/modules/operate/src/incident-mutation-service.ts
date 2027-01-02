@@ -16,7 +16,6 @@ import type {
   IncidentOperationsGateway,
   StoredIncidentAction,
 } from "./incident-contracts.js";
-import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { answerOrSilence, answerWithinAttempt, deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
@@ -56,8 +55,8 @@ export type IncidentMutationServiceOptions = Readonly<{
   auditEvents: IncidentAuditEventFactory;
   recovery?: IncidentActionRecoveryRepository;
   deliveryMode?: IncidentMutationDeliveryMode;
-  /** Ends the wait of the person who acts. Absent where nobody waits. */
-  inPersonsTime?: InPersonsTime;
+  /** Ends the wait of the person who acts, `withoutPerson` where nobody waits. */
+  inPersonsTime: InPersonsTime;
   /** Told why the engine gave no answer to a request, which the action records only as `indeterminate`. */
   reportFailure: FailureReport;
   /** Whether an operator released the instance, which the engine did not know: it is asked for no more, and nobody learns what became of the action. */
@@ -216,7 +215,7 @@ export class IncidentMutationService {
   /** What `submit` comes to, or that its end is open once the person must be told something: it is stored, goes on and records its end by itself. */
   async #inTime(binding: IncidentActionBinding, submit: () => Promise<IncidentMutationSuccess>): Promise<IncidentMutationSuccess> {
     let isTold = false;
-    return await (this.#options.inPersonsTime ?? withoutPerson)(async () => {
+    return await this.#options.inPersonsTime(async () => {
       try {
         return await submit();
       } catch (error: unknown) {

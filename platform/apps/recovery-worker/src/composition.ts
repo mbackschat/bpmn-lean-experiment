@@ -230,6 +230,7 @@ function createEngineGatewayRuntime(
   reportFailure: FailureReporter<RecoveryFailureFamily>,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
+    inPersonsTime: withoutPerson,
     maxSourceBytes: config.maxSourceBytes,
     temporalAddress: config.temporalAddress,
     temporalTls: config.temporalTls,
@@ -316,6 +317,7 @@ function createDomainRecoveryBindings(
   const releases = new PostgresqlInstanceReleaseRepository(database);
   const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentMutations = new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     isReleased,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.OperateIncidentAction, error),
     aggregation: recoveryOnlyAggregation,

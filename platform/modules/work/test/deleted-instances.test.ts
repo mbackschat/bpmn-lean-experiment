@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { InstanceDeletedError, workTaskClaimPath, workTaskCompletionPath, workTaskPath } from "@bpmn-lean/platform-contracts";
+import { InstanceDeletedError, workTaskClaimPath, workTaskCompletionPath, workTaskPath, withoutPerson } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
 import { WorkHttpRoutes, WorkMutationService } from "@bpmn-lean/platform-work";
@@ -18,6 +18,7 @@ const completion = { taskId, expectedClaimGeneration: 1, submittedValues: [{ key
 function serviceFor(actorId: string) {
   const retained = (actionId: string) => ({ binding: { actionId, actorId: "actor\u0000a", task, kind: actionId, expectedGeneration: 0, generation: 1 }, result: {} });
   return new WorkMutationService({
+    inPersonsTime: withoutPerson,
     work: { findVisibleTask: fails("a stored action is not looked for"), findTask: fails("a stored action is not looked for") } as never, details: {} as never,
     actors: { resolveActor: () => ({ id: actorId, groups: [] }) }, operationsAuthorization: { decide: () => OperationsAuthorizationDecision.Permitted },
     repository: {

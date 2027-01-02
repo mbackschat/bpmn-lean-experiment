@@ -1,3 +1,4 @@
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -171,6 +172,7 @@ if (baseUrl === undefined) {
     let eventOrdinal = 0;
     const details = new WorkTaskDetailService({ work: exact, gateway });
     const mutations = new WorkMutationService({
+      inPersonsTime: withoutPerson,
       work: exact,
       details,
       actors,

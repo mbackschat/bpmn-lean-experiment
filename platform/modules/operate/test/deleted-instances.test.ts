@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { InstanceDeletedError, executionPublicationExportPath, executionPublicationPath, incidentActionPath, incidentDetailPath, instanceWaitingStepsPath } from "@bpmn-lean/platform-contracts";
+import { InstanceDeletedError, executionPublicationExportPath, executionPublicationPath, incidentActionPath, incidentDetailPath, instanceWaitingStepsPath, withoutPerson } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -21,6 +21,7 @@ const fails = (what: string) => async () => assert.fail(what);
 function actionsOver(stored: IncidentActionBinding | null) {
   const action = stored === null ? null : { binding: stored, state: "reserved", result: null } as unknown as StoredIncidentAction;
   return new IncidentMutationService({
+    inPersonsTime: withoutPerson,
     aggregation: { registration: async () => null, publishedSubject: fails("no incident is looked for") },
     repository: { get: async () => action, reserve: fails("nothing is stored"), beginSubmission: fails("nothing is sent"), recordOutcome: fails("nothing is stored") } as never,
     gateway: {} as never, outbox: { reconcileAll: async () => undefined }, auditEvents: { create: () => assert.fail("nobody notes it") },

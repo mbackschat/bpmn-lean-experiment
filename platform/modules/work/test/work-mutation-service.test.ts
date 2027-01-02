@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
+import { CompletionRefusalReason, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type {
   PublicWorkTask,
   WorkAuditEvent,
@@ -826,6 +826,7 @@ async function createHarness(options: HarnessOptions = {}) {
     });
     const details = new WorkTaskDetailService({ work, gateway });
     return new WorkMutationService({
+      inPersonsTime: withoutPerson,
       work,
       details,
       actors,

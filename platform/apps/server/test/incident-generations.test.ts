@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { IncidentAuditEventFactory, IncidentAuditSearchService, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { decodePublicIncidentSnapshot, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncidentSnapshot, incidentAuditSubjectColumns, withoutPerson } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import {
   BpmnEngineGateway,
@@ -326,6 +326,7 @@ async function startPlatform(directory: string, source: Uint8Array) {
     const outbox = new IncidentActionAuditOutboxService(actions, { record: async (item) => { deliveries += held === undefined ? 0 : 1; return await audit.record(item); } });
     const aggregation = new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: (failure) => assert.fail(failure) });
     const mutations = new IncidentMutationService({
+      inPersonsTime: withoutPerson,
       reportFailure: (error) => { log({ route: "Incidents", method: "POST", path: "/api/v1/incidents", error }); },
       aggregation, repository: actions, gateway, outbox,
       auditEvents: new IncidentAuditEventFactory({
