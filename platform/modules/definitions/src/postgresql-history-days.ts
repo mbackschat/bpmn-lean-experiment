@@ -1,7 +1,7 @@
 /** The days of history of each stored version, which decide when its ended instances may go. */
 import { UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { StatedHistoryDays, VersionHistoryDays } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import type { DefinitionReference } from "./contracts.js";
@@ -14,8 +14,8 @@ const nowSql = "floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
 export const unreadHistoryDaysRestMs = 86_400_000;
 
 /**
- * The versions whose file is to be read for its days now. Each version has a row, so that an index over the unread ones answers this and the
- * versions that were read cost nothing, however many there are.
+ * The versions whose file is to be read for its days now. An index over the unread rows answers this, so the versions that were read cost
+ * nothing, however many there are. One without a row is not among them until `MissingHistoryDays` has added it.
  */
 export const unreadHistoryDaysSql = `SELECT process_id, version FROM ${table} WHERE kind = 'notRead' AND read_again_at_epoch_ms <= ${nowSql}`;
 
@@ -35,12 +35,42 @@ export async function recordPostgresqlHistoryDays(session: PostgresqlSession, { 
     : { text: `UPDATE ${table} SET kind = $3, days = $4, stated = $5, read_again_at_epoch_ms = NULL WHERE process_id = $1 AND version = $2 AND kind = 'notRead'`, values: [...place, ...statedValues(stated)] });
 }
 
-/** `null` for a version not stored. */
-export async function readPostgresqlHistoryDays(session: Pick<PostgresqlSession, "query">, { processId, version }: DefinitionReference): Promise<VersionHistoryDays | null> {
+/** How long a failed attempt to add the missing rows rests. */
+const missingRowsRestMs = 3_600_000;
+
+/**
+ * Adds the rows of versions that have none. A server from before the table can still store such a version while the new release runs
+ * beside it, and the file of one without a row would never be read. That takes a look at every version, so a Worker does it when it begins
+ * and once a day, and not in the question that it asks several times a second. `now` is in milliseconds of a clock that is never set back.
+ */
+export class MissingHistoryDays {
+  #dueAtMs = -Infinity;
+
+  constructor(private readonly options: Readonly<{ runtime: Pick<PostgresqlRuntime, "query">; now: () => number; reportFailure: (error: unknown) => void }>) {}
+
+  async addWhenDue(): Promise<void> {
+    const { runtime, now, reportFailure } = this.options;
+    const nowMs = now();
+    if (nowMs < this.#dueAtMs) return;
+    try {
+      await runtime.query({
+        text: `INSERT INTO ${table} (process_id, version, kind, read_again_at_epoch_ms) SELECT process_id, version, 'notRead', 0 FROM bpmn_platform.definition_versions AS one
+          WHERE NOT EXISTS (SELECT 1 FROM ${table} AS own WHERE own.process_id = one.process_id AND own.version = one.version) ON CONFLICT DO NOTHING`,
+      });
+      this.#dueAtMs = nowMs + unreadHistoryDaysRestMs;
+    } catch (error: unknown) {
+      this.#dueAtMs = nowMs + missingRowsRestMs;
+      reportFailure(error);
+    }
+  }
+}
+
+/** A version without a row (`MissingHistoryDays`) is one that nobody has read. */
+export async function readPostgresqlHistoryDays(session: Pick<PostgresqlSession, "query">, { processId, version }: DefinitionReference): Promise<VersionHistoryDays> {
   const { rows: [row] } = await session.query({
     text: `SELECT kind, days, stated FROM ${table} WHERE process_id = $1 AND version = $2`, values: [encodePostgresqlText(processId), version],
   });
-  return row === undefined ? null : decodeHistoryDays(row);
+  return row === undefined ? { kind: "notRead" } : decodeHistoryDays(row);
 }
 
 function statedValues(stated: StatedHistoryDays): readonly [string, number | null, Uint8Array | null] {

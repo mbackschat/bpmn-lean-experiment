@@ -22,12 +22,14 @@ if (baseUrl === undefined) {
   before(async () => {
     await create();
     await migrate(62);
-    await storeVersionsFromBefore(runtime, [model(days("P30D")), model(""), text("<definitions/>")]);
+    await storeVersionsFromBefore(runtime, [model(days("P30D")), model(""), text("<definitions/>"), model(days("P5D"))]);
     await migrate();
+    // As a server from before the upgrade leaves it that stores a version while the new release runs.
+    await runtime.query({ text: "DELETE FROM bpmn_platform.definition_history_days WHERE version = 4" });
   });
   after(drop);
 
-  test("a Worker reads each old version once, and one that the engine cannot read is not read again in the rounds that follow", async () => {
+  test("a Worker reads each old version once, also one that an old server stored without a row, and one that the engine cannot read is not read again in the rounds that follow", async () => {
     const { engine } = decisionPlatform();
     let read = 0;
     const gateway = { readDefinitionNotices: async (...asked: Parameters<typeof engine.readDefinitionNotices>) => { read += 1; return await engine.readDefinitionNotices(...asked); } };
@@ -57,13 +59,13 @@ if (baseUrl === undefined) {
       }
     };
     try {
-      await until(() => read === 3);
+      await until(() => read === 4);
       const definitions = new PostgresqlDefinitionRepository(runtime);
       const roundsThen = rounds;
       await until(() => rounds >= roundsThen + 4);
-      assert.equal(read, 3);
-      assert.deepEqual(await Promise.all([1, 2, 3].map(async (version) => await definitions.historyDays({ processId: "Kept", version }))),
-        [{ kind: "days", days: 30 }, { kind: "none" }, { kind: "notRead" }]);
+      assert.equal(read, 4);
+      assert.deepEqual(await Promise.all([1, 2, 3, 4].map(async (version) => await definitions.historyDays({ processId: "Kept", version }))),
+        [{ kind: "days", days: 30 }, { kind: "none" }, { kind: "notRead" }, { kind: "days", days: 5 }]);
     } finally { await worker.close(); }
   });
 }

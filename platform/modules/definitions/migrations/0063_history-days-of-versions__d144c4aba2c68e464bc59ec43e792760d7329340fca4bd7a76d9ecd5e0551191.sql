@@ -1,8 +1,9 @@
 -- How many days the file of a version lets the history of an ended instance be kept, as the engine reads it: days, none, or a text that is
 -- no number of days. A version from before this migration waits, as 'notRead', for a recovery Worker that reads its stored file; one whose
 -- file cannot be read stays so and is looked at again only at read_again_at_epoch_ms. 'none' alone means that the file names no days: an
--- operator's default will count for it and for no other kind. Nothing is deleted by this row yet. stated holds UTF-8, since the text can
--- have characters that text refuses.
+-- operator's default will count for it and for no other kind. Nothing is deleted by this row yet. A version can also have no row, since a
+-- server from before this migration can still store one: it counts as 'notRead', and a recovery Worker adds the row within about a day.
+-- stated holds UTF-8, since the text can have characters that text refuses.
 CREATE TABLE bpmn_platform.definition_history_days (
   process_id bytea NOT NULL,
   version bigint NOT NULL,

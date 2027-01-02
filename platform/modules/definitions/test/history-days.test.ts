@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { decodeDefinitionDeployResult, decodeDefinitionNoticesResponse, DefinitionDeployStatus, definitionNoticesPath, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { VersionHistoryDays } from "@bpmn-lean/platform-contracts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
-import { DefinitionDeploymentService, DefinitionHttpRoutes, DefinitionsRecoveryFamily, encodeDefinitionsRecoveryCandidateKey, PostgresqlHistoryDaysRecoveryStep } from "@bpmn-lean/platform-definitions";
+import { DefinitionDeploymentService, DefinitionHttpRoutes, DefinitionsRecoveryFamily, encodeDefinitionsRecoveryCandidateKey, MissingHistoryDays, PostgresqlDefinitionRepository, PostgresqlHistoryDaysRecoveryStep } from "@bpmn-lean/platform-definitions";
 import type { DefinitionRepository } from "@bpmn-lean/platform-definitions";
 
 import { decisionPlatform, profile, sha256, standardReading, text } from "./support/decision-file-platform.ts";
@@ -87,6 +87,29 @@ test("damage in the stored days is told to the operator, passes for no value and
   const damage = new UndecodableValueError("damaged");
   context.mock.method(platform.definitions, "historyDays", async () => { throw damage; });
   assert.deepEqual([(await service.getNotices({ processId: "Kept", version: 1 }))?.historyDays, reported], [{ kind: "notRead" }, [damage]]);
+});
+
+test("a version that a shared store has no row for is one that nobody has read, whatever its file says", async () => {
+  const empty = new PostgresqlDefinitionRepository({ query: async () => ({ rowCount: 0, rows: [] }) } as never);
+  assert.deepEqual(await empty.historyDays({ processId: "Kept", version: 1 }), { kind: "notRead" });
+});
+
+test("a recovery Worker adds the rows of versions without one when it begins and once a day, and a failure keeps nothing else waiting", async () => {
+  const asked: string[] = [];
+  const reported: unknown[] = [];
+  let [now, failure]: [number, Error | null] = [5, null];
+  const missing = new MissingHistoryDays({
+    runtime: { query: async ({ text: sql }: Readonly<{ text: string }>) => { asked.push(sql); if (failure !== null) throw failure; return { rowCount: 0, rows: [] }; } } as never,
+    now: () => now, reportFailure: (error) => reported.push(error),
+  });
+  const timesAt = async (at: number): Promise<number> => { now = at; await missing.addWhenDue(); return asked.length; };
+  const [hour, day] = [3_600_000, 86_400_000];
+  assert.deepEqual([await timesAt(5), await timesAt(6), await timesAt(5 + day - 1), await timesAt(5 + day), await timesAt(6 + day)], [1, 1, 1, 2, 2]);
+  failure = new Error("the database ends");
+  assert.deepEqual([await timesAt(5 + 2 * day), await timesAt(6 + 2 * day), reported], [3, 3, [failure]], "it is told, and the rounds go on");
+  failure = null;
+  assert.deepEqual([await timesAt(5 + 2 * day + hour), await timesAt(4 + 3 * day + hour), reported.length], [4, 4, 1], "an hour later it is tried again");
+  assert.match(asked[0]!, /^INSERT INTO bpmn_platform\.definition_history_days .* ON CONFLICT DO NOTHING$/su, "two Workers can do it at once");
 });
 
 /** A recovery Worker's look at one version whose source is `bytes`, and the statements that it then writes. */

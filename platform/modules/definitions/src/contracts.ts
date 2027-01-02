@@ -353,7 +353,7 @@ export type CallerInForce = StoredCaller & Readonly<{ isBehind: boolean }>;
 export type CallerPlace = Readonly<{ processId: string; isBehind: boolean }>;
 
 export interface DefinitionHistoryDaysRepository {
-  /** What is stored of the days of history of a version; `null` for one not stored, and in local mode, which keeps none since it deletes nothing. */
+  /** What is stored of the days of history of a version, `notRead` where a shared store has nothing of it; `null` in local mode alone, which keeps none since it deletes nothing. */
   historyDays(reference: DefinitionReference): Promise<VersionHistoryDays | null>;
 }
 

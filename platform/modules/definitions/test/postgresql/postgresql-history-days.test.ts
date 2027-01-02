@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import {
-  DefinitionDeploymentService, DefinitionsRecoveryFamily, decodeDefinitionsRecoveryCandidateKey, PostgresqlDefinitionRepository,
+  DefinitionDeploymentService, DefinitionsRecoveryFamily, decodeDefinitionsRecoveryCandidateKey, MissingHistoryDays, PostgresqlDefinitionRepository,
   PostgresqlDefinitionsRecoveryCandidateSource, PostgresqlHistoryDaysRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -71,7 +71,6 @@ if (baseUrl === undefined) {
       assert.deepEqual([result.historyDays, await definitions.historyDays(place), (await deployment.getNotices(place))?.historyDays], [expected, expected, expected]);
     }
     assert.deepEqual(await round(), []);
-    assert.equal(await kept(99), null);
   });
 
   test("a version and its days are stored together or not at all", async () => {
@@ -83,6 +82,30 @@ if (baseUrl === undefined) {
     assert.deepEqual(await definitions.listVersions("Kept"), before);
     const { version } = await store(undefined);
     assert.deepEqual([await kept(version), await round()], [{ kind: "notRead" }, [version]], "a version stored without them is read as one from before");
+  });
+
+  test("a version that an old server stored after the upgrade is unread, gets its row once and is then read once", async () => {
+    const before = await definitions.listVersions("Kept");
+    const { processId, source, semanticProfile, startCapabilities, sourceOverlay } = before.find(({ version }) => version === 1)!;
+    const { version } = await definitions.allocateNext({ processId, source, semanticProfile, startCapabilities, sourceOverlay }, null, []);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.definition_history_days WHERE process_id = $1 AND version = $2", values: [Buffer.from("Kept"), version] });
+    const rows = async (): Promise<unknown> =>
+      (await runtime.query({ text: "SELECT process_id, version, kind, days, stated, read_again_at_epoch_ms FROM bpmn_platform.definition_history_days ORDER BY process_id, version" })).rows;
+    const others = await rows();
+    const pages = new DefinitionDeploymentService(engine, artifacts, definitions);
+    assert.deepEqual([await kept(version), (await pages.getNotices({ processId: "Kept", version }))?.historyDays], [{ kind: "notRead" }, { kind: "notRead" }],
+      "an operator's default must not reach a version whose file nobody has read");
+    assert.deepEqual(await round(), [], "without a row nothing would ever read it");
+
+    const add = async (): Promise<void> => { await new MissingHistoryDays({ runtime, now: () => 0, reportFailure: (error) => { throw error; } }).addWhenDue(); };
+    await Promise.all([add(), add()]);
+    assert.deepEqual([await kept(version), await round(), await kept(version)], [{ kind: "notRead" }, [version], { kind: "days", days: 30 }]);
+    await add();
+    assert.deepEqual([await round(), await round()], [[], []]);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.definition_history_days WHERE process_id = $1 AND version = $2", values: [Buffer.from("Kept"), version] });
+    assert.deepEqual(await rows(), others, "no other version was touched");
+    await add();
+    assert.deepEqual(await round(), [version]);
   });
 
   test("what every Worker asks several times a second reads a few pages, however many versions were read before", async (context) => {

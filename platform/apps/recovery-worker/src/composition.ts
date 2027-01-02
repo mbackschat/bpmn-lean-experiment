@@ -17,6 +17,7 @@ import {
   DefinitionsRecoveryFamily,
   PostgresqlConfirmedRegistrationRecoveryStep,
   PostgresqlEngineRegistrationRecoveryStep,
+  MissingHistoryDays,
   PostgresqlHistoryDaysRecoveryStep,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionRepository,
@@ -381,6 +382,9 @@ function createDomainRecoveryBindings(
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
   }));
   const historyDays = new PostgresqlHistoryDaysRecoveryStep({ runtime: database, artifacts, compiler: engine.gateway });
+  const missingHistoryDays = new MissingHistoryDays({
+    runtime: database, now: () => performance.now(), reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsHistoryDays, error),
+  });
   const directStart = new PostgresqlDirectStartRecoveryStep({
     runtime: database,
     host: directStartHost,
@@ -494,7 +498,12 @@ function createDomainRecoveryBindings(
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsHistoryDays,
       DefinitionsRecoveryFamily.HistoryDays,
-      definitionsCandidates,
+      {
+        listCandidateKeys: async (family, limit) => {
+          await missingHistoryDays.addWhenDue();
+          return await definitionsCandidates.listCandidateKeys(family, limit);
+        },
+      },
       historyDays.prepare.bind(historyDays),
       config.candidateLimit,
       null,
@@ -614,7 +623,7 @@ function createDomainRecoveryBindings(
 function definitionsBinding(
   family: RecoveryWorkerFamily,
   sourceFamily: DefinitionsRecoveryFamily,
-  source: PostgresqlDefinitionsRecoveryCandidateSource,
+  source: Pick<PostgresqlDefinitionsRecoveryCandidateSource, "listCandidateKeys">,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
   neededBy: RecoveryFamilyBinding["neededBy"],

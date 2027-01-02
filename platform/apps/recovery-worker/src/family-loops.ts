@@ -1,6 +1,7 @@
 import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
+  unreadHistoryDaysRestMs,
 } from "@bpmn-lean/platform-definitions";
 import type { ActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import type {
@@ -104,8 +105,8 @@ function pace(
 }
 
 /**
- * The longest pause of an item in the families where more than the item waits for it. The five minutes of the others would let the
- * action history fall behind, hide the instances that the engine began, or make both lists old.
+ * The longest pause of an item in the families for which the five minutes of the others are wrong. Where more than the item waits for it,
+ * they would let the action history fall behind, hide the instances that the engine began, or make both lists old.
  */
 const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   // One item is all that the family has.
@@ -115,6 +116,8 @@ const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   [RecoveryWorkerFamily.OperateInstanceSearch]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.OperateSentMessages]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.InstancesLook]: longestFamilyPauseMs,
+  // Nobody waits for it, since the instances of a version that nobody has read stay. A file on which the reader fails each time would otherwise be read every five minutes for good.
+  [RecoveryWorkerFamily.DefinitionsHistoryDays]: unreadHistoryDaysRestMs,
 };
 
 export type RecoveryFamilyBinding = Readonly<{
