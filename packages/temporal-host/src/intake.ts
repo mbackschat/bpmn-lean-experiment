@@ -211,7 +211,9 @@ export interface RoomArgs {
   /** Each command with the count at which it would have begun to wait here, and whether it waits for the answer to its delivery. */
   readonly waiting: readonly (readonly [command: string, sinceMs: number, delivers: boolean])[];
   /** Those whom the Run before was telling, and what. */
-  readonly telling?: { readonly kind: "back" | "over"; readonly commands: readonly string[]; readonly aSecond: number };
+  readonly telling?: { readonly kind: "back" | "over"; readonly commands: readonly string[]; /** Whoever comes meanwhile hears the same. */ readonly isForAll: boolean };
+  /** The Task Queue of its questions. */
+  readonly asksOn?: string;
   /** The time in which the instance was silent and somebody could ask it, and the time in which it only waited to be rebuilt. */
   readonly silentMs: number;
   readonly waitsMs: number;
@@ -264,6 +266,11 @@ export interface IntakeActivities {
   readonly endedOf: (workflowIds: readonly string[]) => Promise<readonly string[]>;
 }
 /** Runs in the Worker that holds the instance: where each entry goes, as far as this process knows the way (rule 20). */
+/** Runs in the Worker that holds the room. */
+export interface RoomLocalActivities {
+  /** In how many ms the room may tell the next `count` of `left`, so that all rooms of the process together leave the healthy ones their Worker. */
+  readonly mayTell: (room: string, left: number, count: number) => Promise<number>;
+}
 export interface IntakeLocalActivities {
   readonly wayTo: (population: string, entries: readonly Pick<HeldEntry, "name" | "key" | "instance">[]) => Promise<readonly string[]>;
 }

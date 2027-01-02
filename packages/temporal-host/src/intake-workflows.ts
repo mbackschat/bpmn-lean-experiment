@@ -1,18 +1,19 @@
 /** PROBE, never merged: the part by name, the key and the command Workflow of the scalable intake (version 5). None of them holds a kernel. */
-import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandle, isCancellation, log, proxyActivities, setHandler, sleep, workflowInfo, type SignalDefinition } from "@temporalio/workflow";
+import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandle, isCancellation, log, proxyActivities, proxyLocalActivities, setHandler, sleep, workflowInfo, type SignalDefinition } from "@temporalio/workflow";
 
 import { transportRetry } from "./activity-retry.js";
 import { canonicalBytes } from "./capacity.js";
 import {
   Asked, answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, enterSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, noTurnSignal, partBytes, provedSignal, roomSignal, standingQuery,
   storedSignal, stuckSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId, patience, roomWorkflowId,
-  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId, type RoomArgs, type RoomWord,
+  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId, type RoomArgs, type RoomLocalActivities, type RoomWord,
 } from "./intake.js";
 
 const together = (one: Effort, other: Effort): Effort =>
   Object.fromEntries(Object.entries(one).map(([name, value]) => [name, value + other[name as keyof Effort]])) as unknown as Effort;
 
 const activities = proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry });
+const { mayTell } = proxyLocalActivities<RoomLocalActivities>({ startToCloseTimeout: "10s" });
 
 /** After so long without a word from another Workflow one asks Temporal whether it is still there (rule 2). */
 export const wordMs = 60_000;
@@ -382,14 +383,12 @@ export async function runIntakeKey(args: KeyArgs): Promise<void> {
 
 /** The pauses between two questions of a room: the first ones short, for an instance that was away for a moment; the last with nobody in it, below `silenceGapMs`, or the count would begin anew with each. */
 const roomPause = { first: 1_000, longest: 30_000, idle: 120_000 } as const;
-/** So many commands hear at once that the instance is back, and as many each second after that, for the sake of the Workers. */
-const backASecond = 10;
+/** So many commands hear at once what the room has to say; when the next ones may, its Worker tells for all its rooms together (`mayTell`). */
+const toldAtOnce = 10;
 /** An empty room is kept so long: whoever comes meanwhile need not wait the ten minutes again (`population-silent.ts`, `silenceKeptMs`). */
 const roomKeptMs = 3_600_000;
 /** So many commands a room takes, whose names go along into each new Run. */
 const roomPlaces = 4_000;
-/** All who wait hear that the wait is over within so many seconds, and at least ten each second: each has last steps of its own then. */
-const overWithinS = 30;
 
 /**
  * The room of one instance that does not answer (rule 32). It alone asks the instance, for all commands of all Workers, and they wait here without a
@@ -399,10 +398,12 @@ const overWithinS = 30;
 export async function runIntakeRoom(args: RoomArgs): Promise<void> {
   const { instance } = args;
   const { silenceMs, waitsMs } = args.patience ?? patience;
-  interface Waits { sinceMs: number; readonly delivers: boolean }
+  const rooms = args.asksOn === undefined ? activities : proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry, taskQueue: args.asksOn });
+  interface Waits { sinceMs: number; readonly delivers: boolean; /** It came when the wait was over for all already. */ readonly isLate?: boolean }
   const waiting = new Map<string, Waits>(args.waiting.map(([command, sinceMs, delivers]) => [command, { sinceMs, delivers }]));
   let { silentMs, waitsMs: queuedMs, askedMs, pauseMs } = args;
   let emptyMs = Date.now();
+  let isOverForAll = args.telling?.isForAll ?? false;
   /** The command that asks for real before the others do, with its count, and whether it was answered. */
   let first: { readonly command: string; readonly waits: Waits; isProved: boolean } | null = null;
   setHandler(provedSignal, (command) => { if (first?.command === command) first.isProved = true; });
@@ -410,7 +411,7 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
     if (waiting.has(command)) return;
     if (waiting.size >= roomPlaces) { await toldAtLast(wordMs, command, roomSignal, { kind: "full", waitedMs }); return; }
     // The time since it was told goes on by the room's own count.
-    waiting.set(command, first?.command === command ? first.waits : { sinceMs: silentMs - waitedMs, delivers: delivers === true });
+    waiting.set(command, first?.command === command ? first.waits : { sinceMs: silentMs - waitedMs, delivers: delivers === true, isLate: isOverForAll });
   });
   const line = keyRunEvents + Math.floor(canonicalBytes(args.waiting) / 1_200);
   const goesOn = async (telling?: RoomArgs["telling"]): Promise<never> => {
@@ -425,24 +426,33 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
       await toldAtLast(wordMs, command, roomSignal, { kind, waitedMs, ...isFirst ? { first: true } : {} });
     }));
   };
-  /** Those who come meanwhile are not among them. A Run ends between two rounds, and the next one tells the rest. */
-  const tell = async ({ kind, commands, aSecond }: NonNullable<RoomArgs["telling"]>): Promise<void> => {
-    for (let at = 0; at < commands.length; at += aSecond) {
-      if (at > 0) await sleep(1_000);
-      await say(kind, commands.slice(at, at + aSecond));
-      if (at + aSecond < commands.length && workflowInfo().historyLength >= line) await goesOn({ kind, commands: commands.slice(at + aSecond), aSecond });
+  /** A Run ends between two rounds, and the next one tells the rest. */
+  const tell = async ({ kind, commands, isForAll }: NonNullable<RoomArgs["telling"]>, isFirst = true): Promise<void> => {
+    const fresh = commands.filter((command) => waiting.get(command)?.isLate === true);
+    const left = commands.filter((command) => waiting.get(command)?.isLate !== true);
+    const known = new Set(commands);
+    // Rooms often have something to say at the same moment. Each says first how much, so that the time is shared among all.
+    if (isFirst && commands.length > 0) { await mayTell(workflowInfo().workflowId, commands.length, 0); await sleep(1_000); }
+    while (fresh.length + left.length > 0) {
+      const waitMs = await mayTell(workflowInfo().workflowId, fresh.length + left.length, Math.min(toldAtOnce, fresh.length + left.length));
+      if (waitMs > 0) await sleep(waitMs);
+      // Whoever has just come hears it before those who have waited long already.
+      if (isForAll) for (const command of waiting.keys()) if (!known.has(command)) { known.add(command); fresh.push(command); }
+      const now = fresh.splice(0, toldAtOnce);
+      await say(kind, [...now, ...left.splice(0, toldAtOnce - now.length)]);
+      if (fresh.length + left.length > 0 && workflowInfo().historyLength >= line) await goesOn({ kind, commands: [...fresh, ...left], isForAll });
     }
   };
   /** Nobody could be asked, or it only waited for its turn: what was counted before says nothing of now. */
-  const beginAnew = (): void => { silentMs = 0; for (const waits of waiting.values()) waits.sinceMs = 0; };
+  const beginAnew = (): void => { isOverForAll = false; silentMs = 0; for (const waits of waiting.values()) waits.sinceMs = 0; };
 
-  if (args.telling !== undefined) await tell(args.telling);
+  if (args.telling !== undefined) await tell(args.telling, false);
   /** What the last question said that was asked; only what it says ends a wait. */
   let known: Asked | null = null;
   const overdue = (): readonly string[] => [...waiting].filter(([, { sinceMs }]) => known === Asked.Silent ? silentMs >= silenceMs || silentMs - sinceMs >= silenceMs : known === Asked.Waits && queuedMs >= waitsMs).map(([command]) => command);
   for (;;) {
     const fromMs = Date.now();
-    const what = await activities.askSilent(instance);
+    const what = await rooms.askSilent(instance);
     const now = Date.now();
     if (what === Asked.Unasked) known = null;
     else {
@@ -472,13 +482,13 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
             waiting.set(goes, waits);
             break;
           }
-          await tell({ kind: "back", commands: [...waiting.keys()], aSecond: backASecond });
+          await tell({ kind: "back", commands: [...waiting.keys()], isForAll: false });
           // Temporal refuses this end if somebody has just come, who then waits for the next question.
           await condition(allHandlersFinished);
           if (waiting.size === 0) return;
           // Those who came again keep what they waited; whoever comes now begins anew.
           for (const waits of waiting.values()) waits.sinceMs -= silentMs;
-          silentMs = 0;
+          [silentMs, isOverForAll] = [0, false];
           [askedMs, queuedMs, pauseMs] = [null, 0, roomPause.first];
           break;
         }
@@ -492,7 +502,8 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
       if (over.length > 0) {
         // After a long pause one asks again before anybody is refused.
         if (Date.now() - saidMs > 2 * roomPause.longest) break;
-        await tell({ kind: "over", commands: over, aSecond: Math.max(backASecond, Math.ceil(over.length / overWithinS)) });
+        isOverForAll = overdueFor(known, silentMs, queuedMs);
+        await tell({ kind: "over", commands: over, isForAll: isOverForAll });
         emptyMs = Date.now();
         continue;
       }

@@ -13,7 +13,7 @@ const { EngineWorker } = await load("engine-worker") as typeof import("../src/en
 const { DiscardableWorker } = await load("sdk-worker") as typeof import("../src/sdk-worker.ts");
 const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { scriptProcessLimits } = await load("script-processes") as typeof import("../src/script-processes.ts");
-const { handlerQueue, intakeQueue, scriptQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { handlerQueue, intakeQueue, roomQueue, scriptQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 
 const handler: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
@@ -59,9 +59,9 @@ test("each Worker that runs Workflows polls every partition of the engine's queu
   const create = async (options: WorkerOptions) => { opened.push(options); return idle; };
   for (const type of [EngineWorker, DiscardableWorker]) context.mock.method(type, "create", create as never);
   await createHostWorker({ connection: {} as NativeConnection, taskQueue: "q", effects: [ship], scriptTimeoutMs: 1_000 });
-  assert.equal(opened.length, 5);
+  assert.equal(opened.length, 6);
   assert.deepEqual(new Map(opened.map(({ taskQueue, workflowBundle }) => [taskQueue, workflowBundle !== undefined])),
-    new Map([["q", true], [waitingQueue("q"), false], [intakeQueue("q"), true], [scriptQueue("q"), false], [handlerQueue("q", ship), false]]));
+    new Map([["q", true], [waitingQueue("q"), false], [intakeQueue("q"), true], [roomQueue(intakeQueue("q")), false], [scriptQueue("q"), false], [handlerQueue("q", ship), false]]));
   // The defaults and the split of the SDK's core 1.27.0 (`worker/mod.rs`, `resolve_effective_behavior`; `pollers/sticky.rs`, `sticky_poller_behavior`).
   const [unsetPolls, unsetRatio] = [5, 0.2];
   const split = (polls = unsetPolls, ratio = unsetRatio) => {

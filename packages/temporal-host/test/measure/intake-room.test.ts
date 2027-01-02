@@ -13,7 +13,7 @@ import { keyedPublicationOf, paid, publicationOf } from "./throughput-model.ts";
 Object.assign(process.env, { INTAKE_PER_SECOND: "100000" });
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
-const { createIntakeActivities, whySilent } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
+const { createIntakeActivities, createRoomLocalActivities, whySilent } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const { noEffort, partId } = await load("intake") as typeof import("../../src/intake.ts");
@@ -38,7 +38,7 @@ function world(population: string, silentUntilMin: Readonly<Record<string, numbe
     return { answered: (args[0] as readonly unknown[]).map(() => ({ kind: "waits", life: 1, revision: 1, waits: [["W 1 ", 1]], accepts: [] })) };
   });
   const asks = createIntakeActivities({ workflow } as never, true, undefined, (async () => why(nowMs() / minute) as Asked) as never);
-  const own = createIntakeActivities(undefined, true);
+  const own = { ...createIntakeActivities(undefined, true), ...createRoomLocalActivities() };
   temporal = new TemporalStandIn({ now: beganMs, scheduler: inOrder, workflows: { ...Object.fromEntries(Object.entries(workflows).filter(([name]) => name.startsWith("runIntake"))),
     /** An instance that takes a Message and answers it only after its silence. */
     takes: async () => { setHandler(defineSignal("intakeDeliver"), async (message: unknown) => {
@@ -149,7 +149,7 @@ test("150 Messages a minute at a silent instance take no step while they wait, e
   all.fine();
 });
 
-test("once the instance answers all that wait for it go on, ten at once and ten a second", async () => {
+test("once the instance answers all that wait for it go on, ten at once and eight a second", async () => {
   const all = world("back", { silent: 5 });
   for (let at = 0; at < 300; at += 1) all.send(`asks-${String(at)}`, "silent");
   await all.until(7);

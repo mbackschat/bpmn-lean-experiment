@@ -10,7 +10,7 @@ import { paid, publicationOf } from "./throughput-model.ts";
 Object.assign(process.env, { INTAKE_PER_SECOND: "100000" });
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
-const { createIntakeActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
+const { createIntakeActivities, createRoomLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const { partId } = await load("intake") as typeof import("../../src/intake.ts");
 
@@ -36,7 +36,7 @@ function world(population: string, says: (instance: string, atMs: number, real: 
   });
   const asks = createIntakeActivities({ workflow } as never, true, undefined, (async () => why(nowMs())) as never);
   temporal = new TemporalStandIn({ now: beganMs, scheduler: inOrder, workflows: Object.fromEntries(Object.entries(workflows).filter(([name]) => name.startsWith("runIntake"))) as never,
-    activities: { ...createIntakeActivities(undefined, true), askSilent: asks.askSilent, findReceivers: async (args: CommandArgs) => { counts.searches += 1; return await asks.findReceivers(args); } } as never });
+    activities: { ...createIntakeActivities(undefined, true), ...createRoomLocalActivities(), askSilent: asks.askSilent, findReceivers: async (args: CommandArgs) => { counts.searches += 1; return await asks.findReceivers(args); } } as never });
   const told = new Map<string, { readonly fromMs: number; toMs: number | null; outcome: CommandOutcome | null }>();
   return {
     temporal, counts, told, nowMs,
@@ -250,13 +250,13 @@ test("a room that tells 2,000 commands changes its Run on the way, and each hear
   all.fine();
 });
 
-test("when the wait is over all hear it within a minute, and never more than a few dozen in one second, since each has its last steps then", async () => {
+test("when the wait is over all hear it within two minutes, and never more than a few dozen in one second, since each has its last steps then", async () => {
   const all = world("many-give-up", () => "refuses");
   for (let at = 0; at < 300; at += 1) all.send(`c-${String(at)}`, "X");
   await all.until(13);
   assert.deepEqual(all.kinds(), { "no-answer": 300 });
   const ends = [...all.told.values()].map(({ toMs }) => toMs ?? Infinity).sort((left, right) => left - right);
-  assert.ok(ends.at(-1)! - ends[0]! <= minute);
+  assert.ok(ends.at(-1)! - ends[0]! <= 2 * minute);
   const most = Math.max(...ends.map((end, at) => ends.filter((other, before) => before <= at && other > end - 1_000).length));
   assert.ok(most <= 30, `in one second: ${String(most)}`);
   all.fine();

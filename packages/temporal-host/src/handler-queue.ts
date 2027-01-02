@@ -54,6 +54,11 @@ export function searchQueue(engineQueue: string): string {
   return canonicalJson(["bpmn-lean-search", engineQueue]);
 }
 
+/** PROBE: the Task Queue of the rooms' questions alone. Each lasts up to five seconds, and a hundred rooms that ask at once would hold every place for the steps of the healthy Messages. */
+export function roomQueue(intakeQueueName: string): string {
+  return canonicalJson(["bpmn-lean-rooms", intakeQueueName]);
+}
+
 /** The engine's queue of an Activity that runs on `taskQueue`: every Workflow an Activity starts runs there, never on a waiting queue, which no Worker serves Workflows from. */
 export function engineQueueOf(taskQueue: string): string {
   return taskQueue.startsWith(`["${waitingMark}",`) ? (JSON.parse(taskQueue) as readonly [string, string])[1] : taskQueue;

@@ -5,8 +5,9 @@ import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowEx
 import { closedForGood } from "./closed-chain.js";
 import {
   Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, renewSignal, roomWorkflowId, sidesOf, wayQuery,
-  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
+  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type RoomLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
+import { roomQueue } from "./handler-queue.js";
 import { askForTurn } from "./intake-client.js";
 import type { runIntakePart, runIntakeRoom } from "./intake-workflows.js";
 import type { Wire } from "./port.js";
@@ -81,17 +82,36 @@ async function orLater<T>(untilMs: number, waiting: Promise<T>): Promise<T> {
   }
 }
 
-/** The places of one Worker process for questions of one kind under way: 16, of which one part or one instance has at most four. */
+/** A question had to leave its place to the next one before its time was over. */
+class GaveWay extends Error {
+  constructor() { super("gave way"); }
+}
+/** One Worker asks so many questions of one kind at once, of which one part or one instance has at most four. With all three kinds, sixteen Workers stay below the 1,200 that a server of Temporal 1.31.2 takes of one Namespace (`frontend.namespaceCount`); it refuses each one above, also those to healthy ones. */
+export const questionPlaces = 24;
+/** A question keeps its place for so long at least, though others wait. */
+const leastAskedMs = { usual: 500, slow: 2_000 } as const;
+interface Under { readonly to: string; readonly sinceMs: number; readonly leave: () => void }
+/**
+ * The places of one Worker process for the questions of one kind. Nobody knows beforehand who will hang. So where all places are taken and others wait,
+ * the question that was asked longest gives way, once it had half a second, or twice as long as the last answer took, up to two seconds.
+ */
 export class Places {
-  readonly #under = new Map<string, number>();
+  readonly #under = new Set<Under>();
   readonly #waiting: { readonly to: string; readonly go: () => void }[] = [];
-  #free: number;
+  readonly #places: number;
   readonly #most: number;
-  constructor(free = 16, most = 4) { [this.#free, this.#most] = [free, most]; }
+  #answerMs = 0;
+  #looksAgain: NodeJS.Timeout | undefined;
+  constructor(places = questionPlaces, most = 4) { [this.#places, this.#most] = [places, most]; }
 
-  async with<T>(to: string, untilMs: number, work: () => Promise<T>): Promise<T> {
+  async with<T>(to: string, untilMs: number, work: (left: AbortSignal) => Promise<T>): Promise<T> {
+    const gone = new AbortController();
+    let leave = (): void => undefined;
+    const left = new Promise<never>((_, reject) => { leave = () => { reject(new GaveWay()); gone.abort(); }; });
+    left.catch(() => undefined);
+    let under: Under | undefined;
     const waits = { to, go: (): void => undefined };
-    const place = new Promise<void>((resolve) => { waits.go = resolve; });
+    const place = new Promise<void>((resolve) => { waits.go = () => { under = { to, sinceMs: Date.now(), leave }; this.#under.add(under); resolve(); }; });
     this.#waiting.push(waits);
     this.#give();
     try {
@@ -99,36 +119,64 @@ export class Places {
     } catch (error) {
       const at = this.#waiting.indexOf(waits);
       // Not in the line any more: the place was given in the moment in which the time ran out.
-      if (at >= 0) this.#waiting.splice(at, 1); else this.#back(to);
+      if (at >= 0) this.#waiting.splice(at, 1); else this.#back(under);
       throw error;
     }
-    try { return await work(); } finally { this.#back(to); }
+    try {
+      const answer = await Promise.race([work(gone.signal), left]);
+      this.#answerMs = Date.now() - (under?.sinceMs ?? Date.now());
+      return answer;
+    } finally { this.#back(under); }
   }
-  #back(to: string): void {
-    const left = (this.#under.get(to) ?? 1) - 1;
-    if (left === 0) this.#under.delete(to); else this.#under.set(to, left);
-    this.#free += 1;
-    this.#give();
+  #back(under: Under | undefined): void {
+    if (under !== undefined && this.#under.delete(under)) this.#give();
   }
   #give(): void {
-    for (let at = 0; this.#free > 0 && at < this.#waiting.length;) {
+    clearTimeout(this.#looksAgain);
+    for (let at = 0; at < this.#waiting.length;) {
       const { to, go } = this.#waiting[at]!;
-      const under = this.#under.get(to) ?? 0;
-      if (under >= this.#most) { at += 1; continue; }
+      if ([...this.#under].filter((each) => each.to === to).length >= this.#most) { at += 1; continue; }
+      if (this.#under.size >= this.#places) {
+        const longest = [...this.#under].reduce((one, other) => other.sinceMs < one.sinceMs ? other : one);
+        const leftMs = longest.sinceMs + Math.min(leastAskedMs.slow, Math.max(leastAskedMs.usual, 2 * this.#answerMs)) - Date.now();
+        if (leftMs > 0) { void new Promise<void>((over) => { this.#looksAgain = setTimeout(over, leftMs); }).then(() => { this.#give(); }); return; }
+        this.#under.delete(longest);
+        longest.leave();
+      }
       this.#waiting.splice(at, 1);
-      this.#under.set(to, under + 1);
-      this.#free -= 1;
       go();
     }
   }
 }
 /**
- * The looks into the parts, the questions of the commands to the instances and those of the rooms have places of their own: a question to an instance
- * that waits for its rebuild may hold its place for all of its five seconds, and 150 of them once kept every look waiting. With fewer for the
- * rooms than for the others a room would have its turn too seldom: 150 that hang need one each every three minutes, or none of them ever says "over".
+ * The looks into the parts and the questions of the commands to the instances have places of their own, and so have those of the rooms: a room
+ * knows that its instance is silent, so its question never takes a place from one that may be answered.
  */
 const [partPlaces, askPlaces, roomPlaces] = [new Places(), new Places(), new Places()];
+/** So long a question waits for its place. Whoever gives up and comes again stands at the end of the line. */
+const placeMs = 10_000;
 
+/** So many waiting commands the rooms of one process tell each second at least, and all of them in about so long: each has last steps of its own then, for which the healthy ones would wait. */
+const tellsASecond = 8;
+const tellsWithinMs = 90_000;
+/** When the rooms of one process may tell their commands. */
+export class Pace {
+  readonly #rooms = new Map<string, { left: number; readonly sinceMs: number; seenMs: number }>();
+  #freeMs = 0;
+  /** In how many ms `room` may tell the next `count` of the `left` that it has to tell; with a `count` of 0 it only says how much it has. */
+  take(room: string, left: number, count: number, nowMs: number): number {
+    for (const [name, { seenMs }] of this.#rooms) if (nowMs - seenMs > 2 * tellsWithinMs) this.#rooms.delete(name);
+    const mine = this.#rooms.get(room) ?? { left, sinceMs: nowMs, seenMs: nowMs };
+    [mine.left, mine.seenMs] = [left, nowMs];
+    this.#rooms.set(room, mine);
+    const waitMs = Math.max(0, this.#freeMs - nowMs);
+    // What is left to tell shares the time that is not given away yet.
+    const aSecond = [...this.#rooms.values()].reduce((sum, each) => sum + each.left / Math.max(5, (each.sinceMs + tellsWithinMs - nowMs - waitMs) / 1_000), 0);
+    this.#freeMs = nowMs + waitMs + count / Math.max(tellsASecond, aSecond) * 1_000;
+    if (left <= count) this.#rooms.delete(room);
+    return waitMs;
+  }
+}
 type Counts = { refused: number; unanswered: number };
 type Shared = LookAnswer | null;
 /** A request that the server refuses while its Workflow changes the Run is made again at once; the library's own pauses are switched off in `client`. */
@@ -225,18 +273,25 @@ const silences = new Map<string, number>();
 const silenceKeptMs = 600_000;
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
-async function asked<T>(places: Places, client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>, sent: () => void = () => undefined): Promise<T | null> {
-  const untilMs = until();
-  let wasSent = false;
+async function asked<T>(places: Places, client: Client, to: string, counts: Counts, what: (chains: WorkflowClient) => Promise<T>, sent: () => void = () => undefined): Promise<T | null> {
+  const placeUntilMs = Date.now() + placeMs;
+  /** Its time begins as it is sent and not as it comes into the line. */
+  let untilMs: number | null = null;
   for (let pauseMs = 50; ; pauseMs = Math.min(500, pauseMs * 2)) {
     try {
-      return await places.with(to, untilMs, () => { wasSent = true; sent(); return openChains(client).withDeadline(untilMs, () => what(openChains(client))); });
+      return await places.with(to, untilMs ?? placeUntilMs, (left) => {
+        const endMs = untilMs ??= Date.now() + quietMs;
+        sent();
+        const chains = openChains(client);
+        return chains.withAbortSignal(left, () => chains.withDeadline(endMs, () => what(chains)));
+      });
     } catch (error) {
-      if (error instanceof Later) throw wasSent ? error : new Later(undefined, true);
+      if (error instanceof Later) throw untilMs === null ? new Later(undefined, true) : error;
+      if (error instanceof GaveWay) throw error;
       if (isGone(error)) return null;
       if (isRefused(error)) counts.refused += 1; else counts.unanswered += 1;
       const wait = spreadOver(pauseMs);
-      if (Date.now() + wait >= untilMs) throw new Later();
+      if (Date.now() + wait >= (untilMs ?? placeUntilMs)) throw new Later();
       await sleep(wait);
     }
   }
@@ -250,9 +305,9 @@ class Search {
   /** Whether the commands of this process share their questions to an instance. */
   readonly #sharesAsks: boolean;
   readonly #endMs = Date.now() + searchMs;
-  #heardMs = Date.now();
   constructor(client: Client, isCured: boolean, sharesAsks: boolean) { [this.#client, this.#isCured, this.#sharesAsks] = [client, isCured, isCured && sharesAsks]; }
-  readonly #until = (): number => Math.min(this.#endMs, this.#heardMs + quietMs);
+  /** The question before its own and then its own, each with its wait for a place. */
+  readonly #until = (): number => Math.min(this.#endMs, Date.now() + 2 * (placeMs + quietMs) + 500);
   add(more: Partial<Effort>): void {
     this.effort = Object.fromEntries(Object.entries(this.effort).map(([name, value]) => [name, value + (more[name as keyof Effort] ?? 0)])) as unknown as Effort;
   }
@@ -274,10 +329,11 @@ class Search {
 
   /** One look into a part together with others of this process. */
   async #together(id: string, look: Look): Promise<Shared> {
-    const line = linesTo.get(id) ?? new Line((looks, counts, sent) => asked(partPlaces, this.#client, id, () => Date.now() + quietMs, counts, (chains) => chains.getHandle(id).query(looksQuery, looks), sent));
+    const line = linesTo.get(id) ?? new Line((looks, counts, sent) => asked(partPlaces, this.#client, id, counts, (chains) => chains.getHandle(id).query(looksQuery, looks), sent)
+      // Half a second says nothing of a part: it may have changed its Run.
+      .catch((error: unknown) => { throw error instanceof GaveWay ? new Later(undefined, true) : error; }));
     linesTo.set(id, line);
     const { answer, ...counts } = await line.look(look, this.#until());
-    this.#heardMs = Date.now();
     this.add(counts);
     return answer;
   }
@@ -287,14 +343,14 @@ class Search {
       const silence = silences.get(instance);
       // Those that waited behind the question that found it silent.
       if (silence !== undefined && Date.now() < silence) throw new Later(instance);
-      const untilMs = Date.now() + quietMs;
       try {
-        const answer = await asked(askPlaces, this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks), sent);
+        const answer = await asked(askPlaces, this.#client, instance, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks), sent);
         silences.delete(instance);
         return answer;
       } catch (error) {
         // What was refused meanwhile the server's own counter tells.
-        if (!(error instanceof Later) || error.isUnasked) throw error;
+        // One that gave way goes to the room too, which asks at once and for the whole time, and tells if the instance is well.
+        if (!(error instanceof GaveWay) && (!(error instanceof Later) || error.isUnasked)) throw error;
         console.log(`INTAKE ${instance} did not answer a command, ${String(Date.now())}`);
         if (silences.size > 10_000) silences.clear();
         silences.set(instance, Date.now() + silenceKeptMs);
@@ -308,9 +364,7 @@ class Search {
     }
     asksTo.set(instance, line);
     try {
-      // The question itself ends after `quietMs`; a command waits for the one before it and for its own.
-      const { answer, together, ...counts } = await line.look(ask, Math.min(this.#endMs, Date.now() + 2 * quietMs + 500));
-      this.#heardMs = Date.now();
+      const { answer, together, ...counts } = await line.look(ask, this.#until());
       this.add({ ...counts, beside: together });
       return answer;
     } finally {
@@ -321,9 +375,7 @@ class Search {
     if (!this.#isCured) return this.ask(() => what(openChains(this.#client)));
     const counts = { refused: 0, unanswered: 0 };
     try {
-      const answer = await asked(askPlaces, this.#client, to, this.#until, counts, what);
-      this.#heardMs = Date.now();
-      return answer;
+      return await asked(askPlaces, this.#client, to, counts, what).catch((error: unknown) => { throw error instanceof GaveWay ? new Later(undefined, true) : error; });
     } finally {
       this.add(counts);
     }
@@ -513,13 +565,12 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
     enterRoom: async (population, instance, message) => {
       await soonAgain(() => client().workflow.signalWithStart("runIntakeRoom", {
         workflowId: roomWorkflowId(population, instance), taskQueue: Context.current().info.taskQueue, signal: enterSignal, signalArgs: [message],
-        args: [{ instance, patience: ofRooms, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
+        args: [{ instance, asksOn: roomQueue(Context.current().info.taskQueue), patience: ofRooms, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
       }));
     },
     askSilent: async (instance) => {
-      const untilMs = Date.now() + quietMs;
       try {
-        await asked(roomPlaces, client(), instance, () => untilMs, { refused: 0, unanswered: 0 }, (chains) => chains.getHandle(instance).query(asksQuery, []));
+        await asked(roomPlaces, client(), instance, { refused: 0, unanswered: 0 }, (chains) => chains.getHandle(instance).query(asksQuery, []));
       } catch (error) {
         // Without an answer in its time. Whatever else says that the instance runs no step is silence as well.
         if (!(error instanceof Later)) return error instanceof QueryNotRegisteredError ? Asked.Back : Asked.Silent;
@@ -552,6 +603,11 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
   };
 }
 
+/** A process makes them once, since all its rooms share one pace. */
+export function createRoomLocalActivities(): RoomLocalActivities {
+  const pace = new Pace();
+  return { mayTell: async (room, left, count) => pace.take(room, left, count, Date.now()) };
+}
 export function createIntakeLocalActivities(): IntakeLocalActivities {
   /** Asks in the background, so that no Workflow Task waits for a part. */
   const learn = async (client: Client, id: string): Promise<void> => {

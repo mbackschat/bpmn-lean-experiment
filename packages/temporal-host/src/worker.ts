@@ -17,9 +17,9 @@ import {
 import { createEngineActivities, createScriptActivities, createWaitingActivities } from "./activities.js";
 import { EngineWorker, openEngineWorker } from "./engine-worker.js";
 import type { EffectRegistration } from "./handler-contract.js";
-import { intakeQueue, scriptQueue, searchQueue, waitingQueue } from "./handler-queue.js";
+import { intakeQueue, roomQueue, scriptQueue, searchQueue, waitingQueue } from "./handler-queue.js";
 import { handlerParts, type WorkerPart } from "./handler-worker.js";
-import { createIntakeActivities, createIntakeLocalActivities } from "./intake-activities.js";
+import { createIntakeActivities, createIntakeLocalActivities, createRoomLocalActivities, questionPlaces } from "./intake-activities.js";
 import { scriptProcessLimits, scriptProcesses, type ScriptProcesses } from "./script-processes.js";
 import { openWorker } from "./sdk-worker.js";
 import { openWorkers, type GroupedWorker, type OpenedWorker } from "./worker-group.js";
@@ -155,6 +155,9 @@ const scriptPolls = 2;
  */
 export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5, maxConcurrentWorkflowTaskExecutions: 100 } as const;
 
+/** PROBE. Searches that wait for a place to ask from wait in a queue of searches alone, here or at Temporal. A room asks as soon as its Activity has a place. */
+export const intakePlaces = { searches: 200, rooms: questionPlaces } as const;
+
 export interface WorkerParts {
   /** The engine's own Worker, which also runs the Workflows. */
   readonly engine: WorkerPart & typeof workflowPolls;
@@ -217,9 +220,10 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
     ? new Client({ connection: await Connection.connect({ address: process.env["BPMN_TEMPORAL_ADDRESS"] ?? "", interceptors: [] }), ...(options.namespace === undefined ? {} : { namespace: options.namespace }) }) : undefined;
   const intake = [
     // With the gate of the instances: a Worker holds hundreds of parts, which all have to be rebuilt when it dies.
-    () => openEngineWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: createIntakeActivities(quick), ...workflowPolls }),
+    () => openEngineWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: { ...createIntakeActivities(quick), ...createRoomLocalActivities() }, ...workflowPolls }),
     // A search that waits costs no more than its place here; what it may ask at once `Places` says.
-    ...quick === undefined ? [] : [() => openWorker({ ...shared, taskQueue: searchQueue(options.taskQueue), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: 200, maxConcurrentActivityTaskPolls: 16 })],
+    ...quick === undefined ? [] : [() => openWorker({ ...shared, taskQueue: searchQueue(options.taskQueue), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: intakePlaces.searches, maxConcurrentActivityTaskPolls: 16 })],
+    () => openWorker({ ...shared, taskQueue: roomQueue(intakeQueue(options.taskQueue)), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: intakePlaces.rooms, maxConcurrentActivityTaskPolls: 4 }),
   ];
   return openWorkers(role === "parts" ? intake : [
     () => openEngineWorker({ ...shared, ...engine, workflowBundle }),
