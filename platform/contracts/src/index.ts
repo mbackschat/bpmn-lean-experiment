@@ -61,6 +61,7 @@ export * from "./unknown-instances.js";
 export * from "./flow-node-metrics.js";
 export * from "./flow-node-metrics-decoders.js";
 export * from "./flow-node-metrics-routes.js";
+export * from "./history-days.js";
 export * from "./incident-audit.js";
 export * from "./incident-decoders.js";
 export * from "./incident-errors.js";

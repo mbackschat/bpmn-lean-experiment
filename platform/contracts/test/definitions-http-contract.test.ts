@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   DefinitionDeployApiErrorCodes,
   decodeDefinitionDeployResult,
+  decodeDefinitionNoticesResponse,
   decodeDefinitionListResponse,
   decodeDefinitionVersionListResponse,
   decodePublicApiErrorResponse,
@@ -58,6 +59,7 @@ test("decodes an exact deployed-definition result", () => {
     status: "deployed",
     definition: deployedDefinition,
     notices: [],
+    historyDays: { kind: "none" },
     timerStart: null,
   };
 
@@ -65,11 +67,26 @@ test("decodes an exact deployed-definition result", () => {
 });
 
 test("a deployment tells the callers of an older version only where there are any, or that they could not be counted", () => {
-  const deployed = { status: "deployed", definition: deployedDefinition, notices: [], timerStart: null };
+  const deployed = { status: "deployed", definition: deployedDefinition, notices: [], historyDays: { kind: "none" }, timerStart: null };
   for (const told of [{}, { callersBehind: 3 }, { callersBehind: null }]) {
     assert.deepEqual(decodeDefinitionDeployResult({ ...deployed, ...told }), { ...deployed, ...told });
   }
   for (const callersBehind of [0, 1.5, "3", undefined]) assert.throws(() => decodeDefinitionDeployResult({ ...deployed, callersBehind }), /callersBehind/u);
+});
+
+test("the days of history are a number, none or not understood in a deployment's answer, and of a stored version perhaps not read", () => {
+  const deployed = { status: "deployed", definition: deployedDefinition, notices: [], timerStart: null };
+  const stored = { processId: "P", version: 1, notices: null };
+  for (const historyDays of [{ kind: "days", days: 0 }, { kind: "days", days: 2_147_483_647 }, { kind: "none" }, { kind: "notUnderstood", text: "" }]) {
+    assert.deepEqual(decodeDefinitionDeployResult({ ...deployed, historyDays }), { ...deployed, historyDays });
+    assert.deepEqual(decodeDefinitionNoticesResponse({ ...stored, historyDays }), { ...stored, historyDays });
+  }
+  assert.deepEqual(decodeDefinitionNoticesResponse({ ...stored, historyDays: { kind: "notRead" } }), { ...stored, historyDays: { kind: "notRead" } });
+  assert.throws(() => decodeDefinitionDeployResult({ ...deployed, historyDays: { kind: "notRead" } }), /historyDays\.kind is unknown/u, "the engine has just read the file");
+  for (const historyDays of [{ kind: "days" }, { kind: "days", days: -1 }, { kind: "days", days: 1.5 }, { kind: "none", days: 3 }, { kind: "notUnderstood" }, { kind: "never" }, null]) {
+    assert.throws(() => decodeDefinitionNoticesResponse({ ...stored, historyDays }), /historyDays/u, JSON.stringify(historyDays));
+  }
+  for (const decode of [() => decodeDefinitionDeployResult(deployed), () => decodeDefinitionNoticesResponse(stored)]) assert.throws(decode, /exactly its public fields/u);
 });
 
 const notice = { code: "reader.dataArrowIgnored", element: "Task_1", detail: "DataObjectReference_1" };
@@ -79,6 +96,7 @@ test("decodes a deployment's notices in order, without interpreting their codes"
     status: "deployed",
     definition: deployedDefinition,
     notices: [notice, { code: "reader.futureNotice", element: "Task_2", detail: "Flow_9" }],
+    historyDays: { kind: "none" },
     timerStart: null,
   };
 
@@ -86,7 +104,7 @@ test("decodes a deployment's notices in order, without interpreting their codes"
 });
 
 test("refuses a deployed result whose notice list is missing, open or incomplete", () => {
-  const deployed = { status: "deployed", definition: deployedDefinition, timerStart: null };
+  const deployed = { status: "deployed", definition: deployedDefinition, historyDays: { kind: "none" }, timerStart: null };
   assert.throws(() => decodeDefinitionDeployResult(deployed), /deployment result must contain exactly its public fields/u);
   assert.throws(() => decodeDefinitionDeployResult({ ...deployed, notices: notice }), /notices must be an array/u);
   assert.throws(
@@ -109,6 +127,7 @@ test("rejects a naive-cast deployed result with private engine state and a strin
   const unsafeWireValue = {
     status: "deployed",
     notices: [],
+    historyDays: { kind: "none" },
     timerStart: null,
     definition: {
       ...deployedDefinition,
@@ -128,6 +147,7 @@ test("rejects a malformed digest nested inside a deployed definition", () => {
     () => decodeDefinitionDeployResult({
       status: "deployed",
       notices: [],
+      historyDays: { kind: "none" },
       timerStart: null,
       definition: {
         ...deployedDefinition,

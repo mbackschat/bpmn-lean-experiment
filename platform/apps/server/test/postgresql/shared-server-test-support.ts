@@ -110,6 +110,7 @@ export function createCrossReplicaEngineRuntime(
         source: source("compile", request),
         diagnostics: [],
         notices: [],
+        historyDays: { kind: "none" },
         timerStartSchedule: null,
         userTasks: [],
         resources: [],

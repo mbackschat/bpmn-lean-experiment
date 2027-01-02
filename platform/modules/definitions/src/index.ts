@@ -27,6 +27,7 @@ export type {
   DefinitionNotice,
   CallerPlace,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   DefinitionNumberRepository,
   DefinitionEngineRegistration,
   DefinitionDeploymentNumberRepository,
@@ -307,5 +308,7 @@ export type { TimerStartChanged, TimerStartMarked } from "./definition-timer-sta
 export { DefinitionTimerStartHttpRoutes } from "./definition-timer-start-http-routes.js";
 export { SqliteDefinitionTimerStartRepository } from "./sqlite-definition-timer-start-repository.js";
 export { PostgresqlDefinitionTimerStartRepository } from "./postgresql-definition-timer-start-repository.js";
+export { MissingHistoryDays, unreadHistoryDaysRestMs } from "./postgresql-history-days.js";
+export { PostgresqlHistoryDaysRecoveryStep } from "./postgresql-history-days-recovery-step.js";
 export { PostgresqlTimerStartRecoveryStep } from "./postgresql-timer-start-recovery-step.js";
 export { readCalledDefinition, readCalledDefinitionToKeep } from "./definition-calls.js";

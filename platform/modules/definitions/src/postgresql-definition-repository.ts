@@ -1,5 +1,5 @@
 import { DamagedEntryKind, publicationDefinition } from "@bpmn-lean/platform-contracts";
-import type { HumanTaskCatalogV1, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
+import type { HumanTaskCatalogV1, PublicationDefinitionIdentity, StatedHistoryDays, VersionHistoryDays } from "@bpmn-lean/platform-contracts";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PostgresqlRow,
@@ -16,6 +16,7 @@ import type {
   CallerPlace,
   DecisionElsewhere,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
@@ -43,6 +44,7 @@ import {
 } from "./definition-processes.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { insertPostgresqlHistoryDays, readPostgresqlHistoryDays } from "./postgresql-history-days.js";
 import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
 import {
   decodeBoundHumanTaskCatalog,
@@ -74,6 +76,7 @@ export class PostgresqlDefinitionRepository implements
   DefinitionEngineRegistrationRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionCallRepository,
+  DefinitionHistoryDaysRepository,
   HumanTaskCatalogRepository
 {
   readonly #runtime: PostgresqlRuntime;
@@ -89,8 +92,9 @@ export class PostgresqlDefinitionRepository implements
     above = 0,
     timerStart?: NewTimerStart,
     processes?: StoredProcesses,
+    historyDays?: StatedHistoryDays,
   ): Promise<DefinitionMetadata> {
-    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, (session, processId) => allocateVersion(session, processId, above)))!;
+    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, historyDays, (session, processId) => allocateVersion(session, processId, above)))!;
   }
 
   async allocateAt(
@@ -100,8 +104,9 @@ export class PostgresqlDefinitionRepository implements
     version: number,
     timerStart?: NewTimerStart,
     processes?: StoredProcesses,
+    historyDays?: StatedHistoryDays,
   ): Promise<DefinitionMetadata | null> {
-    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, (session, processId) => freeVersion(session, processId, version));
+    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, historyDays, (session, processId) => freeVersion(session, processId, version));
   }
 
   async storedNumbers(processId: string): Promise<StoredNumbers> {
@@ -123,6 +128,7 @@ export class PostgresqlDefinitionRepository implements
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     timerStart: NewTimerStart | undefined,
     processes: StoredProcesses | undefined,
+    historyDays: StatedHistoryDays | undefined,
     place: (session: PostgresqlSession, processId: string) => Promise<number | null>,
   ): Promise<DefinitionMetadata | null> {
     const files = decisionFiles.map(decisionFileSqlValues);
@@ -165,9 +171,14 @@ export class PostgresqlDefinitionRepository implements
         `,
         values: [encodePostgresqlText(exact.processId), version, ...names],
       });
+      await insertPostgresqlHistoryDays(session, { processId: exact.processId, version }, historyDays);
       await insertPostgresqlTimerStart(session, exact, version, timerStart);
       return decodeDefinitionMetadata(row);
     });
+  }
+
+  async historyDays(reference: DefinitionReference): Promise<VersionHistoryDays | null> {
+    return await readPostgresqlHistoryDays(this.#runtime, reference);
   }
 
   async decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>> {

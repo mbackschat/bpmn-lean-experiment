@@ -15,7 +15,7 @@ const definition = (processId: string, version: number): DeployedDefinitionVersi
   processId, version, semanticProfile: "profile", sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
   source: { kind: "bpmnSource", id: `${processId}.bpmn`, sha256: "a".repeat(64), byteLength: 1, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
 });
-const deployed = (version: DeployedDefinitionVersion): DefinitionDeployResult => ({ status: "deployed", definition: version, notices: [], timerStart: null });
+const deployed = (version: DeployedDefinitionVersion): DefinitionDeployResult => ({ status: "deployed", definition: version, notices: [], historyDays: { kind: "none" }, timerStart: null });
 const input = async (): Promise<DefinitionDeploymentInput> => ({ bytes: new Uint8Array([1]), sourceId: "order.bpmn", semanticProfile: "profile" });
 const readAtMs = Date.UTC(2026, 11, 31, 9);
 

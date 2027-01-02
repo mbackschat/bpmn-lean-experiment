@@ -1,6 +1,6 @@
 # PostgreSQL recovery worker
 
-This application is the thin shared-mode composition root for the sixteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
+This application is the thin shared-mode composition root for the eighteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
 
 The ordinary package loop is database-free:
 
@@ -46,6 +46,10 @@ A third and a fourth lower it further. The lists say on and off that they are ol
 One lease lets one of them look at Temporal's list at a time, so the list is not asked more often for the looks. Only a look that takes more than one attempt, as from about 7,500 open instances on, may be begun by both; then the first whole one is stored, and of the other its pages. The list is then read more often, and each look ends later. The readings are shared, so each instance is still read once. But the second Worker brings four places of its own, and eight questions at once can fill the one thread in which a Worker of the engine runs its Workflows (measured on 2026-12-29 with two questions for each instance). With only one such Worker a second recovery Worker therefore makes the lists no newer. No setting limits the questions of all recovery Workers together.
 
 The family `definitions.timer-start` brings the engine what is wanted of [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) and reads each of them again after five minutes at the latest. One item is one process with all its timers. An item that the engine cannot answer for is tried again for ever, after pauses that grow to five minutes. A version that the engine lost is reported once and not at each of these tries. The operations group sees its timer as `pending` where an order is open, or where the engine turned out to lack the version; otherwise the timer keeps its state, and `readAt` and the page tell how old that is.
+
+The family `definitions.history-days` reads the file of each version that was stored before migration 0063 for [the days that its ended instances are kept](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names), one version in each item, and has nothing to do afterwards. When a Worker begins, and about once a day, it also looks at all versions for some that an old server stored beside the new release. Such a version has no record of its days yet: it gets one and its file is then read like the others.
+
+Some of these files rest for a day before they are tried again, so after an update or a repaired file it can take a day until the page of the version tells its days. Until then its ended instances stay. A file that the engine cannot read as it is set up now rests without a line in the log, and its version's page says so. One that is missing or damaged has a line at each try. Where the reader itself fails, the pauses of this family grow up to a day and not to the five minutes of the others, since nobody waits for it.
 
 ### What the Worker writes
 

@@ -17,6 +17,8 @@ import {
   DefinitionsRecoveryFamily,
   PostgresqlConfirmedRegistrationRecoveryStep,
   PostgresqlEngineRegistrationRecoveryStep,
+  MissingHistoryDays,
+  PostgresqlHistoryDaysRecoveryStep,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionRepository,
   PostgresqlDefinitionScheduleRecoveryStep,
@@ -384,6 +386,10 @@ function createDomainRecoveryBindings(
     defaultWish: TimerStartWish.Held,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsTimerStart, error),
   }));
+  const historyDays = new PostgresqlHistoryDaysRecoveryStep({ runtime: database, artifacts, compiler: engine.gateway });
+  const missingHistoryDays = new MissingHistoryDays({
+    runtime: database, now: () => performance.now(), reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsHistoryDays, error),
+  });
   const directStart = new PostgresqlDirectStartRecoveryStep({
     runtime: database,
     host: directStartHost,
@@ -493,6 +499,19 @@ function createDomainRecoveryBindings(
       timerStarts.prepare.bind(timerStarts),
       config.candidateLimit,
       timerStarts.neededBy.bind(timerStarts),
+    ),
+    definitionsBinding(
+      RecoveryWorkerFamily.DefinitionsHistoryDays,
+      DefinitionsRecoveryFamily.HistoryDays,
+      {
+        listCandidateKeys: async (family, limit) => {
+          await missingHistoryDays.addWhenDue();
+          return await definitionsCandidates.listCandidateKeys(family, limit);
+        },
+      },
+      historyDays.prepare.bind(historyDays),
+      config.candidateLimit,
+      null,
     ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
@@ -609,7 +628,7 @@ function createDomainRecoveryBindings(
 function definitionsBinding(
   family: RecoveryWorkerFamily,
   sourceFamily: DefinitionsRecoveryFamily,
-  source: PostgresqlDefinitionsRecoveryCandidateSource,
+  source: Pick<PostgresqlDefinitionsRecoveryCandidateSource, "listCandidateKeys">,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
   neededBy: RecoveryFamilyBinding["neededBy"],

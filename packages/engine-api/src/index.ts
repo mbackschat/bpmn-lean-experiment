@@ -43,6 +43,7 @@ export {
   type EngineRejectedDefinitionCompilation,
   type EngineServedRequirements,
 } from "./definition.js";
+export type { HistoryTimeToLive as EngineHistoryTimeToLive } from "@bpmn-lean/bpmn-source";
 export type { EngineComputedOutput, EngineDefinitionUserTask, EngineEntryReader, EngineEntryTaker, EngineExpectedEntries, EngineLostEntry, EngineOutputCopy } from "./definition-user-tasks.js";
 export type {
   EngineCorrelatedChannel,

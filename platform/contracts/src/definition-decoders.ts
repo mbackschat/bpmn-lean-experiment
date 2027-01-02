@@ -1,3 +1,4 @@
+import { decodeStatedHistoryDays, decodeVersionHistoryDays } from "./history-days.js";
 import {
   DefinitionDeployStatus,
   PublicApiErrorCode,
@@ -37,7 +38,7 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
   switch (status) {
     case DefinitionDeployStatus.Deployed:
       const hasCallers = Object.hasOwn(value, "callersBehind");
-      requireExactKeys(value, "deployment result", ["definition", "notices", "status", "timerStart", ...hasCallers ? ["callersBehind"] : []]);
+      requireExactKeys(value, "deployment result", ["definition", "historyDays", "notices", "status", "timerStart", ...hasCallers ? ["callersBehind"] : []]);
       const callersBehind = hasCallers ? readOwn(value, "callersBehind") : null;
       const timerStart = readOwn(value, "timerStart");
       return {
@@ -47,6 +48,7 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
           "definition",
         ),
         notices: decodeNotices(readOwn(value, "notices")),
+        historyDays: decodeStatedHistoryDays(readOwn(value, "historyDays"), "historyDays"),
         timerStart: timerStart === null ? null : decodePublicTimerStart(timerStart, "timerStart"),
         ...hasCallers ? { callersBehind: callersBehind === null ? null : requirePositiveSafeInteger(callersBehind, "callersBehind") } : {},
       };
@@ -61,13 +63,14 @@ export function decodeDefinitionNoticesResponse(value: unknown): DefinitionNotic
   requireObject(value, "definition notices");
   const isRegisteredOtherwise = Object.hasOwn(value, "isRegisteredOtherwise");
   const hasMessageNames = Object.hasOwn(value, "messageNames");
-  requireExactKeys(value, "definition notices", [...(isRegisteredOtherwise ? ["isRegisteredOtherwise"] : []), ...(hasMessageNames ? ["messageNames"] : []), "notices", "processId", "version"]);
+  requireExactKeys(value, "definition notices", ["historyDays", ...(isRegisteredOtherwise ? ["isRegisteredOtherwise"] : []), ...(hasMessageNames ? ["messageNames"] : []), "notices", "processId", "version"]);
   if (isRegisteredOtherwise && readOwn(value, "isRegisteredOtherwise") !== true) throw new TypeError("definition notices.isRegisteredOtherwise must be true where it is present");
   const notices = readOwn(value, "notices");
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), "processId"),
     version: requirePositiveSafeInteger(readOwn(value, "version"), "version"),
     notices: notices === null ? null : decodeNotices(notices),
+    historyDays: decodeVersionHistoryDays(readOwn(value, "historyDays"), "historyDays"),
     ...(isRegisteredOtherwise ? { isRegisteredOtherwise: true } : {}),
     ...(hasMessageNames ? { messageNames: decodeMessageNames(readOwn(value, "messageNames")) } : {}),
   };

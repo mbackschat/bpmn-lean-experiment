@@ -33,6 +33,7 @@ import {
   optionalId,
   requireId,
   requireInertRoot,
+  shortened,
   targetNamespaceOf,
   text,
 } from "./model.js";
@@ -47,12 +48,13 @@ import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } 
 import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
 import { calledQName, readActivity } from "./work.js";
 import { readDecisionResources } from "./decision.js";
-import { historyTimeToLiveAccepted } from "./history-time-to-live.js";
+import { historyTimeToLive, type HistoryTimeToLive } from "./history-time-to-live.js";
 import { readScriptResources } from "./script-resource.js";
 
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
+export type { HistoryTimeToLive } from "./history-time-to-live.js";
 export type { ReaderNotice } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
@@ -62,6 +64,8 @@ export type KernelRead =
       kind: "read";
       program: KernelJson;
       notices: readonly ReaderNotice[];
+      /** Of the Process that the program runs; the program itself does not carry it, since no instance depends on it. */
+      historyTimeToLive: HistoryTimeToLive;
       /**
        * By its file, the decision and the value of each `camunda:historyTimeToLive` CIB refuses. The program holds one fact
        * without an element for them all, which admission judges, since a decision may have the id of a Process.
@@ -154,12 +158,51 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
 const stringAttribute = (element: ElementRecord, key: string): string | null =>
   typeof element[key] === "string" ? element[key] : null;
 
-/** A Process CIB deploys whose `camunda:historyTimeToLive` its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). */
-function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): void {
-  for (const process of processes) {
-    const ttl = process.isExecutable === true ? ctx.peekAttribute(process, "historyTimeToLive") : null;
-    if (ttl !== null && !historyTimeToLiveAccepted(ttl)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
+/** What a Process says of its days of history, and as it is `written`, `null` where it says nothing. `beside` is the same of a name that is not read, where one that is read counts. */
+type StatedHistoryDays = Readonly<{ days: HistoryTimeToLive; written: string | null; isNameRead: boolean; beside?: Readonly<{ days: HistoryTimeToLive; written: string }> }>;
+
+/** A text is told shortened, and without half a letter, which a character reference can leave and no store can keep. */
+function statedHistoryDays(ctx: ReadContext, process: ElementRecord): StatedHistoryDays {
+  const told = (text: string): string => shortened(text).toWellFormed();
+  const text = ctx.peekAttribute(process, "historyTimeToLive");
+  const unread = ctx.unreadAttribute(process, "historyTimeToLive");
+  const writtenUnread = unread === null ? "" : `${told(unread.name)}=${JSON.stringify(told(unread.value))}`;
+  // A model of another product may ask to keep its instances so. Taken for a model without days it could lose them to an operator's default.
+  if (text === null && unread !== null) return { days: { kind: "notUnderstood", text: told(unread.value) }, written: writtenUnread, isNameRead: false };
+  const days = historyTimeToLive(text);
+  return { days: days.kind === "notUnderstood" ? { ...days, text: told(days.text) } : days, written: text === null ? null : JSON.stringify(told(text)), isNameRead: true,
+    ...unread === null ? {} : { beside: { days: historyTimeToLive(unread.value), written: writtenUnread } } };
+}
+
+/** How many other Processes of a file the notice about their days names, so that a file with many says it in one line. */
+const namedOtherProcesses = 3;
+
+/**
+ * The notices about days of history, and the fact that the CIB profiles refuse for each Process that CIB deploys whose `camunda:historyTimeToLive`
+ * its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). One under another name is no such fact: CIB does not read it.
+ */
+function historyDaysNotices(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): ReaderNotice[] {
+  const stated = processes.filter((process) => process.isExecutable === true).map((process) => ({ process, ...statedHistoryDays(ctx, process) }));
+  for (const { process, days, isNameRead } of stated) {
+    if (isNameRead && days.kind === "notUnderstood") ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
   }
+  const element = requireId(ctx.rootProcess);
+  const { days: own } = statedHistoryDays(ctx, ctx.rootProcess);
+  const isSame = (days: HistoryTimeToLive): boolean => days.kind === "days" && own.kind === "days" && days.days === own.days;
+  const besideOf = ({ beside }: StatedHistoryDays): string | null => beside === undefined || isSame(beside.days) ? null : beside.written;
+  const others = stated.flatMap((one) => {
+    const written = one.process === ctx.rootProcess ? null : one.written === null || isSame(one.days) ? besideOf(one) : one.written;
+    return written === null ? [] : [`${shortened(requireId(one.process))} ${written}`];
+  });
+  const more = others.length - namedOtherProcesses;
+  return [
+    ...stated.flatMap(({ process, days, written, isNameRead }): ReaderNotice[] => process !== ctx.rootProcess || days.kind !== "notUnderstood" || written === null ? []
+      : [{ code: isNameRead ? "reader.historyDaysNotUnderstood" : "reader.historyDaysNameNotRead", element, detail: written }]),
+    ...stated.flatMap((one) => one.process === ctx.rootProcess ? besideOf(one) ?? [] : []).map((detail): ReaderNotice => ({ code: "reader.historyDaysNameNotRead", element, detail })),
+    ...others.length === 0 ? [] : [{
+      code: "reader.historyDaysOfOtherProcess" as const, element, detail: new Intl.ListFormat("en").format([...others.slice(0, namedOtherProcesses), ...more > 0 ? [`${String(more)} more`] : []]),
+    }],
+  ];
 }
 
 /**
@@ -360,7 +403,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
       options.relations.includes(EmptyCodeReading), scriptResourceNames, drawn);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
-    processDeploymentFacts(ctx, processes);
+    const daysNotices = historyDaysNotices(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
@@ -406,7 +449,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       jobPriorityOverrides: [],
     };
     return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed), ...retryCycleNotices(ctx),
-      ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options)],
+      ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options), ...daysNotices],
+      historyTimeToLive: statedHistoryDays(ctx, ctx.rootProcess).days,
       refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallsResponse, DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicCallerInForce, PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallsResponse, DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicCallerInForce, PublicTimerStart, StatedHistoryDays, VersionHistoryDays } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { Children, createElement, isValidElement } from "react";
 import type { ComponentType, ReactElement, ReactNode } from "react";
@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { DefinitionApiClient, DefinitionDeploymentInput } from "../src/definitions-api.ts";
 import type { FurtherCallers } from "../src/definition-calls.tsx";
 import type { DefinitionWorkspaceProps, VersionNoticesReading, VersionReading } from "../src/definition-workspace.tsx";
+import type { EndedInstancesProps } from "../src/ended-instances.tsx";
 import { pageOf, settled, visibleBrowser } from "./hook-page.ts";
 import { clickButton } from "./shared-button.ts";
 import { build } from "vite";
@@ -54,6 +55,7 @@ const { CallsOfVersion, useCallsOfVersion, useFurtherCallers } = await bundled("
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
   LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
 }>;
+const { EndedInstances } = await bundled("../src/ended-instances.tsx") as Readonly<{ EndedInstances: ComponentType<EndedInstancesProps> }>;
 const { DefinitionWorkspace, NoticesOfVersion, NoticesReading, TimerStartChoice, useVersionNotices } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
   NoticesOfVersion: ComponentType<Readonly<{ answer: DefinitionNoticesResponse }>>;
@@ -212,11 +214,12 @@ test("a deployment dialog asks again who the person is as it opens, and stays wi
 });
 
 /** The workspace with no definition selected, as it first shows the answer to a deployment. */
-function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
+function deployedWorkspace(notices: readonly DeploymentNotice[], historyDays: StatedHistoryDays = { kind: "none" }): string {
   return workspaceAfter({
     status: "deployed",
     definition: review,
     notices,
+    historyDays,
     timerStart: null,
   });
 }
@@ -349,27 +352,72 @@ test("a list that no repetition fills is told with what is stored instead, how t
 
 test("a version that the engine keeps as it read it earlier says that its notices may not hold and what to do before a new start", () => {
   const shown = (notices: DefinitionNoticesResponse["notices"], over: Partial<DefinitionNoticesResponse> = { isRegisteredOtherwise: true }): string =>
-    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, ...over } })).replaceAll("<!-- -->", "");
+    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, historyDays: { kind: "none" }, ...over } })).replaceAll("<!-- -->", "");
   const cycle = [{ code: "reader.retryCycleIgnored", element: "Prepare", detail: "R1/PT1M" }];
   assert.match(shown(cycle), /still follow the earlier reading, so what the notices say may not hold for them\. You cannot start this version here any more: deploy the file again and start the new version\.[\s\S]*its retry cycle/u);
   assert.match(shown([]), /still follow the earlier reading\. You cannot start/u);
   assert.doesNotMatch(shown(cycle, {}), /earlier reading/u);
 });
 
+test("a deployment tells what its model says of ended instances, and how to repair days that were not understood, before the first start", () => {
+  const unread = { code: "reader.historyDaysNotUnderstood", element: review.processId, detail: '"P1Y"' };
+  const html = deployedWorkspace([unread], { kind: "notUnderstood", text: "P1Y" }).replaceAll("<!-- -->", "");
+  assert.match(html, new RegExp(`<li>Process <code>${review.processId}</code>: the value <code>&quot;P1Y&quot;</code> of <code>camunda:historyTimeToLive</code> was not understood\\. Instances of this version are never deleted\\. ` +
+    "Write whole days, such as <code>P365D</code>, and deploy the file again\\. Instances that were started before stay with this version\\.</li>", "u"));
+  assert.match(html, /Ended instances:<\/strong> they stay for good, since the model&#x27;s value <code>P1Y<\/code> was not understood\./u);
+});
+
+test("days under a name that is not read are told with the name that is, and those of other Processes with the one that counts", () => {
+  const other = deployedWorkspace([{ code: "reader.historyDaysOfOtherProcess", element: review.processId, detail: 'Archive "P3650D"' }], { kind: "none" }).replaceAll("<!-- -->", "");
+  assert.match(other, new RegExp(`<li>Only the days of Process <code>${review.processId}</code> count for ended instances of this version, which is named after it\\. ` +
+    "The file gives other Processes days too, and these count nowhere: <code>Archive &quot;P3650D&quot;</code>\\. For a Process to have days of its own, deploy it in a file of its own\\.</li>", "u"));
+  assert.doesNotMatch(other, /never deleted|for good/u);
+  const named = deployedWorkspace([{ code: "reader.historyDaysNameNotRead", element: review.processId, detail: 'operaton:historyTimeToLive="P3650D"' }], { kind: "notUnderstood", text: "P3650D" })
+    .replaceAll("<!-- -->", "");
+  assert.match(named, new RegExp(`<li>Process <code>${review.processId}</code>: <code>operaton:historyTimeToLive=&quot;P3650D&quot;</code> is not read, because its namespace is another than CIB Seven&#x27;s\\. ` +
+    "Only <code>camunda:historyTimeToLive</code> counts, with the prefix for <code>http://camunda\\.org/schema/1\\.0/bpmn</code>\\. Without it, instances of this version are never deleted\\. If its days are not the ones you want, write them there and deploy the file again\\. " +
+    "Instances that were started before stay with this version\\.</li>", "u"));
+  assert.match(named, /they stay for good, since the model&#x27;s value <code>P3650D<\/code> was not understood\./u);
+});
+
+test("the page tells the four states of a version's days apart, 0 in words, and that nothing is deleted yet", () => {
+  const shown = (historyDays: VersionHistoryDays, notices: readonly DeploymentNotice[] | null = []): string => renderToStaticMarkup(createElement(EndedInstances,
+    { reading: { answer: { notices, historyDays } } })).replaceAll("<!-- -->", "").replaceAll(/<[^>]+>/gu, "").replaceAll("&#x27;", "'");
+  const yet = " This platform deletes none yet.";
+  const states: readonly (readonly [string, string])[] = [
+    [shown({ kind: "days", days: 180 }), `Ended instances: the model keeps each for 180 days.${yet}`],
+    [shown({ kind: "days", days: 1 }), `Ended instances: the model keeps each for 1 day.${yet}`],
+    [shown({ kind: "days", days: 2_147_483_647 }), `Ended instances: the model keeps each for 2,147,483,647 days.${yet}`],
+    [shown({ kind: "days", days: 0 }), `Ended instances: the model wants each deleted as soon as it has ended.${yet}`],
+    [shown({ kind: "none" }), `Ended instances: the model names no days for them.${yet}`],
+    [shown({ kind: "notUnderstood", text: "P1Y" }), "Ended instances: they stay for good, since the model's value P1Y was not understood."],
+    [shown({ kind: "notUnderstood", text: "" }), "Ended instances: they stay for good, since the model gives an empty value, which is no number of days."],
+    [shown({ kind: "notUnderstood", text: " " }), "Ended instances: they stay for good, since the model gives an empty value, which is no number of days."],
+    [shown({ kind: "notRead" }), "Ended instances: they stay for now, since nobody has read yet how many days the model keeps them."],
+    [shown({ kind: "notRead" }, null), "Ended instances: they stay for now, since this version's files cannot be read."],
+  ];
+  for (const [text, expected] of states) assert.equal(text, expected);
+  const waiting = renderToStaticMarkup(createElement(EndedInstances, { reading: null }));
+  const failed = renderToStaticMarkup(createElement(EndedInstances, { reading: { error: "The server did not answer." } }));
+  assert.match(waiting, /Ended instances:<\/strong> reading what the model says/u, "the line keeps its place, so that no panel below moves");
+  assert.match(failed, /what the model says of them could not be read/u);
+  assert.equal(new Set([...states.map(([text]) => text), waiting, failed]).size, states.length + 1, "only the two empty values read the same");
+});
+
 test("a version opened later shows its notices, none where it has none, and says when nobody can tell them", () => {
   const shown = (notices: DefinitionNoticesResponse["notices"]): string =>
-    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices } })).replaceAll("<!-- -->", "");
+    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, historyDays: { kind: "none" } } })).replaceAll("<!-- -->", "");
   assert.match(shown([{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }]), /<strong>1 notice about this model<\/strong>[\s\S]*names the list <code>Results<\/code>/u);
   assert.equal(shown([]), "");
-  assert.match(shown(null), /cannot read this version(?:'|&#x27;)s files as it is set up now, so nobody can tell what of the model it ignores\. Asking again does not change that\. To read why, deploy the files again\./u);
+  assert.match(shown(null), /This version(?:'|&#x27;)s files cannot be read, so nobody can tell [^<]* or a stored file is missing or damaged\. Asking again does not change that\. Deploy the files again: the answer says why, or you get a version whose files can be read\. If it fails without a reason, a stored file may be damaged, and deploying the same files does not repair it\. Then tell an operator of the platform the process and the version\.</u);
 });
 
 test("the notices of the version just deployed stand once on the page, and those of another version are read", async () => {
   const notices = [{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }];
-  const deployment = { status: "deployed", definition: review, notices, timerStart: null } as const;
+  const deployment = { status: "deployed", definition: review, notices, historyDays: { kind: "none" }, timerStart: null } as const;
   const asked = async (selected: DeployedDefinitionVersion): Promise<readonly number[]> => {
     const versions: number[] = [];
-    const api = { getNotices: async ({ version }: DeployedDefinitionVersion) => { versions.push(version); return { processId: "", version, notices }; } };
+    const api = { getNotices: async ({ version }: DeployedDefinitionVersion) => { versions.push(version); return { processId: "", version, notices, historyDays: { kind: "none" } } as const; } };
     const page = pageOf(() => useVersionNotices({ api, definition: selected, deployment }));
     await page.settle();
     page.leave();
@@ -380,7 +428,7 @@ test("the notices of the version just deployed stand once on the page, and those
 });
 
 test("the names of the Messages that start a process are read also for the version just deployed, and those of one version never stand for another", async () => {
-  const named = (version: number) => ({ processId: "Order", version, notices: [], messageNames: [{ messageId: "M", name: `Name ${version}` }] });
+  const named = (version: number) => ({ processId: "Order", version, notices: [], historyDays: { kind: "none" }, messageNames: [{ messageId: "M", name: `Name ${version}` }] }) as const;
   const started = (version: number): DeployedDefinitionVersion =>
     ({ ...review, version, startCapabilities: { messageStarts: [{ startEventId: "S", channel: { kind: "directMessage", messageId: "M" } }], timerStarts: [] } });
   const [one, two] = [started(1), started(2)];
@@ -388,7 +436,7 @@ test("the names of the Messages that start a process are read also for the versi
   let definition = one;
   const drawn: unknown[] = [];
   const page = pageOf(() => {
-    const told = useVersionNotices({ api, definition, deployment: { status: "deployed", definition: one, notices: [], timerStart: null } });
+    const told = useVersionNotices({ api, definition, deployment: { status: "deployed", definition: one, notices: [], historyDays: { kind: "none" }, timerStart: null } });
     drawn.push([definition.version, told.reading, told.read !== null && "answer" in told.read ? told.read.answer.version : null]);
     return told;
   });
@@ -404,8 +452,8 @@ test("the names of the Messages that start a process are read also for the versi
 
 test("whichever comes first, the version's own answer or its deployment's, no drawing of the page shows the notices twice", async () => {
   const notices = [{ code: "platform.taskWithoutGroup", element: "Check", detail: "candidateGroups" }];
-  const api = { getNotices: async ({ processId, version }: DeployedDefinitionVersion) => ({ processId, version, notices }) };
-  const deployed = { status: "deployed", definition: review, notices, timerStart: null } as const;
+  const api = { getNotices: async ({ processId, version }: DeployedDefinitionVersion) => ({ processId, version, notices, historyDays: { kind: "none" } }) as const };
+  const deployed = { status: "deployed", definition: review, notices, historyDays: { kind: "none" }, timerStart: null } as const;
   for (const steps of [[null, deployed], [deployed, deployed], [null, deployed, null, deployed]]) {
     let deployment: DefinitionDeployResult | null = steps[0]!;
     const drawn: number[] = [];
@@ -442,7 +490,7 @@ test("the page asks once for the notices of a version, tells that they could not
   await page.settle();
   assert.equal(requests.length, 2);
   assert.equal(shown(), "", "the failure is gone while the next try runs");
-  requests[1]!.resolve({ processId: review.processId, version: review.version, notices: [{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }] });
+  requests[1]!.resolve({ processId: review.processId, version: review.version, historyDays: { kind: "none" }, notices: [{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }] });
   await page.settle();
   assert.match(shown(), /<strong>1 notice about this model<\/strong>/u);
   page.leave();
@@ -455,7 +503,7 @@ test("an explicit start that was not followed after a loss is told so, and only 
     setBy: { by: "recovered", actorId: null, fromVersion: null, at }, nextDueAt: null, startingDueAt: null, lastStart: null, lastStartByHand: null, notMade: [],
   };
   const answer = (timerStart: PublicTimerStart, timerChoice: "active" | "held" | null): string =>
-    workspaceAfter({ status: "deployed", definition: review, notices: [], timerStart }, { timerChoice });
+    workspaceAfter({ status: "deployed", definition: review, notices: [], historyDays: { kind: "none" }, timerStart }, { timerChoice });
   assert.match(answer(timer, "active"), /Not started as you chose, because this platform had lost a version of the process\./u);
   for (const html of [answer(timer, null), answer(timer, "held"), answer({ ...timer, state: "active" }, "active")]) assert.doesNotMatch(html, /Not started as you chose/u);
 });
