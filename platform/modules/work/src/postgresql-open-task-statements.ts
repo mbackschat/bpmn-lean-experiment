@@ -42,7 +42,7 @@ const orderTypes = ["smallint", "boolean", "bigint", "bytea", "bytea", "bigint"]
 export const inOrder = order.toString();
 export const pageKeys = `holder_key, ${inOrder}`;
 
-const lastBytes = "decode(repeat('ff', 3000), 'hex')";
+export const lastBytes = "decode(repeat('ff', 3000), 'hex')";
 
 /**
  * True of every row, by the conditions of the table. Where PostgreSQL has analyzed the table it knows that they leave nothing out. Where it has
@@ -53,8 +53,11 @@ const lastBytes = "decode(repeat('ff', 3000), 'hex')";
  */
 export const anyRankSql = (after: TaskPlace | null): string => after === null ? "rank BETWEEN 0 AND 100" : "rank <= 100";
 
+const comparedSql = (columns: string, types: readonly string[], first: number): string => `(${columns}) > (${types.map((type, index) => `$${String(first + index)}::${type}`).toString()})`;
 /** That a row comes after the place whose values are the parameters from the number `first` on. Both indexes have the columns in this order. */
-export const afterSql = (first: number): string => `AND (${inOrder}) > (${orderTypes.map((type, index) => `$${String(first + index)}::${type}`).toString()})`;
+export const afterSql = (first: number): string => `AND ${comparedSql(inOrder, orderTypes, first)}`;
+/** The same among the tasks of all holders, whose key is the first of these values. */
+export const afterClaimedSql = (first: number): string => comparedSql(pageKeys, ["bytea", ...orderTypes], first);
 
 export const orderValues = ({ rank, standsBack, place, processInstanceId, elementId, activation }: TaskOrder): readonly unknown[] =>
   [rank, standsBack, place, Buffer.from(processInstanceId), Buffer.from(elementId), activation];
