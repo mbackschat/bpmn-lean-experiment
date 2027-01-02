@@ -259,7 +259,8 @@ test("link resolution separates repository links from reference checkouts", () =
 });
 
 test("keeps maintained documentation indexed and role-named", async () => {
-  const documentationFiles = await markdownFiles("docs");
+  // The decision records have names and an index of their own (`decision-records.test.ts`).
+  const documentationFiles = (await markdownFiles("docs")).filter((relativePath) => !/^docs\/adr\/\d/u.test(relativePath));
   const registryPath = path.join(projectRoot, "docs/README.md");
   const registry = await readFile(registryPath, "utf8");
   const indexedFiles = new Set(

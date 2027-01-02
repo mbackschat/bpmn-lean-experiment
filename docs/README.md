@@ -14,6 +14,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | Review, verify, write documentation or code, set up a machine | [engineering rules](kernel/ENGINEERING-POLICY.md) and the [contributor setup guide](CONTRIBUTOR-SETUP-GUIDE.md) |
 | Change BPMN import or source preservation | [XML ingestion decision](BPMN-XML-INGESTION-DECISION.md), [interchange admission](INTERCHANGE-ADMISSION-SPEC.md), [preserve-only admission](PRESERVE-ONLY-ADMISSION-SPEC.md) |
 | Change Temporal hosting | [Temporal lifecycle](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md), [Temporal defects ledger](TEMPORAL-DEFECTS-LEDGER.md) |
+| Learn why something is as it is, and what was not chosen | [decision records](adr/README.md) |
 | Work on Product 2 | [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md), [platform implementation map](BPM-PLATFORM-IMPLEMENTATION-MAP.md), [UI design specification](BPM-PLATFORM-UI-DESIGN-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Run the product: what a code, a setting, a log line or a wait means | [operations reference](OPERATIONS-REFERENCE-GUIDE.md), [backup guide](BACKUP-AND-RESTORE-GUIDE.md), [sign-in guide](SIGN-IN-GUIDE.md) |
 | Inspect external source provenance | [SOURCES.md](SOURCES.md) |
@@ -30,6 +31,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [PRACTICAL-CIB7-COVERAGE-TARGET.md](PRACTICAL-CIB7-COVERAGE-TARGET.md) | Owner and contributors; the accepted milestone toward Product 2: per row its outcome with decisive acceptance, prerequisites and state |
 | [THIRD-PARTY-MODEL-CENSUS-LEDGER.md](THIRD-PARTY-MODEL-CENSUS-LEDGER.md) | Owner and the root; the goal's 109-model census: its pinned input, method and each model's classification at the last stage closure |
 | [shape-ledger/README.md](shape-ledger/README.md) | The root and stage S reviewers; the shape completeness ledger: every item of CIB's parser reads, persisted state, jobs and operations, public API and the BPMN schema, classified against the kernel's shape, with its guard |
+| [adr/README.md](adr/README.md) | Everybody who wants to change something; the architecture decision records: each relevant decision of the owner or the root with its reason, the alternatives not taken and its consequences. The records are listed there and not here |
 | [PROJECT-DESIGN.md](PROJECT-DESIGN.md) | Contributors and stakeholders; mission, layering, authority and assurance roles, scope and milestones |
 | [BPMN-CONFORMANCE-TARGET.md](BPMN-CONFORMANCE-TARGET.md) | Semantic contributors and stakeholders; the OMG conformance goal and the normative clauses it requires |
 | [BPMN-REQUIREMENT-LEDGER.md](BPMN-REQUIREMENT-LEDGER.md) | Semantic contributors and stakeholders; reviewed BPMN Process Execution requirements and their dispositions |
