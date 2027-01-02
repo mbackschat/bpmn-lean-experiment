@@ -5,6 +5,7 @@ import { severalMarks } from "./instance-look.js";
 import type { InstanceLookRepository, ListedInstance, ListedPage, LookBeingStored, WholeLook } from "./instance-look.js";
 import { actionHeadsSql, anyKeySql, dropOwedReadingsOfEnded, owedReadingsSql, settleOwedReading } from "./later-actions.js";
 import type { ActionHeads } from "./later-actions.js";
+import { latestTimeSql, nowSql } from "./reading-clock.js";
 import type { RecoveryCause } from "./recovery-contracts.js";
 
 const lookTable = "bpmn_platform.instance_look";
@@ -48,11 +49,6 @@ const outageFromMs = 30_000;
  * server permits 30 unless it is set otherwise.
  */
 const confirmedAnewAfterMs = 17_000;
-
-const nowSql = "(SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint)";
-
-/** A stored time after this one is from before the clock was put back. Less than a second a clock may be corrected at any time. */
-const latestTimeSql = (now: string): string => `${now} + 1000`;
 
 /** Whether the list, which shows the mark `shown` of an instance, still lacks the step that its stored reading `reading` told. */
 const lacksSql = (shown: string, reading: string): string => {

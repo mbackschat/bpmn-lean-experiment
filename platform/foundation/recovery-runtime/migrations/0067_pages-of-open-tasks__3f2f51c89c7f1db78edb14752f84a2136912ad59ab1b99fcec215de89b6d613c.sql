@@ -39,6 +39,10 @@ CREATE INDEX work_open_tasks_held_idx
 -- it knows the rows as cleared, and tasks come and go all the time (as migration 0056 did for the readings).
 ALTER TABLE bpmn_platform.work_open_tasks SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.01, autovacuum_vacuum_insert_scale_factor = 0.01);
 
+-- The few instances that a list tells of beside its tasks: those of which a reading could not be used, the oldest first, and those with tasks that cannot be shown.
+CREATE INDEX work_instance_readings_unread_idx ON bpmn_platform.work_instance_readings (unread_cause, unread_since_epoch_ms) WHERE unread_cause IS NOT NULL;
+CREATE INDEX work_instance_readings_notices_idx ON bpmn_platform.work_instance_readings (process_instance_id) WHERE unsupported_tasks_json <> '[]';
+
 ANALYZE bpmn_platform.work_processes;
 
 ALTER TABLE bpmn_platform_meta.schema_epoch

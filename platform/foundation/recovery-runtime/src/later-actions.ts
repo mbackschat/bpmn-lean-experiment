@@ -63,6 +63,20 @@ export const anyKeySql = (column: string): string => `${column} BETWEEN (SELECT 
 export const owedReadingsSql: readonly string[] = owedEvents.map(({ table, are }) =>
   `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND ${anyKeySql("hosting_process_instance_id")}`);
 
+/**
+ * `laterActionsValueSql` for a statement that brings a whole page. Hardly any instance had something done with it since its reading, and one that had
+ * owes a reading, which two small indexes tell. Only then the value is made.
+ */
+export const owedActionsValueSql = (reading: string): string => `CASE WHEN ${owedEvents.map(({ table, are }) =>
+  `EXISTS (SELECT 1 FROM ${table} AS owed WHERE owed.hosting_process_instance_id = ${reading}.process_instance_id AND ${are})`).join(" OR ")} THEN ${laterActionsValueSql(reading)} END`;
+
+/** A SELECT, as `candidate_key`, of the instances with which the engine committed something since their reading, `atMost` of them. */
+export const committedSinceReadSql = (atMost: number): string => `
+  SELECT owed.candidate_key FROM (
+    ${owedEvents.map(({ table, are }) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND action_outcome = 'committed' AND ${anyKeySql("hosting_process_instance_id")}`).join(" UNION ALL ")}
+  ) AS owed GROUP BY owed.candidate_key LIMIT ${String(atMost)}
+`;
+
 /** Every transaction locks the events of a module in this order, and those of Work first, so that no two wait for each other for ever. */
 const inOneOrder = (table: string, which: string): string => `ordinal = ANY (ARRAY(SELECT ordinal FROM ${table} WHERE ${which} ORDER BY ordinal FOR UPDATE))`;
 
