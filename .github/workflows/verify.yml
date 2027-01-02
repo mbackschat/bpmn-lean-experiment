@@ -195,7 +195,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 018a945b749628fa256cd578ec62a62257d638d1
+          ref: 207baa120a57e2d47e2f498316e717d6c0498cea
 
       - name: Resolve pinned toolchain versions
         id: pins
@@ -248,7 +248,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 018a945b749628fa256cd578ec62a62257d638d1
+          ref: 207baa120a57e2d47e2f498316e717d6c0498cea
 
       - name: Resolve pinned toolchain versions
         id: pins
@@ -300,7 +300,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 018a945b749628fa256cd578ec62a62257d638d1
+          ref: 207baa120a57e2d47e2f498316e717d6c0498cea
 
       - name: Resolve pinned toolchain versions
         id: pins
@@ -349,7 +349,7 @@ jobs:
       - name: Check out the product without the trial
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 018a945b749628fa256cd578ec62a62257d638d1
+          ref: 207baa120a57e2d47e2f498316e717d6c0498cea
 
       - name: Resolve pinned toolchain versions
         id: pins
