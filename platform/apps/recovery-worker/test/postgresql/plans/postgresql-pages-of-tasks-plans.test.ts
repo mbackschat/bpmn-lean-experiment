@@ -151,11 +151,20 @@ if (baseUrl === undefined) {
   });
 
   // The last tests, as they leave the instances old.
-  test("of the instances that are behind no more are looked at than are counted, and only the first one where none is too old", async (context) => {
+  test("of the instances that are behind no more are looked at than are counted, and only the first one where none is too old, however many have ended", async (context) => {
+    // The list has yet to show that they are gone.
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, listed_mark, listed_at_epoch_ms, behind_since_epoch_ms, work_action_head, operate_action_head, schema_epoch)
+        SELECT convert_to('ended-' || number, 'UTF8'), read_at_epoch_ms, 'missing', 'run:1', read_at_epoch_ms, 1, work_action_head, operate_action_head, schema_epoch
+        FROM bpmn_platform.instance_readings, generate_series(1, $1::bigint) AS number WHERE process_instance_id = 'open-1'
+      `,
+      values: [held],
+    });
     await runtime.query({
       text: `
         UPDATE bpmn_platform.instance_readings SET listed_mark = 'run:2', behind_since_epoch_ms = read_at_epoch_ms - 3600000 - numbered.number
-        FROM (SELECT process_instance_id AS id, row_number() OVER () AS number FROM bpmn_platform.instance_readings) AS numbered
+        FROM (SELECT process_instance_id AS id, row_number() OVER () AS number FROM bpmn_platform.instance_readings WHERE read_mark <> 'missing') AS numbered
         WHERE process_instance_id = numbered.id AND numbered.number <= $1
       `,
       values: [held],

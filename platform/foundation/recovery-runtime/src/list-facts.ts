@@ -213,10 +213,14 @@ const stateSql = (tables: ListTables): string => `
  * Since when the instances are behind of which the engine's list has shown another step than was read, the first `atMost` of them up to the time `until`.
  * A range for the reason of `anyKeySql`, over an index in the order of these times that has them alone. `isReadSql` keeps PostgreSQL from
  * taking the index of the times of the readings beside it, and with that all of them.
+ *
+ * An instance that ended is behind, too, until a whole look finds it gone. Beside very many open ones that takes minutes, in which thousands end, and they would
+ * be the first ones here. No list has them, so the index leaves them out by the very words of this condition.
  */
 const behindFirstSql = (tables: ListTables, until: string, atMost: number): string => `
   SELECT reading.behind_since_epoch_ms FROM ${readings} AS reading
-  WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0::bigint) AND (SELECT ${until}) AND ${isReadSql("reading")} AND ${isListed(tables)}
+  WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0::bigint) AND (SELECT ${until}) AND (reading.read_mark = 'missing' AND reading.incomplete_readings = 0) IS NOT TRUE
+    AND ${isReadSql("reading")} AND ${isListed(tables)}
   ORDER BY reading.behind_since_epoch_ms LIMIT ${String(atMost)}
 `;
 const oldestBehindSql = (tables: ListTables): string => `(${behindFirstSql(tables, `${String(Number.MAX_SAFE_INTEGER)}::bigint`, 1)})`;
