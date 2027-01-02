@@ -41,7 +41,7 @@ if (baseUrl === undefined) {
       databaseClockEpochMs: runtime.databaseClockEpochMs.bind(runtime), close: async () => undefined,
     };
     const worker = await createRecoveryWorker(readRecoveryWorkerConfig({
-      PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://runtime@127.0.0.1/platform", PLATFORM_RECOVERY_WORKER_ID: "history-days",
+      PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://runtime@127.0.0.1/platform", PLATFORM_RECOVERY_WORKER_ID: "history-days", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000",
       PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } }),
     }), {
       createPostgresqlRuntime: () => database, createEngineRuntime: () => answering({ gateway: answering(gateway), close: async () => undefined }) as never,
