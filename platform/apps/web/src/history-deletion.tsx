@@ -33,7 +33,7 @@ function Setting({ setting, changes }: Readonly<{ setting: HistoryDeletionSettin
     <>
       <p>{stateText(setting, now)}</p>
       {counted === null
-        ? <p>Nobody has counted the ended instances yet. A recovery Worker of the platform does that soon after it starts. After an update it first notes a time for each instance that ended before, which can take an hour.</p>
+        ? <p>Nobody has counted the ended instances yet. A recovery Worker of the platform does that soon after it starts. After an update it first notes a time for each instance that ended before, which can take an hour. If this stays, the log of a recovery Worker says why.</p>
         : <>{countTexts(counted, wish.isOn).map((text) => <p key={text}>{text}</p>)}<p>{countedText(counted, last?.revision ?? 0, now)}</p></>}
       <p>{defaultText(wish.defaultDays)}</p>
       <DefaultDays key={last?.revision ?? 0} defaultDays={wish.defaultDays} busy={changes.busy} onSave={(defaultDays) => { changes.want(setting, { ...wish, defaultDays }); }} />

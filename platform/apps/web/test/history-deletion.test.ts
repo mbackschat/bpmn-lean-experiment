@@ -34,7 +34,7 @@ test("the page tells how many ended instances would go, which ones stay and why,
   for (const text of [
     "Deletion is off. The platform keeps every ended instance", "8,400 ended instances are past their days. Deletion is off, so they stay. In CIB Seven’s Tomcat and WildFly packages a nightly run would have deleted them",
     "3,100 more will be past their days within 30 days.", "12 ended instances stay because their model names no days and no default is set.", "120 ended instances stay because the days of their version were not understood: Order version 4. Deploy the model anew",
-    "7 ended instances stay because the platform has not read the file of their version for its days, or cannot read it: Bill version 1 and Bill version 2. A recovery Worker reads such files by itself, at the latest within about a day. If a version stays here, open its page", "1 ended instance stays because its history is not read whole, so the platform does not know when it ended. Those that ended a moment ago are among them. If this number stays, a history is damaged, or was not read to its end.", "Counted at ", "counted anew about every ten minutes",
+    "7 ended instances stay because the platform has not read the file of their version for its days, or cannot read it: Bill version 1 and Bill version 2. A recovery Worker reads such files by itself, at the latest within about a day. If a version stays here, open its page, which says whether its files can be read. If a version has no page, it is lost, and the backup guide says how to bring it back.", "1 ended instance stays because its history is not read whole, so the platform does not know when it ended. Those that ended a moment ago are among them. If this number stays, a history is damaged, or was not read to its end.", "Counted at ", "counted anew about every ten minutes",
     "Ended instances whose model names no days stay, because no default is set.",
   ]) assert.ok(html.includes(text), text);
   assert.deepEqual(countTexts(nothing, false), ["No ended instance is past its days."]);
@@ -45,7 +45,7 @@ test("an old count, and one for another setting, say so, and before the first on
   assert.match(countedText(nothing, 0, now + 1_900_000), /Check that a recovery Worker of the platform is running/u);
   assert.match(countedText(nothing, 1, now), /The setting has changed since/u);
   assert.doesNotMatch(countedText(nothing, 0, now), /changed since|Check that/u);
-  assert.match(shown({ counted: null }), /Nobody has counted the ended instances yet\..*After an update .* can take an hour/u);
+  assert.match(shown({ counted: null }), /Nobody has counted the ended instances yet\..*After an update .* can take an hour\. If this stays, the log of a recovery Worker says why\./u);
 });
 
 test("as long as no release deletes there is no button to turn deletion on, and the page says why", () => {
@@ -83,6 +83,7 @@ test("the question does not pass off the number of another default as that of th
   assert.equal(other.exec(asked(3, 0, []))?.[1], "without a default");
   assert.equal(other.exec(asked(3, 1, [{ ...on, revision: 30 }]))?.[1], "for an earlier default");
   for (const fewer of [asked(365, 2, [on, off]), asked(null, 2, [on, off])]) assert.match(fewer, /for a default of 90 days, so with yours it can be fewer\./u);
+  assert.match(asked(null, 1, [{ ...on, revision: 30 }]), /for an earlier default, so with yours it can be fewer\./u);
   for (const same of [asked(90, 2, [on, off]), asked(null, 0, []), asked(null, 1, [on, off])]) assert.doesNotMatch(same, other);
 });
 

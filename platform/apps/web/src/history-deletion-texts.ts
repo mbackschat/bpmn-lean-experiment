@@ -39,7 +39,7 @@ export function countTexts({ due, dueSoon, withoutDays, notUnderstood, notRead, 
       `${instances(notUnderstood.instances)} ${stay(notUnderstood.instances)} because the days of ${its(notUnderstood.instances)} version were not understood${named(notUnderstood)}. Deploy the model anew with a number of days. That counts for the instances of the new version, and those of the old one stay.`,
     ],
     ...notRead.instances === 0 ? [] : [
-      `${instances(notRead.instances)} ${stay(notRead.instances)} because the platform has not read the file of ${its(notRead.instances)} version for its days, or cannot read it${named(notRead)}. A recovery Worker reads such files by itself, at the latest within about a day. If a version stays here, open its page, which says whether its files can be read.`,
+      `${instances(notRead.instances)} ${stay(notRead.instances)} because the platform has not read the file of ${its(notRead.instances)} version for its days, or cannot read it${named(notRead)}. A recovery Worker reads such files by itself, at the latest within about a day. If a version stays here, open its page, which says whether its files can be read. If a version has no page, it is lost, and the backup guide says how to bring it back.`,
     ],
     ...notWhole === 0 ? [] : [`${instances(notWhole)} ${stay(notWhole)} because ${its(notWhole)} history is not read whole, so the platform does not know when ${notWhole === 1 ? "it" : "they"} ended. Those that ended a moment ago are among them. If this number stays, a history is damaged, or was not read to its end. The backup guide says what to do, under “If a stored history is damaged”.`],
   ];
@@ -57,7 +57,8 @@ export function countedText({ countedAt, revision }: PublicHistoryDeletionCount,
 export function deletionQuestion({ defaultDays }: HistoryDeletionWish, { changes, counted }: Pick<HistoryDeletionSetting, "changes" | "counted">): Readonly<{ title: string; consequences: readonly string[] }> {
   // The count knows the default of its own time alone. One that no change tells any more is long past.
   const countedFor = counted === null ? undefined : counted.revision === 0 ? null : changes.find(({ revision }) => revision === counted.revision)?.defaultDays;
-  const isMore = countedFor === undefined || letsMoreGo({ isOn: true, defaultDays: countedFor }, { isOn: true, defaultDays });
+  // Without a default only fewer go than with any.
+  const isMore = countedFor === undefined ? defaultDays !== null : letsMoreGo({ isOn: true, defaultDays: countedFor }, { isOn: true, defaultDays });
   const without = defaultDays === null ? "Instances whose model names no days stay." : defaultDays === 0
     ? "An instance whose model names no days goes as soon as it has ended." : `An instance whose model names no days goes ${daysText(defaultDays)} after its end.`;
   return {
