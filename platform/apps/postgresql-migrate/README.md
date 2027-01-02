@@ -582,6 +582,7 @@ The page Incidents now tells the operations group [how many ended instances are 
 
 - **The days count from the update for every instance that ended before it.** Nobody noted until now when an instance ended, so a recovery Worker gives each of them the time at which it finds it. None is kept shorter for that, and all are kept longer than their model says. The time is that of the database's clock.
 - **The migration holds up every start and every step while it looks at all instances,** which took 2 seconds beside 1,450,000 (measured on 2027-01-02).
+- The page names the last 20 changes of the setting. All of them stay in the database, with who made them: `SELECT revision, convert_from(actor_id, 'UTF8') AS actor, to_timestamp(changed_at_epoch_ms / 1000.0) AS changed, is_on, default_days FROM bpmn_platform.operate_history_deletion_changes ORDER BY revision;`
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time. For a million of them that took 5 minutes and added about 6 GB to PostgreSQL's write-ahead log (hosted runner with 4 processors, 2027-01-02). Plan for it where the log is archived or sent to a replica.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
 
