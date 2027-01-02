@@ -41,7 +41,7 @@ test("requires the runtime credential, worker identity, and projection refresh a
   );
   assert.throws(
     () => readRecoveryWorkerConfig({ ...required, PLATFORM_RECOVERY_WORKER_ID: "   " }),
-    /workerId/u,
+    /PLATFORM_RECOVERY_WORKER_ID/u,
   );
   assert.throws(
     () => readRecoveryWorkerConfig({ ...required, PLATFORM_POSTGRESQL_RUNTIME_URL: "not a url" }),
@@ -52,7 +52,7 @@ test("requires the runtime credential, worker identity, and projection refresh a
 
 test("refuses a pause between two looks at the engine's list below five seconds, with the reason", () => {
   assert.throws(() => readRecoveryWorkerConfig({ ...required, PLATFORM_PROJECTION_REFRESH_AFTER_MS: "4999" }),
-    /^RangeError: PLATFORM_PROJECTION_REFRESH_AFTER_MS must be at least 5000: it is the pause between two looks at Temporal's whole list of running instances$/u);
+    /^RecoveryWorkerConfigurationError: PLATFORM_PROJECTION_REFRESH_AFTER_MS must be at least 5000: it is the pause between two looks at Temporal's whole list of running instances$/u);
 });
 
 test("requires the engine deployment the server reads too", () => {
@@ -87,7 +87,7 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
 
 test("an engine address needs a word on TLS, and the files of a secured connection are only named", () => {
   const address = { ...required, PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" };
-  assert.throws(() => readRecoveryWorkerConfig(address), /^TemporalSettingsError: PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server$/u);
+  assert.throws(() => readRecoveryWorkerConfig(address), /^RecoveryWorkerConfigurationError: PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server$/u);
   assert.equal(readRecoveryWorkerConfig({ ...address, PLATFORM_TEMPORAL_TLS: "off" }).temporalTls, null);
   assert.deepEqual(snapshotRecoveryWorkerConfig(readRecoveryWorkerConfig({ ...address, PLATFORM_TEMPORAL_TLS: "on", PLATFORM_TEMPORAL_TLS_SERVER_NAME: "t" })).temporalTls, { serverName: "t" });
 });
@@ -125,7 +125,7 @@ test("rejects unsafe bounds and inconsistent batch and lease relationships", () 
       PLATFORM_RECOVERY_CANDIDATE_LIMIT: "10",
       PLATFORM_RECOVERY_BATCH_SIZE: "11",
     }),
-    /candidateLimit.*batchSize/u,
+    /PLATFORM_RECOVERY_CANDIDATE_LIMIT.*PLATFORM_RECOVERY_BATCH_SIZE/u,
   );
   assert.throws(
     () => readRecoveryWorkerConfig({
@@ -133,7 +133,7 @@ test("rejects unsafe bounds and inconsistent batch and lease relationships", () 
       PLATFORM_RECOVERY_LEASE_DURATION_MS: "10000",
       PLATFORM_RECOVERY_ITEM_DEADLINE_MS: "10000",
     }),
-    /itemDeadlineMs.*leaseDurationMs/u,
+    /PLATFORM_RECOVERY_ITEM_DEADLINE_MS.*PLATFORM_RECOVERY_LEASE_DURATION_MS/u,
   );
 });
 
@@ -144,7 +144,7 @@ test("validates programmatic configuration without retaining credential-bearing 
   assert.equal(snapshot.postgresqlRuntimeUrl, config.postgresqlRuntimeUrl);
   assert.throws(
     () => snapshotRecoveryWorkerConfig({ ...config, candidateLimit: 10, batchSize: 11 }),
-    /candidateLimit.*batchSize/u,
+    /PLATFORM_RECOVERY_CANDIDATE_LIMIT.*PLATFORM_RECOVERY_BATCH_SIZE/u,
   );
 });
 
