@@ -38,7 +38,7 @@ test("provides bounded local-MVP defaults", () => {
     gateway: null,
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
-    maxWorkTasks: 500,
+    maxWorkTasks: 100,
     timerStartDefault: "active",
     engineDeployment,
   });
@@ -136,7 +136,7 @@ test("requires an explicit runtime credential and freshness age in shared mode",
     gateway: null,
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
-    maxWorkTasks: 500,
+    maxWorkTasks: 100,
     timerStartDefault: "active",
     engineDeployment,
   });

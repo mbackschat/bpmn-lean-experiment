@@ -53,6 +53,7 @@ export type PublicUnreadInstance = Readonly<{
 
 export type PublicUnreadCause = Readonly<{
   cause: UnreadCause;
+  /** A number above `currentListSizes.countedInstances` says only that there are more, and not how many. */
   processInstances: number;
   sinceEpochMs: number;
 }>;

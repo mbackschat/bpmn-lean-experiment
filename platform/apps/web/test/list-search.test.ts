@@ -4,7 +4,8 @@ import { test } from "node:test";
 import type { PublicIncidentSnapshot, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 
 import { parseAddressSearch, stringifyAddressSearch, validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "../src/navigation/route-search.ts";
-import { claimedSearchResult, incidentSearchResult, taskSearchResult } from "../src/list-search.ts";
+import { taskSearchResult } from "../src/list-search.ts";
+import { claimedSearchResult, incidentSearchResult } from "../src/operations-search.ts";
 
 const nothing: WorkTaskSnapshot = { tasks: [] };
 const unread = { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } as const;
@@ -20,6 +21,7 @@ test("an answer without a match is final only where everything was read, and nev
     [{ ...nothing, unread }, "Some Process instances could not be searched yet."],
     [{ ...nothing, unrecordedInstances: true }, "Some Process instances could not be searched yet."],
     [{ ...nothing, lostRecords: 1 }, "Some Process instances could not be searched yet."],
+    [{ ...nothing, lostRecordsNotCounted: true }, "The platform still counts whether it has lost records of Process instances."],
     [{ ...nothing, aged }, "Some Process instances were read some time ago. Newer tasks may be missing."],
     [{ ...nothing, unsearchedBusinessKeys: true }, "Business keys could not be searched just now."],
   ] as const) {
@@ -69,12 +71,22 @@ test("only a search of several words is told that all of them must match", () =>
 test("matches are counted with those behind the cut, and say where the keys were not searched", () => {
   const tasks = [{}] as unknown as WorkTaskSnapshot["tasks"];
   assert.deepEqual(taskSearchResult("a", { tasks }), { sentence: "1 task matches.", reasons: [] });
-  assert.equal(taskSearchResult("a", { tasks, omittedTasks: 1_499 }).sentence, "1,500 tasks match.");
+  assert.equal(taskSearchResult("a", { tasks, allTasks: { counted: 250 }, nextPage: "x" }).sentence, "250 tasks match.");
+  assert.equal(taskSearchResult("a", { tasks, allTasks: { counted: 1_000, isMore: true }, nextPage: "x" }).sentence, "More than 1,000 tasks match.");
+  // Those of instances that have just ended are counted no more, or are all that the page had.
+  assert.equal(taskSearchResult("a", { tasks: [], allTasks: { counted: 0 }, nextPage: "x" }).sentence, "No matches found on this page. The next page may have some.");
+  assert.equal(taskSearchResult("a", { tasks: [], allTasks: { counted: 3 } }).sentence, "3 tasks match.");
   const unsupportedTasks = [{}, {}] as unknown as NonNullable<WorkTaskSnapshot["unsupportedTasks"]>;
   assert.equal(taskSearchResult("a", { tasks, unsupportedTasks }).sentence, "1 task matches. 2 more matches stand under “Open tasks that cannot be shown here”.");
   assert.equal(taskSearchResult("a", { tasks, unsupportedTasks, unsearchedBusinessKeys: true }).sentence,
     "1 task matches. 2 more matches stand under “Open tasks that cannot be shown here”. Business keys could not be searched just now.");
   assert.equal(taskSearchResult("a", { tasks, unsearchedBusinessKeys: true }).sentence, "1 task matches. Business keys could not be searched just now.");
+});
+
+test("the address keeps the page of a list, and one that no list can have written opens the first page", () => {
+  assert.deepEqual(validateWorkSearch({ find: "4711", after: "W1_-", task: "t" }), { task: "t", find: "4711", after: "W1_-" });
+  assert.deepEqual(validateOperationsSearch({ tab: "claimed-tasks", afterClaimed: "a".repeat(8_192) }), { tab: "claimed-tasks", afterClaimed: "a".repeat(8_192) });
+  for (const after of ["", "a b", "a".repeat(8_193), 4711, true]) assert.deepEqual([validateWorkSearch({ after }), validateOperationsSearch({ afterClaimed: after })], [{}, {}], String(after).slice(0, 20));
 });
 
 test("the address keeps a search beside the opened task", () => {

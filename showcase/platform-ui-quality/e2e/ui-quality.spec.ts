@@ -366,7 +366,7 @@ test("an old and long inbox says so above its tasks, which stay usable @responsi
   const age = page.locator('[data-ui="aged-readings"]');
   const table = page.getByRole("table", { name: "Current tasks" });
   await expect(age).toContainText("30 of 512 open Process instances were read some time ago, the oldest at");
-  await expect(page.locator('[data-ui="omitted-entries"]')).toContainText("4 of 16 tasks are shown.");
+  await expect(page.locator('[data-ui="shown-of-all"]')).toContainText("4 of 16 tasks are shown.");
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect((await age.boundingBox())!.y).toBeLessThan((await table.boundingBox())!.y);
   await expect(table.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeEnabled();

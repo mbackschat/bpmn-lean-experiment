@@ -84,7 +84,7 @@ async function platform(t: TestContext, { open = task(), known = "known" }: Setu
   };
   const local = new WorkService({
     repository, gateway, actors, authorization, catalogs, ends: { hasKnownEnd: async () => false }, hasUnrecordedInstances: async () => false,
-    operationsAuthorization: new OperationsAuthorizationPolicy("operators"), limits: { maxProcesses: 10, maxTasks: 10 }, reportUnread: (failure) => assert.fail(failure),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"), limits: { maxProcesses: 10, shownTasks: 10, countedTasks: 1_000 }, reportUnread: (failure) => assert.fail(failure),
   });
   const shared = new ExactCurrentWorkTaskReader({
     gateway, actors, authorization, catalogs,

@@ -162,7 +162,7 @@ test("the ends of a hundred unknown instances are asked for at the same time", {
   let open = () => {};
   const all = new Promise<void>((resolve) => { open = resolve; });
   const service = createService({}, {
-    registrations, limits: { maxProcesses: 100, maxTasks: 20 },
+    registrations, limits: { maxProcesses: 100, shownTasks: 20, countedTasks: 1_000 },
     observe: async () => ({ status: "unknown" }),
     hasKnownEnd: async () => {
       asked += 1;
@@ -300,18 +300,18 @@ test("classifies every registration state without producing a partial snapshot",
   assert.deepEqual(recorded, [["host-a", "indeterminate"]]);
 });
 
-test("shows as many tasks as the list may, the actor's own ones among them, and counts the rest", async () => {
+test("shows as many tasks as a page may, the actor's own ones first, and counts all of them", async () => {
   const tasks = ["a", "b", "c", "d"].map((elementId) => openTask(elementId, "reviewers", 1));
   const listed = async (own: Partial<ServiceOptions>) => {
-    const service = createService({ "host-a": { status: "open", openUserTasks: tasks } }, { registrations: [registration("host-a")], limits: { maxProcesses: 10, maxTasks: 2 }, ...own });
-    const { tasks: shown, omittedTasks } = await service.listTasks();
-    return [shown.map(({ task }) => task.id.elementId), omittedTasks];
+    const service = createService({ "host-a": { status: "open", openUserTasks: tasks } }, { registrations: [registration("host-a")], limits: { maxProcesses: 10, shownTasks: 2, countedTasks: 1_000 }, ...own });
+    const { tasks: shown, allTasks } = await service.listTasks();
+    return [shown.map(({ task }) => task.id.elementId), allTasks];
   };
-  assert.deepEqual(await listed({}), [["a", "b"], 2]);
-  assert.deepEqual(await listed({ claimedElement: "d" }), [["d", "a"], 2]);
-  const exact = createService({ "host-a": { status: "open", openUserTasks: [openTask("a", "reviewers", 1)] } }, { registrations: [registration("host-a")], limits: { maxProcesses: 1, maxTasks: 1 } });
-  assert.equal("omittedTasks" in await exact.listTasks(), false);
-  for (const limits of [{ maxProcesses: 0, maxTasks: 1 }, { maxProcesses: 1, maxTasks: 0 }]) assert.throws(() => createService({}, { limits }), /positive safe integer/u);
+  assert.deepEqual(await listed({}), [["a", "b"], { counted: 4 }]);
+  assert.deepEqual(await listed({ claimedElement: "d" }), [["d", "a"], { counted: 4 }]);
+  const exact = createService({ "host-a": { status: "open", openUserTasks: [openTask("a", "reviewers", 1)] } }, { registrations: [registration("host-a")], limits: { maxProcesses: 1, shownTasks: 1, countedTasks: 1_000 } });
+  assert.equal("allTasks" in await exact.listTasks(), false);
+  for (const limits of [{ maxProcesses: 0, shownTasks: 1, countedTasks: 1_000 }, { maxProcesses: 1, shownTasks: 0, countedTasks: 1_000 }, { maxProcesses: 1, shownTasks: 1, countedTasks: 0 }]) assert.throws(() => createService({}, { limits }), /positive safe integer/u);
 });
 
 test("a new instance's task takes the place of none that waits with the same priority", async () => {
@@ -319,12 +319,12 @@ test("a new instance's task takes the place of none that waits with the same pri
     status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }],
   });
   const listed = async (...ids: readonly string[]) => {
-    const { tasks, omittedTasks } = await createService({}, { observe, registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 10, maxTasks: 2 } }).listTasks();
-    return [tasks.map(({ task }) => task.id.processInstanceId), omittedTasks];
+    const { tasks, allTasks } = await createService({}, { observe, registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 10, shownTasks: 2, countedTasks: 1_000 } }).listTasks();
+    return [tasks.map(({ task }) => task.id.processInstanceId), allTasks?.counted];
   };
   assert.deepEqual(await listed("m", "z"), [["m", "z"], undefined]);
-  assert.deepEqual(await listed("m", "z", "a", "n"), [["m", "z"], 2]);
-  assert.deepEqual(await listed("z", "a", "n"), [["z", "a"], 1], "the one that waited longest follows the one that is done");
+  assert.deepEqual(await listed("m", "z", "a", "n"), [["m", "z"], 4]);
+  assert.deepEqual(await listed("z", "a", "n"), [["z", "a"], 3], "the one that waited longest follows the one that is done");
 });
 
 test("an engine that falls silent leaves the last list, which says how old it is, and none where nobody was ever read", async (t) => {
@@ -350,14 +350,14 @@ test("an engine that falls silent leaves the last list, which says how old it is
 test("two looks bring the tasks of one hundred and one open instances, and the first says that one is not read yet", async () => {
   const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
   const service = createService({}, {
-    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, maxTasks: 500 },
+    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, shownTasks: 500, countedTasks: 1_000 },
     observe: async (id) => ({ status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }] }),
   });
   const first = await service.listTasks();
   assert.equal(first.tasks.length, 100);
   assert.deepEqual(first.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["notReadYet", 1]]);
   const second = await service.listTasks();
-  assert.deepEqual([second.tasks.length, second.unread, second.omittedTasks], [101, undefined, undefined]);
+  assert.deepEqual([second.tasks.length, second.unread, second.allTasks], [101, undefined, undefined]);
 });
 
 test("a task of a called instance is found and proved gone above the number that one look asks", async () => {
@@ -366,7 +366,7 @@ test("a task of a called instance is found and proved gone above the number that
   const called = openTask("Review", "reviewers", 1);
   let isGone = false;
   const service = createService({}, {
-    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, maxTasks: 500 },
+    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, shownTasks: 500, countedTasks: 1_000 },
     observe: async (id) => {
       asked.set(id, (asked.get(id) ?? 0) + 1);
       return { status: "open", openUserTasks: id === "host-249" && !isGone ? [called] : [] };
@@ -387,7 +387,7 @@ test("a task is found by its own instance at one hundred and one open ones, and 
   let answer: () => Promise<WorkObservation> = async () => ({ status: "open", openUserTasks: [task] });
   const service = createService({}, {
     registrations: [...ids.map((id) => registration(id)), registration("host-over", "closed")],
-    limits: { maxProcesses: 100, maxTasks: 1_000 },
+    limits: { maxProcesses: 100, shownTasks: 1_000, countedTasks: 1_000 },
     observe: async (id) => { asked.push(id); return await answer(); },
     recordObservation: async (id, observation) => { recorded.push([id, observation]); },
   });
@@ -442,7 +442,7 @@ test("a task of an instance nobody has registered is gone only when every instan
 test("asks only the hosts that are not closed", async () => {
   const service = createService({ "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } }, {
     registrations: [registration("host-a", "closed"), registration("host-b", "closed"), registration("host-c")],
-    limits: { maxProcesses: 1, maxTasks: 10 },
+    limits: { maxProcesses: 1, shownTasks: 10, countedTasks: 1_000 },
   });
   assert.equal((await service.listTasks()).tasks.length, 1);
 });
@@ -484,7 +484,7 @@ type ServiceOptions = Readonly<{
     processInstanceId: string,
     observation: "active" | "closed" | "indeterminate",
   ) => Promise<void>;
-  limits?: Readonly<{ maxProcesses: number; maxTasks: number }>;
+  limits?: Readonly<{ maxProcesses: number; shownTasks: number; countedTasks: number }>;
   actorGroups?: string[];
   /** Where the reported failures go; without it a report fails the test. */
   reported?: Error[];
@@ -510,7 +510,7 @@ function createService(
       listNonclosed: async (limit, after) => {
         const open = registrations.filter(({ observation }) => observation !== "closed");
         const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
-        return structuredClone(open.slice(from, from + limit));
+        return structuredClone(open.slice(from, from + limit).map((listed) => ({ ...listed, place: registrations.indexOf(listed) + 1 })));
       },
       listUnreadable: async () => (options.damaged ?? []).map((processInstanceId) => ({ processInstanceId, cause: options.damage ?? new UndecodableValueError("cut") })),
       getProcessRegistration: async (id) => structuredClone(registrations.find(({ instance }) => instance.processInstanceId === id) ?? null),
@@ -532,7 +532,7 @@ function createService(
       readHumanTaskCatalog: options.readHumanTaskCatalog ?? (async () => null),
       readCalledDefinition: async () => null,
     },
-    limits: options.limits ?? { maxProcesses: 10, maxTasks: 20 },
+    limits: options.limits ?? { maxProcesses: 10, shownTasks: 20, countedTasks: 1_000 },
     reportUnread: (failure) => { (options.reported ?? assert.fail(failure)).push(failure); },
   });
 }
@@ -620,10 +620,10 @@ function humanTaskCatalog(tasks: readonly ReturnType<typeof humanTaskDefinition>
 test("a search among one hundred and one open instances says that one is not read yet, and the next one finds its task", async () => {
   const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
   const service = createService({}, {
-    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, maxTasks: 500 },
+    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, shownTasks: 500, countedTasks: 1_000 },
     observe: async (id) => ({ status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }] }),
   });
-  const search = async () => await service.listTasks(async (entries) => ({ matches: entries.map(({ processInstanceId }) => processInstanceId === "host-100"), hasAllKeys: true }));
+  const search = async () => await service.listTasks({ search: async (entries) => ({ matches: entries.map(({ processInstanceId }) => processInstanceId === "host-100"), hasAllKeys: true }) });
   const { tasks, unread } = await search();
   assert.deepEqual([tasks, unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])], [[], [["notReadYet", 1]]]);
   assert.equal((await search()).tasks.length, 1);

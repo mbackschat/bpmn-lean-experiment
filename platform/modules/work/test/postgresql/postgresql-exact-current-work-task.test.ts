@@ -67,7 +67,7 @@ if (baseUrl === undefined) {
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
     const authorization = new TaskAuthorizationPolicy("operators");
     const snapshot = new PostgresqlWorkSnapshotService({
-      shownTasks: 10,
+      shownTasks: 10, countedTasks: 1_000,
       reader: new PostgresqlWorkSnapshotReader({
         runtime: counted.runtime,
         maxAgeMs: 30_000,

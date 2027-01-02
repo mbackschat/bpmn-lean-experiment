@@ -67,6 +67,8 @@ export * from "./history-days.js";
 export * from "./incident-audit.js";
 export * from "./incident-decoders.js";
 export * from "./incident-errors.js";
+export { decodeListPlace, ListPlaceError, maximumListPlaceLength } from "./find-query.js";
+export type { ListPageQuery } from "./find-query.js";
 export * from "./list-size.js";
 export * from "./incident-routes.js";
 export * from "./incidents.js";

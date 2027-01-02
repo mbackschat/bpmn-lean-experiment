@@ -4,6 +4,7 @@ import {
   FindTextError,
   InstanceDeletedError,
   InvalidAuditCursorError,
+  ListPlaceError,
   PublicApiErrorCode,
   LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
@@ -37,6 +38,7 @@ import type {
   PublicApiErrorResponse,
   FormValidationIssue,
   InternalFailureReporter,
+  ListPageQuery,
   PublicTaskDetail,
   PublicWorkTaskId,
   WorkAuditPage,
@@ -58,6 +60,8 @@ import {
   WorkTaskNotRecordedYetError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
+import { decodeTaskPlace, WorkTaskList } from "./task-order.js";
+import type { TaskPlace } from "./task-order.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
 import { ClaimsForbiddenError } from "./work-task-projection.js";
 
@@ -80,11 +84,13 @@ type CompletionServiceResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
+export type WorkTaskPageRequest = Readonly<{ find?: string; after?: TaskPlace }>;
+
 type WorkTaskOperations = Readonly<{
-  /** The list, or with `find` its tasks that match that. */
-  listTasks(find?: string): Promise<ProjectionRead<WorkTaskSnapshot>>;
+  /** One page of the list: its first one or that behind the place `after`, and with `find` of its tasks that match that. */
+  listTasks(page: WorkTaskPageRequest): Promise<ProjectionRead<WorkTaskSnapshot>>;
   /** The same of all tasks that anybody has claimed, for an operator alone. */
-  listClaimedTasks(find?: string): Promise<ProjectionRead<WorkTaskSnapshot>>;
+  listClaimedTasks(page: WorkTaskPageRequest): Promise<ProjectionRead<WorkTaskSnapshot>>;
   getTaskDetail(taskId: PublicWorkTaskId): Promise<PublicTaskDetail | null>;
   claimTask(taskId: PublicWorkTaskId, request: WorkClaimRequest): Promise<ClaimServiceResult>;
   releaseTask(taskId: PublicWorkTaskId, request: WorkReleaseRequest): Promise<ReleaseServiceResult>;
@@ -116,8 +122,8 @@ const RouteKind = {
 } as const;
 
 type MatchedRoute =
-  | Readonly<{ kind: typeof RouteKind.Tasks; find?: string }>
-  | Readonly<{ kind: typeof RouteKind.Claimed; find?: string }>
+  | Readonly<{ kind: typeof RouteKind.Tasks; page: WorkTaskPageRequest }>
+  | Readonly<{ kind: typeof RouteKind.Claimed; page: WorkTaskPageRequest }>
   | Readonly<{ kind: typeof RouteKind.Free; actionId: string }>
   | Readonly<{ kind: typeof RouteKind.Detail; taskId: PublicWorkTaskId }>
   | Readonly<{ kind: typeof RouteKind.Claim; taskId: PublicWorkTaskId }>
@@ -197,11 +203,11 @@ export class WorkHttpRoutes {
       case RouteKind.Tasks:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return await this.#tasks(async () => await this.options.tasks.listTasks(route.find));
+        return await this.#tasks(async () => await this.options.tasks.listTasks(route.page));
       case RouteKind.Claimed:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return await this.#tasks(async () => await this.options.tasks.listClaimedTasks(route.find));
+        return await this.#tasks(async () => await this.options.tasks.listClaimedTasks(route.page));
       case RouteKind.Detail:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
@@ -283,7 +289,7 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
   const freed = matchFreedClaimPath(target);
   if (freed !== null) return { kind: RouteKind.Free, actionId: freed };
   const claimed = matchClaimedTasksPath(target);
-  if (claimed !== null) return { kind: RouteKind.Claimed, ...claimed };
+  if (claimed !== null) return { kind: RouteKind.Claimed, page: pageRequest(claimed, WorkTaskList.Claimed) };
   const audit = matchWorkAuditPath(target);
   if (audit !== null) return { kind: RouteKind.Audit, request: audit };
   if (url.search.length > 0) {
@@ -296,7 +302,12 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
   const detail = matchWorkTaskPath(target);
   if (detail !== null) return { kind: RouteKind.Detail, taskId: detail };
   const tasks = matchWorkTasksPath(target);
-  return tasks === null ? null : { kind: RouteKind.Tasks, ...tasks };
+  return tasks === null ? null : { kind: RouteKind.Tasks, page: pageRequest(tasks, WorkTaskList.Inbox) };
+}
+
+/** A place that cannot be read is refused before anything is asked. */
+function pageRequest({ find, after }: ListPageQuery, list: WorkTaskList): WorkTaskPageRequest {
+  return { ...(find === undefined ? {} : { find }), ...(after === undefined ? {} : { after: decodeTaskPlace(after, list) }) };
 }
 
 async function readJson<Result>(
@@ -411,7 +422,7 @@ function jsonResponse(status: number, value: unknown): Response {
 
 function invalidRequest(cause?: TypeError): Response {
   return errorResponse(400, PublicApiErrorCode.InvalidRequest,
-    cause instanceof CallerIdentifierTooLongError || cause instanceof FindTextError ? cause.message : "The Work request is invalid.");
+    cause instanceof CallerIdentifierTooLongError || cause instanceof FindTextError || cause instanceof ListPlaceError ? cause.message : "The Work request is invalid.");
 }
 
 /** One text for every reason, since a task that is hidden from this person must not read differently from one that is gone. */

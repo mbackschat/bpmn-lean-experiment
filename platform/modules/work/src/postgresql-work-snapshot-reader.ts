@@ -17,7 +17,7 @@ import {
   decodePostgresqlWorkText,
   numeric,
 } from "./postgresql-work-values.js";
-import type { SystemWorkSnapshot, SystemWorkTask } from "./work-service.js";
+import type { ListedWorkTask, SystemWorkSnapshot, SystemWorkTask } from "./work-service.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
 import {
   decodeStoredOpenWorkTask,
@@ -344,7 +344,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
   const lastReadingEpochMs = Math.min(nowEpochMs, safeCount(first.last_answer_at_epoch_ms, "last answer"));
   const observedAfterEpochMs = freshAt.reduce((oldest, epochMs) => Math.min(oldest, epochMs), lastReadingEpochMs);
 
-  const tasks: SystemWorkTask[] = [];
+  const tasks: ListedWorkTask[] = [];
   const unsupportedTasks: PublicUnsupportedTask[] = [];
   const unread: PublicUnreadInstance[] = [];
   const unnamedSinceEpochMs: number[] = [];
@@ -392,7 +392,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
 
 type DecodedInstance =
   | Readonly<{ unread: PublicUnreadInstance }>
-  | ReadingOfInstance & Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: readonly PublicUnsupportedTask[] }>;
+  | ReadingOfInstance & Readonly<{ tasks: readonly ListedWorkTask[]; unsupportedTasks: readonly PublicUnsupportedTask[] }>;
 
 /** One open instance from its rows, one for each task or a single one. Throws where they contradict each other. */
 function decodeInstance(
@@ -401,7 +401,7 @@ function decodeInstance(
   observedAfterEpochMs: number,
 ): DecodedInstance {
   const [row] = rows;
-  positive(row.population_ordinal, "population ordinal");
+  const place = positive(row.population_ordinal, "population ordinal");
   const registration = decodePostgresqlRegistration(row);
   const { instance: hostingInstance } = registration;
   if (row.unread_cause !== null) {
@@ -415,7 +415,7 @@ function decodeInstance(
       : { hostingInstance, cause: UnreadCause.Unanswered, sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unanswered_since_epoch_ms, "unanswered since")) } };
   }
   const beforeUpdate = row.schema_epoch === platformSchemaEpoch ? {} : { beforeUpdate: true } as const;
-  const tasks = rows.filter(({ task_json: json }) => json !== null).map((taskRow) => decodeSnapshotTask(taskRow, registration));
+  const tasks = rows.filter(({ task_json: json }) => json !== null).map((taskRow) => ({ ...decodeSnapshotTask(taskRow, registration), place }));
   return {
     hostingInstance,
     readEpochMs: Math.min(nowEpochMs, safeCount(row.fresh_at_epoch_ms, "time of a reading")),

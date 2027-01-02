@@ -718,7 +718,7 @@ test("falls back to the collection heading when the selected task disappears", (
 test("surfaces a complete task snapshot failure without hidden query retries", () => {
   assert.match(
     workInboxSource,
-    /queryFn: \(\) => api\.listTasks\(find\),[\s\S]*retry: false,/u,
+    /queryFn: \(\) => api\.listTasks\(find, after\),[\s\S]*retry: false,/u,
   );
 });
 
@@ -1055,7 +1055,7 @@ test("the inbox says how old it is and how much of it is shown", () => {
     client.setQueryData(["work", "tasks"], snapshot);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
   };
-  const listed = render({ tasks: [task], aged, omittedTasks: 511 });
+  const listed = render({ tasks: [task], aged, allTasks: { counted: 512 }, nextPage: "W1" });
   assert.match(listed, /1 of 512 open Process instances was read some time ago, the oldest at <time/u);
   assert.match(listed, /1 of 512 tasks are shown\. Those you have claimed come first, then the highest priority,/u);
   assert.match(listed, /<table/u);
@@ -1132,7 +1132,7 @@ function committedResult(actionId: string): WorkCompletionResult {
 test("a search stands in the field and shows its matches, and an opened task and the way back keep it", () => {
   const client = createQueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [] });
-  client.setQueryData(["work", "tasks", "review 4711"], { tasks: [{ ...task, claim: { actorId: "demo-user", generation: 1 } }], omittedTasks: 1 });
+  client.setQueryData(["work", "tasks", "review 4711"], { tasks: [{ ...task, claim: { actorId: "demo-user", generation: 1 } }], allTasks: { counted: 2 }, nextPage: "W1" });
   const navigated: object[] = [];
   const render = (find: string) => renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, {
     api: inertApi(), navigation: { search: { find }, navigate: (search: object) => { navigated.push(search); }, retainSelection: () => undefined },
@@ -1147,4 +1147,109 @@ test("a search stands in the field and shows its matches, and an opened task and
   const none = render("other");
   assert.match(none, /No matches found in the open tasks that you can see\..*Why a match might be missing/su);
   assert.doesNotMatch(none, /No current tasks/u);
+});
+
+test("a list that goes on says how much there is and leads to the next page, and a later page back to the first", () => {
+  const client = createQueryClient();
+  const render = (snapshot: object | undefined, after?: string) => {
+    client.setQueryData(after === undefined ? ["work", "tasks"] : ["work", "tasks", null, after], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, {
+      api: inertApi(), navigation: { search: after === undefined ? {} : { after }, navigate: () => undefined, retainSelection: () => undefined },
+    }) })).replaceAll("<!-- -->", "");
+  };
+  const buttons = (html: string) => ["First page", "Next page"].filter((name) => html.includes(`>${name}<`));
+  const whole = render({ tasks: [task] });
+  assert.deepEqual(buttons(whole), []);
+  assert.doesNotMatch(whole, /are shown\./u);
+  const first = render({ tasks: [task], allTasks: { counted: 1_000, isMore: true }, nextPage: "W1" });
+  assert.match(first, /1 of more than 1,000 tasks are shown\. /u);
+  assert.deepEqual(buttons(first), ["Next page"]);
+  const second = render({ tasks: [task], allTasks: { counted: 250 }, nextPage: "W2" }, "W1");
+  assert.match(second, /1 of 250 tasks are shown\. .*This is a later page\. A task that has moved up since then stands on an earlier one\./u);
+  assert.deepEqual(buttons(second), ["First page", "Next page"]);
+  assert.deepEqual(buttons(render({ tasks: [task], allTasks: { counted: 250 } }, "W2")), ["First page"]);
+  // All tasks of a page can be of instances that were just cancelled.
+  for (const [html, told] of [
+    [render({ tasks: [], allTasks: { counted: 250 }, nextPage: "W1" }), /The tasks of this page have just ended or moved\. More follow on the next page\./u],
+    [render({ tasks: [], allTasks: { counted: 250 }, nextPage: "W3" }, "W2"), /The tasks of this page have just ended or moved\. More follow on the next page\./u],
+    [render({ tasks: [], allTasks: { counted: 250 } }, "W3"), /No task is left on this page\. Go to the first page\./u],
+  ] as const) {
+    assert.match(html, told);
+    assert.doesNotMatch(html, /No current tasks|no open tasks then/u);
+  }
+});
+
+test("an inbox of a server that still counts its records says so and does not call itself empty", () => {
+  const client = createQueryClient();
+  client.setQueryData(["work", "tasks"], { tasks: [], lostRecordsNotCounted: true });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
+  assert.match(html, /The platform still counts whether it has lost records of Process instances\. If it has, tasks may be missing here\./u);
+  assert.doesNotMatch(html, /No current tasks/u);
+});
+
+test("the next page is asked for by its place, and a task that is claimed there is told with the way to it, since it moves to the first page", async (t) => {
+  const browser = visibleBrowser(t);
+  const asked: unknown[] = [];
+  let isClaimed = false;
+  const api = {
+    ...inertApi(),
+    listTasks: async (find?: string, after?: string) => {
+      asked.push([find, after]);
+      return after === undefined ? { tasks: [], allTasks: { counted: 101 }, nextPage: "W1" } : { tasks: isClaimed ? [] : [task], allTasks: { counted: 101 } };
+    },
+    claim: async () => { isClaimed = true; return { taskId: task.task.id, claim: { actorId: "demo-user", generation: 1 } }; },
+  };
+  const client = createQueryClient();
+  t.after(() => { client.clear(); });
+  let search: Readonly<{ after?: string; find?: string; task?: string }> = { find: "review" };
+  const page = pageOf(() => (WorkInboxPanel as (props: WorkInboxPanelProps) => ReactElement)({
+    api, createActionId: () => "claim-1", navigation: { search, navigate: (next) => { search = next; }, retainSelection: () => undefined },
+  }), (inner) => createElement(QueryClientProvider, { client, children: inner }));
+  const settle = async (): Promise<void> => {
+    page.draw();
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await page.settle();
+    } while (client.isFetching() + client.isMutating() > 0);
+    page.draw();
+  };
+  const html = () => browser.markup(page.result).replaceAll("<!-- -->", "");
+  const props = <Shown extends object>(mark: string) => elements(page.result).find((own) => mark in own) as Shown;
+  await settle();
+  props<Readonly<{ onPage: (after: string | undefined) => void }>>("onPage").onPage("W1");
+  assert.deepEqual(search, { find: "review", after: "W1" });
+  await settle();
+  assert.deepEqual(asked, [["review", undefined], ["review", "W1"]]);
+  const { columns, rows } = props<Readonly<{ rows: readonly PublicWorkTask[]; columns: readonly Readonly<{ id: string; cell: (row: PublicWorkTask) => ReactElement<{ onPress: () => void }> }>[] }>>("columns");
+  columns.find(({ id }) => id === "action")!.cell(rows[0]!).props.onPress();
+  await settle();
+  const claimed = html();
+  assert.match(claimed, /role="status"[^>]*>You claimed Review request\. It now stands with your tasks on the first page\./u);
+  assert.match(claimed, /<button[^>]*aria-label="Edit task: Review request"/u);
+  assert.doesNotMatch(claimed, /<table/u);
+  props<Readonly<{ onPage: (after: string | undefined) => void }>>("onPage").onPage(undefined);
+  assert.deepEqual(search, { find: "review" });
+  await settle();
+  assert.doesNotMatch(html(), /You claimed Review request/u);
+  page.leave();
+});
+
+test("of more than a thousand instances that a list lacks or that were read long ago only so much is said", () => {
+  const client = createQueryClient();
+  const told = (counted: number) => {
+    client.setQueryData(["work", "tasks"], {
+      tasks: [],
+      aged: { processInstances: counted, ofProcessInstances: 450_000, oldestEpochMs: 1_000, nothingReadSinceEpochMs: null },
+      unread: {
+        causes: [{ cause: "notReadYet", processInstances: counted, sinceEpochMs: 1_000 }, { cause: "unanswered", processInstances: counted, sinceEpochMs: 1_000 }, { cause: "unreadable", processInstances: counted, sinceEpochMs: 1_000 }],
+      },
+    });
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
+  };
+  const many = told(1_001);
+  for (const line of ["More than 1,000 of 450,000 open Process instances were read some time ago", "More than 1,000 Process instances do not answer", "The state of more than 1,000 Process instances cannot be read", "Checking more than 1,000 Process instances for new tasks"]) {
+    assert.ok(many.includes(line), line);
+  }
+  assert.ok(told(1_000).includes("1,000 of 450,000 open Process instances were read some time ago"));
+  assert.ok(!told(1_000).includes("ore than 1,000"));
 });

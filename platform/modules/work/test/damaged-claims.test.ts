@@ -39,7 +39,7 @@ test("a claim that cannot be read leaves out its own instance alone, which the l
     authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("reviewers"),
     catalogs: noForms,
-    limits: { maxProcesses: 10, maxTasks: 20 },
+    limits: { maxProcesses: 10, shownTasks: 20, countedTasks: 1_000 },
     reportUnread: (failure) => { reported.push(failure as DiagnosedFailure); },
   });
   const listed = async () => {

@@ -145,7 +145,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-    limits: { maxProcesses: 1, maxTasks: 1 },
+    limits: { maxProcesses: 1, shownTasks: 1, countedTasks: 1_000 },
     reportUnread: (failure) => assert.fail(failure),
   });
   const outbox = new WorkAuditOutboxService(repository, {

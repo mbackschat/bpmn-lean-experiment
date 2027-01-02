@@ -1,3 +1,4 @@
+import { decodeListPlace } from "@bpmn-lean/platform-contracts";
 import { parseSearchWith, stringifySearchWith } from "@tanstack/react-router";
 
 /** A text in quotation marks as JSON writes it, which only a text that itself begins with one needs. */
@@ -17,6 +18,8 @@ export type WorkSearch = Readonly<{
   task?: string;
   view?: "form" | "diagram" | "details";
   find?: string;
+  /** The place in the list after which its page begins. Without one it is the first. */
+  after?: string;
 }>;
 
 export type DefinitionSearch = Readonly<{
@@ -52,6 +55,8 @@ export type OperationsSearch = Readonly<{
   find?: string;
   /** The search among the claimed tasks. */
   findClaimed?: string;
+  /** As `after` of `WorkSearch`, in the list of claimed tasks. */
+  afterClaimed?: string;
   /** The instance whose page led to the form that sends a Message, until the form has it. */
   sendTo?: string;
 }>;
@@ -69,7 +74,7 @@ export function validateWorkSearch(input: Record<string, unknown>): WorkSearch {
   return {
     ...textField(input, "task"),
     ...choiceField(input, "view", ["form", "diagram", "details"]),
-    ...textField(input, "find"),
+    ...textField(input, "find"), ...placeField(input, "after"),
   };
 }
 
@@ -90,7 +95,7 @@ export function validateOperationsSearch(input: Record<string, unknown>): Operat
     ...textField(input, "instance"), ...textField(input, "incident"),
     ...choiceField(input, "auditType", ["tasks", "incidents"]), ...textField(input, "auditInstance"),
     ...textField(input, "filterInstance"), ...textField(input, "process"),
-    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"), ...textField(input, "find"), ...textField(input, "findClaimed"), ...textField(input, "sendTo"),
+    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"), ...textField(input, "find"), ...textField(input, "findClaimed"), ...placeField(input, "afterClaimed"), ...textField(input, "sendTo"),
   };
 }
 
@@ -100,6 +105,15 @@ function textField<Key extends string>(input: Record<string, unknown>, key: Key)
   const value = typeof given === "number" || typeof given === "boolean" ? String(given) : given;
   return typeof value === "string" && value.length > 0 && value.length <= 4096
     ? { [key]: value } as Record<Key, string> : {};
+}
+
+/** A place that no list can have written leads to the first page. */
+function placeField<Key extends string>(input: Record<string, unknown>, key: Key): Partial<Record<Key, string>> {
+  try {
+    return { [key]: decodeListPlace(input[key]) } as Record<Key, string>;
+  } catch {
+    return {};
+  }
 }
 
 function versionField(input: Record<string, unknown>): Readonly<{ version?: number }> {

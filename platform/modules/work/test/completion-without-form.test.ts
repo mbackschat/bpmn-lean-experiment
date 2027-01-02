@@ -250,7 +250,7 @@ async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, 
     const work = new WorkService({
       ends: { hasKnownEnd: async () => false }, hasUnrecordedInstances: async () => false, repository, gateway, actors,
       authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-      catalogs: { readHumanTaskCatalog: async () => catalog(), readCalledDefinition: async () => null }, limits: { maxProcesses: 10, maxTasks: 10 },
+      catalogs: { readHumanTaskCatalog: async () => catalog(), readCalledDefinition: async () => null }, limits: { maxProcesses: 10, shownTasks: 10, countedTasks: 1_000 },
       reportUnread: (failure) => assert.fail(failure),
     });
     const details = new WorkTaskDetailService({ work, gateway, emptyCompletion });

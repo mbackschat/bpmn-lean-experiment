@@ -64,7 +64,7 @@ function tasks({ stored, registered, callers = [], engine = "notFound", withoutR
     gateway,
     catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     candidates: new PostgresqlWorkSnapshotService({
-      shownTasks: 10,
+      shownTasks: 10, countedTasks: 1_000,
       ...policies,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       reader: { read: async () => { throw new WorkSnapshotUnavailableError(); } },

@@ -120,7 +120,7 @@ if (baseUrl === undefined) {
       const last = tasks.get("many-501")!.id;
       await requestJson(ann!, workTaskClaimPath(last), 201, put({ actionId: "claim-last", expectedGeneration: 0 }));
       const [listed, failed] = await bothLists(ann!, otto!);
-      assert.deepEqual([listed.tasks.length, listed.omittedTasks], [500, 1]);
+      assert.deepEqual([listed.tasks.length, listed.allTasks], [500, { counted: 501 }]);
       assert.deepEqual(listed.tasks.slice(0, 2).map(({ task }) => task.id.processInstanceId), ["many-501", "many-000"], "what Ann works on comes first, then what waits longest");
       assert.deepEqual([failed.incidents.length, failed.omittedIncidents], [500, 1]);
       for (const { unread } of [listed, failed]) assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
@@ -130,7 +130,7 @@ if (baseUrl === undefined) {
       const byKey = await requestJson(ann!, workTasksPath("order 471"), 200) as WorkTaskSnapshot;
       assert.deepEqual([byKey.tasks.map(({ task }) => task.id.processInstanceId), byKey.unsearchedBusinessKeys], [["many-500"], undefined]);
       const byName = await requestJson(ann!, workTasksPath("review many"), 200) as WorkTaskSnapshot;
-      assert.deepEqual([byName.tasks.length, byName.omittedTasks], [500, 1]);
+      assert.deepEqual([byName.tasks.length, byName.allTasks], [500, { counted: 501 }]);
       const incident = await requestJson(otto!, incidentsPath("many-501"), 200) as PublicIncidentSnapshot;
       assert.deepEqual(incident.incidents.map(({ hostingInstance, stepName }) => [hostingInstance.processInstanceId, stepName]), [["many-501", "Charge the card"]]);
       const byStep = await requestJson(otto!, incidentsPath("charge many"), 200) as PublicIncidentSnapshot;

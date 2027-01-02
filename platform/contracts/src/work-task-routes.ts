@@ -1,6 +1,7 @@
 import { decodeAuditOrder } from "./audit-cursor.js";
 import { withinIdentifierLimit } from "./caller-identifier.js";
-import { decodeListQuery, listPath } from "./find-query.js";
+import { decodeListPageQuery, listPagePath } from "./find-query.js";
+import type { ListPageQuery } from "./find-query.js";
 import {
   decodeOpaqueWorkAuditCursor,
   decodePublicWorkTaskId,
@@ -38,9 +39,9 @@ export type MatchedWorkReleaseRoute = Readonly<{
   request: WorkReleaseRequest;
 }>;
 
-/** Public current-actor inbox route, with `find` only for the tasks that match it. */
-export function workTasksPath(find?: string): string {
-  return listPath(workTasksBasePath, find);
+/** Public current-actor inbox route, with `find` only for the tasks that match it, and with `after` for the page behind that place. */
+export function workTasksPath(find?: string, after?: string): string {
+  return listPagePath(workTasksBasePath, find, after);
 }
 
 /** Public detail route for one complete engine-published occurrence. */
@@ -62,9 +63,9 @@ export function workTaskReleasePath(
   return `${workTaskClaimPath(taskId)}?actionId=${encodeURIComponent(decoded.actionId)}&generation=${decoded.generation}`;
 }
 
-/** The operator's list of all tasks that somebody has claimed, with `find` only for those that match it. */
-export function claimedTasksPath(find?: string): string {
-  return listPath(claimedTasksBasePath, find);
+/** The operator's list of all tasks that somebody has claimed, in pages and with `find` as the inbox. */
+export function claimedTasksPath(find?: string, after?: string): string {
+  return listPagePath(claimedTasksBasePath, find, after);
 }
 
 /** The operator's retry-safe route that frees a task from whoever has claimed it, keyed by the identity of the action. */
@@ -90,16 +91,16 @@ export function workAuditPath(request: WorkAuditRequest = {}): string {
   return appendOptionalNumber(path, "limit", decoded.limit);
 }
 
-/** Matches the exact inbox collection, with one search at most, and rejects any other query and a fragment. */
-export function matchWorkTasksPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
+/** Matches the exact inbox collection, with one search and one place at most, and rejects any other query and a fragment. */
+export function matchWorkTasksPath(pathAndQuery: string): ListPageQuery | null {
   const { pathname, query } = splitPathAndQuery(pathAndQuery, "Work task collection");
-  return pathname === workTasksBasePath ? decodeListQuery(query, "Work task collection") : null;
+  return pathname === workTasksBasePath ? decodeListPageQuery(query, "Work task collection") : null;
 }
 
 /** Matches the list of claimed tasks as `matchWorkTasksPath` matches the inbox. */
-export function matchClaimedTasksPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
+export function matchClaimedTasksPath(pathAndQuery: string): ListPageQuery | null {
   const { pathname, query } = splitPathAndQuery(pathAndQuery, "Claimed task collection");
-  return pathname === claimedTasksBasePath ? decodeListQuery(query, "Claimed task collection") : null;
+  return pathname === claimedTasksBasePath ? decodeListPageQuery(query, "Claimed task collection") : null;
 }
 
 /** Matches one exact task detail route. */

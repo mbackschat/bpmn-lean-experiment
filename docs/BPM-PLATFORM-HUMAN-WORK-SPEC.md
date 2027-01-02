@@ -115,7 +115,7 @@ Three answers of the engine are kept apart (owner, 2026-12-27):
 - The instance stopped without a BPMN end, because the engine halted it or its execution was ended outside the engine: the registration is closed as well, since no task of it can be completed any more. That is no completion: its execution view and the metrics keep its last state with the reason ([host publication](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#host-publication)), and its open steps count neither as running nor as cancelled.
 - The engine has no answer, because it cannot be reached or no longer retains the instance: nothing is decided, and the registration stays indeterminate and is one that is not closed. Where the engine does not know the instance, Work asks whether its end is known all the same, because the engine told it earlier or the platform retains the execution to that end, or whether an operator [released the instance](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them); only a yes closes the registration, and without an answer it stays as it is.
 
-The platform never treats host absence as completion and never silently drops an active or indeterminate registration whose current engine observation is unavailable. An unresolved nonclosed registration makes the list incomplete, and the list [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) by the one rule of both lists. The same holds for [how much a list covers](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) and [how old it may be](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is): no number of open instances and no age takes it away, and it returns `workSnapshotUnavailable` only where nothing was ever read or stored rows are gone. Server configuration owns two positive numbers: `PLATFORM_MAX_WORK_TASKS`, the tasks that one actor is shown at once, 500 by default, and `PLATFORM_MAX_WORK_PROCESSES`, the instances that one look at a local list asks, 100 by default. The rest of the tasks is counted and not paged, so there is no unstable live-task pagination.
+The platform never treats host absence as completion and never silently drops an active or indeterminate registration whose current engine observation is unavailable. An unresolved nonclosed registration makes the list incomplete, and the list [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) by the one rule of both lists. The same holds for [how much a list covers](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) and [how old it may be](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is): no number of open instances and no age takes it away, and it returns `workSnapshotUnavailable` only where nothing was ever read or stored rows are gone. Server configuration owns two positive numbers: `PLATFORM_MAX_WORK_TASKS`, the tasks on one page of the list, 100 by default, and `PLATFORM_MAX_WORK_PROCESSES`, the instances that one look at a local list asks, 100 by default. The other tasks stand on [the next pages](#pages-of-the-list).
 
 ## Private engine address
 
@@ -185,16 +185,18 @@ type WorkTaskSnapshot = DeepReadonly<{
   unread?: PublicUnreadInstances;
   unrecordedInstances?: true;
   lostRecords?: number;
+  lostRecordsNotCounted?: true;
   aged?: PublicAgedReadings;
   everyInstanceAskedSinceEpochMs?: number;
-  omittedTasks?: number;
+  allTasks?: { counted: number; isMore?: true };
+  nextPage?: string;
   unsearchedBusinessKeys?: true;
 }>;
 ```
 
 `task.id.processInstanceId` is the semantic owner of the task occurrence. `hostingInstance.processInstanceId` is the root Process whose private locator addresses the Workflow. They may differ for a called Process and are never collapsed.
 
-`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks or may lack some: those of [instances it could not read, that somebody just acted on or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` and `everyInstanceAskedSinceEpochMs` say [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
+`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks or may lack some: those of [instances it could not read, that somebody just acted on or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `lostRecordsNotCounted` stands in the place of `lostRecords` while a server that has just started has not counted them. `aged` and `everyInstanceAskedSinceEpochMs` say [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
 
 `businessKeys` is only in the list and only where a key is known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one where that is another, at any depth. `between` has keys of the instances between them, the nearest first, and is only in the answer to [a search](#finding-a-task) that found the task by them.
 
@@ -209,13 +211,23 @@ A business key is what a business calls an instance, such as an order number. It
 - A Call Activity can compute a key of up to 1,024 bytes. The list shows its first 255 characters and "…".
 - Where the keys cannot be read, the list goes on without them, and the server's log says so once.
 
-The tasks stand in the order in which they are [to be worked on](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers), and `omittedTasks` counts those that are not shown. The tasks of one instance follow the exact Unicode scalar order of task Process identity and BPMN element identity, then the numeric activation. No locale collation, normalization, or Workflow identity enters ordering.
+The tasks stand in the order in which they are [to be worked on](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers), and come in [pages](#pages-of-the-list). The tasks of one instance follow the exact Unicode scalar order of task Process identity and BPMN element identity, then the numeric activation. No locale collation, normalization, or Workflow identity enters ordering.
+
+### Pages of the list
+
+The list of tasks and the list of claimed tasks give 100 tasks at a time. `nextPage` is there while tasks follow: it is the place behind which the next page begins, and the address of that page is the same one with `after=` and this text. What the text says is known only to the server that wrote it, and every server of an installation reads the places of the others. A place gives no rights: whoever opens it sees only what they may see now. One that cannot be read is refused in words that lead to the first page.
+
+- **How many there are.** `allTasks` is there exactly where the page is not the whole list. It counts up to 1,000 tasks, and `isMore` says that there are more than that. A search counts its matches in the same way. The page says "100 of 250 tasks are shown." or "100 of more than 1,000 tasks are shown."
+- **A later page stays where it is.** It begins behind its place, whether the task there is still open or not. So nobody sees a task twice or misses one because others were completed meanwhile. A task that has moved up since, such as one that was claimed, stands on an earlier page, and every later page says that.
+- **A task claimed on a later page** leaves it, because the tasks that a person has claimed come first. The page says so and has a button that opens the task.
+- **A page can have fewer than 100 tasks, or none, although more follow:** just after many instances were cancelled, for example. It then says that more follow on the next page, and never that there are no current tasks.
+- **For programs.** A program that read the whole list with one request has to follow `nextPage` until an answer has none.
 
 ### Finding a task
 
 Decided 2026-12-31. The field "Find a task" above the list takes words. A task matches when every word occurs in one of these, whole or in part, in whatever case: its name, its element ID, the ID of the started process and, for a task of a called one of another file, of that process, the ID of its instance and of the started one, its candidate group, and the [business keys](#business-keys) that the platform knows of its instance, of the started one and of every one between them, with the ID of the process each belongs to. There is no language of criteria.
 
-- **All tasks, not only the shown ones.** The server looks through every task that the reader may see, before it cuts the list to 500. So this is the way to a task that the list only counts. The answer is a list like the other one: its `tasks` are the matches in the usual order, `omittedTasks` counts those beyond 500, and the page then asks for one more word.
+- **All tasks, not only the shown ones.** The server looks through every task that the reader may see, on whatever page it stands. The answer is a list like the other one, with the matches in the usual order and in [pages](#pages-of-the-list), and the page asks for one more word where it does not show all of them.
 - **The whole key.** A key is compared as it is stored, not as the row shows it, so also the part behind "…" finds the task.
 - **A key between the two.** Where Order calls Payment and Payment calls Credit, a task in Credit is found by the key of all three. The row of a match that needs Payment's key shows it between the two others, "Process in between · Payment · PAY-22" (`businessKeys.between`); without a search, or where the match does not need it, the row shows the two alone. A key of another branch, such as that of a delivery that Order calls as well, does not find it.
 - **A called process of another file by its ID.** The row names it beside the called instance, "in called instance … of process Credit". For a called process of the same file the engine publishes no process with the task. Such a task is found by the called process's ID only where its instance has a business key, and otherwise by its own name or ID.
@@ -681,7 +693,7 @@ Still excluded from this specification and M6:
 - files, date-times, decimals, nested objects or arrays, remote or separately deployed forms, arbitrary expressions, custom scripts, dynamic options, form designer, drafts, comments, attachments, or mutable rendering templates;
 - claim/release as engine commands, metadata as engine completion admission, or any new BPMN transition or value meaning;
 - Event History, Visibility, Search Attributes, Workflow status, Run identity, Schedule identity, or state differencing as task facts;
-- stable live-task pagination, virtualization, routing, live push transport, offline UI, or production release packaging.
+- virtualization, routing, live push transport, offline UI, or production release packaging.
 
 ## Versioning consequences
 

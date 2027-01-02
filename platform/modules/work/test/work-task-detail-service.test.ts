@@ -196,7 +196,7 @@ test("projects exact catalog-ordered structured current values without applying 
     ends: { hasKnownEnd: async () => false },
     hasUnrecordedInstances: async () => false,
     repository: {
-      listNonclosed: async () => [registration],
+      listNonclosed: async () => [{ ...registration, place: 1 }],
       listUnreadable: async () => [],
       getProcessRegistration: async (id) => id === "host-1" ? registration : null,
       recordObservation: async () => undefined,
@@ -209,7 +209,7 @@ test("projects exact catalog-ordered structured current values without applying 
     authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => catalog, readCalledDefinition: async () => null },
-    limits: { maxProcesses: 10, maxTasks: 10 },
+    limits: { maxProcesses: 10, shownTasks: 10, countedTasks: 1_000 },
     reportUnread: (failure) => assert.fail(failure),
   });
   const service = new WorkTaskDetailService({
@@ -326,7 +326,7 @@ function createDetailService(
     ends: { hasKnownEnd: async () => false },
     hasUnrecordedInstances: async () => false,
     repository: {
-      listNonclosed: async () => [structuredClone(registration)],
+      listNonclosed: async () => [{ ...structuredClone(registration), place: 1 }],
       listUnreadable: async () => [],
       getProcessRegistration: async (id) => id === "host-1" ? structuredClone(registration) : null,
       recordObservation: async () => undefined,
@@ -339,7 +339,7 @@ function createDetailService(
     authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-    limits: { maxProcesses: 10, maxTasks: 10 },
+    limits: { maxProcesses: 10, shownTasks: 10, countedTasks: 1_000 },
     reportUnread: (failure) => assert.fail(failure),
   });
   return {

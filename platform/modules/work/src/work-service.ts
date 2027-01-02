@@ -33,9 +33,10 @@ import {
   readBoundHumanTaskDefinitionByIdentity,
   readHumanTaskDefinition,
 } from "./human-task-catalog-reader.js";
-import type { EntrySearch } from "./instance-business-keys.js";
+import { WorkTaskList } from "./task-order.js";
 import type {
   KnownInstanceEnds,
+  ListedWorkRegistration,
   WorkClaimSnapshot,
   WorkProcessRegistration,
   WorkTaskReference,
@@ -46,8 +47,8 @@ import {
   projectEngineOpenWorkTask,
   projectVisibleSystemWorkTask,
   requireClaimOverseer,
-  WorkTaskList,
 } from "./work-task-projection.js";
+import type { WorkTaskPageSize, WorkTaskQuestion } from "./work-task-projection.js";
 
 /** `cause` is set only when a caught failure was met, which the HTTP boundary then reports. */
 export class WorkSnapshotUnavailableError extends Error {
@@ -101,9 +102,12 @@ export type SystemWorkTask = Readonly<{
   structuredTask: BoundHumanTaskDefinitionV1 | null;
 }> & LaterActionMark;
 
+/** A task of the whole image. `place` is the number of its instance in the order of registration, which stays the same for as long as it is open. */
+export type ListedWorkTask = SystemWorkTask & Readonly<{ place: number }>;
+
 /** Every open task before actor policy: the ones Work presents and the notices of the ones it cannot. */
 export type SystemWorkSnapshot = Readonly<{
-  tasks: readonly SystemWorkTask[];
+  tasks: readonly ListedWorkTask[];
   unsupportedTasks: readonly PublicUnsupportedTask[];
   /** The open instances whose tasks are missing here, because they could not be read. */
   unread: readonly PublicUnreadInstance[];
@@ -159,7 +163,7 @@ export type WorkStructuredTaskReader = Readonly<{
 export type WorkTaskAccess = WorkVisibleTaskReader & WorkStructuredTaskReader;
 
 type WorkRepositoryPort = Readonly<{
-  listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>>;
+  listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<ListedWorkRegistration>>;
   /** The instances not closed whose own registration cannot be read, which `listNonclosed` passes over. */
   listUnreadable(): Promise<ReadonlyArray<Readonly<{ processInstanceId: string; cause: unknown }>>>;
   getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null>;
@@ -190,8 +194,8 @@ type WorkServiceOptions = Readonly<{
   actors: ActorResolver;
   authorization: TaskAuthorizationPolicy;
   operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
-  /** How many instances one look at the list asks the engine for, and how many tasks the list shows. */
-  limits: Readonly<{ maxProcesses: number; maxTasks: number }>;
+  /** How many instances one look at the list asks the engine for, how many tasks a page shows, and up to how many tasks the list is counted. */
+  limits: Readonly<{ maxProcesses: number }> & WorkTaskPageSize;
   catalogs: HumanTaskCatalogReader;
   /** Whether the engine has instances that Product 2 has not taken up, so that no list and no registration tells of them. */
   hasUnrecordedInstances(): Promise<boolean>;
@@ -209,7 +213,7 @@ type WorkObservation =
 /** Aggregates engine-owned task facts, as new as the look at them where there are not too many, before applying actor policy. */
 export class WorkService {
   readonly #options: WorkServiceOptions;
-  readonly #open: OpenRegistrations<WorkProcessRegistration, WorkObservation>;
+  readonly #open: OpenRegistrations<ListedWorkRegistration, WorkObservation>;
   readonly #endFailures = new Set<string>();
   /** Since when each open instance with a claim that cannot be read is known to have one. */
   #claimsUnreadSince: ReadonlyMap<string, number> = new Map();
@@ -218,9 +222,10 @@ export class WorkService {
 
   constructor(options: WorkServiceOptions) {
     requirePositive(options.limits.maxProcesses, "maxProcesses");
-    requirePositive(options.limits.maxTasks, "maxTasks");
+    requirePositive(options.limits.shownTasks, "shownTasks");
+    requirePositive(options.limits.countedTasks, "countedTasks");
     this.#options = options;
-    this.#open = new OpenRegistrations<WorkProcessRegistration, WorkObservation>({
+    this.#open = new OpenRegistrations<ListedWorkRegistration, WorkObservation>({
       limit: options.limits.maxProcesses,
       key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
@@ -280,15 +285,15 @@ export class WorkService {
   }
 
   /** The tasks with their claims, and each instance of which a claim cannot be read, without its tasks; it is reported when it begins to be one. */
-  async #claimedTasks(readings: readonly Readonly<{ registration: WorkProcessRegistration; observed: Readonly<{ tasks: readonly SystemWorkTask["task"][] }> }>[]) {
+  async #claimedTasks(readings: readonly Readonly<{ registration: ListedWorkRegistration; observed: Readonly<{ tasks: readonly SystemWorkTask["task"][] }> }>[]) {
     const before = this.#claimsUnreadSince;
-    const tasks: SystemWorkTask[] = [];
+    const tasks: ListedWorkTask[] = [];
     const claimsUnread = new Map<string, SystemWorkSnapshot["unread"][number]>();
-    for (const { registration, observed } of readings) {
+    for (const { registration: { place, ...registration }, observed } of readings) {
       const { instance } = registration;
       try {
-        const own: SystemWorkTask[] = [];
-        for (const task of observed.tasks) own.push(await this.#systemTask(registration, task));
+        const own: ListedWorkTask[] = [];
+        for (const task of observed.tasks) own.push({ ...await this.#systemTask(registration, task), place });
         tasks.push(...own);
       } catch (error: unknown) {
         if (!(error instanceof DiagnosedFailure)) throw error;
@@ -325,11 +330,11 @@ export class WorkService {
     };
   }
 
-  /** With `search` the tasks that it finds among all of the `list` that the actor may see. */
-  async listTasks(search?: EntrySearch, list?: WorkTaskList): Promise<WorkTaskSnapshot> {
+  /** One page of a list, with a search among all of its tasks that the actor may see. */
+  async listTasks(question: WorkTaskQuestion = {}): Promise<WorkTaskSnapshot> {
     // Before anything is read for somebody who may not have it.
-    if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
-    return await findWorkTasks(await this.observeSystemTasks(), this.#options, this.#options.limits.maxTasks, search, list);
+    if (question.list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
+    return await findWorkTasks(await this.observeSystemTasks(), this.#options, this.#options.limits, question);
   }
 
   /**

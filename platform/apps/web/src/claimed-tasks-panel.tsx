@@ -9,11 +9,13 @@ import type { ClaimedTask } from "./claimed-task-texts.ts";
 import { candidateGroupText } from "./work-task-row.ts";
 import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
-import { claimedSearchResult } from "./list-search.ts";
+import { EmptyPage, isPart, ListPages, ShownOfAll } from "./list-pages.tsx";
+import { claimedSearchResult } from "./operations-search.ts";
 import { answerOf } from "./kept-reading.ts";
 import { TaskInstance } from "./listed-step.tsx";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
-import { AgedReadings, awaitsReadings, LostRecords, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, awaitsReadings, LostRecords, NotReadAgain, OldReading, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { useFocusOnPage } from "./use-focus-on-page.ts";
 import { WhyMissing } from "./why-missing.ts";
 import { workTaskRowId } from "./work-task-row.ts";
 import type { WorkApiClient } from "./work-tasks-api.ts";
@@ -24,21 +26,25 @@ export type ClaimedTasksPanelProps = Readonly<{
   createActionId?: () => string;
   find: string | undefined;
   onFind: (find: string | undefined) => void;
+  /** The place after which the page begins that is shown, `undefined` for the first one. */
+  after: string | undefined;
+  onPage: (after: string | undefined) => void;
 }>;
 
-/** Of the list and of every search in it. */
+/** Of the list, its pages and every search in it. */
 const claimedTasksKey = ["work", "claimed-tasks"] as const;
 
 /** Who holds which task, for the operators, who free one whose holder is ill or has left. Nobody else gets the list, nor keeps it from before. */
-export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypto.randomUUID(), find, onFind }: ClaimedTasksPanelProps) {
+export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypto.randomUUID(), find, onFind, after, onPage }: ClaimedTasksPanelProps) {
   const queryClient = useQueryClient();
   const [asked, setAsked] = useState<ClaimedTask | null>(null);
   const told = useRef<HTMLParagraphElement>(null);
+  const heading = useFocusOnPage(after);
   /** The action that frees each claim. A second try after a lost answer is the same one, or the platform would refuse what the first has done. */
   const actionIds = useRef(new Map<string, string>());
   const tasks = useQuery({
-    queryKey: [...claimedTasksKey, find ?? null],
-    queryFn: async () => await answerOf(() => api.listClaimedTasks(find)),
+    queryKey: [...claimedTasksKey, find ?? null, ...(after === undefined ? [] : [after])],
+    queryFn: async () => await answerOf(() => api.listClaimedTasks(find, after)),
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -73,16 +79,17 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
     setAsked(null);
     queryClient.removeQueries({ queryKey: claimedTasksKey, type: "inactive" });
   }, [isRefused, queryClient]);
+  const isLaterPage = after !== undefined;
   const rows = list === undefined ? [] : claimedTasksOf(list);
   const result = find === undefined || list === undefined ? null : claimedSearchResult(find, list);
   const question = asked === null ? null : freeQuestion(asked);
   const failure = refusal ?? tasks.error;
   const notFreed = free.isError ? notFreedText(free.variables, free.error) : null;
-  const isWhole = list?.unread === undefined && list?.unrecordedInstances === undefined && list?.lostRecords === undefined;
+  const isWhole = list?.unread === undefined && list?.unrecordedInstances === undefined && list?.lostRecords === undefined && list?.lostRecordsNotCounted === undefined && !isPart(list, isLaterPage);
   return (
     <section className={styles.panel} data-ui="claimed-tasks" aria-labelledby="claimed-tasks-heading">
       <div className={styles.heading}>
-        <h2 id="claimed-tasks-heading">Claimed tasks</h2>
+        <h2 id="claimed-tasks-heading" ref={heading} tabIndex={-1}>Claimed tasks</h2>
         <Button everyPress variant={ButtonVariant.Secondary} isPending={tasks.isFetching} onPress={readNow}>Refresh claimed tasks</Button>
       </div>
       {isRefused ? null : (
@@ -93,7 +100,7 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
             help="Enter words from the name of the holder, the task, its process, instance ID, group or business key. A part of a word is enough, and all words must match."
             find={find}
             onFind={(next) => {
-              if (next === find) readNow();
+              if (next === find && !isLaterPage) readNow();
               else onFind(next);
             }}
           />
@@ -109,12 +116,12 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
       <OldReading sinceMs={isReadingOld && !isTold ? tasks.dataUpdatedAt : null} />
       <NotReadAgain sinceMs={isTold ? tasks.dataUpdatedAt : null} />
       <AgedReadings aged={list?.aged} oldSinceEpochMs={isTold || isReadingOld ? null : oldSinceEpochMs} />
-      <OmittedEntries entries={[{ name: find === undefined ? "claimed tasks" : "matching tasks", shown: list?.tasks.length, omitted: list?.omittedTasks }]}>
+      <ShownOfAll name={find === undefined ? "claimed tasks" : "matching tasks"} list={list} isLaterPage={isLaterPage}>
         They stand in the order of their holders' names. {find === undefined ? "The search above finds the others too." : "Add a word to see fewer."}
-      </OmittedEntries>
+      </ShownOfAll>
       {list?.unread === undefined ? null : <UnreadInstances unread={list.unread} entries="Tasks" />}
       {list?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
-      <LostRecords count={list?.lostRecords} entries="tasks may be missing here">The Incidents page tells what can be done.</LostRecords>
+      <LostRecords count={list?.lostRecords} isNotCounted={list?.lostRecordsNotCounted === true} entries="tasks may be missing here">The Incidents page tells what can be done.</LostRecords>
       {find === undefined && list !== undefined && rows.length === 0 && isWhole
         ? <p>{list.aged === undefined && oldSinceEpochMs === null ? "Nobody has claimed a task." : "No task was claimed then."}</p>
         : null}
@@ -127,6 +134,8 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
           responsiveMode={DataTableResponsiveMode.Cards}
         />
       )}
+      <EmptyPage list={list} isLaterPage={isLaterPage} />
+      {isRefused ? null : <ListPages nextPage={list?.nextPage} isLaterPage={isLaterPage} onPage={onPage} />}
       <ConfirmationDialog
         cancelLabel="Keep the claim"
         confirmLabel="Free task"

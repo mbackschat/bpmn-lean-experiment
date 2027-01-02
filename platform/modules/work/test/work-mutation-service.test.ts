@@ -820,7 +820,7 @@ async function createHarness(options: HarnessOptions = {}) {
       authorization: new TaskAuthorizationPolicy("operators"),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-      limits: { maxProcesses: 10, maxTasks: 10 },
+      limits: { maxProcesses: 10, shownTasks: 10, countedTasks: 1_000 },
       reportUnread: (failure) => assert.fail(failure),
     });
     const details = new WorkTaskDetailService({ work, gateway });

@@ -6,15 +6,13 @@ import type {
 import type { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-reader.js";
 import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
-import type { EntrySearch } from "./instance-business-keys.js";
+import { WorkTaskList } from "./task-order.js";
 import type { WorkTaskCandidate } from "./work-service.js";
 import { WorkTaskNotFoundError, WorkTaskNotRecordedYetError } from "./work-service.js";
-import { findWorkTasks, requireClaimOverseer, WorkTaskList } from "./work-task-projection.js";
-import type { WorkTaskPolicies } from "./work-task-projection.js";
+import { findWorkTasks, requireClaimOverseer } from "./work-task-projection.js";
+import type { WorkTaskPageSize, WorkTaskPolicies, WorkTaskQuestion } from "./work-task-projection.js";
 
-export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
-  /** How many tasks the list shows; the rest are counted. */
-  shownTasks: number;
+export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & WorkTaskPageSize & Readonly<{
   reader: Pick<PostgresqlWorkSnapshotReader, "read">;
   lookup: Pick<PostgresqlWorkTaskLookup, "find">;
   registrations: Pick<PostgresqlWorkRepository, "getProcessRegistration" | "getClaim">;
@@ -32,13 +30,13 @@ export class PostgresqlWorkSnapshotService {
     this.#options = options;
   }
 
-  /** With `search` the tasks that it finds among all of the `list` that the actor may see. */
-  async listTasks(search?: EntrySearch, list?: WorkTaskList): Promise<ProjectionRead<WorkTaskSnapshot>> {
+  /** One page of a list, with a search among all of its tasks that the actor may see. */
+  async listTasks(question: WorkTaskQuestion = {}): Promise<ProjectionRead<WorkTaskSnapshot>> {
     // Before anything is read for somebody who may not have it.
-    if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
+    if (question.list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
     const read = await this.#options.reader.read();
     return {
-      value: await findWorkTasks(read.value, this.#options, this.#options.shownTasks, search, list),
+      value: await findWorkTasks(read.value, this.#options, this.#options, question),
       freshness: read.freshness === null ? null : { ...read.freshness },
     };
   }

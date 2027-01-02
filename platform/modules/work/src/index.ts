@@ -29,9 +29,9 @@ export {
 export type {
   PostgresqlWorkSnapshotServiceOptions,
 } from "./postgresql-work-snapshot-service.js";
-export { ClaimsForbiddenError, WorkTaskList } from "./work-task-projection.js";
-export { TaskPart } from "./postgresql-open-task-pages.js";
-export type { TaskPlace } from "./postgresql-open-task-pages.js";
+export { ClaimsForbiddenError } from "./work-task-projection.js";
+export { boundedKey, decodeTaskPlace, encodeTaskPlace, standsBackAfter, TaskPart, WorkTaskList } from "./task-order.js";
+export type { TaskPlace } from "./task-order.js";
 export { PostgresqlWorkTaskList } from "./postgresql-work-task-list.js";
 export type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "./postgresql-work-task-list.js";
 export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
@@ -46,6 +46,7 @@ export {
 export type {
   ActorVisibleSystemWorkTask,
   ExactCurrentActorVisibleWorkTask,
+  ListedWorkTask,
   SystemWorkTask,
   WorkExactTaskDetailReader,
   WorkStructuredTaskReader,
@@ -108,9 +109,10 @@ export {
 } from "./work-audit-service.js";
 export { markWorkDeleted, settleWorkRecords, workObstacles } from "./postgresql-deletion-decision.js";
 export type { InstanceToDelete } from "./postgresql-deletion-decision.js";
-export { openTaskRows, readShownTask, shownTaskForm, standsBackAfter, UnusableText } from "./stored-open-task.js";
+export { openTaskRows, readShownTask, shownTaskForm, UnusableText } from "./stored-open-task.js";
 export type { OpenTaskRow, ShownTask } from "./stored-open-task.js";
 export { InstanceBusinessKeys } from "./instance-business-keys.js";
 export type { BusinessKeyReader, EntrySearch } from "./instance-business-keys.js";
 export { TaskBusinessKeys } from "./task-business-keys.js";
 export { WorkHttpRoutes } from "./work-http-routes.js";
+export type { WorkTaskPageRequest } from "./work-http-routes.js";

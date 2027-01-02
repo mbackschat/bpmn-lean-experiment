@@ -437,6 +437,7 @@ function composeSharedPlatformServer(
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     }),
     shownTasks: config.maxWorkTasks,
+    countedTasks: currentListSizes.countedTasks,
     lookup: new PostgresqlWorkTaskLookup(database),
     registrations: workRepository,
     callersOf: instanceCallersOf,
@@ -764,13 +765,13 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   });
   const workRoutes = new WorkHttpRoutes({
     tasks: {
-      listTasks: async (find) => {
-        const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find));
-        return { value: await taskKeys.addTo(value, find), freshness };
+      listTasks: async (page) => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks(taskKeys.questionOf(page, WorkTaskList.Inbox));
+        return { value: await taskKeys.addTo(value, page.find), freshness };
       },
-      listClaimedTasks: async (find) => {
-        const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find), WorkTaskList.Claimed);
-        return { value: await taskKeys.addTo(value, find, true), freshness };
+      listClaimedTasks: async (page) => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks(taskKeys.questionOf(page, WorkTaskList.Claimed));
+        return { value: await taskKeys.addTo(value, page.find, true), freshness };
       },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>

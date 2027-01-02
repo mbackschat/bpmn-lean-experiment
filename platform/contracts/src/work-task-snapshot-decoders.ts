@@ -11,6 +11,7 @@ import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodeListEntry } from "./later-action-mark.js";
 import { decodeEntryBusinessKeys } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
+import { decodeListPlace } from "./find-query.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedTasks } from "./unsupported-entries.js";
@@ -86,7 +87,8 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   requireObject(value, "Work task snapshot");
   const hasAged = Object.hasOwn(value, "aged");
   const tellsAsked = Object.hasOwn(value, "everyInstanceAskedSinceEpochMs");
-  const omits = Object.hasOwn(value, "omittedTasks");
+  const isPart = Object.hasOwn(value, "allTasks");
+  const hasNext = Object.hasOwn(value, "nextPage");
   const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
   const hasUnread = Object.hasOwn(value, "unread");
   const lostRecords = Object.hasOwn(value, "lostRecords");
@@ -95,11 +97,13 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   const lacksKeys = Object.hasOwn(value, "unsearchedBusinessKeys");
   requireExactKeys(value, "Work task snapshot", [
     ...(hasAged ? ["aged"] : []),
+    ...(isPart ? ["allTasks"] : []),
     ...(tellsAsked ? ["everyInstanceAskedSinceEpochMs"] : []),
     ...(lostRecords ? ["lostRecords"] : []),
     // Either there is a number or there is none yet.
     ...(notCounted && !lostRecords ? ["lostRecordsNotCounted"] : []),
-    ...(omits ? ["omittedTasks"] : []),
+    // A page that another one follows is not the whole list.
+    ...(hasNext && isPart ? ["nextPage"] : []),
     "tasks",
     ...(hasUnread ? ["unread"] : []),
     ...(lacksUnrecorded ? ["unrecordedInstances"] : []),
@@ -121,7 +125,8 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   if (new Set(identities).size !== tasks.length) throw new UndecodableValueError("Work task snapshot.tasks must hold each task once");
   return {
     tasks,
-    ...(omits ? { omittedTasks: requirePositiveSafeInteger(readOwn(value, "omittedTasks"), "Work task snapshot.omittedTasks") } : {}),
+    ...(isPart ? { allTasks: decodeAllTasks(readOwn(value, "allTasks"), "Work task snapshot.allTasks") } : {}),
+    ...(hasNext ? { nextPage: decodeListPlace(readOwn(value, "nextPage")) } : {}),
     ...(lostRecords ? { lostRecords: requirePositiveSafeInteger(readOwn(value, "lostRecords"), "Work task snapshot.lostRecords") } : {}),
     ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "Work task snapshot.aged") } : {}),
     ...(tellsAsked
@@ -137,6 +142,14 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     ...(lacksUnrecorded ? { unrecordedInstances: true } : {}),
     ...(lacksKeys ? { unsearchedBusinessKeys: true } : {}),
   };
+}
+
+function decodeAllTasks(value: unknown, label: string): NonNullable<WorkTaskSnapshot["allTasks"]> {
+  requireObject(value, label);
+  const isMore = Object.hasOwn(value, "isMore");
+  requireExactKeys(value, label, ["counted", ...(isMore ? ["isMore"] : [])]);
+  if (isMore && readOwn(value, "isMore") !== true) throw new UndecodableValueError(`${label}.isMore must be true where it is present`);
+  return { counted: requireNonnegativeSafeInteger(readOwn(value, "counted"), `${label}.counted`), ...(isMore ? { isMore: true } : {}) };
 }
 
 export function decodePublicWorkTaskId(

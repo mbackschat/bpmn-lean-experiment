@@ -84,8 +84,8 @@ export class WorkApiClient {
     this.#fetch = fetcher ?? browserFetch;
   }
 
-  async listTasks(find?: string): Promise<Aging<WorkTaskSnapshot>> {
-    return await this.#get(workTasksPath(find), (value, headers, cameAt) => withAge(decodeWorkTaskSnapshot(value), headers, cameAt), "Work task snapshot");
+  async listTasks(find?: string, after?: string): Promise<Aging<WorkTaskSnapshot>> {
+    return await this.#get(workTasksPath(find, after), (value, headers, cameAt) => withAge(decodeWorkTaskSnapshot(value), headers, cameAt), "Work task snapshot");
   }
 
   async getTask(taskId: PublicWorkTaskId): Promise<PublicTaskDetail> {
@@ -117,8 +117,8 @@ export class WorkApiClient {
     return await (await import("./work-task-calls.ts")).completeWorkTask(this.#way, actionId, request);
   }
 
-  async listClaimedTasks(find?: string): Promise<Aging<WorkTaskSnapshot>> {
-    return await (await import("./claimed-task-calls.ts")).readClaimedTasks(this.#way, find);
+  async listClaimedTasks(find?: string, after?: string): Promise<Aging<WorkTaskSnapshot>> {
+    return await (await import("./claimed-task-calls.ts")).readClaimedTasks(this.#way, find, after);
   }
 
   async freeTask(actionId: string, request: WorkFreeRequest): Promise<WorkReleaseResult> {

@@ -1,4 +1,4 @@
-import { UnreadCause } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, PublicAgedReadings } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -11,7 +11,7 @@ import { isReadSql, latestTimeSql, nowSql } from "./reading-clock.js";
 export type ListTables = Readonly<{ registrations: string; part: string }>;
 
 /** So many instances are counted of one cause. A number above it only says that there are more, and not how many. */
-export const countedInstances = 1_000;
+export const { countedInstances } = currentListSizes;
 
 /** An open instance that the list lacks for a failure, with the row of its registration. */
 export type FailedInstance = Readonly<{ cause: UnreadCause; sinceEpochMs: number; registration: PostgresqlRow }>;

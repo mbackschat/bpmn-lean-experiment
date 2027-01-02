@@ -163,7 +163,7 @@ export function readPlatformServerConfig(
     maxWorkTasks: readPositiveSafeInteger(
       environment,
       "PLATFORM_MAX_WORK_TASKS",
-      currentListSizes.shownEntries,
+      currentListSizes.shownTasks,
     ),
     timerStartDefault: requireTimerStartDefault(environment.PLATFORM_TIMER_START_DEFAULT ?? TimerStartWish.Active, "PLATFORM_TIMER_START_DEFAULT"),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.

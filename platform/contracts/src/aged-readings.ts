@@ -5,6 +5,7 @@ import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject
  * over by now, and a newer one is missing. Present exactly when `processInstances` of the open ones were read longer ago.
  */
 export type PublicAgedReadings = Readonly<{
+  /** A number above `currentListSizes.countedInstances` says only that there are more, and not how many. */
   processInstances: number;
   /** All open instances the list covers, the ones it could not read among them. */
   ofProcessInstances: number;
