@@ -39,6 +39,16 @@ export interface PartLimits {
   readonly brakeMs?: number;
   /** A new Run at so many Events of the part's own, 0 or absent where it waits until Temporal suggests it. */
   readonly runEvents?: number;
+  /** Rule 3, second wording: the next Run says the words that nobody may have heard, instead of this one waiting until all are stored. */
+  readonly carries?: boolean;
+}
+
+/** What a Run still has to send as it ends, in the order of each line. */
+export interface Owed {
+  /** Words that an entry is stored, those included that were under way: each says the same however often it comes. */
+  readonly words: readonly (readonly [to: string, ids: readonly number[]])[];
+  /** What a signpost has not passed on yet. None of it was ever sent, since an entry that came again behind its removal would stay. */
+  readonly passes: readonly (readonly [to: string, messages: readonly EntriesMessage[]])[];
 }
 
 /** Where a signpost points: an entry whose bit number `bit` is 0 went to the first child, one with 1 to the second. */
@@ -55,6 +65,7 @@ export interface PartArgs {
   readonly cleared: number;
   /** What the Run before had counted for rule 19, or a busy part that changes its Run more than once a minute would never divide. */
   readonly counted?: { readonly since: number; readonly count: number };
+  readonly owed?: Owed;
 }
 
 /** What excludes an entry. `key` is absent where the command names none. */

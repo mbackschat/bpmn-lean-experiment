@@ -5,10 +5,10 @@ import { test } from "node:test";
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 
 import type { HostConfig, HostSnapshot } from "../../src/host-contract.ts";
-import type { CommandOutcome, Found, HeldEntry, Look } from "../../src/intake.ts";
+import type { CommandOutcome, EntriesMessage, Found, HeldEntry, Look, PartArgs, PartLimits } from "../../src/intake.ts";
 import type { EffectResult, JsonValue } from "../../src/port.ts";
 import { queryClient } from "../fixtures/query-service.ts";
-import { TemporalStandIn, inOrder, type Scheduler } from "../temporal-stand-in.ts";
+import { TemporalStandIn, allHandlersFinished, condition, defineSignal, getExternalWorkflowHandle, inOrder, setHandler, type Scheduler } from "../temporal-stand-in.ts";
 import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, suffixesOf, waiter, type Kind } from "./throughput-model.ts";
 
 Object.assign(process.env, { INTAKE_MOST: "6", INTAKE_REST: "4", INTAKE_PER_SECOND: "1000" });
@@ -30,12 +30,12 @@ const shuffled = (seed: number): Scheduler => {
 };
 
 /** A population of its own name, since a Worker process remembers the way to its parts. */
-function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder, isCured = false, sharesAsks = false) {
+function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder, isCured = false, sharesAsks = false, { limits, signalsOfARun }: { readonly limits?: PartLimits; readonly signalsOfARun?: number } = {}) {
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort), runIntakePart: workflows.runIntakePart, runIntakeKey: workflows.runIntakeKey, runIntakeCommand: workflows.runIntakeCommand },
     activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async () => ({ kind: "success", outputs: [] }) as unknown as EffectResult }),
-      ...createIntakeActivities(undefined, sharesAsks), ...createIntakeLocalActivities() } as never,
-    scheduler,
+      ...createIntakeActivities(undefined, sharesAsks, limits), ...createIntakeLocalActivities() } as never,
+    scheduler, ...signalsOfARun === undefined ? {} : { signalsOfARun },
   });
   const client = temporal.client();
   const processes = new ProcessClient(client, "q");
@@ -107,10 +107,10 @@ for (const [kind, isCured] of [["message", false], ["message", true], ["plain", 
   });
 }
 
-for (const [isCured, sharesAsks] of [[false, false], [true, false], [true, true]] as const) for (const seed of [0, 1, 2, 3, 4, 5]) {
-  test(`a part that holds too many divides, and each Message still finds its one instance, ${isCured ? "looks together, " : ""}${sharesAsks ? "questions together, " : ""}order ${String(seed)}`, async () => {
-    const population = `crowd-${String(isCured)}-${String(sharesAsks)}-${String(seed)}`;
-    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed), isCured, sharesAsks);
+for (const [isCured, sharesAsks, carries] of [[false, false, false], [true, false, false], [true, true, false], [true, true, true]] as const) for (const seed of [0, 1, 2, 3, 4, 5]) {
+  test(`a part that holds too many divides, and each Message still finds its one instance, ${isCured ? "looks together, " : ""}${sharesAsks ? "questions together, " : ""}${carries ? "over many Runs that carry their words, " : ""}order ${String(seed)}`, async () => {
+    const population = `crowd-${String(isCured)}-${String(sharesAsks)}-${String(carries)}-${String(seed)}`;
+    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed), isCured, sharesAsks, carries ? { limits: { most: 6, rest: 4, perSecond: 1_000, runEvents: 12, carries } } : {});
     const ids = Array.from({ length: 16 }, (_, at) => `I${String(at)}`);
     const starts = ids.slice(0, 10).map((id) => all.start(id));
     // Some Messages are on their way while the part divides.
@@ -120,6 +120,7 @@ for (const [isCured, sharesAsks] of [[false, false], [true, false], [true, true]
     await all.quiet();
     assert.ok(starts.every(({ answer }) => answer?.outcome === "committed"));
     assert.notEqual(all.standing(partId(population, paid)).children, null, "it divided");
+    if (carries) assert.ok((all.temporal.executions.get(partId(population, paid)) ?? []).length >= 3, "it changed its Run");
     await all.until(() => early.every(({ answer }) => answer !== null));
     const reached = new Set(ids.slice(0, 5).filter((_, at) => early[at]!.answer?.kind === "committed"));
     for (const { answer } of early) assert.ok(["committed", "noMatch"].includes(answer?.kind ?? ""), JSON.stringify(answer));
@@ -131,6 +132,28 @@ for (const [isCured, sharesAsks] of [[false, false], [true, false], [true, true]
     all.fine();
   });
 }
+
+test("a Workflow that waits for its handlers ends only after the Signal that one of them sends is stored", async () => {
+  const [ask, answer] = [defineSignal("ask"), defineSignal("answer")];
+  const temporal = new TemporalStandIn({ activities: {} as never, scheduler: inOrder, workflows: {
+    asked: async () => {
+      let isAsked = false;
+      setHandler(ask, async () => { isAsked = true; await getExternalWorkflowHandle("asking").signal(answer); });
+      await condition(() => isAsked);
+      await condition(allHandlersFinished);
+    },
+    asking: async () => {
+      let isAnswered = false;
+      setHandler(answer, () => { isAnswered = true; });
+      await getExternalWorkflowHandle("asked").signal(ask);
+      await condition(() => isAnswered);
+    },
+  } });
+  const started = ["asked", "asking"].map((name) => temporal.as("a client", async () => temporal.client().workflow.start(name, { workflowId: name, taskQueue: "q", args: [] })));
+  await temporal.settle(undefined, { patient: false, limit: 1_000 });
+  await Promise.all(started);
+  assert.deepEqual(["asked", "asking"].map((name) => temporal.run(name)?.status), ["COMPLETED", "COMPLETED"]);
+});
 
 test("a look goes only into a question that is sent after it began, and hears the answer to its own", async () => {
   const sent: { readonly names: readonly string[]; readonly answer: (told: null) => void }[] = [];
@@ -216,4 +239,169 @@ test("a part begins a new Run at the number of Events that is set, and its count
   assert.ok(runs.length >= 3, `it changed its Run: ${JSON.stringify(runs.map(({ status, info }) => [status, info.historyLength]))}`);
   assert.equal(all.standing(id).entries, 40);
   all.fine();
+});
+
+/** What a client tells comes at once, and what a Workflow sends is stored only when nothing else is left: words are always under way. */
+const wordsLast: Scheduler = { ...inOrder, pick: (open) => {
+  const rank = ({ actor, timer }: (typeof open)[number]): number => timer ? 3 : actor.startsWith("Signals of ") ? 2 : actor.startsWith("task ") ? 0 : 1;
+  const least = Math.min(...open.map(rank));
+  return open.findIndex((move) => rank(move) === least);
+} };
+/** A part over the stand-in, and everything that it tells to others, in the order in which Temporal stored it. */
+function partAlone(name: string, scheduler: Scheduler, given: Partial<PartArgs>, signalsOfARun?: number) {
+  const heard: { readonly to: string; readonly ids: readonly number[] }[] = [];
+  const passed: { readonly to: string; readonly message: EntriesMessage }[] = [];
+  const listener = (to: string) => async (): Promise<void> => {
+    setHandler(defineSignal<[readonly number[]]>("intakeStored"), (ids) => { heard.push({ to, ids: ids as readonly number[] }); });
+    setHandler(defineSignal<[EntriesMessage]>("intakeEntries"), (message) => { passed.push({ to, message: message as EntriesMessage }); });
+    await condition(() => false);
+  };
+  const others = ["I0", "I1", "I2", "I3", "I4", "left", "right"];
+  const temporal = new TemporalStandIn({ workflows: { runIntakePart: workflows.runIntakePart as never, ...Object.fromEntries(others.map((id) => [`listens as ${id}`, listener(id)])) }, activities: createIntakeActivities(undefined, false, given.limits) as never, scheduler, ...signalsOfARun === undefined ? {} : { signalsOfARun } });
+  const sent: Promise<unknown>[] = [];
+  const begin = (type: string, id: string, args: readonly unknown[]): void => {
+    sent.push(temporal.as("a client", async () => temporal.client().workflow.start(type, { workflowId: id, taskQueue: "q", args: args as never })));
+  };
+  const args: PartArgs = { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 30 }, bit: -1, entries: [], children: null, nextId: 0, cleared: 0, ...given };
+  return {
+    temporal, heard, passed,
+    begin: async (): Promise<void> => { for (const id of others) begin(`listens as ${id}`, id, []); begin("runIntakePart", name, [args]); await temporal.settle(undefined, { patient: false, limit: 5_000 }); },
+    tell: (message: EntriesMessage): void => { sent.push(temporal.as("a client", async () => temporal.client().workflow.getHandle(name).signal("intakeEntries", message))); },
+    settled: async (): Promise<void> => { await temporal.settle(undefined, { patient: false, limit: 20_000 }); await Promise.all(sent); },
+    runs: () => (temporal.executions.get(name) ?? []).map(({ info }) => info.historyLength),
+    standing: () => temporal.peek(name, "intakeStanding") as { readonly entries: number; readonly isBusy: boolean },
+    fine: (): void => { for (const [id, runs] of temporal.executions) for (const run of runs) assert.equal(run.taskFailure, null, `no Workflow Task of ${id} fails`); },
+  };
+}
+const held = (at: number): HeldEntry => ({ instance: `I${String(at % 5)}`, revision: at + 1, wait: `Waits ${String(at)} `, name: paid, key: null, vars: null });
+const putOf = (at: number): EntriesMessage => ({ from: `I${String(at % 5)}`, puts: [{ id: at, entry: held(at) }], removals: [] });
+
+test("a part whose words are always under way still ends its Run at the line, and says again what nobody may have heard", async () => {
+  const part = partAlone("carries", wordsLast, { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 30, carries: true } });
+  await part.begin();
+  for (let at = 0; at < 60; at += 1) part.tell(putOf(at));
+  await part.settled();
+  const ended = part.runs().slice(0, -1);
+  assert.ok(ended.length >= 3, `it changed its Run: ${JSON.stringify(part.runs())}`);
+  // Five receivers: a Run begins with at most five words, which count twice each and do not bring its end nearer.
+  assert.ok(Math.max(...ended) <= 30 + 2 * 5 + 10, `no Run grows far beyond its line: ${JSON.stringify(part.runs())}`);
+  for (let at = 0; at < 60; at += 1) assert.ok(part.heard.some(({ to, ids }) => to === `I${String(at % 5)}` && ids.includes(at)), `the word for ${String(at)}`);
+  for (const { ids } of part.heard) assert.equal(new Set(ids).size, ids.length, "no word stands twice in one Signal");
+  assert.deepEqual([part.standing().entries, part.standing().isBusy], [60, false]);
+  part.fine();
+});
+
+test("a Run that begins with more words than its line allows Events comes to its end all the same", async () => {
+  const words = Array.from({ length: 5 }, (_, at) => [`I${String(at)}`, Array.from({ length: 300 }, (_id, id) => 10_000 + id)] as const);
+  const part = partAlone("full", wordsLast, { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 6, carries: true }, owed: { words, passes: [] } });
+  await part.begin();
+  for (let at = 0; at < 20; at += 1) { part.tell(putOf(at)); if (at % 4 === 3) await part.settled(); }
+  await part.settled();
+  for (const [to, ids] of words) assert.deepEqual([...new Set(part.heard.filter((each) => each.to === to).flatMap((each) => each.ids.filter((id) => id >= 10_000)))].sort((left, right) => left - right), ids, to);
+  // A Run ends only as a Signal comes, so that none ends for the sake of the words it began with.
+  assert.ok(part.runs().length <= 20 + 1, JSON.stringify(part.runs()));
+  part.fine();
+});
+
+for (const seed of [1, 2, 3, 4, 5, 6]) {
+  test(`a signpost passes each entry on once and in order over its changes of Run, order ${String(seed)}`, async () => {
+    const part = partAlone("signpost", shuffled(seed), { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 30, carries: true }, children: { bit: 32, ids: ["left", "right"] } });
+    await part.begin();
+    const told: EntriesMessage[] = Array.from({ length: 60 }, (_, at) => at % 2 === 0 ? putOf(at) : { from: `I${String((at - 1) % 5)}`, puts: [], removals: [{ ...held(at - 1), revision: 1_000 + at }] });
+    for (const message of told) { part.tell(message); if (seed % 2 === 0) await part.settled(); }
+    await part.settled();
+    assert.ok(part.runs().length >= 2, `it changed its Run: ${JSON.stringify(part.runs())}`);
+    for (let at = 0; at < 60; at += 2) {
+      const its = part.passed.flatMap(({ message }) => [...message.puts.filter(({ entry }) => entry.wait === held(at).wait).map(() => "put"), ...message.removals.filter(({ wait }) => wait === held(at).wait).map(() => "removal")]);
+      assert.deepEqual([...its].sort(), ["put", "removal"], `entry ${String(at)}: ${JSON.stringify(its)}`);
+    }
+    if (seed % 2 === 0) for (let at = 0; at < 60; at += 2) {
+      const order = part.passed.findIndex(({ message }) => message.puts.some(({ entry }) => entry.wait === held(at).wait));
+      assert.ok(order <= part.passed.findIndex(({ message }) => message.removals.some(({ wait }) => wait === held(at).wait)), `the put of ${String(at)} goes first`);
+    }
+    part.fine();
+  });
+}
+
+test("a part divides although entries come without end, and each is said to be stored by who holds it", async () => {
+  // Three other things happen for each that a client does, so that there is no moment without a word under way while entries come.
+  let turn = 0;
+  const steady: Scheduler = { ...inOrder, pick: (open) => {
+    turn += 1;
+    const rank = ({ actor, timer }: (typeof open)[number]): number => timer ? 3 : actor.startsWith("task ") ? 0 : (actor === "a client") === (turn % 4 === 1) ? 1 : 2;
+    const least = Math.min(...open.map(rank));
+    return open.findIndex((move) => rank(move) === least);
+  } };
+  const part = partAlone("steady", steady, { limits: { most: 20, rest: 10, perSecond: 1_000, runEvents: 60, carries: true } });
+  await part.begin();
+  // Each with a key of its own, by which the part can divide.
+  for (let at = 0; at < 150; at += 1) part.tell({ ...putOf(at), puts: [{ id: at, entry: { ...held(at), key: String(at) } }] });
+  const children = (): readonly string[] => (part.temporal.peek("steady", "intakeStanding") as { readonly children: { readonly ids: readonly string[] } | null } | undefined)?.children?.ids ?? [];
+  await part.temporal.settle(() => children().length > 0, { patient: false, limit: 20_000 });
+  const taken = (part.temporal.executions.get("steady") ?? []).reduce((sum, { signaled }) => sum + signaled.filter(({ name }) => name === "intakeEntries").length, 0);
+  assert.ok(children().length > 0 && taken < 120, `it divided after ${String(taken)} of 150 entries`);
+  await part.settled();
+  for (let at = 0; at < 150; at += 1) assert.ok(part.heard.some(({ to, ids }) => to === `I${String(at % 5)}` && ids.includes(at)), `the word for ${String(at)}`);
+  const below = (id: string): number => { const { entries, children: its } = part.temporal.peek(id, "intakeStanding") as { readonly entries: number; readonly children: { readonly ids: readonly string[] } | null }; return its === null ? entries : its.ids.reduce((sum, each) => sum + below(each), 0); };
+  assert.equal(below("steady"), 150);
+  part.fine();
+});
+
+test("a word to a receiver whose Run takes no Signal more is said again and never dropped", async () => {
+  const part = partAlone("no room", inOrder, { limits: { most: 700, rest: 500, perSecond: 1_000, runEvents: 30, carries: true } }, 12);
+  await part.begin();
+  // Each of the five hears at most twelve Signals; what goes together counts once.
+  for (let at = 0; at < 10; at += 1) { part.tell(putOf(at)); await part.settled(); }
+  const full = part.temporal.run("I0")!;
+  while (full.signaled.length < 12) part.temporal.signal(full, "intakeStored", [[-1]]);
+  part.tell(putOf(10));
+  await part.settled();
+  assert.ok(!part.heard.some(({ ids }) => ids.includes(10)));
+  assert.equal(part.standing().isBusy, true, "it knows that the word is owed");
+  full.signaled.length = 0;
+  await part.temporal.settle(() => part.heard.some(({ ids }) => ids.includes(10)), { patient: true, limit: 1_000 });
+  assert.ok(part.heard.some(({ ids }) => ids.includes(10)), "once there is room it is said");
+  part.fine();
+});
+
+test("a Message to an instance without room is refused and never told that the instance has ended", async () => {
+  const population = "no-room";
+  const all = world(population, await waiter(paid, "Crowd"), inOrder, true, true);
+  const begun = all.start("A");
+  await all.quiet();
+  assert.equal(begun.answer?.outcome, "committed");
+  const run = all.temporal.run("A")!;
+  while (run.signaled.length < 10_000) run.signaled.push({ name: "filled", args: [], heard: true });
+  const message = all.send(keyedPublicationOf("m", paid, keyOf("A")));
+  await all.until(() => message.answer !== null);
+  assert.deepEqual([message.answer?.kind, message.answer?.code], ["refused", "no-room"]);
+  run.signaled.length = 0;
+  const again = all.send(keyedPublicationOf("m-2", paid, keyOf("A")));
+  await all.until(() => again.answer !== null);
+  assert.equal(again.answer?.kind, "committed");
+  all.fine();
+});
+
+test("the Workflow of a key changes its Run in the middle of a turn, and the turn stays where it was", async () => {
+  const turns: string[] = [];
+  let mayEnd = false;
+  const temporal = new TemporalStandIn({ activities: createIntakeActivities() as never, scheduler: inOrder, workflows: {
+    runIntakeKey: workflows.runIntakeKey as never,
+    waits: async (...args: readonly unknown[]) => { setHandler(defineSignal("intakeTurn"), () => { turns.push(String(args[0])); }); await condition(() => mayEnd); },
+  } });
+  const sent: Promise<unknown>[] = [];
+  const say = (call: () => Promise<unknown>): void => { sent.push(temporal.as("a client", call)); };
+  for (const id of ["first", "second"]) say(async () => temporal.client().workflow.start("waits", { workflowId: id, taskQueue: "q", args: [id] }));
+  say(async () => temporal.client().workflow.start("runIntakeKey", { workflowId: "key", taskQueue: "q", args: [{ waiting: ["first", "second"] }] }));
+  await temporal.settle(undefined, { patient: false, limit: 1_000 });
+  temporal.run("key")!.info.historyLength = 4_096;
+  say(async () => temporal.client().workflow.getHandle("key").signal("intakeWant", "second"));
+  await temporal.settle(undefined, { patient: false, limit: 1_000 });
+  assert.equal(temporal.executions.get("key")?.length, 2);
+  assert.deepEqual(turns, ["first", "first"], "only the first one has the turn, and hears it again");
+  say(async () => temporal.client().workflow.getHandle("key").signal("intakeDone", "first"));
+  await temporal.settle(undefined, { patient: false, limit: 1_000 });
+  await Promise.all(sent);
+  assert.deepEqual(turns, ["first", "first", "second"]);
+  mayEnd = true;
 });
