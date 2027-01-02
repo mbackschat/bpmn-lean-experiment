@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { reservedNames } from "./sql-reserved-names.ts";
 import { sqlParts, textOrders } from "./sql-text-orders.ts";
 import { readWorktreeSource, readWorktreeSources } from "./worktree-source-read.ts";
 import test from "node:test";
@@ -393,6 +394,24 @@ test("no shipped statement sorts a number by its text", () => {
   const parts = sources.flatMap(({ source }) => [...sqlParts(source)].filter(([name]) => source.includes(`export const ${name} `)));
   assert.deepEqual(sources.flatMap(({ path, source }) => textOrders(path, source, new Map(parts.filter(([name]) => new RegExp(`import [^;]*\\b${name}\\b`, "u").test(source))))), [],
     "name the column with its table: ORDER BY sent.sent_at");
+});
+
+test("a reserved word of PostgreSQL is found wherever a statement uses it as a name", () => {
+  const faults = [
+    "SELECT both.at FROM (SELECT at FROM x) AS both", "SELECT 1 FROM unnest($1::text[]) AS some (id)", "WITH user AS (SELECT 1) SELECT 1", "WITH x AS (SELECT 1), end (id) AS MATERIALIZED (SELECT 1) SELECT 1",
+    "WITH x AS (SELECT 1), left AS NOT MATERIALIZED (SELECT 1) SELECT 1", "SELECT 1 FROM unnest($1::text[], $2::text[]) AS given (id, order)", "SELECT 1 FROM x AS\n  table",
+  ];
+  const right = [
+    "SELECT all_of_both.at FROM (SELECT at FROM x) AS all_of_both", "WITH RECURSIVE given (id, kind) AS MATERIALIZED (SELECT 1) SELECT 1 FROM given AS one", "SELECT CAST(x.id AS text) FROM x WHERE x.id = ANY ($1)",
+    "SELECT row_number() OVER own FROM x WINDOW own AS (PARTITION BY x.id)", "at bigint GENERATED ALWAYS AS (1) STORED", "both of them as all others",
+  ];
+  assert.deepEqual(faults.filter((each) => reservedNames("probe.ts", each).length !== 1), []);
+  assert.deepEqual(right.flatMap((each) => reservedNames("probe.ts", each)), []);
+});
+
+test("no shipped statement uses a reserved word of PostgreSQL as a name", () => {
+  const paths = [...shippedTypeScriptFiles(), ...worktreeFiles().filter((path) => /\/migrations\/[^/]+\.sql$/u.test(path))];
+  assert.deepEqual(paths.flatMap((path) => reservedNames(path, readFileSync(path, "utf8"))), [], "take another name");
 });
 
 test("hand-written source stays within the module-size ceiling", () => {

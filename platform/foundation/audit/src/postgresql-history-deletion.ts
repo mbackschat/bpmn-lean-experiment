@@ -23,7 +23,7 @@ function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
       SELECT given.process_instance_id, own.ordinal, own.size,
         row_number() OVER own_entries <= $2::bigint AND sum(own.size) OVER own_entries - own.size < $3::bigint AS goes
       FROM unnest($1::bytea[]) AS given (process_instance_id) CROSS JOIN LATERAL (
-        SELECT both.ordinal, sum(both.size)::bigint AS size FROM (${entriesOf(source)} UNION ALL ${entriesOf(sink)}) AS both GROUP BY both.ordinal
+        SELECT recorded.ordinal, sum(recorded.size)::bigint AS size FROM (${entriesOf(source)} UNION ALL ${entriesOf(sink)}) AS recorded GROUP BY recorded.ordinal
       ) AS own
       WINDOW own_entries AS (PARTITION BY given.process_instance_id ORDER BY own.ordinal)
     ), gone_from_source AS (
