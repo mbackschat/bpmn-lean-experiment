@@ -17,7 +17,9 @@ export const platformPostgresqlSuites: readonly PlatformPostgresqlSuite[] = Obje
   Object.freeze({ label: "recovery", packageName: "@bpmn-lean/platform-recovery-runtime" }),
   Object.freeze({ label: "migrate", packageName: "@bpmn-lean/platform-postgresql-migrate" }),
   Object.freeze({ label: "worker", packageName: "@bpmn-lean/platform-recovery-worker" }),
-  // The two shared lists and the readings of instances that they are made of.
+  // Which instances are to be read, and when.
+  Object.freeze({ label: "readings", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:readings:built" }),
+  // The two shared lists that are made of these readings.
   Object.freeze({ label: "lists", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:lists:built" }),
   Object.freeze({ label: "server", packageName: "@bpmn-lean/platform-server" }),
 ]);

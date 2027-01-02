@@ -5,11 +5,11 @@ import { after, before, beforeEach, test } from "node:test";
 import { HistoryDeletionService, OperatePostgresqlRecoveryFamily, PostgresqlHistoryDeletionRepository, PostgresqlHistoryDeletionStep, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { untilOneWaits } from "../../../../../foundation/postgresql-runtime/test/support/lock-waits.ts";
-import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { explain, planSettings, rowsSeen } from "../../support/statement-plans.ts";
-import type { PlanNode } from "../../support/statement-plans.ts";
+import { untilOneWaits } from "../../../../foundation/postgresql-runtime/test/support/lock-waits.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { explain, planSettings, rowsSeen } from "../support/statement-plans.ts";
+import type { PlanNode } from "../support/statement-plans.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const day = 86_400_000;
