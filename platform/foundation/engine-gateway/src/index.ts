@@ -269,7 +269,7 @@ export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpm
 
 export { engineCallersOf as instanceCallersOf, engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
 
-export { askForPerson } from "./asked-for-a-person.js";
+export { askForPerson, isUnanswered } from "./asked-for-a-person.js";
 
 export { EnginePopulationTrouble, needsOperator as notTakenNeedsOperator, populationTrouble } from "./diagnosed-population.js";
 

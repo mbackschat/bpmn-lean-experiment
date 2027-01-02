@@ -68,3 +68,20 @@ test("a question that was given up sends nothing any more, and one that nobody w
   // A second later than the person is told, so that the person's words come first and not those of a request that ran out of time.
   assert.deepEqual(limits, [until + 1_000, until - 30_000, until - 30_000, Infinity]);
 });
+
+test("the failing instances that Temporal does not tell are told as unanswered, and a fault of the program is told as it is", async () => {
+  const told = async (thrown: Error): Promise<unknown> => {
+    const processes: EngineHost["processes"] = { ...memory.host.processes, failing: async () => { throw thrown; } };
+    const gateway = createBpmnEngineGatewayRuntime({
+      ...limits, profileRelations, reportFailure: () => undefined, reportRefusedCompletion: () => undefined, servedRequirements: memory.host.served,
+      temporalAddress: "unused", temporalTls: null, temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,
+      engineHostRuntime: { ...memory, host: { ...memory.host, processes } },
+    });
+    return await gateway.processOperations.failingInstances().then(() => assert.fail("they were told"), (error: unknown) => error);
+  };
+  const [away, fault] = [Object.assign(new Error("away"), { code: 14, details: "", metadata: {} }), new TypeError("a fault")];
+  const unanswered = await told(away);
+  assert.ok(isEnded(unanswered));
+  assert.equal((unanswered as Error).cause, away);
+  assert.equal(await told(fault), fault);
+});

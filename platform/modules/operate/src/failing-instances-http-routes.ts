@@ -1,5 +1,7 @@
 import {
+  DiagnosedFailure,
   EngineStandCause,
+  FailureDiagnosis,
   PublicApiErrorCode,
   compareFailingInstances,
   compareStandingEngineParts,
@@ -68,6 +70,7 @@ type FailingInstancesHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
   engine: Readonly<{
+    /** Throws `EngineQuestionUnanswered` where Temporal does not tell them. */
     failingInstances(): Promise<FailingInstancesReading>;
     /** The version that the engine registered under a number, `null` where nobody can tell it. */
     deployedVersion(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; version: number }> | null>;
@@ -119,6 +122,7 @@ export class FailingInstancesHttpRoutes {
     try {
       reading = await this.#read();
     } catch (error: unknown) {
+      if (!(error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.EngineQuestionUnanswered)) return this.#internalFailure(request, error);
       this.#report(request, error);
       const response = errorResponse(503, PublicApiErrorCode.EngineUnanswered,
         "The engine does not tell at the moment which steps it fails to carry out, so nobody can say whether there are any. Nothing was changed. Try again in a moment.");

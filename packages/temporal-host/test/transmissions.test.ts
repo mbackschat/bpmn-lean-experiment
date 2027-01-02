@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { Connection } from "@temporalio/client";
 
-const { Transmissions, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
+const { Transmissions, gaveNoAnswer, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
 
 const { sendingBefore, sendingOnce } = await import(new URL("../dist/send-limit.js", import.meta.url).href) as typeof import("../src/send-limit.ts");
@@ -27,6 +27,24 @@ test("a request over a real connection that nobody answers is recorded within th
   }
   assert.throws(() => { call.requireWholeAnswer("refused"); }, /may still be taken/u);
   assert.throws(() => { other.requireWholeAnswer("refused"); }, /records no transmissions/u);
+});
+
+test("what Temporal did not answer for now is told from a fault of the program and from a refusal that waiting does not end", async () => {
+  const connection = Connection.lazy({ address: "127.0.0.1:1", interceptors: [recordingRetries] });
+  const failing = async (work: () => Promise<unknown>): Promise<unknown> => await work().then(() => assert.fail("it was answered"), (error: unknown) => error);
+  const asked = () => connection.withDeadline(Date.now() + 300, () => connection.workflowService.getSystemInfo({}));
+  const wrapped = (error: unknown): Error => new Error("wrapped", { cause: error });
+  const status = (code: number): Error => Object.assign(new Error("status"), { code, details: "", metadata: {} });
+  try {
+    const away = await failing(asked);
+    const over = await failing(() => sendingBefore(Date.now() - 1, asked));
+    const unanswered = [away, over, ...[1, 4, 8, 14].map(status)];
+    assert.deepEqual([...unanswered, ...unanswered.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 12 }, () => true));
+  } finally {
+    await connection.close();
+  }
+  const others = [new TypeError("a fault"), new Error("refused"), ...[2, 3, 5, 7, 9, 12, 13, 16].map(status), "thrown", null];
+  assert.deepEqual([...others, ...others.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 24 }, () => false));
 });
 
 /** A length-delimited field of a protobuf message. */

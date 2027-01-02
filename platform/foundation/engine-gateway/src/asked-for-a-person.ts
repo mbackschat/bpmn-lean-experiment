@@ -1,5 +1,5 @@
 /** Ends every question about an instance that a person waits for, in one place, because the engine client sets none of them a limit. */
-import { sendingBefore } from "@bpmn-lean/engine-api";
+import { engineGaveNoAnswer, sendingBefore } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
@@ -47,6 +47,11 @@ const sentLongerMs = 1_000;
 export async function askForPerson<Answer>(inPersonsTime: InPersonsTime, work: () => Promise<Answer>): Promise<Answer> {
   return await inPersonsTime(async (untilEpochMs) => untilEpochMs === Infinity ? await work() : await sendingBefore(untilEpochMs + sentLongerMs, work),
     () => { throw new DiagnosedFailure(FailureDiagnosis.EngineQuestionUnanswered); });
+}
+
+/** Whether `error` says that the engine gave no answer for now, in the person's time or at all, so that the same request may get one later. */
+export function isUnanswered(error: unknown): boolean {
+  return (error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.EngineQuestionUnanswered) || engineGaveNoAnswer(error);
 }
 
 /** `host`, whose questions fail once `inPersonsTime` says that the person must be told something. */

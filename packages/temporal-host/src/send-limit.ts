@@ -47,6 +47,11 @@ export async function sendingBefore<T>(epochMs: number, work: () => Promise<T>):
   return await limits.run(epochMs === Infinity ? Infinity : Math.min(epochMs, sendLimitEpochMs()), work);
 }
 
+/** What a request ends with that is not sent, since the time of its work, or the reading it belongs to, is over. */
+export class SendingOverError extends Error {
+  override readonly name = "SendingOverError";
+}
+
 /** The time of the work that is being done, `Infinity` when nobody set one. */
 export function sendLimitEpochMs(): number {
   return limits.getStore() ?? Infinity;
