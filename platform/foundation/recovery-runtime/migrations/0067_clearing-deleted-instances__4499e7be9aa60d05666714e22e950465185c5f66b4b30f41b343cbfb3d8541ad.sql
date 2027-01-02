@@ -1,50 +1,5 @@
 -- The data of an ended instance is cleared an hour after the decision to delete it, by one recovery Worker at a time. Nothing decides that yet.
 
--- When the instance was decided on, and whether its data began to go. One whose data is whole can still come back.
-ALTER TABLE bpmn_platform.operate_process_instances
-  ADD COLUMN deleted_at_epoch_ms bigint CHECK (deleted_at_epoch_ms BETWEEN 0 AND 9007199254740991),
-  ADD COLUMN clearing_began boolean NOT NULL DEFAULT false,
-  ADD CONSTRAINT operate_process_instances_deletion_check CHECK (
-    (observation = 'deleted') = (deleted_at_epoch_ms IS NOT NULL) AND (observation = 'deleted' OR NOT clearing_began)
-  );
-
--- The instances whose data is still to go: those of which some went, and the others by their decision. None that is held back is among them.
-CREATE INDEX operate_process_instances_to_clear_idx
-  ON bpmn_platform.operate_process_instances (clearing_began, deleted_at_epoch_ms)
-  WHERE observation = 'deleted' AND NOT deletion_held;
-
--- Three reasons more: PostgreSQL refused to decide on the instance or to clear it, a Message whose answer names it has to stay for as long as Temporal
--- could still be told the same one, or one of its entries has the number of an entry of another instance in the other record.
-ALTER TABLE bpmn_platform.operate_history_deletion_held_back
-  DROP CONSTRAINT operate_history_deletion_held_back_obstacle_check,
-  ADD CONSTRAINT operate_history_deletion_held_back_obstacle_check CHECK (
-    obstacle IN ('stateUncertain', 'historyBeingRead', 'entryNotCopied', 'actionUndecided', 'engineNotAsked', 'failed', 'messageKept', 'entriesDisagree')
-  );
-
--- Until when nobody decides or clears: a pause after each transaction, and longer where nothing was found.
-CREATE TABLE bpmn_platform.operate_history_deletion_rest (
-  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  rests_until_epoch_ms bigint NOT NULL CHECK (rests_until_epoch_ms BETWEEN 0 AND 9007199254740991)
-);
-
--- How many instances of a version were cleared whole. The sums of its steps go on counting them, and their registrations are gone.
-CREATE TABLE bpmn_platform.operate_deleted_instances (
-  process_id bytea NOT NULL CHECK (octet_length(process_id) > 0),
-  definition_version bigint NOT NULL CHECK (definition_version BETWEEN 1 AND 9007199254740991),
-  deleted bigint NOT NULL CHECK (deleted BETWEEN 1 AND 9007199254740991),
-  PRIMARY KEY (process_id, definition_version)
-);
-
--- Which entries of the two action histories were deleted with their instances: a bit for each of a thousand numbers, from the left, and the time of
--- the last deletion among them. It is written in the transaction that removes the entry from both records.
-CREATE TABLE bpmn_platform.action_history_marks (
-  history text NOT NULL CHECK (history IN ('work', 'incident')),
-  thousand bigint NOT NULL CHECK (thousand BETWEEN 0 AND 9007199254740),
-  deleted bit(1000) NOT NULL,
-  last_deleted_at_epoch_ms bigint NOT NULL CHECK (last_deleted_at_epoch_ms BETWEEN 0 AND 9007199254740991),
-  PRIMARY KEY (history, thousand)
-);
-
 -- The instance that the answer to a sent Message names, as far as the engine told it: the one that it reached, or the only one that it could have reached.
 -- The Message goes with it.
 ALTER TABLE bpmn_platform.operate_sent_commands
@@ -70,6 +25,30 @@ CREATE INDEX work_completions_host_idx ON bpmn_platform.work_completions (hostin
 CREATE INDEX operate_incident_actions_open_host_idx
   ON bpmn_platform.operate_incident_actions (hosting_process_instance_id) WHERE state IN ('reserved', 'submitting', 'indeterminate');
 
+-- Until when nobody decides or clears: a pause after each transaction, and longer where nothing was found.
+CREATE TABLE bpmn_platform.operate_history_deletion_rest (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  rests_until_epoch_ms bigint NOT NULL CHECK (rests_until_epoch_ms BETWEEN 0 AND 9007199254740991)
+);
+
+-- How many instances of a version were cleared whole. The sums of its steps go on counting them, and their registrations are gone.
+CREATE TABLE bpmn_platform.operate_deleted_instances (
+  process_id bytea NOT NULL CHECK (octet_length(process_id) > 0),
+  definition_version bigint NOT NULL CHECK (definition_version BETWEEN 1 AND 9007199254740991),
+  deleted bigint NOT NULL CHECK (deleted BETWEEN 1 AND 9007199254740991),
+  PRIMARY KEY (process_id, definition_version)
+);
+
+-- Which entries of the two action histories were deleted with their instances: a bit for each of a thousand numbers, from the left, and the time of
+-- the last deletion among them. It is written in the transaction that removes the entry from both records.
+CREATE TABLE bpmn_platform.action_history_marks (
+  history text NOT NULL CHECK (history IN ('work', 'incident')),
+  thousand bigint NOT NULL CHECK (thousand BETWEEN 0 AND 9007199254740),
+  deleted bit(1000) NOT NULL,
+  last_deleted_at_epoch_ms bigint NOT NULL CHECK (last_deleted_at_epoch_ms BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (history, thousand)
+);
+
 -- Fifty instances may go each second. PostgreSQL clears up a table by itself only after a part of ALL its rows changed, 20 % unless it is told,
 -- and until then the old rows lie between those that are read.
 DO $migration$
@@ -94,6 +73,28 @@ $migration$;
 -- answers for an entry. Whether the two records agree about an instance is asked of the indexes alone.
 ALTER TABLE bpmn_platform.audit_work_events SET (autovacuum_vacuum_insert_scale_factor = 0.01);
 ALTER TABLE bpmn_platform.audit_incident_events SET (autovacuum_vacuum_insert_scale_factor = 0.01);
+
+-- Three reasons more: PostgreSQL refused to decide on the instance or to clear it, a Message whose answer names it has to stay for as long as Temporal
+-- could still be told the same one, or one of its entries has the number of an entry of another instance in the other record.
+ALTER TABLE bpmn_platform.operate_history_deletion_held_back
+  DROP CONSTRAINT operate_history_deletion_held_back_obstacle_check,
+  ADD CONSTRAINT operate_history_deletion_held_back_obstacle_check CHECK (
+    obstacle IN ('stateUncertain', 'historyBeingRead', 'entryNotCopied', 'actionUndecided', 'engineNotAsked', 'failed', 'messageKept', 'entriesDisagree')
+  );
+
+-- When the instance was decided on, and whether its data began to go. One whose data is whole can still come back. It comes last, as every start and every
+-- step waits for this table from here to the end, and filling the answers of the Messages above takes minutes where there are very many.
+ALTER TABLE bpmn_platform.operate_process_instances
+  ADD COLUMN deleted_at_epoch_ms bigint CHECK (deleted_at_epoch_ms BETWEEN 0 AND 9007199254740991),
+  ADD COLUMN clearing_began boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT operate_process_instances_deletion_check CHECK (
+    (observation = 'deleted') = (deleted_at_epoch_ms IS NOT NULL) AND (observation = 'deleted' OR NOT clearing_began)
+  );
+
+-- The instances whose data is still to go: those of which some went, and the others by their decision. None that is held back is among them.
+CREATE INDEX operate_process_instances_to_clear_idx
+  ON bpmn_platform.operate_process_instances (clearing_began, deleted_at_epoch_ms)
+  WHERE observation = 'deleted' AND NOT deletion_held;
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;
