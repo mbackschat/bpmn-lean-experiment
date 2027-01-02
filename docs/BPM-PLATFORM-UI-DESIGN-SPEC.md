@@ -177,8 +177,10 @@ CIB Seven sends a Signal by its name over `/signal`, and its open web applicatio
 
 - **A question stands before every Signal.** It names the Signal, says that it reaches every waiting instance of every version and begins every process whose newest version begins with it, that the operations group may send to all of them, and that nothing takes it back. The focus is on **Do not send**.
 - **The question tells no number.** The platform cannot count those who wait for one name today, and a wrong "nobody" would be worse than none. It says so, and that above 1,000 nobody receives it. The answer then has the numbers.
+- **It tells what the Signal holds up:** all other Messages and Signals, and every process that a Message or a Timer begins, with the time for 100 and for 1,000 receivers.
+- **It names who sent a Signal of the same name that has no answer yet,** as far as the list shows one, since only that person can send that one again and a new one reaches everybody beside it.
 - **It says that a model under `bpmn-2.0.2` takes no Signal by its name,** before the press and where nobody received one, so that nobody takes such a model for reached.
-- **A Signal that somebody did not take is no plain success.** The first 20 are named with the reason and the way to their page, and the text says that a further Signal reaches everybody anew. Where nobody received it, the text says that the Signal is over, and that this proves not that nobody waited.
+- **A Signal that somebody did not take is no plain success.** The first 20 are named with the reason and the way to their page, and the text says that the platform names no others and that a further Signal reaches everybody anew. No reason of one receiver is answered with the advice to send the Signal again. Where nobody received it, the text says that the Signal is over, and that this proves not that nobody waited.
 
 The [specification of the Signals](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#signals-sent-by-their-names) owns the contract; the tests of [the page](../platform/apps/web/test/signals-panel.test.ts) and of [the texts](../platform/apps/web/test/signal-result-texts.test.ts) lock it.
 

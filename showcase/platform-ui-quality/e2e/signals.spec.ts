@@ -9,7 +9,7 @@ const name = "Price list changed for the European regulatory reconciliation";
 
 test("an operator is asked before a Signal goes to everybody, with the focus on not sending, and reads who did not take it @responsive", async ({ page }) => {
   await installOperationsApiFixtures(page);
-  const kept: ListedSignal[] = [];
+  const kept: ListedSignal[] = [{ commandId: "earlier", sentAt: "2027-01-02T09:59:00.000Z", sentBy: "ann", name, result: { kind: "undecided" } }];
   const sent: SendSignalRequest[] = [];
   await page.route("**/api/v1/messages", (route) => route.fulfill({ json: { messages: [], next: null } }));
   await page.route("**/api/v1/signals", (route) => route.fulfill({ json: { signals: kept, next: null } }));
@@ -30,6 +30,7 @@ test("an operator is asked before a Signal goes to everybody, with the focus on 
   await page.getByRole("radio", { name: "A Signal, which everybody receives who waits for it", exact: true }).press("Space");
   await expect(page.locator('[data-ui="messages"]')).toBeHidden();
   const panel = page.locator('[data-ui="signals"]');
+  await expect(panel.getByRole("table", { name: "Signals sent last", exact: true })).toContainText("ann");
   await panel.getByLabel("Name of the Signal", { exact: true }).fill(name);
   expect(await horizontalOverflowFindings(panel)).toEqual([]);
   await assertOwnedActionsFit(panel);
@@ -38,6 +39,8 @@ test("an operator is asked before a Signal goes to everybody, with the focus on 
   const question = page.getByRole("dialog", { name: "Send this Signal to everybody?" });
   await send.click();
   await expect(question).toContainText("A model under the profile bpmn-2.0.2 takes no Signal by its name");
+  await expect(question).toContainText("ann sent a Signal with this name that has no answer yet.");
+  await expect(question).toContainText("While it goes to many, all other Messages and Signals wait");
   await expect(question.getByRole("button", { name: "Do not send", exact: true })).toBeFocused();
   expect(await horizontalOverflowFindings(question)).toEqual([]);
   await page.keyboard.press("Enter");

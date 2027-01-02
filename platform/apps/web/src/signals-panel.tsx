@@ -1,3 +1,5 @@
+import { isFinalSignalResult } from "@bpmn-lean/platform-contracts";
+import type { ListedSignal } from "@bpmn-lean/platform-contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef } from "react";
 import type { FormEvent } from "react";
@@ -33,6 +35,9 @@ export function SignalsPanel({ api, requests, operator, isActive, onOpenInstance
   const { entries, change, told } = form;
   const help = useId();
   const isBusy = form.busy !== null;
+  /** As the list shows it: a name of more than 200 characters is shortened there and found by nobody. */
+  const undecidedOf = (): string | null =>
+    queryClient.getQueryData<Readonly<{ sent: readonly ListedSignal[] }>>([sentSignalsKey, null])?.sent.find(({ name, result }) => name === entries.name && !isFinalSignalResult(result))?.sentBy ?? null;
   return (
     <div className={styles.panel} data-ui="signals">
       <section className={styles.form} aria-labelledby="signals-heading">
@@ -57,7 +62,7 @@ export function SignalsPanel({ api, requests, operator, isActive, onOpenInstance
         <OpenRequestNotice requests={requests} kind={OpenRequestKind.SentSignal} definition={noVersion} afterwards={nameField} onAsk={(id) => { void form.ask(id); }} />
       </section>
       {operator.isOperator === true ? <SentSignalsList api={api} isActive={isActive} operator={operator} onOpenInstance={onOpenInstance} /> : null}
-      {form.isAsking ? <SignalQuestion name={entries.name} onCancel={form.keep} onConfirm={() => { void form.confirm(typedEntries.sending(nameField.current)); }} /> : null}
+      {form.isAsking ? <SignalQuestion name={entries.name} undecidedOf={undecidedOf()} onCancel={form.keep} onConfirm={() => { void form.confirm(typedEntries.sending(nameField.current)); }} /> : null}
     </div>
   );
 }

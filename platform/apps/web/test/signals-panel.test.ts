@@ -135,13 +135,18 @@ test("a Signal without an answer stays open beside the Messages and is asked aft
 });
 
 test("the question names the Signal and whom it reaches, what it cannot tell, and has the focus on not sending", () => {
-  const question = SignalQuestion({ name: "price list changed", onCancel: () => undefined, onConfirm: () => undefined });
-  const [props] = propsOf(question) as readonly Parameters<typeof ConfirmationDialog>[0][];
-  const text = renderToStaticMarkup(createElement("div", null, props!.children)).replaceAll(/<[^>]*>/gu, "");
+  const asked = (undecidedOf: string | null) => {
+    const [props] = propsOf(SignalQuestion({ name: "price list changed", undecidedOf, onCancel: () => undefined, onConfirm: () => undefined })) as readonly Parameters<typeof ConfirmationDialog>[0][];
+    return { props, text: renderToStaticMarkup(createElement("div", null, props!.children)).replaceAll(/<[^>]*>/gu, "") };
+  };
+  const { props, text } = asked(null);
   for (const words of [
     "price list changed", "every instance that waits for it", "every version", "every process whose newest version begins with it", "the operations group may send to all of them", "cannot be taken back",
+    "all other Messages and Signals wait, and so does every process that a Message or a Timer begins", "about 10 seconds for 100 receivers, and probably almost 2 minutes for 1,000",
     "cannot say beforehand how many", "more than 1,000, nobody receives it", "A model under the profile bpmn-2.0.2 takes no Signal by its name",
   ]) assert.ok(text.includes(words), words);
+  assert.doesNotMatch(text, /has no answer yet/u);
+  assert.match(asked("ann").text, /ann sent a Signal with this name that has no answer yet\. Only ann can send that one again\. Yours is a new one/u);
   const buttons = (propsOf(ConfirmationDialog(props!)) as readonly Readonly<{ autoFocus?: boolean; onPress?: unknown; children?: ReactNode }>[]).filter(({ onPress }) => onPress !== undefined);
   assert.deepEqual(buttons.map(({ children, autoFocus = false }) => [children, autoFocus]), [["Do not send", true], ["Send to everybody", false]]);
 });

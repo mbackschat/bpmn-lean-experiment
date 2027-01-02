@@ -126,10 +126,11 @@ A program sends `{"name": "price list changed"}` to [`PUT /api/v1/signals/{comma
 | `name`, `variables` | The same, the variables as a list in the order of their names |
 | `executionId`, for one receiver | Refused. Send a Message, for which the model has to wait |
 | `tenantId`, `withoutTenantId` | Refused, since there are no tenants: leave them out only where everybody is meant |
-| The sender needs the right to each receiver, and without one nobody gets the Signal | The sender needs the operations group, which may send to all. **Check** who signs in for the program |
+| Where rights are checked, the sender needs the right to each receiver, and without one nobody gets the Signal | The sender needs the operations group, which may send to all. **Check** who signs in for the program |
 | `204`, whoever received it | `200` with the numbers of those who went on, began, and did not take it, also where nobody was there |
 | A Signal is kept for nobody | The same. A `200` with nobody is no proof that nobody waited ([CIB-LIM-0205](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0205--the-temporal-host-reads-a-populations-receivers-at-different-instants)) |
-| Any number of receivers | At most 1,000. A Signal for more reaches nobody and is answered with `422` |
+| Any number of receivers | At most 1,000, and fewer where the instances have long IDs. A Signal for more reaches nobody and is answered with `422`. Where only the Signals that its receivers send lead past the limit, some are reached and others left out: `200` with `cutShort` |
+| A Signal to many holds up nobody else | While it goes to many, all Messages, all other Signals and all processes that a Message or a Timer begins [wait](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#what-waits-while-a-signal-goes-to-many): about 10 seconds for each 100 receivers (measured on 2027-01-02 with 100 and 300), so almost two minutes for 1,000. Starts by hand, tasks and running instances go on. **Send** such a Signal when few Messages come |
 
 A model under the profile `bpmn-2.0.2` takes no Signal by its name, and there is no other way to send it one from outside.
 
