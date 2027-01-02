@@ -8,7 +8,7 @@ import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js
 import { sentMessagesDueSql } from "./postgresql-sent-message-repository.js";
 import { historyBacklogSql } from "./postgresql-instance-history-state.js";
 import { countingWishSql, readingWishesTable } from "./postgresql-reading-wishes.js";
-import { uncountedInstancesSql } from "./postgresql-step-statistics.js";
+import { instancesOutsideTotals, isUncountedSql } from "./postgresql-step-statistics.js";
 
 const maximumCandidateLimit = 1_000;
 
@@ -17,6 +17,11 @@ const maximumCandidateLimit = 1_000;
  * more the more pages are open. Who asks for one behind them waits until these are read or a minute old.
  */
 const maximumWishes = 100;
+/**
+ * How many of the instances outside the totals one look for uncounted ones sees. Each Worker looks about four times a second for as long as it
+ * runs, while after a migration, when all of them are uncounted, a batch takes 100.
+ */
+const lookedAtForCount = 200;
 const auditStreamKey = new TextEncoder().encode("stream");
 const enginePopulationKey = new TextEncoder().encode("population");
 const instanceSearchKey = new TextEncoder().encode("search");
@@ -47,7 +52,7 @@ export enum OperatePostgresqlRecoveryFamily {
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
  * exact `stream` singleton at cardinality zero or one, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, and the sent Messages without an answer `messages` where the turn of one has come. The step statistics list the instances whose steps are not counted up to their head, which are
- * those stored before the statistics were and those of which a migration deleted the count. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
+ * those stored before the statistics were and those of which a migration deleted the count, and look for them in turn among the running ones, at 200 in each call. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
 export class PostgresqlOperateRecoveryCandidateSource {
@@ -74,11 +79,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
           WHERE delivered = false
         `);
       case OperatePostgresqlRecoveryFamily.StepStatistics:
-        return await this.#pager.page(this.runtime, {
-          family,
-          text: uncountedInstancesSql,
-          key: columnKey("candidate_key"),
-        }, limit);
+        return await this.#pager.walk(this.runtime, { ...instancesOutsideTotals, family }, isUncountedSql, Math.min(limit, lookedAtForCount));
       case OperatePostgresqlRecoveryFamily.EnginePopulation:
         return await this.#pager.singleton(this.runtime, enginePopulationKey, enginePopulationDueSql);
       case OperatePostgresqlRecoveryFamily.InstanceSearch:
