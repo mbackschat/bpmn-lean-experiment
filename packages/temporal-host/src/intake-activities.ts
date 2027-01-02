@@ -63,7 +63,9 @@ const searchMs = 50_000;
 class Later extends Error {
   /** The instance that did not answer. */
   readonly silent: string | undefined;
-  constructor(silent?: string) { super("later"); this.silent = silent; }
+  /** There was no place to ask from, so nobody was asked. */
+  readonly isUnasked: boolean;
+  constructor(silent?: string, isUnasked = false) { super("later"); [this.silent, this.isUnasked] = [silent, isUnasked]; }
 }
 const spreadOver = (ms: number): number => ms * (1 + Math.random());
 /** The library waits 1, 2, 4, 8 and 10 s behind such a refusal (`retry.rs`, SDK 1.27.0), far longer than a Workflow takes to change its Run. */
@@ -78,7 +80,7 @@ async function orLater<T>(untilMs: number, waiting: Promise<T>): Promise<T> {
   }
 }
 
-/** The places of one Worker process for questions under way: 16, of which one part or one instance has at most four. */
+/** The places of one Worker process for questions of one kind under way: 16, of which one part or one instance has at most four. */
 export class Places {
   readonly #under = new Map<string, number>();
   readonly #waiting: { readonly to: string; readonly go: () => void }[] = [];
@@ -119,7 +121,12 @@ export class Places {
     }
   }
 }
-const places = new Places();
+/**
+ * The looks into the parts, the questions of the commands to the instances and those of the rooms have places of their own: a question to an instance
+ * that waits for its rebuild may hold its place for all of its five seconds, and 150 of them once kept every look waiting. With fewer for the
+ * rooms than for the others a room would have its turn too seldom: 150 that hang need one each every three minutes, or none of them ever says "over".
+ */
+const [partPlaces, askPlaces, roomPlaces] = [new Places(), new Places(), new Places()];
 
 type Counts = { refused: number; unanswered: number };
 type Shared = LookAnswer | null;
@@ -159,9 +166,11 @@ interface Waiting<Item, One> { readonly look: Item; readonly heard: (told: Heard
 export class Turns<Item, All, One> {
   readonly #waiting: Waiting<Item, One>[] = [];
   #isAsking = false;
-  readonly #question: (looks: readonly Item[], counts: Counts) => Promise<All>;
+  /** Whether the question under way was sent at least once. */
+  #wasSent = false;
+  readonly #question: (looks: readonly Item[], counts: Counts, sent: () => void) => Promise<All>;
   readonly #own: (answer: All, at: number) => One;
-  constructor(question: (looks: readonly Item[], counts: Counts) => Promise<All>, own: (answer: All, at: number) => One) { [this.#question, this.#own] = [question, own]; }
+  constructor(question: (looks: readonly Item[], counts: Counts, sent: () => void) => Promise<All>, own: (answer: All, at: number) => One) { [this.#question, this.#own] = [question, own]; }
   get isAsking(): boolean { return this.#isAsking; }
 
   look(look: Item, untilMs: number): Promise<Heard<One>> {
@@ -172,7 +181,7 @@ export class Turns<Item, All, One> {
       answer.catch(() => undefined);
       const at = own === undefined ? -1 : this.#waiting.indexOf(own);
       if (at >= 0) this.#waiting.splice(at, 1);
-      throw error;
+      throw error instanceof Later && error.silent === undefined && !this.#wasSent ? new Later(undefined, true) : error;
     });
   }
 
@@ -182,8 +191,9 @@ export class Turns<Item, All, One> {
       // From here on nobody joins it, its repeats included.
       const asking = this.#waiting.splice(0, 50);
       const counts = { refused: 0, unanswered: 0 };
+      this.#wasSent = false;
       try {
-        const answer = await this.#question(asking.map(({ look }) => look), counts);
+        const answer = await this.#question(asking.map(({ look }) => look), counts, () => { this.#wasSent = true; });
         for (const [at, { heard }] of asking.entries()) {
           heard({ answer: this.#own(answer, at), together: asking.length, ...at === 0 ? counts : { refused: 0, unanswered: 0 } });
         }
@@ -196,7 +206,7 @@ export class Turns<Item, All, One> {
 }
 /** The looks into one part. */
 export class Line extends Turns<Look, LooksAnswer, Shared> {
-  constructor(question: (looks: readonly Look[], counts: Counts) => Promise<LooksAnswer>) {
+  constructor(question: (looks: readonly Look[], counts: Counts, sent: () => void) => Promise<LooksAnswer>) {
     super(question, (answer, at) => answer === null || "children" in answer ? answer : { entries: answer.entries[at] ?? [], puts: answer.puts });
   }
 }
@@ -214,13 +224,14 @@ const silences = new Map<string, number>();
 const silenceKeptMs = 600_000;
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
-async function asked<T>(client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>): Promise<T | null> {
+async function asked<T>(places: Places, client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>, sent: () => void = () => undefined): Promise<T | null> {
   const untilMs = until();
+  let wasSent = false;
   for (let pauseMs = 50; ; pauseMs = Math.min(500, pauseMs * 2)) {
     try {
-      return await places.with(to, untilMs, () => openChains(client).withDeadline(untilMs, () => what(openChains(client))));
+      return await places.with(to, untilMs, () => { wasSent = true; sent(); return openChains(client).withDeadline(untilMs, () => what(openChains(client))); });
     } catch (error) {
-      if (error instanceof Later) throw error;
+      if (error instanceof Later) throw wasSent ? error : new Later(undefined, true);
       if (isGone(error)) return null;
       if (isRefused(error)) counts.refused += 1; else counts.unanswered += 1;
       const wait = spreadOver(pauseMs);
@@ -262,7 +273,7 @@ class Search {
 
   /** One look into a part together with others of this process. */
   async #together(id: string, look: Look): Promise<Shared> {
-    const line = linesTo.get(id) ?? new Line((looks, counts) => asked(this.#client, id, () => Date.now() + quietMs, counts, (chains) => chains.getHandle(id).query(looksQuery, looks)));
+    const line = linesTo.get(id) ?? new Line((looks, counts, sent) => asked(partPlaces, this.#client, id, () => Date.now() + quietMs, counts, (chains) => chains.getHandle(id).query(looksQuery, looks), sent));
     linesTo.set(id, line);
     const { answer, ...counts } = await line.look(look, this.#until());
     this.#heardMs = Date.now();
@@ -271,18 +282,18 @@ class Search {
   }
   /** One question to an instance together with those of the other commands of this process. */
   async #besides(instance: string, ask: Ask): Promise<AskAnswer | null> {
-    const line = asksTo.get(instance) ?? new Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>(async (asks, counts) => {
+    const line = asksTo.get(instance) ?? new Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>(async (asks, counts, sent) => {
       const silence = silences.get(instance);
       // Those that waited behind the question that found it silent.
       if (silence !== undefined && Date.now() < silence) throw new Later(instance);
       const untilMs = Date.now() + quietMs;
       try {
-        const answer = await asked(this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks));
+        const answer = await asked(askPlaces, this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks), sent);
         silences.delete(instance);
         return answer;
       } catch (error) {
         // What was refused meanwhile the server's own counter tells.
-        if (!(error instanceof Later)) throw error;
+        if (!(error instanceof Later) || error.isUnasked) throw error;
         console.log(`INTAKE ${instance} did not answer a command, ${String(Date.now())}`);
         if (silences.size > 10_000) silences.clear();
         silences.set(instance, Date.now() + silenceKeptMs);
@@ -309,7 +320,7 @@ class Search {
     if (!this.#isCured) return this.ask(() => what(openChains(this.#client)));
     const counts = { refused: 0, unanswered: 0 };
     try {
-      const answer = await asked(this.#client, to, this.#until, counts, what);
+      const answer = await asked(askPlaces, this.#client, to, this.#until, counts, what);
       this.#heardMs = Date.now();
       return answer;
     } finally {
@@ -510,14 +521,15 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
     askSilent: async (instance) => {
       const untilMs = Date.now() + quietMs;
       try {
-        await asked(client(), instance, () => untilMs, { refused: 0, unanswered: 0 }, (chains) => chains.getHandle(instance).query(asksQuery, []));
+        await asked(roomPlaces, client(), instance, () => untilMs, { refused: 0, unanswered: 0 }, (chains) => chains.getHandle(instance).query(asksQuery, []));
       } catch (error) {
         // Without an answer in its time. Whatever else says that the instance runs no step is silence as well.
         if (!(error instanceof Later)) return error instanceof QueryNotRegisteredError ? Asked.Back : Asked.Silent;
+        if (error.isUnasked) return Asked.Unasked;
         console.log(`INTAKE ${instance} did not answer its room, ${String(Date.now())}`);
         return await why(client(), instance);
       }
-      silences.delete(instance);
+      // This question evaluates nothing, so it ends no silence for the others: `back` does.
       return Asked.Back;
     },
     findReceivers: async ({ population, command, look, search: queue, back }) => {
@@ -528,7 +540,7 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       } catch (error) {
         if (!(error instanceof Later)) throw error;
         search.add({ givenUp: 1 });
-        return { kind: "later", effort: search.effort, ...error.silent === undefined ? {} : { silent: error.silent } };
+        return { kind: "later", effort: search.effort, ...error.silent === undefined ? {} : { silent: error.silent }, ...error.isUnasked ? { unasked: true } : {} };
       }
     },
     endedOf: async (workflowIds) => (await each(workflowIds, 16, async (workflowId) => {

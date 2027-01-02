@@ -187,7 +187,7 @@ export type Found =
   | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
   | { readonly kind: "none" | "several"; readonly effort: Effort }
   /** `silent` did not answer, so the command waits in its room (rule 32); without it a part did not, and the command comes back by itself. */
-  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string }
+  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string; /** It got no place to ask, which says nothing of whom it wanted to ask. */ readonly unasked?: true }
   | { readonly kind: "refused"; readonly code: string; readonly effort: Effort };
 
 export interface KeyArgs {
@@ -197,17 +197,21 @@ export interface KeyArgs {
 }
 
 /** What a question to an instance that had not answered brings: an answer or its end, silence, its turn to be rebuilt still to come, or that no Worker runs that could answer. */
-export const Asked = { Back: "back", Silent: "silent", Waits: "waits", Away: "away" } as const;
+export const Asked = { Back: "back", Silent: "silent", Waits: "waits", Away: "away",
+  /** This Worker had no place for the question, so nobody was asked. */
+  Unasked: "unasked" } as const;
 export type Asked = (typeof Asked)[keyof typeof Asked];
-/** A command that waits for an instance, and how long it has waited in other rooms. */
-export interface RoomMessage { readonly command: string; readonly waitedMs: number }
-/** `over` ends the command's wait; `waitedMs` is all that it waited by the count of the rooms. */
-export interface RoomWord { readonly kind: "back" | "over"; readonly waitedMs: number }
+/** A command that waits for an instance, and how long it has waited in other rooms. One that `delivers` waits for its answer and asks no question of its own. */
+export interface RoomMessage { readonly command: string; readonly waitedMs: number; readonly delivers?: true }
+/** `over` ends the command's wait, `full` that the room takes no more for now; `waitedMs` is all that it waited by the count of the rooms. Of the one that is `first` the room wants to hear that its question was answered. */
+export interface RoomWord { readonly kind: "back" | "over" | "full"; readonly waitedMs: number; readonly first?: true }
 export interface RoomArgs {
   readonly instance: string;
   readonly patience?: Patience;
-  /** Each command with the count at which it would have begun to wait here. */
-  readonly waiting: readonly (readonly [command: string, sinceMs: number])[];
+  /** Each command with the count at which it would have begun to wait here, and whether it waits for the answer to its delivery. */
+  readonly waiting: readonly (readonly [command: string, sinceMs: number, delivers: boolean])[];
+  /** Those whom the Run before was telling, and what. */
+  readonly telling?: { readonly kind: "back" | "over"; readonly commands: readonly string[]; readonly aSecond: number };
   /** The time in which the instance was silent and somebody could ask it, and the time in which it only waited to be rebuilt. */
   readonly silentMs: number;
   readonly waitsMs: number;
@@ -226,6 +230,8 @@ export const noTurnSignal = defineSignal<[silent: string]>("intakeNoTurn");
 export const stuckSignal = defineSignal<[command: string, silent: string]>("intakeStuck");
 export const enterSignal = defineSignal<[RoomMessage]>("intakeEnter");
 export const roomSignal = defineSignal<[RoomWord]>("intakeRoom");
+/** To the room, from the command that went first: the instance answered its question. */
+export const provedSignal = defineSignal<[command: string]>("intakeProved");
 export const doneSignal = defineSignal<[command: string]>("intakeDone");
 /** To an instance of which a part holds an entry that is later than what it knows itself: its Run was reset in Temporal (rule 18). */
 export const renewSignal = defineSignal<[Moment]>("intakeRenew");
