@@ -38,10 +38,20 @@ export async function noteDeletions(session: Session, instances: readonly Readon
 
 const bytes = (keys: readonly string[]): readonly Buffer[] => keys.map((key) => Buffer.from(key, "hex"));
 
+/**
+ * Where the notes of `$1` stand. Every instance that there ever was has a row in this table. With the limit each note is looked up by its key, while
+ * PostgreSQL goes through the whole table for a list of keys as long as it takes it for small. Nobody else changes the row of a deleted instance, so it stays in its place.
+ */
+const placesOfNotes = `ARRAY(
+  SELECT note.place FROM unnest($1::bytea[]) AS given (process_instance_id) CROSS JOIN LATERAL (
+    SELECT start.ctid AS place FROM ${starts} AS start WHERE start.process_instance_id = given.process_instance_id AND start.state = 'deleted' LIMIT 1
+  ) AS note
+)`;
+
 /** Takes the notes back of instances that were decided on and of which nothing went. */
 export async function withdrawNotes(session: Session, keys: readonly string[]): Promise<void> {
   await session.query({
-    text: `UPDATE ${starts} SET state = 'confirmed', deleted_at_epoch_ms = NULL, deleted_after_days = NULL WHERE process_instance_id = ANY($1::bytea[]) AND state = 'deleted'`,
+    text: `UPDATE ${starts} SET state = 'confirmed', deleted_at_epoch_ms = NULL, deleted_after_days = NULL WHERE ctid = ANY(${placesOfNotes})`,
     values: [bytes(keys)],
   });
 }
@@ -51,7 +61,7 @@ export async function emptyNotes(session: Session, keys: readonly string[]): Pro
   await session.query({
     text: `
       UPDATE ${starts} SET direct_intent_json = NULL, direct_start_command = NULL, starter_kind = NULL, started_by = NULL
-      WHERE process_instance_id = ANY($1::bytea[]) AND state = 'deleted'
+      WHERE ctid = ANY(${placesOfNotes})
     `,
     values: [bytes(keys)],
   });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 
-import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionTimerStartRepository } from "@bpmn-lean/platform-definitions";
+import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionTimerStartRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
 import { askHeldBackAgain, OperatePostgresqlRecoveryFamily, PostgresqlFlowNodeMetricsReader, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
@@ -11,6 +11,7 @@ import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { databaseNow, dayMs, deletionStore, letItBeTurnedOn } from "../support/deletion-store.ts";
+import { reviewActions } from "../support/open-lists.ts";
 import { copyInstance, planSettings, rowsSeen } from "../support/statement-plans.ts";
 import type { Explained, PlanNode } from "../support/statement-plans.ts";
 
@@ -267,7 +268,17 @@ if (baseUrl === undefined) {
     await p.operate.takeUp(start, true, true);
     await p.work.recordConfirmedProcessInstance(start);
     await new PostgresqlDefinitionTimerStartRepository(runtime).recordStartByHand({ reference: { processId: "Process", version: 1 }, processInstanceId: "late", actorId: "olga", atEpochMs: 1 });
-    for (const table of ["operate_process_instances", "operate_business_keys", "operate_taken_up_instances", "work_processes", "definition_starts_by_hand"]) {
+    await assert.rejects(new PostgresqlMessageStartPublicationRepository(runtime).reserve({
+      publicationId: "late", definition: { ...start.instance.definition, sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] } },
+      messageStart: { startEventId: "MessageStart", channel: { kind: "directMessage", messageId: "Ordered" } }, startedBy: "olga",
+      identity: { processInstanceId: "late", commandId: "command", workflowId: "workflow" }, intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) },
+    }));
+    const { claim, release, completion } = reviewActions("late");
+    assert.deepEqual([await p.work.claimTask(claim), await p.work.releaseTask(release), await p.work.reserveCompletion(completion)].map(({ kind }) => kind), ["notFound", "notFound", "notFound"]);
+    for (const table of [
+      "operate_process_instances", "operate_business_keys", "operate_taken_up_instances", "work_processes", "definition_starts_by_hand", "message_start_publications",
+      "work_claims", "work_actions", "work_completions", "work_audit_outbox",
+    ]) {
       assert.deepEqual(await ask(`SELECT 1 FROM bpmn_platform.${table}`), [], table);
     }
     assert.deepEqual(await lost(), { work: 0, operate: 0 });
@@ -317,8 +328,11 @@ if (baseUrl === undefined) {
   /** The most rows that one step of a plan looked at in a table or an index of one. */
   const mostRows = (node: PlanNode): number => Math.max(node["Relation Name"] === undefined && node["Index Name"] === undefined ? 0 : rowsSeen(node), ...(node.Plans ?? []).map(mostRows));
 
-  test("fifty instances are cleared without going through the others, whatever PostgreSQL knows of the tables", async (context) => {
-    await many(5_000);
+  // So many that going through a table costs PostgreSQL more than looking fifty keys up. With 5,000 rows, on 108 pages, it does not, and a statement that
+  // goes through them tells nothing of a large table.
+  for (const [name, isOn] of [["cleared", true], ["brought back", false]] as const) test(`fifty instances are ${name} without going through the others, whatever PostgreSQL knows of the tables`, async (context) => {
+    await many(30_000);
+    await set(isOn);
     await ask(`UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted', deleted_at_epoch_ms = CASE WHEN ordinal % 2 = 0 THEN 1 ELSE ${databaseNow} END WHERE process_instance_id <> 'order-0'::bytea`);
     await ask("UPDATE bpmn_platform.work_processes SET observation = 'deleted' WHERE process_instance_id <> 'order-0'::bytea");
     await ask("UPDATE bpmn_platform.confirmed_process_instances SET state = 'deleted', deleted_at_epoch_ms = 1, deleted_after_days = 1 WHERE process_instance_id <> 'order-0'::bytea");
@@ -338,7 +352,8 @@ if (baseUrl === undefined) {
           assert.ok(rows <= 1_500, `statement ${String(index)}, ${setting}: ${String(rows)} rows\n${query.text}\n${JSON.stringify(plan)}`);
           return await session.query(query);
         } } as unknown as PostgresqlSession;
-        assert.equal((await clearDeletions(explaining, { only: null, onPicked: () => undefined, retentionMs: dayMs })).cleared, 50);
+        const { cleared, cameBack } = await clearDeletions(explaining, { only: null, onPicked: () => undefined, retentionMs: dayMs });
+        assert.deepEqual([cleared, cameBack], isOn ? [50, 0] : [0, 50]);
         throw new Error("only looked at");
       }), /only looked at/u);
       context.diagnostic(`${setting}: ${String(index)} statements, ${String(all)} rows`);
