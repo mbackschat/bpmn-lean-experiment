@@ -173,15 +173,17 @@ const wholeSql = ({ registrations, part }: ListTables): string => `
  */
 const lackedSql = ({ registrations, part }: ListTables): string => {
   const counted = String(countedInstances + 1);
+  const registrationOf = (row: string) => joinByKeySql(registrations, "process", `process.process_instance_id = ${row}.process_instance_id`);
   const neverAnswered = `
     SELECT '${UnreadCause.Unanswered}' AS cause, 1 AS process_instances, reading.unanswered_since_epoch_ms AS since_epoch_ms, ${registration}
-    FROM ${readings} AS reading JOIN ${registrations} AS process ON process.process_instance_id = reading.process_instance_id
+    FROM ${readings} AS reading ${registrationOf("reading")}
     WHERE reading.read_at_epoch_ms IS NULL AND reading.unanswered_since_epoch_ms IS NOT NULL AND ${isOpen} LIMIT ${counted}
   `;
+  // A range, for the reason of `anyKeySql`: PostgreSQL would take a third of all readings to be of a time to come and go through them.
   const ofTimeToCome = `
     SELECT CASE WHEN reading.unanswered_since_epoch_ms IS NULL THEN '${UnreadCause.NotReadYet}' ELSE '${UnreadCause.Unanswered}' END, 1, reading.unanswered_since_epoch_ms, ${registration}
-    FROM ${readings} AS reading JOIN ${registrations} AS process ON process.process_instance_id = reading.process_instance_id
-    WHERE reading.read_at_epoch_ms > ${latest} AND ${isOpen}
+    FROM ${readings} AS reading ${registrationOf("reading")}
+    WHERE reading.read_at_epoch_ms BETWEEN (SELECT ${latest} + 1) AND (SELECT ${String(Number.MAX_SAFE_INTEGER)}) AND ${isOpen}
       AND COALESCE((SELECT part.unread_cause IS NULL FROM ${part} AS part WHERE part.process_instance_id = reading.process_instance_id), true) LIMIT ${counted}
   `;
   // At most twice as many are looked at, or a silent engine would have all of them read here to find that each has gone unanswered.
@@ -195,7 +197,7 @@ const lackedSql = ({ registrations, part }: ListTables): string => {
   `;
   const notUsed = ([UnreadCause.Unknown, UnreadCause.Unreadable] as const).map((cause) => `
     SELECT part.unread_cause, 1, part.unread_since_epoch_ms, ${registration}
-    FROM ${part} AS part JOIN ${registrations} AS process ON process.process_instance_id = part.process_instance_id
+    FROM ${part} AS part ${registrationOf("part")}
     WHERE part.unread_cause = '${cause}' AND ${isOpen} ORDER BY part.unread_since_epoch_ms LIMIT ${counted}
   `);
   return [neverAnswered, ofTimeToCome, notReadYet, ...notUsed].map((select) => `SELECT * FROM (${select}) AS lacked`).join(" UNION ALL ");

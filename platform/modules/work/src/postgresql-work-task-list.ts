@@ -5,7 +5,7 @@ import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 import type { SharedFor } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
-import { countedInstances, isReadSql, LostRecords, PostgresqlListFacts } from "@bpmn-lean/platform-recovery-runtime";
+import { anyKeySql, countedInstances, isReadSql, joinByKeySql, LostRecords, PostgresqlListFacts } from "@bpmn-lean/platform-recovery-runtime";
 import type { ListFacts } from "@bpmn-lean/platform-recovery-runtime";
 
 import { PostgresqlOpenTaskPages } from "./postgresql-open-task-pages.js";
@@ -163,8 +163,8 @@ export class PostgresqlWorkTaskList {
 const noticesSql = `
   SELECT process.process_instance_id, process.public_instance_json, process.work_locator, process.observation, part.unsupported_tasks_json, reading.schema_epoch, reading.read_at_epoch_ms
   FROM ${tables.part} AS part
-  JOIN ${tables.registrations} AS process ON process.process_instance_id = part.process_instance_id
-  JOIN bpmn_platform.instance_readings AS reading ON reading.process_instance_id = part.process_instance_id
-  WHERE part.unsupported_tasks_json <> '[]' AND process.observation IN ('active', 'indeterminate') AND ${isReadSql("reading")}
+  ${joinByKeySql(tables.registrations, "process", "process.process_instance_id = part.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.instance_readings", "reading", "reading.process_instance_id = part.process_instance_id")}
+  WHERE part.unsupported_tasks_json <> '[]' AND ${anyKeySql("part.process_instance_id")} AND process.observation IN ('active', 'indeterminate') AND ${isReadSql("reading")}
   ORDER BY part.process_instance_id LIMIT ${String(countedInstances + 1)}
 `;
