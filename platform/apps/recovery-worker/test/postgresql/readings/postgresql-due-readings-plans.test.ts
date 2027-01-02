@@ -43,12 +43,19 @@ if (baseUrl === undefined) {
   after(async () => { await database.drop(); });
 
   const analyze = async () => { for (const table of [...tablesOfOne, "work_audit_outbox", "recovery_leases"]) await change(`VACUUM (ANALYZE) bpmn_platform.${table}`); };
-  /** Every other instance had no answer and waits out its pause, which ends for `open-5` alone. */
+  /**
+   * Every other instance had no answer and waits out its pause, which ends for `open-5` alone. Those between them were listed an hour ago and never
+   * tried, as they gather by the thousand while the engine answers nobody.
+   */
   const silence = async (last: number) => {
     await change(`
       INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
       SELECT '${readingFamily}', convert_to('open-' || number, 'UTF8'), 'ready', clock_timestamp() + CASE number WHEN 5 THEN interval '-1 second' ELSE interval '1 hour' END, 1
       FROM generate_series(5, ${String(last)}, 2) AS number ON CONFLICT DO NOTHING
+    `, `
+      INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+      SELECT '${readingFamily}', convert_to('open-' || number, 'UTF8'), 'ready', clock_timestamp() - interval '1 hour', 0
+      FROM generate_series(6, ${String(last)}, 2) AS number ON CONFLICT DO NOTHING
     `);
   };
   const copyBoth = async (first: number, last: number) => {

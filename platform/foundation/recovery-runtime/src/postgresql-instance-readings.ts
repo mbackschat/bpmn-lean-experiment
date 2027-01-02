@@ -663,7 +663,8 @@ export function withoutAttemptSql(text: string, family: string): string {
 
 /** The open instances whose last attempt settled nothing and whose pause, or the lease of a Worker that ended, is over, the longest first. The limit is `$1`. */
 export function unsettledReadingsSql(family: string): string {
-  // Each half follows the index of the leases, in which a row has only one of the two times. Sorted by one of them alone, it would not:
+  // Each half follows `recovery_leases_tried_idx`, which holds none of those that were listed and never tried: while the engine answers nobody, they
+  // gather by the thousand. In that index a row has only one of the two times. Sorted by one of them alone, a half would not follow it:
   // PostgreSQL does not see that an index is in the order of its next column where this one is NULL.
   // The family is given as a list. PostgreSQL then takes it to have more rows than one state of it has, also while the table was last
   // analyzed almost empty, as it mostly is, and so follows that index and not the primary key, by which it would read every lease of the family.

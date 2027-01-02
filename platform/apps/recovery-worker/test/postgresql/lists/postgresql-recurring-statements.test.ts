@@ -93,6 +93,9 @@ if (baseUrl === undefined) {
         // As many instances as are open had no answer. They are none of these, or the turn would pass over all.
         `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
           SELECT '${readingFamily}', convert_to('silent-' || number, 'UTF8'), 'ready', 'infinity', 1 FROM generate_series(1, ${String(open)}) AS number`,
+        // As many were listed while nobody answered, and never tried.
+        `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          SELECT '${readingFamily}', convert_to('untried-' || number, 'UTF8'), 'ready', clock_timestamp() - interval '1 hour', 0 FROM generate_series(1, ${String(open)}) AS number`,
       ]) await session.query({ text });
     });
     for (const table of [...tables, "recovery_leases", "operate_reading_wishes", "work_audit_outbox"]) for (const text of ["VACUUM", "ANALYZE"]) await runtime.query({ text: `${text} ${p}.${table}` });

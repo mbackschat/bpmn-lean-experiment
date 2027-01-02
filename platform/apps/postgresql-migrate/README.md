@@ -598,6 +598,8 @@ Migration 0065 prepares the lists and the starts for [instances that were delete
 - Each [released instance](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) is asked for once more, also where the release is years old, since nobody noted until now when the engine last answered. One that runs in Temporal after all is then named on the page Incidents.
 - Nine answers of the interface can be 410 with the new code `instanceDeleted` once an instance was deleted: those to a start, a Message that starts, a task, a claim, a completion, an incident, an operator's action, the execution and the waiting steps. A program that refuses a code it does not know has to learn it before the first release that deletes.
 
+Migration 0066 adds an index of the leases of items of which an attempt settled nothing. After an outage of the engine the recovery Workers find those at once, however many others were listed meanwhile. It holds up the recovery Workers while it builds the index, and no start and no step.
+
 ## Tests
 
 The ordinary package loop is database-free:
