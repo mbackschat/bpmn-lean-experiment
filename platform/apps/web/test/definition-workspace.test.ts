@@ -409,7 +409,7 @@ test("a version opened later shows its notices, none where it has none, and says
     renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, historyDays: { kind: "none" } } })).replaceAll("<!-- -->", "");
   assert.match(shown([{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }]), /<strong>1 notice about this model<\/strong>[\s\S]*names the list <code>Results<\/code>/u);
   assert.equal(shown([]), "");
-  assert.match(shown(null), /This version(?:'|&#x27;)s files cannot be read, so nobody can tell [^<]* or a stored file is missing or damaged\. Asking again does not change that\. Deploy the files again: the answer says why, or you get a version whose files can be read\. If it fails without a reason, a stored file may be damaged, and deploying the same files does not repair it\. Then tell an operator of the platform the process and the version\.</u);
+  assert.match(shown(null), /This version(?:'|&#x27;)s files cannot be read, so nobody can tell [^<]* or a stored file is missing or damaged\. Asking again does not change that\. Deploy the same files again: either the answer says why, or a missing or damaged file is repaired, and you get a new version, which is then the one in use\. If it fails without a reason, tell an operator of the platform the process and the version\.</u);
 });
 
 test("the notices of the version just deployed stand once on the page, and those of another version are read", async () => {
