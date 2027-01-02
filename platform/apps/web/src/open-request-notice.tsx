@@ -32,6 +32,12 @@ const told = {
     does: "delivers",
     forget: "Forget it: a further sending is a new Message",
   },
+  [OpenRequestKind.SentSignal]: {
+    one: "Signal",
+    again: "Ask what became of it. If that is still not decided, enter the same and send it again, since the platform does not do that by itself: neither delivers it twice. With other entries it is a new Signal, which reaches everybody anew.",
+    does: "delivers",
+    forget: "Forget it: a further sending is a new Signal",
+  },
 } as const satisfies Record<OpenRequestKind, Readonly<{ one: string; again: string; does: string; forget: string }>>;
 
 /**

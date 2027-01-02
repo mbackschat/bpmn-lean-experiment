@@ -8,6 +8,7 @@ import type { FailingInstancesView } from "./failing-instances.tsx";
 import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { Instant, NamedInstance, ProcessVersion, isSignalShown } from "./named-instance.tsx";
 import { tooMuchForScriptText } from "./script-end-texts.ts";
+import { SignalAgain } from "./signal-again.tsx";
 
 type OpenInstance = (processInstanceId: string) => void;
 
@@ -89,11 +90,7 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
           Signal once more.
         </p>
       ) : null}
-      <p>
-        Nothing sends the Signal again, and these pages cannot: only an instance that comes to the sending step does. Starting the Process of such an
-        instance again therefore helps only where all its steps may happen twice. The Signal then reaches those who wait for it, about 1,000 at most, and a
-        Process that it starts begins once more as well.
-      </p>
+      <SignalAgain />
       <DataTable
         aria-label={heading}
         columns={columnsFor(openInstance)}

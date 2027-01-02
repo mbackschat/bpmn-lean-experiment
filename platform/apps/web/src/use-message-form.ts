@@ -33,7 +33,7 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
   // would begin a process where the person was taken out of the group meanwhile.
   const isForOperators = operator.isOperator !== true && isMeantForInstance(entered);
   const entries: MessageEntries = operator.isOperator === true || isForOperators ? entered : { ...entered, receivers: "start" };
-  const { told, forgetTold, ...sending } = useSending({
+  const { told, forgetTold, isReady, ...sending } = useSending({
     kind: messageKind, api, requests, operator, onAnswer, wait,
     requestOf: () => messageOf(entries),
     mayNot: isForOperators ? `This try sent nothing. ${messageKind.onlyOperators}` : null,

@@ -1,4 +1,7 @@
-import type { OpenSendResult } from "@bpmn-lean/platform-contracts";
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
+import type { EngineRefusal, OpenSendResult } from "@bpmn-lean/platform-contracts";
+
+import { messageRefusalText } from "./correlated-message-refusal.ts";
 
 /** How a result is shown: `open` is no failure, and asks for patience or for a person. */
 export type SendResultTone = "done" | "nothingChanged" | "open";
@@ -17,5 +20,15 @@ export function openResultText(noun: string, result: OpenSendResult): SendResult
       return { title: "Not taken yet", tone: "open", text: `This is no failure: the engine had no room for the ${noun} at that moment, and nothing changed. Send the same again after a while. It stays the same ${noun} and is not delivered twice.` };
     case "operatorNeeded":
       return { title: "Waits for whoever runs the platform", tone: "open", text: `The engine cannot decide on the ${noun} before somebody helps it. Tell whoever runs the platform the code ${result.code}. Once they say that it goes on, send the same again: it stays the same ${noun} and is not delivered twice.` };
+  }
+}
+
+/** Why the engine refused what `noun` names with the values that were handed over, and what can help. */
+export function refusalText(noun: string, refused: EngineRefusal): string {
+  const code = refused.code === null ? "" : ` The engine's code is ${refused.code}.`;
+  switch (refused.reason) {
+    case CompletionRefusalReason.ValueTooLarge: return `One of the values to hand over is longer than the engine stores. Enter a shorter one.${code}`;
+    case CompletionRefusalReason.TooMuchData: return `With the values to hand over the instance would hold or pass on more data at once than the engine can take. Hand over less, and if that does not help, tell whoever maintains the process model.${code}`;
+    default: return `${messageRefusalText(refused, noun)}${code}`;
   }
 }

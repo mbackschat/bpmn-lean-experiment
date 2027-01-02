@@ -1,0 +1,208 @@
+/** The Signals beside the Messages under Operations: what is asked before one is sent, that it goes once, and the list of those sent last. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+
+import type { ListedSignal, PublicSentSignals, SendSignalRequest, SentSignal, SignalResult } from "@bpmn-lean/platform-contracts";
+import { ConfirmationDialog } from "@bpmn-lean/platform-ui-kit";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+import type { ComponentType, ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { DefinitionProtocolError } from "../src/definitions-api.ts";
+import { OpenRequestKind, OpenRequests, noVersion } from "../src/open-requests.ts";
+import { createQueryClient } from "../src/query-client.ts";
+import { MessageUnansweredError } from "../src/sent-messages-api.ts";
+import { SentSignalsApiClient } from "../src/sent-signals-api.ts";
+import { useSignalForm } from "../src/use-signal-form.ts";
+import { pageOf, visibleBrowser } from "./hook-page.ts";
+import { loadPart, propsOf } from "./page-part.ts";
+
+type WorkspaceProps = Parameters<typeof import("../src/sending-workspace.tsx").SendingWorkspace>[0];
+type ListProps = Parameters<typeof import("../src/sent-signals-list.tsx").SentSignalsList>[0];
+type QuestionProps = Parameters<typeof import("../src/signal-question.tsx").SignalQuestion>[0];
+const { SendingWorkspace } = await loadPart<{ SendingWorkspace: ComponentType<WorkspaceProps> }>("sending-workspace.tsx");
+const { SentSignalsList } = await loadPart<{ SentSignalsList: (props: ListProps) => ReactNode }>("sent-signals-list.tsx");
+const { SignalQuestion } = await loadPart<{ SignalQuestion: (props: QuestionProps) => ReactNode }>("signal-question.tsx");
+
+const sentAt = "2027-01-02T10:00:00.000Z";
+type Broadcast = Extract<SignalResult, { kind: "broadcast" }>;
+const broadcast = (over: Partial<Broadcast> = {}): Broadcast =>
+  ({ kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0, ...over });
+const signal = (commandId: string, name: string, result: SignalResult): SentSignal => ({ commandId, sentAt, name, result });
+
+/** The form in a page, in front of a platform that gives the next of `answers`, and reaches two where none is left. */
+function formPage(t: TestContext) {
+  const sent: (readonly [id: string, request: SendSignalRequest])[] = [];
+  const answers: (SignalResult | Error)[] = [];
+  const given = { isOperator: true as boolean | null, found: null as SentSignal | null };
+  const counts = { done: 0 };
+  const requests = new OpenRequests();
+  const page = pageOf(() => useSignalForm({
+    requests, operator: { isOperator: given.isOperator, askAgain: () => undefined }, onAnswer: () => undefined, wait: async () => undefined,
+    api: {
+      send: async (id, request) => {
+        sent.push([id, request]);
+        const answer = answers.shift() ?? broadcast({ delivered: 2 });
+        if (answer instanceof Error) throw answer;
+        return signal(id, request.name, answer);
+      },
+      find: async () => given.found,
+    },
+  }));
+  t.after(() => { page.leave(); });
+  const press = (): void => { page.result.press(); page.draw(); };
+  const confirm = async (): Promise<void> => {
+    await page.result.confirm(() => { counts.done += 1; });
+    await page.settle();
+    page.draw();
+  };
+  return {
+    page, sent, answers, given, counts, requests, press, confirm,
+    enter: (name: string): void => { page.result.change({ name }); page.draw(); },
+    told: (): string => {
+      const { told } = page.result;
+      return told === null ? "" : "failure" in told ? told.failure : told.sent.result.kind;
+    },
+  };
+}
+
+test("no press sends a Signal: it asks first, and only the answer to that question sends it, once", async (t) => {
+  const { page, sent, counts, enter, press, confirm } = formPage(t);
+  enter("price list changed");
+  press();
+  assert.deepEqual([page.result.isAsking, sent.length], [true, 0]);
+  page.result.keep();
+  page.draw();
+  assert.equal(page.result.isAsking, false);
+  await confirm();
+  assert.equal(sent.length, 0, "an answer to no question sends nothing");
+  press();
+  await Promise.all([confirm(), confirm()]);
+  assert.deepEqual([sent.map(([, request]) => request), page.result.isAsking, counts.done], [[{ name: "price list changed" }], false, 1]);
+  assert.equal(page.result.isSent, true);
+  press();
+  assert.equal(page.result.isAsking, false, "the same is not even asked about until the person wants it once more");
+  page.result.allowAgain();
+  page.draw();
+  press();
+  await confirm();
+  assert.deepEqual([sent.length, new Set(sent.map(([id]) => id)).size], [2, 2]);
+});
+
+test("a Signal that reached nobody can be sent again at once, and one that may have reached somebody cannot", async (t) => {
+  const { page, answers, enter, press, confirm, counts } = formPage(t);
+  for (const [result, isSent] of [[broadcast(), false], [broadcast({ failed: 1, cutShort: true }), false], [{ kind: "tooManyReceivers" }, false], [broadcast({ started: 1 }), true], [{ kind: "mayHaveBeenDelivered" }, true]] as const) {
+    enter(JSON.stringify(result));
+    answers.push(result);
+    press();
+    await confirm();
+    assert.equal(page.result.isSent, isSent, JSON.stringify(result));
+  }
+  assert.equal(counts.done, 1);
+});
+
+test("what is missing, and who may not send, is told before any question", async (t) => {
+  const { page, sent, given, enter, press, told } = formPage(t);
+  press();
+  assert.deepEqual([page.result.isAsking, told()], [false, "Enter the name of the Signal as the process model has it."]);
+  enter("price list changed");
+  given.isOperator = false;
+  page.draw();
+  press();
+  assert.deepEqual([page.result.isAsking, told()], [false, "This try sent nothing. Only members of the operations group can send a Signal. Ask one of them to send it."]);
+  given.isOperator = null;
+  page.draw();
+  press();
+  assert.deepEqual([page.result.isAsking, sent], [false, []]);
+});
+
+test("a Signal without an answer stays open beside the Messages and is asked after under its one identifier", async (t) => {
+  const { page, sent, answers, given, enter, press, confirm, told, requests } = formPage(t);
+  enter("price list changed");
+  answers.push(new MessageUnansweredError("No answer came back."));
+  press();
+  await confirm();
+  assert.match(told(), /^It is not known whether the platform took the Signal/u);
+  const id = sent[0]![0];
+  assert.deepEqual([requests.open(OpenRequestKind.SentSignal, noVersion).map((each) => each.id), requests.open(OpenRequestKind.SentMessage, noVersion)], [[id], []]);
+  given.found = signal(id, "price list changed", broadcast({ delivered: 2 }));
+  await page.result.ask(id);
+  await page.settle();
+  page.draw();
+  assert.deepEqual([told(), requests.open(OpenRequestKind.SentSignal, noVersion), page.result.isSent, sent.length], ["broadcast", [], true, 1]);
+});
+
+test("the question names the Signal and whom it reaches, what it cannot tell, and has the focus on not sending", () => {
+  const question = SignalQuestion({ name: "price list changed", onCancel: () => undefined, onConfirm: () => undefined });
+  const [props] = propsOf(question) as readonly Parameters<typeof ConfirmationDialog>[0][];
+  const text = renderToStaticMarkup(createElement("div", null, props!.children)).replaceAll(/<[^>]*>/gu, "");
+  for (const words of [
+    "price list changed", "every instance that waits for it", "every version", "every process whose newest version begins with it", "the operations group may send to all of them", "cannot be taken back",
+    "cannot say beforehand how many", "more than 1,000, nobody receives it", "A model under the profile bpmn-2.0.2 takes no Signal by its name",
+  ]) assert.ok(text.includes(words), words);
+  const buttons = (propsOf(ConfirmationDialog(props!)) as readonly Readonly<{ autoFocus?: boolean; onPress?: unknown; children?: ReactNode }>[]).filter(({ onPress }) => onPress !== undefined);
+  assert.deepEqual(buttons.map(({ children, autoFocus = false }) => [children, autoFocus]), [["Do not send", true], ["Send to everybody", false]]);
+});
+
+const never = async (): Promise<never> => assert.fail("drawing asks for nothing");
+const silent = { send: never, find: never, list: never };
+const workspaceMarkup = (isOperator: boolean | null, over: Partial<WorkspaceProps> = {}): string => renderToStaticMarkup(createElement(QueryClientProvider, {
+  client: createQueryClient(),
+  children: createElement(SendingWorkspace, { messagesApi: silent, signalsApi: silent, requests: new OpenRequests(), operator: { isOperator, askAgain: () => undefined }, isActive: false, ...over }),
+}));
+
+test("an operator chooses between a Message and a Signal, and everybody else reads who can send a Signal", () => {
+  const html = workspaceMarkup(true);
+  for (const label of ["A Message, which one instance or process receives", "A Signal, which everybody receives who waits for it"]) assert.ok(html.includes(label), label);
+  assert.match(html, /<div><div class="[^"]*" data-ui="messages">/u);
+  assert.match(html, /<div hidden=""><div class="[^"]*" data-ui="signals">/u, "the Signals wait behind the Messages");
+  const ofOther = workspaceMarkup(false);
+  assert.match(ofOther, /Only members of the operations group can send a Signal/u);
+  assert.doesNotMatch(ofOther, /type="radio"|data-ui="signals"/u);
+});
+
+test("a Signal without an answer is told of beside the Messages, where a reload leads", async () => {
+  const requests = new OpenRequests();
+  assert.doesNotMatch(workspaceMarkup(true, { requests }), /has no final answer yet/u);
+  (await requests.send({ kind: OpenRequestKind.SentSignal, definition: noVersion, values: "" }, () => "signal-1")).unanswered();
+  assert.match(workspaceMarkup(true, { requests }), /A Signal that this page sent has no final answer yet\. Choose “A Signal” above to ask what became of it\./u);
+});
+
+test("the list shows every Signal that was sent, and names who did not take it", async (t) => {
+  const { markup } = visibleBrowser(t);
+  const client = createQueryClient();
+  const refusal = { outcome: "rolledBack", code: null } as const;
+  const failing = broadcast({
+    delivered: 1, failed: 2,
+    firstFailed: [{ instance: { processInstanceId: "credit", hostingProcessInstanceId: "order-1" }, startEventId: null, refusal }, { instance: null, startEventId: "Price_Start", refusal }],
+  });
+  const answer: PublicSentSignals = { signals: [{ ...signal("s1", "price list changed", failing), sentBy: "shop" }], next: null };
+  const page = pageOf(() => SentSignalsList({ api: { list: async () => answer }, isActive: true, operator: { isOperator: true, askAgain: () => undefined }, onOpenInstance: () => undefined }),
+    (children) => createElement(QueryClientProvider, { client, children }));
+  t.after(() => { page.leave(); client.clear(); });
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await page.settle();
+  } while (client.isFetching() > 0);
+  page.draw();
+  const table = (propsOf(page.result) as readonly Readonly<{ rows?: readonly ListedSignal[]; rowDetails?: Readonly<{ content: (row: ListedSignal) => ReactNode }> }>[]).find(({ rows }) => rows !== undefined);
+  assert.deepEqual(table?.rows?.map(({ name, sentBy }) => [name, sentBy]), [["price list changed", "shop"]]);
+  const details = markup(createElement("div", null, table!.rowDetails!.content(table!.rows![0]!)));
+  for (const text of ["credit", "order-1", "View instance", "Price_Start", "did not begin", "After this Signal a later step fails"]) assert.ok(details.includes(text), text);
+});
+
+test("the client asks the Signals' own addresses and takes no other Signal's answer", async () => {
+  const asked: string[] = [];
+  const client = (body: object, status: number) => new SentSignalsApiClient("http://platform.test/app", async (input, init) => {
+    asked.push(`${init?.method ?? ""} ${new URL(String(input)).pathname} ${String(init?.body)}`);
+    return Response.json(body, { status });
+  });
+  const request = { name: "price list changed" };
+  const reached = signal("s/1", "price list changed", broadcast({ delivered: 1 }));
+  assert.deepEqual(await client(reached, 200).send("s/1", request), reached);
+  assert.deepEqual(await client(reached, 200).find("s/1"), reached);
+  assert.deepEqual(asked, [`PUT /api/v1/signals/s%2F1 ${JSON.stringify(request)}`, "GET /api/v1/signals/s%2F1 undefined"]);
+  for (const [other, status] of [[{ ...reached, name: "other" }, 200], [{ ...reached, commandId: "s2" }, 200], [reached, 503]] as const) await assert.rejects(client(other, status).send("s/1", request), DefinitionProtocolError);
+});

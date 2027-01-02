@@ -1,8 +1,6 @@
-import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal, MessageInstance, MessageReceivers, MessageResult, SentMessage } from "@bpmn-lean/platform-contracts";
 
-import { messageRefusalText } from "./correlated-message-refusal.ts";
-import { openResultText } from "./send-result-texts.ts";
+import { openResultText, refusalText } from "./send-result-texts.ts";
 import type { SendResultText } from "./send-result-texts.ts";
 
 const instanceName = (instance: MessageInstance | null, otherwise: string): string => instance === null ? otherwise : `Process instance ${instance.processInstanceId}`;
@@ -83,13 +81,8 @@ function unable(code: string): string {
 }
 
 function refusal(refused: EngineRefusal): string {
-  const code = refused.code === null ? "" : ` The engine's code is ${refused.code}.`;
   if (refused.code === contentRequiredCode) {
-    return `The step stores the Message as a whole, and the platform can only hand over values by their names. Tell whoever maintains the process model to remove the data output of that step.${code}`;
+    return `The step stores the Message as a whole, and the platform can only hand over values by their names. Tell whoever maintains the process model to remove the data output of that step. The engine's code is ${refused.code}.`;
   }
-  switch (refused.reason) {
-    case CompletionRefusalReason.ValueTooLarge: return `One of the values to hand over is longer than the engine stores. Enter a shorter one.${code}`;
-    case CompletionRefusalReason.TooMuchData: return `With the values to hand over the instance would hold or pass on more data at once than the engine can take. Hand over less, and if that does not help, tell whoever maintains the process model.${code}`;
-    default: return `${messageRefusalText(refused)}${code}`;
-  }
+  return refusalText("Message", refused);
 }

@@ -14,12 +14,13 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
-import { MessagesPanel } from "./messages-panel.tsx";
 import type { OpenRequests } from "./open-requests.ts";
 import { ProcessInstanceSearchPanel } from "./process-instance-search-panel.tsx";
 import { TimerStartsPanel } from "./timer-starts-panel.tsx";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
+import { SendingWorkspace } from "./sending-workspace.tsx";
 import type { SentMessagesApi } from "./sent-messages-api.ts";
+import type { SentSignalsApi } from "./sent-signals-api.ts";
 import type { OperatorRight } from "./signed-in-person.ts";
 import { isOperationsTab, type OperationsSearch, type WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./operations-workspace.module.css";
@@ -34,7 +35,8 @@ export type OperationsWorkspaceProps = Readonly<{
   processInstanceSearchApi: ProcessInstanceSearchApi;
   timerStartsApi: TimerStartsApi;
   sentMessagesApi: SentMessagesApi;
-  /** The Messages that this tab sent and has no answer for. */
+  sentSignalsApi: SentSignalsApi;
+  /** The Messages and Signals that this tab sent and has no answer for. */
   openMessages: OpenRequests;
   operator: OperatorRight;
   initialInstance?: PublicProcessInstanceIdentity;
@@ -53,6 +55,7 @@ export function OperationsWorkspace({
   processInstanceSearchApi,
   timerStartsApi,
   sentMessagesApi,
+  sentSignalsApi,
   openMessages,
   operator,
   initialInstance,
@@ -117,11 +120,12 @@ export function OperationsWorkspace({
           ),
         }, {
           id: "messages",
-          label: "Messages",
+          label: "Messages and Signals",
           keepMounted: true,
           content: (
-            <MessagesPanel
-              api={sentMessagesApi}
+            <SendingWorkspace
+              messagesApi={sentMessagesApi}
+              signalsApi={sentSignalsApi}
               requests={openMessages}
               operator={operator}
               isActive={tab === "messages"}

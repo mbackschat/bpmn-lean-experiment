@@ -69,6 +69,19 @@ export function useSending<Request, Sent extends SentAnswer>({ kind, api, reques
     }
   }
 
+  /** Whether a press would send the entries now. What the person has to change first is told. */
+  function isReady(): boolean {
+    if (isUnderWay.current || operator.isOperator === null) return false;
+    setTold(null);
+    try {
+      if (mayNot !== null) throw new TypeError(mayNot);
+      return !spent.refuses(JSON.stringify(requestOf()));
+    } catch (cause: unknown) {
+      setTold({ failure: cause instanceof Error ? cause.message : "Unknown platform failure" });
+      return false;
+    }
+  }
+
   /** `onDone` is told that the entries were sent and did something, so that nothing of them is lost with the page. */
   async function send(onDone: () => void): Promise<void> {
     if (isUnderWay.current || operator.isOperator === null) return;
@@ -107,7 +120,7 @@ export function useSending<Request, Sent extends SentAnswer>({ kind, api, reques
 
   const now = wanted();
   return {
-    busy, isStillAsking, told, send, ask,
+    busy, isStillAsking, told, isReady, send, ask,
     forgetTold: (): void => { setTold(null); },
     /** Whether nobody has said yet whom the person may send to, so that **Send** takes no press. */
     isWaitingForRight: operator.isOperator === null,
