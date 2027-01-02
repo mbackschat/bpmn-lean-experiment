@@ -6,6 +6,8 @@ import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-le
 import { workItem } from "./audit-repository-contract.ts";
 import { workRows } from "./stored-audit-rows.ts";
 
+const { boundSql } = await import(new URL("../../dist/postgresql-audit-values.js", import.meta.url).href) as typeof import("../../src/postgresql-audit-values.ts");
+
 export type Stored = Map<number, PostgresqlRow>;
 
 export const event = (ordinal: number): WorkAuditEvent => workItem(ordinal).event;
@@ -21,7 +23,7 @@ export function history(head: number) {
   /** The entries of a record that it cannot read. It refuses each statement that reaches one of them, and counts the entries without them, in the index. */
   const unreadableEntries = new Map<Stored, readonly number[]>();
   /** Whether a page reads the entries that it selects, and a count those that it counts, as where not everybody sees a part of the table yet, and not their index alone. */
-  const pages = { readEntries: false };
+  const pages: { readEntries: boolean; ofSelection: readonly number[] } = { readEntries: false, ofSelection: [] };
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
   /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it, or what it says instead of counting. */
@@ -134,7 +136,7 @@ export function history(head: number) {
     }
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
       rows.some(({ ordinal }) => unreadableEntries.get(record)?.includes(Number(ordinal)) === true) ? refuse() : answers(kind, rows);
-    if (text.includes("ordinal BETWEEN (SELECT $1::bigint) AND (SELECT $2::bigint)") && !/AS found\b/u.test(text)) {
+    if (text.includes(`ordinal BETWEEN ${boundSql("$1")} AND ${boundSql("$2")}`) && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
     }
@@ -168,6 +170,7 @@ export function history(head: number) {
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && isSelected(record.get(ordinal)!))
         .flatMap((ordinal) => Array.from({ length: text.includes("GROUP BY") ? 1 : timesIn(record, ordinal) }, () => ordinal));
       const page = (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) }));
+      if (ofSecond && page.some(({ ordinal }) => pages.ofSelection.includes(Number(ordinal)))) refuse();
       return pages.readEntries ? stored("shown", page) : answers("shown", page);
     }
     const direction = text.includes("DESC") ? -1 : 1;
@@ -176,8 +179,8 @@ export function history(head: number) {
     }
     if (/AS stored\b/u.test(text)) {
       const [from, to, but, actor] = values as readonly [number, number, readonly number[], string];
-      const [, behind, place] = /ordinal ([<>]) \(SELECT \$(\d+)::bigint\)/u.exec(text) ?? [];
-      const begins = (ordinal: number) => behind === undefined || (behind === "<" ? ordinal < (values[Number(place) - 1] as number) : ordinal > (values[Number(place) - 1] as number));
+      const bound = (operator: "<" | ">") => values.find((_, index) => text.includes(`ordinal ${operator} ${boundSql(`$${String(index + 1)}`)}`)) as number | undefined;
+      const begins = (ordinal: number) => ordinal < (bound("<") ?? Infinity) && ordinal > (bound(">") ?? 0);
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && begins(ordinal) && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }

@@ -58,10 +58,12 @@ test("a connection that left a query without an answer is asked nothing more and
   const refused = Object.assign(new Error("duplicate key"), { code: "23505" });
   const timeout = new Error("Query read timeout");
   const broken = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  const readOnly = Object.assign(new Error("cannot execute INSERT in a read-only transaction"), { code: "25006" });
   const ended = Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" });
   for (const [failure, asked, thrownAway] of [
     [refused, ["BEGIN", "SELECT", "ROLLBACK"], undefined], [timeout, ["BEGIN", "SELECT"], timeout], [broken, ["BEGIN", "SELECT"], broken],
     [ended, ["BEGIN", "SELECT"], ended],
+    [readOnly, ["BEGIN", "SELECT"], readOnly],
   ] as const) {
     const texts: string[] = [];
     const released: unknown[] = [];

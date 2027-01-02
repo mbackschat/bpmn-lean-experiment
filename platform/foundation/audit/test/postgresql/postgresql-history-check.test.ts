@@ -5,11 +5,13 @@ import { test } from "node:test";
 
 import { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import type { IncidentAuditEvent } from "@bpmn-lean/platform-contracts";
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { cancellationItem, incidentItem, workItem } from "../support/audit-repository-contract.ts";
 import { createHarness, createOwnDatabase, filledBeforeIndexed, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const { indexedRecords, indexesOf } = await import(new URL("../../dist/postgresql-history-indexes.js", import.meta.url).href) as typeof import("../../src/postgresql-history-indexes.ts");
+const { boundSql } = await import(new URL("../../dist/postgresql-audit-values.js", import.meta.url).href) as typeof import("../../src/postgresql-audit-values.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const day = 86_400_000;
@@ -111,7 +113,7 @@ if (baseUrl === undefined) {
       /** The database with a damaged page, on which the entries 4 and 5 stand in each table. */
       const query: typeof runtime.query = async (asked) => {
         const [from, to] = asked.values ?? [];
-        if (asked.text.includes("BETWEEN $1::bigint AND $2::bigint") && typeof from === "number" && typeof to === "number" && from <= 5 && to >= 4) {
+        if (asked.text.includes(`BETWEEN ${boundSql("$1")} AND ${boundSql("$2")}`) && typeof from === "number" && typeof to === "number" && from <= 5 && to >= 4) {
           throw Object.assign(new Error("invalid page in block 0"), { code: "XX001" });
         }
         return await runtime.query(asked);
@@ -344,10 +346,12 @@ if (baseUrl === undefined) {
   test("the update refuses an index of its own that is unfinished or has another definition, and goes through once it is right", async () => {
     const { runtime, drop, upgrade } = await createOwnDatabase(baseUrl, "known-history-damage");
     const ask = async (text: string) => await runtime.query({ text });
+    const epoch = async () => (await ask("SELECT epoch::integer AS epoch FROM bpmn_platform_meta.schema_epoch")).rows[0]!.epoch;
+    const before = await epoch();
     const [name, table] = ["bpmn_platform.audit_work_actor_kind_ordinal_idx", storedStreams.work.sink];
     const refused = async (what: string) => {
       await assert.rejects(upgrade(), (error: Error & { code?: string }) => error.code === "P0001" && / definition: audit_work_actor_kind_ordinal_idx\. Drop/u.test(error.message), what);
-      assert.deepEqual((await ask("SELECT epoch::integer AS epoch FROM bpmn_platform_meta.schema_epoch")).rows, [{ epoch: 59 }]);
+      assert.equal(await epoch(), before);
       assert.equal((await ask(`SELECT to_regclass('bpmn_platform.action_history_damage') AS name`)).rows[0]!.name, null);
       await ask(`DROP INDEX ${name}`);
     };
@@ -362,7 +366,7 @@ if (baseUrl === undefined) {
       await refused("as an interrupted statement leaves it");
       await ask(`${create} (actor_id, action_kind, ordinal)`);
       await upgrade();
-      assert.equal((await ask("SELECT epoch::integer AS epoch FROM bpmn_platform_meta.schema_epoch")).rows[0]!.epoch, 60);
+      assert.equal(await epoch(), platformSchemaEpoch);
     } finally {
       await drop();
     }
