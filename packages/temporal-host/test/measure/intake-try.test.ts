@@ -241,6 +241,7 @@ test("a part begins a new Run at the number of Events that is set, and its count
   all.fine();
 });
 
+const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value ?? null));
 /** What a client tells comes at once, and what a Workflow sends is stored only when nothing else is left: words are always under way. */
 const wordsLast: Scheduler = { ...inOrder, pick: (open) => {
   const rank = ({ actor, timer }: (typeof open)[number]): number => timer ? 3 : actor.startsWith("Signals of ") ? 2 : actor.startsWith("task ") ? 0 : 1;
@@ -290,6 +291,43 @@ test("a part whose words are always under way still ends its Run at the line, an
   assert.deepEqual([part.standing().entries, part.standing().isBusy], [60, false]);
   part.fine();
 });
+
+test("a Run of a part is as short as what it holds allows, since a refused end has a Worker read all of it again", async () => {
+  const lengths = async (name: string, entries: readonly HeldEntry[]): Promise<number> => {
+    const part = partAlone(name, inOrder, { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents: 40, bytesAnEvent: 1_200, carries: true }, entries });
+    await part.begin();
+    for (let at = 1_000; at < 1_060; at += 1) { part.tell(putOf(at)); await part.settled(); }
+    assert.ok(part.runs().length >= 3, JSON.stringify(part.runs()));
+    part.fine();
+    return Math.min(...part.runs().slice(0, -1));
+  };
+  const [little, much] = [await lengths("holds-little", []), await lengths("holds-much", Array.from({ length: 500 }, (_, at) => held(at)))];
+  const moreEvents = Math.floor(sizeOf(Array.from({ length: 500 }, (_, at) => held(at))) / 1_200);
+  assert.ok(moreEvents > 20 && little >= 40 && little <= 52, `${String(little)} Events, ${String(moreEvents)} more`);
+  assert.ok(much >= 40 + moreEvents && much <= 40 + moreEvents + 15, `${String(much)} Events for ${String(moreEvents)} more`);
+});
+
+/** Here a word is stored only when nothing is left but time that passes, and with `isStuck` only after that. */
+const slowWords = (isStuck: boolean): Scheduler => ({ ...inOrder, pick: (open) => {
+  const rank = ({ actor, timer }: (typeof open)[number]): number => timer ? 3 : actor.startsWith("Signals of ") ? isStuck ? 4 : 2 : actor.startsWith("task ") ? 0 : 1;
+  const least = Math.min(...open.map(rank));
+  return open.findIndex((move) => rank(move) === least);
+} });
+for (const [what, isStuck] of [["on their way", false], ["stuck", true]] as const) {
+  test(`a Run that must end first lets its words arrive, each of which would refuse its end, but a second at most: ${what}`, async () => {
+    const part = partAlone(`settles-${String(isStuck)}`, slowWords(isStuck), { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents: 20, settleMs: 1_000, carries: true } });
+    await part.begin();
+    for (let at = 0; at < 60; at += 1) part.tell(putOf(at));
+    await part.settled();
+    const begun = (part.temporal.executions.get(`settles-${String(isStuck)}`) ?? []).slice(1).map(({ args }) => args as PartArgs);
+    assert.ok(begun.length >= 1, JSON.stringify(part.runs()));
+    const ids = part.heard.flatMap((each) => each.ids);
+    for (let at = 0; at < 60; at += 1) assert.ok(ids.includes(at), `the word for ${String(at)}`);
+    const handedOn = begun[0]?.owed?.words.flatMap(([, each]) => each) ?? [];
+    assert.equal(handedOn.includes(0), isStuck, `the first word was under way as the Run had to end: ${JSON.stringify(handedOn.slice(0, 20))}`);
+    part.fine();
+  });
+}
 
 test("a Run that begins with more words than its line allows Events comes to its end all the same", async () => {
   const words = Array.from({ length: 5 }, (_, at) => [`I${String(at)}`, Array.from({ length: 300 }, (_id, id) => 10_000 + id)] as const);
@@ -396,7 +434,8 @@ test("the Workflow of a key changes its Run in the middle of a turn, and the tur
   for (const id of ["first", "second"]) say(async () => temporal.client().workflow.start("waits", { workflowId: id, taskQueue: "q", args: [id] }));
   say(async () => temporal.client().workflow.start("runIntakeKey", { workflowId: "key", taskQueue: "q", args: [{ waiting: ["first", "second"] }] }));
   await temporal.settle(undefined, { patient: false, limit: 1_000 });
-  temporal.run("key")!.info.historyLength = 4_096;
+  // Long before Temporal suggests it, since a refused end has a Worker read all of it again.
+  temporal.run("key")!.info.historyLength = 250;
   say(async () => temporal.client().workflow.getHandle("key").signal("intakeWant", "second"));
   await temporal.settle(undefined, { patient: false, limit: 1_000 });
   assert.equal(temporal.executions.get("key")?.length, 2);
@@ -409,7 +448,6 @@ test("the Workflow of a key changes its Run in the middle of a turn, and the tur
 });
 
 /** The five Musts of the cold reading of 2 January 2027, each by its own course of events. */
-const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value ?? null));
 const below = (temporal: TemporalStandIn, id: string): number => {
   const { entries, children } = temporal.peek(id, "intakeStanding") as { readonly entries: number; readonly children: { readonly ids: readonly string[] } | null };
   return children === null ? entries : children.ids.reduce((sum, each) => sum + below(temporal, each), 0);
