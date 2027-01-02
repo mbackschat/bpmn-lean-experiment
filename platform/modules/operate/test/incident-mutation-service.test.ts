@@ -386,6 +386,45 @@ for (const [what, refusal] of refusals) {
   });
 }
 
+test("a refused Cancel of an incident after an uncertain sending has cancelled nothing where the engine says that the instance runs on without that incident", async () => {
+  const published = incidentPublication("instance", true);
+  const later = structuredClone(published) as { incident: { id: { generation: number } } };
+  later.incident.id.generation = 2;
+  const observed = (incidents: readonly object[], unsupportedIncidents: readonly object[] = []) =>
+    async () => ({ status: "observed", incidents, heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents });
+  const effect = { processInstanceId: "instance", elementId: "ServiceTask" };
+  const cases = [
+    ["the step has no incident any more", 1, observed([]), "rejected"],
+    ["the step has the incident still", 1, observed([published]), "outcomeUnknown"],
+    ["an incident of the step cannot be presented", 1, observed([], [{ ...effect, reason: "job" }]), "outcomeUnknown"],
+    ["the instance is over", 1, async () => ({ status: "closed" }), "outcomeUnknown"],
+    ["the engine does not know the instance", 1, async () => ({ status: "unknown" }), "outcomeUnknown"],
+    ["the engine answers nothing", 1, async () => ({ status: "unavailable" }), "outcomeUnknown"],
+    ["the question fails", 1, async () => { throw new Error("lost"); }, "outcomeUnknown"],
+    ["it was a Retry, whose end the instance does not tell", 0, observed([]), "outcomeUnknown"],
+  ] as const;
+  for (const [what, kind, look, state] of cases) {
+    await withStore(async ({ processRepository, actionRepository }) => {
+      await processRepository.recordConfirmed(publication("instance"));
+      let isSent = false;
+      const gateway = gatewayFor([published], async ({ stimulus: { commandId } }) => {
+        if (isSent) return { kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" };
+        isSent = true;
+        throw new Error("the answer was lost");
+      });
+      const first = gateway.observeIncidents;
+      const mutations = service(processRepository, actionRepository, { ...gateway, observeIncidents: async () => isSent ? await look() : await first() } as unknown as typeof gateway);
+      const send = async () => {
+        const answered = await mutations.submitAuthorized({ actorId: "operator" }, "act", published.interactions[kind]!);
+        return answered.kind === "result" ? answered.result.state : answered.kind;
+      };
+      assert.equal(await send(), "indeterminate", what);
+      assert.equal(await send(), state, what);
+      assert.equal(await send(), state, what);
+    });
+  }
+});
+
 test("maps only exact committed semantic results to committed and every uncertainty to indeterminate", async () => {
   await withStore(async ({ processRepository, actionRepository }) => {
     const published = incidentPublication("instance", false);

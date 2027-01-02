@@ -19,6 +19,7 @@ import {
   incidentActionLabel,
   openIncidentActionMessage,
   incidentActionView,
+  rejectedIncidentActionMessage,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
   rootProcessOverMessage,
@@ -169,7 +170,7 @@ export function IncidentDetailWorkspace({
       return;
     }
     await showCurrentIncident(
-      `${incidentActionLabel(result.interaction.kind)} rejected with ${engineResult.kind === "semantic" ? engineResult.outcome : engineResult.kind}.`,
+      rejectedIncidentActionMessage(result.interaction.kind, engineResult),
       incidentActionView(result, true),
     );
   }
