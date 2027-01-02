@@ -41,23 +41,8 @@ const runtime = createPostgresqlRuntime({
   lockTimeoutMs: 120_000, idleInTransactionSessionTimeoutMs: 600_000,
 });
 const { lists, readOnce } = readingOver(runtime, tasksOf);
-await lists.start("open-0");
-await readOnce("open-0");
-await seedInPortions({ first: 1, last: open - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last); });
-await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_control SET population_head = $1", values: [open] });
-await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = $1", values: [open] });
-const idsOf = (kind: Kind): readonly string[] => Array.from({ length: kinds[kind][1] }, (_, index) => `${kind}-${String(index)}`);
-for (const kind of Object.keys(kinds) as Kind[]) {
-  await lists.start(...idsOf(kind));
-  for (const id of idsOf(kind)) await readOnce(id);
-}
-for (const table of tablesOfOne) await runtime.query({ text: `VACUUM (ANALYZE) bpmn_platform.${table}` });
-const wanted = open + Object.values(kinds).reduce((sum, [, many]) => sum + many, 0);
-const { rows: [counted] } = await runtime.query({ text: "SELECT (SELECT count(*) FROM bpmn_platform.open_instances) AS open_ones, (SELECT count(*) FROM bpmn_platform.work_open_tasks) AS tasks" });
-assert.deepEqual([Number(counted!.open_ones), Number(counted!.tasks)], [wanted, open + Object.values(kinds).reduce((sum, [tasks, many]) => sum + tasks * many, 0)], "THE FILL IS WRONG, nothing was measured");
-assert.deepEqual(lists.reported, []);
-
-async function tellOfSteps({ instances, steps: made }: Told): Promise<void> {
+/** Pages of the engine's list that show each of them with this number of steps. */
+async function show(ids: readonly string[], made: number): Promise<void> {
   const beganAt = Date.now() - 500;
   await runtime.query({
     text: `INSERT INTO bpmn_platform.instance_look AS stored (began_at_epoch_ms, rests_until_epoch_ms) VALUES ($1::bigint, $1::bigint + 600000)
@@ -65,15 +50,40 @@ async function tellOfSteps({ instances, steps: made }: Told): Promise<void> {
     values: [beganAt],
   });
   const look = new PostgresqlInstanceLookRepository(runtime);
-  for (let first = 1; first <= instances; first += 1_000) {
+  for (let first = 0; first < ids.length; first += 1_000) {
     const now = Date.now();
     await look.writePage(beganAt, {
-      beganAtEpochMs: now, endedAtEpochMs: now + 1,
-      listed: Array.from({ length: Math.min(1_000, instances + 1 - first) }, (_, index) => ({ processInstanceId: `open-${String(first + index)}`, mark: `run:${String(made)}`, listedAtEpochMs: now })),
+      beganAtEpochMs: now, endedAtEpochMs: now + 1, listed: ids.slice(first, first + 1_000).map((processInstanceId) => ({ processInstanceId, mark: `run:${String(made)}`, listedAtEpochMs: now })),
     });
   }
-  const { rows: [due] } = await runtime.query({ text: "SELECT count(*) AS count FROM bpmn_platform.instance_readings WHERE due_at_epoch_ms IS NOT NULL" });
-  assert.equal(Number(due!.count), instances, "other instances are due than those of which the list told");
+}
+const due = async (): Promise<number> => Number((await runtime.query({ text: "SELECT count(*) AS count FROM bpmn_platform.instance_readings WHERE due_at_epoch_ms IS NOT NULL" })).rows[0]!.count);
+/** Starts them and brings them to rest. One that the list never showed is read again after a while, and so would be each of its copies. */
+async function startAtRest(ids: readonly string[]): Promise<void> {
+  await lists.start(...ids);
+  for (const id of ids) await readOnce(id);
+  await show(ids, 1);
+  for (const id of ids) await readOnce(id);
+}
+await startAtRest(["open-0"]);
+await seedInPortions({ first: 1, last: open - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last); });
+await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_control SET population_head = $1", values: [open] });
+await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = $1", values: [open] });
+const idsOf = (kind: Kind): readonly string[] => Array.from({ length: kinds[kind][1] }, (_, index) => `${kind}-${String(index)}`);
+for (const kind of Object.keys(kinds) as Kind[]) {
+  await startAtRest(idsOf(kind));
+}
+for (const table of tablesOfOne) await runtime.query({ text: `VACUUM (ANALYZE) bpmn_platform.${table}` });
+const wanted = open + Object.values(kinds).reduce((sum, [, many]) => sum + many, 0);
+const { rows: [counted] } = await runtime.query({ text: "SELECT (SELECT count(*) FROM bpmn_platform.open_instances) AS open_ones, (SELECT count(*) FROM bpmn_platform.work_open_tasks) AS tasks" });
+assert.deepEqual([Number(counted!.open_ones), Number(counted!.tasks), await due()], [wanted, open + Object.values(kinds).reduce((sum, [tasks, many]) => sum + tasks * many, 0), 0], "THE FILL IS WRONG, nothing was measured");
+assert.deepEqual(lists.reported, []);
+
+async function tellOfSteps({ instances, steps: made }: Told): Promise<void> {
+  // The list also shows by now what the instances of the rounds did, of which each of a kind made the same steps.
+  for (const kind of Object.keys(kinds) as Kind[]) await show(idsOf(kind), steps.get(idsOf(kind)[0]!) ?? 1);
+  await show(Array.from({ length: instances }, (_, index) => `open-${String(index + 1)}`), made);
+  assert.equal(await due(), instances, "other instances are due than those of which the list told");
 }
 
 process.on("message", (message: Round | Told | Readonly<{ stop: true }>) => {

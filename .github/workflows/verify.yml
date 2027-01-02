@@ -6,11 +6,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-list-pages-4-${{ github.ref }}
+  group: measure-list-pages-5-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   small:
-    name: small 6000
+    name: small 12000
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -88,8 +88,8 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          timeout 1620 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts try 6000 20000 1560 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
-          echo "READING try 6000 20000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
+          timeout 1620 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts try 12000 20000 1560 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
+          echo "READING try 12000 20000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
           test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
           exit "$status"
 

@@ -49,10 +49,15 @@ class CountingStore extends PostgresqlRecoveryLeaseStore {
 async function handle(lease: RecoveryLease, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
   const id = Buffer.from(lease.itemKey).toString();
   const { rows: [row] } = await database.query({
-    text: "SELECT listed_mark, listed_at_epoch_ms, due_at_epoch_ms IS NOT NULL AS is_due FROM bpmn_platform.instance_readings WHERE process_instance_id = $1", values: [Buffer.from(lease.itemKey)],
+    text: `SELECT listed_mark, listed_at_epoch_ms, due_at_epoch_ms IS NOT NULL AS is_due,
+        (SELECT head_revision FROM bpmn_platform.operate_execution_publications WHERE process_instance_id = $1) AS head
+      FROM bpmn_platform.instance_readings WHERE process_instance_id = $1`,
+    values: [Buffer.from(lease.itemKey)],
   });
-  // The engine has just the step that its list showed. Of a new instance the list has shown nothing yet.
-  const made = task.readsOnlyNamed ? (steps.get(id) ?? 1) + 1 : row?.listed_mark === null || row === undefined ? 1 : Number(String(row.listed_mark).slice("run:".length));
+  // The engine has just the step that its list showed. Of a new instance the list has shown nothing yet. But it never has fewer steps than somebody read before, also
+  // in an earlier part of the trial by a Worker that has ended, or the reading contradicts what is stored and is given up for good (run 53268533858).
+  const known = Math.max(1, Number(row?.head ?? 1));
+  const made = task.readsOnlyNamed ? known + 1 : Math.max(known, row?.listed_mark === null || row === undefined ? 1 : Number(String(row.listed_mark).slice("run:".length)));
   if (!Number.isSafeInteger(made)) throw new Error(`${id} has no mark that the trial made: ${String(row?.listed_mark)}`);
   steps.set(id, made);
   named.delete(id);

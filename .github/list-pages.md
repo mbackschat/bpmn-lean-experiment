@@ -8,7 +8,7 @@ The database now picks a page of the open tasks, and a reading stores beside eac
 
 ## The order
 
-1. **small**: every part once with 6,000 open. Its bars decide nothing, as it is too small.
+1. **small**: every part once with 12,000 open. Its bars decide nothing, as it is too small.
 2. **suites**, **tests** and **types**, which begin at once and beside it: all database suites, all platform tests without a database, and the types of the whole code. They keep nothing back: the large parts also say something where a test fails.
 3. **people**, **backup**, **others** and **reading**: the large parts, each on a computer of its own. They begin only if the small one ran to its end and found nothing that it did not expect, so also only if it held its 80 readings a second.
 
@@ -72,3 +72,44 @@ Two bars are added. The others stay as they are.
 |---|---|---|
 | b9, with this beside it | others: the page of a server's first look | 99 of 100 within 20 ms, as waiting for nothing says little where the look itself is slow |
 | b12 | reading: the readings a second of one recovery Worker and of three, with more due than they can read | each at least 9/10 of what it is before the pages |
+
+## Added on 2 January 2027, after run 53267841188 and before the next one
+
+In that run the small part stopped itself twice, so the large ones did not begin, and eight database tests were red. The tests found three faults of the product, which are cured on the branch that is measured, and one of the test's own data. The times of the small part were those of a full computer: 94 % of four processors were used, and the same page that had taken 9 ms at the longest hundredth in the run before took 54 to 69 ms.
+
+### How a page's time is told apart from waiting for a processor
+
+The bars stay as they are, and the whole time decides, as people wait for the whole time. What is new is what a fallen bar says.
+
+- **Used** is the part of all processors that was busy or taken away by the computer that this one runs on, from `/proc/stat`, over the time of the measurement.
+- **Up to 70 % used**: a bar that falls is the fault of the statement or of what it reads.
+- **More than 70 % used**: a bar that falls falls as well, and the line says ON A FULL COMPUTER. It then says that so many processors are too few for all the programs of the trial, and nothing about the statement alone. Beside it stands the time without the waiting: for each statement of the clock Linux tells how long PostgreSQL's process and the asking program stood ready and got no processor (`/proc/<pid>/schedstat`). This second time never turns a fallen bar into one that holds.
+- **Which program uses how much** is told for each part, in parts of one processor: PostgreSQL's processes by whom they work for, each recovery Worker with its engine stand-in, the server of the 200 people, the clock, and the trial itself. The stand-in, the clock and the trial are not there where the product runs.
+- **The ladder**: after the 10 minutes the people look on for 90 seconds each beside 20 and 40 readings a second. From how much the processors are used at each pace follows what one reading a second costs in all programs together, and how many processors 80 need. That number is a result of its own, whatever the bars say.
+
+b1, b2, b3, b4, b5 and b6 are told in this way. b7 and b8 are statements that nobody waits for, b9 compares a look with its own statements, and b10 to b12 are not times of a statement beside others.
+
+### What was repaired in the trial
+
+- **The pace beside the release before**: the list of the engine told of 4,999 instances, and 5,630 had a time to be read again. The 631 others had never been shown by the list, or had made steps that it did not show. They are now shown with their steps, every copy is made of an instance at rest, and the fill is counted as wrong if anything is due.
+- **The servers that start** took 3 seconds in the small part, less than the Workers need to come to their pace. The load now lasts at least 15.
+- **A Worker that reads what the trial names** took the number of steps from its own memory, which a new Worker begins anew. Where an earlier one had read more, the engine stand-in contradicted what was stored, and the reading was given up for good. The step now follows what is stored.
+- **12,000 open in the small part** in place of 6,000, or with the ladder the front of the list would come to the instances that are read anywhere. Each part checks that it does not.
+
+### What can keep the large parts from beginning
+
+| The small part stops where | It holds because |
+|---|---|
+| a part is cut off or fails | the longest, the readings beside the release before, needed 166 seconds up to the pace, which takes about 170 more, and has 480. All of them together have 1,560 and need about 600 |
+| the fill is not what was wanted | it was whole in the last three runs, and nothing of it is another but the number of open instances, which the program under test counts itself |
+| fewer than 9/10 of the readings were stored | three Workers stored 78.5 to 78.8 a second of 80 in parts of 16 seconds and more, also on a computer used to 94 %. About 30 readings are missing at the beginning of each part, and a part now has at least 1,200, or 300 at the pace of 20, where 8 are missing |
+| more than one failure in a hundred readings | the last run had none in any part, and the cause of those of the trial of the search is taken away above |
+| a claim was refused | each part takes tasks that nothing else touches; none of 132 was refused |
+| fewer looks of the 200 people than 9/10 of what 5.5 seconds between them give | there were 797 in 20 seconds, and 655 are needed; 15 seconds give about 580, and 491 are needed |
+| a first page was empty, or a list reported something | neither happened, and the front of the list stays in its own part |
+| the lost records or the old instances are not the number that is stored | both were right in the last run, within the readings that came meanwhile |
+| the pages are not the whole list | they were the same for 10 people, field by field; twice as many tasks take about 20 of 120 seconds |
+| other instances are due than the list told of | see above. The rule for what is due was tried with the same readings over SQLite: an instance that was shown with the step that was read is at rest |
+| a Worker of the pace fails or does not stop | never tried in a run before. The same Worker stored the readings of the other parts and stopped by itself each time |
+
+One red test is expected in the tests of the engine: "builds feedback graphs once and keeps independent lanes parallel" looks for a command in `verify.yml`, which this branch replaces.
