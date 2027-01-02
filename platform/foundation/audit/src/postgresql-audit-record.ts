@@ -7,6 +7,7 @@ import { copyOfRow, maximumDifferingEntries, mergedEntries, namesItsProcess, sel
 import type { HistoryCopy, HistoryEntry, HistorySelection, HostedEvent } from "./history-entry.js";
 import { boundSql, decodeAuditInteger, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
+import type { LookEnd } from "./postgresql-history-parts.js";
 
 export type AuditRecordSource<Event> = Readonly<{
   /** The stream and which of its two records this is. */
@@ -56,15 +57,15 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
    * The entries behind `after` up to `through`, which the other record does not have. The first of them are read and judged one by one,
    * whatever their texts say, among them the one at which a delivery that stands still has stopped. Of the others PostgreSQL names those that
    * are gone or of which a filter cannot tell. One that the database cannot read is not whole, whomever it concerns. Null if too many are not whole.
-   * `goesOn` throws where nobody waits any more.
+   * `end` ends that between two statements.
    */
-  async entriesBehind(selection: HistorySelection, after: number, through: number, goesOn: () => void): Promise<RecordReading<Event> | null> {
+  async entriesBehind(selection: HistorySelection, after: number, through: number, end: LookEnd): Promise<RecordReading<Event> | null> {
     let entries: readonly HistoryEntry<Event>[] = [];
     const notWhole: HistoryEntry<Event>[] = [];
     const decodedThrough = Math.min(through, after + decodedLength);
-    const mayNarrow = upToRefusals(narrowingRefusals, goesOn);
+    const mayNarrow = upToRefusals(narrowingRefusals, end.narrowsOn);
     for (let from = after + 1; from <= through;) {
-      goesOn();
+      end.goesOn();
       const isDecoded = from <= decodedThrough;
       const to = isDecoded ? Math.min(from + portionLength - 1, decodedThrough) : Math.min(from + judgedLength - 1, through);
       const read = async (first: number, last: number) => isDecoded ? await this.#decoded(selection, first, last) : await this.#judgedByTexts(selection, first, last, true);
