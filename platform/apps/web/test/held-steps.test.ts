@@ -237,7 +237,7 @@ test("a release whose end stays uncertain is submitted again under its own actio
   operation.begin("allow", interaction);
   let reads = 0;
   const course = async () => await collected(releaseNotices(operation, held, async () => { reads += 1; return listOf([]); }));
-  for (const text of [/network unavailable/u, /not known yet.* goes on sending it by itself.* may go first\. Cancel Process on the page of the instance does not wait for it\. Submit it again/u]) {
+  for (const text of [/network unavailable Submit it again: the same permission is never given twice\.$/u, /not known yet.* goes on sending it by itself.* may go first\. Cancel Process on the page of the instance does not wait for it\. Submit it again to ask how it stands; the same permission is never given twice\.$/u]) {
     const last = (await course()).at(-1)!;
     assert.deepEqual([last.tone, last.resubmit, reads], ["status", true, 0]);
     assert.match(last.message, text);
