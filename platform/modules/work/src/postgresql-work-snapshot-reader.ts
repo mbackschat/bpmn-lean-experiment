@@ -338,7 +338,8 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
     if (known === undefined) instances.set(ordinal, [row]);
     else known.push(row);
   }
-  const freshAt = [...instances.values()].flatMap(([row]) => row!.unread_cause === null ? readableTime(row!.fresh_at_epoch_ms) ?? [] : []);
+  // The list has nothing of an instance without a part, so its age is not that of the list.
+  const freshAt = [...instances.values()].flatMap(([row]) => row!.unread_cause === null && row!.unsupported_tasks_json !== null ? readableTime(row!.fresh_at_epoch_ms) ?? [] : []);
   const lastReadingEpochMs = Math.min(nowEpochMs, safeCount(first.last_answer_at_epoch_ms, "last answer"));
   const observedAfterEpochMs = freshAt.reduce((oldest, epochMs) => Math.min(oldest, epochMs), lastReadingEpochMs);
 

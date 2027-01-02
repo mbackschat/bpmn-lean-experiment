@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { takingUp } from "@bpmn-lean/platform-operate";
 import { ClaimsForbiddenError, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "@bpmn-lean/platform-work";
 
+import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { claimInput, completionBinding, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
 import { completeAs, maxAgeMs, openLists, operateOn, retryOf, reviewOf } from "./open-lists.ts";
 import type { OpenLists } from "./open-lists.ts";
@@ -186,9 +188,9 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
       await runtime.query({ text: `UPDATE bpmn_platform.work_open_tasks SET ${set} WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
     };
     await change("a", "shown_json = replace(shown_json, 'Review', 'Revise')");
-    await change("b", "shown_form = 0");
+    await change("b", "shown_form = 2");
     await change("c", "shown_json = '{', task_json = '{'");
-    await change("d", "shown_form = 0, task_json = '{'");
+    await change("d", "shown_form = 2, task_json = '{'");
     await runtime.query({ text: "UPDATE bpmn_platform.work_processes SET public_instance_json = '{' WHERE process_instance_id = $1", values: [Buffer.from("d")] });
     const { list, reported } = tasksFor(runtime, maxAgeMs, otto, { shownTasks: 10 });
     const ofAda = tasksFor(runtime, maxAgeMs, { ...ada, groups: ["reviewers", "operators"] }, { shownTasks: 10 });
@@ -199,6 +201,72 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
       assert.deepEqual([causes(await list.read(WorkTaskList.Inbox)), reported], [{}, []], "nobody else's page reads it");
     }
     assert.deepEqual((ofAda.reported as DiagnosedFailure[]).map(({ diagnosis }) => diagnosis), ["a", "c", "d"].map(() => FailureDiagnosis.OpenTasksUnreadable), "each instance once");
+  },
+
+  "while the engine is silent, an instance that is recorded again after its record was lost has its task in the list with its age, as before the loss": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "c");
+    await p.turn();
+    await claim(p, "ada", "a");
+    p.engine.isWorking = false;
+    p.engine.isListed = false;
+    await p.pass(maxAgeMs + 60_000);
+    await p.turn();
+    const seen = async () => {
+      await comparePagesWithWholeList(runtime, maxAgeMs);
+      const pages = await look(runtime, ada);
+      return [pages.flatMap(named), causes(pages[0]), pages[0].value.aged?.processInstances, pages[0].value.lostRecords ?? 0];
+    };
+    assert.deepEqual(await seen(), [["a/1", "b/1", "c/1"], {}, 3, 0]);
+    const publication = processPublication("a");
+    /** The two ways to a new registration: from the stored start, as the guide for backups has it, and by the search for instances without a record. */
+    const ways: readonly (() => Promise<unknown>)[] = [
+      async () => { await runtime.transaction(async (session) => { await p.work.recordConfirmedProcessInstance(session, publication); }); },
+      async () => await takingUp({
+        operate: { takeUp: async () => undefined }, work: p.work, starts: { takeUp: async () => true }, locators: { canonicalLocator: () => publication.locator },
+      })({ instance: publication.instance, directIntent: null, ended: false, startedByEngine: true }),
+    ];
+    for (const [index, recordAgain] of ways.entries()) {
+      await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = $1", values: [Buffer.from("a")] });
+      assert.deepEqual(await seen(), [["b/1", "c/1"], {}, 2, index + 1]);
+      await recordAgain();
+      assert.deepEqual(await seen(), [["a/1", "b/1", "c/1"], {}, 3, index + 1], `way ${String(index)}`);
+      assert.ok((await p.due()).some((key) => Buffer.from(key).toString() === "a"), "it is due at once");
+    }
+    p.engine.isWorking = true;
+    await p.pass(600_000);
+    assert.ok((await p.turn()).includes("a"));
+    assert.deepEqual((await look(runtime, ada)).flatMap(named), ["a/1", "b/1", "c/1"]);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+  },
+
+  "tasks that were stored under another version than the one an instance is recorded again with go, and it counts as not read yet": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b");
+    await p.turn();
+    await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = $1", values: [Buffer.from("a")] });
+    const { instance, locator } = processPublication("a");
+    await p.work.recordConfirmedProcessInstance({ instance: { ...instance, definition: { ...instance.definition, version: instance.definition.version + 1 } }, locator });
+    const [page] = await look(runtime, ada);
+    assert.deepEqual([named(page), causes(page)], [["b/1"], { notReadYet: 1 }]);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+  },
+
+  "a list is as old as the readings that it has, and not as those of instances of whose tasks nothing is stored": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a");
+    await p.turn();
+    await p.pass(5_000);
+    await p.start("b");
+    await p.turn();
+    // As migration 0067 leaves them.
+    await runtime.query({ text: "DELETE FROM bpmn_platform.work_instance_readings" });
+    await runtime.query({ text: "UPDATE bpmn_platform.work_processes SET has_part = false" });
+    await comparePagesWithWholeList(runtime, maxAgeMs);
+    const [page] = await look(runtime, ada);
+    assert.deepEqual([named(page), causes(page)], [[], { notReadYet: 2 }]);
+    assert.deepEqual(await p.turn(), ["a", "b"]);
+    await comparePagesWithWholeList(runtime, maxAgeMs);
   },
 
   "what can be shown of no task is told to operators with its instance, until that ends": async (runtime) => {

@@ -163,9 +163,10 @@ export class PostgresqlWorkRepository {
     }
     const retained = await session.query({
       text: `
-        SELECT * FROM bpmn_platform.work_processes
-        WHERE process_instance_id = $1
-        FOR UPDATE
+        SELECT process.*, EXISTS (SELECT 1 FROM bpmn_platform.work_instance_readings AS part WHERE part.process_instance_id = process.process_instance_id) AS has_earlier_part
+        FROM bpmn_platform.work_processes AS process
+        WHERE process.process_instance_id = $1
+        FOR UPDATE OF process
       `,
       values: [text(exact.instance.processInstanceId, "processInstanceId")],
     });
@@ -186,6 +187,7 @@ export class PostgresqlWorkRepository {
         `confirmed Work registration ${exact.instance.processInstanceId} conflicts`,
       );
     }
+    if (inserted.rowCount === 1 && retainedRow.has_earlier_part === true) await takeOverTasks(session, registration, ordinal);
   }
 
   async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
@@ -543,4 +545,23 @@ function requirePositiveOrZero(value: unknown, label: string): number {
     throw new WorkRepositoryIntegrityError(`${label} is invalid`);
   }
   return numericValue;
+}
+
+/**
+ * Gives the tasks that an earlier reading stored the place of a registration that was made anew after the first one was lost. The lists find the
+ * registration of a task by its place. So the tasks are shown at once as they were read, also while the engine is silent, and the instance is due.
+ *
+ * The identity of an instance belongs to one engine for good, and a deleted one is not recorded again. But where its version was lost as well and brought
+ * back, that can have another number. Tasks that name another version than the registration go, and the instance counts as not read yet.
+ */
+async function takeOverTasks(session: PostgresqlSession, { instance }: WorkProcessRegistration, place: number): Promise<void> {
+  const [key, named] = [text(instance.processInstanceId, "processInstanceId"), JSON.stringify(instance)];
+  await session.query({
+    text: `
+      DELETE FROM bpmn_platform.work_instance_readings
+      WHERE process_instance_id = $1 AND EXISTS (SELECT 1 FROM bpmn_platform.work_open_tasks AS task WHERE task.process_instance_id = $1 AND strpos(task.shown_json, $2) = 0)
+    `,
+    values: [key, named],
+  });
+  await session.query({ text: "UPDATE bpmn_platform.work_open_tasks SET place = $2 WHERE process_instance_id = $1", values: [key, place] });
 }

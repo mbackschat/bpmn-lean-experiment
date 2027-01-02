@@ -69,7 +69,7 @@ const earlier = `
 
 const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
-  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys", "is_read", "is_named",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed", "stands_back", "lacks_keys", "is_read", "is_named", "has_earlier_part",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
@@ -111,12 +111,12 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   const added = (await readdir(operateMigrations)).find((name) => name.startsWith("0053_"))!;
   database.exec(inSqlite(/^ALTER TABLE bpmn_platform\.operate_instance_readings\n  ADD COLUMN [\s\S]*?;$/mu.exec(await readFile(new URL(added, operateMigrations), "utf8"))![0]));
 
-  // Of the columns beside the tasks the names alone, as the tables from before the readings have them.
+  // Of the columns beside the tasks the names and their conditions. SQLite adds none that must have a value.
   const pages = await readFile(new URL(files.find((name) => name.startsWith("0067_"))!, migrations), "utf8");
-  for (const [, column, generated] of pages.matchAll(/^  ADD COLUMN ([a-z_]+) [^\n]*?(?:GENERATED ALWAYS AS \((.*)\) STORED)?[,;]$/gmu)) {
+  for (const [, column, generated, condition] of pages.matchAll(/^  ADD COLUMN ([a-z_]+) [^\n]*?(?:GENERATED ALWAYS AS \((.*)\) STORED|(CHECK \(.*\)))?[,;]$/gmu)) {
     // SQLite joins bytes to a text, so the long names are for a function here.
     const as = generated?.replace(/^CASE WHEN octet_length\((\w+)\) <= 232 THEN \1 ELSE substr\(\1, 1, 200\) \|\| sha256\(\1\) END$/u, "bounded($1)");
-    database.exec(`ALTER TABLE bpmn_platform.work_open_tasks ADD COLUMN ${column!}${as === undefined ? "" : ` GENERATED ALWAYS AS (${as}) VIRTUAL`}`);
+    database.exec(`ALTER TABLE bpmn_platform.work_open_tasks ADD COLUMN ${column!}${as === undefined ? ` ${condition ?? ""}` : ` GENERATED ALWAYS AS (${as}) VIRTUAL`}`);
   }
 
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
@@ -136,7 +136,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
         database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
       // Nor does it know a subquery that looks at the rows before it, so each key is looked for among the pairs.
-      statement = statement.replace(/SELECT of_group\.\* FROM unnest\([^)]*\) AS mine \(id\)\s+CROSS JOIN LATERAL \(([\s\S]*?) ORDER BY [^()]*? LIMIT \$1\) AS of_group/u,
+      statement = statement.replace(/SELECT of_group\.\* FROM unnest\([^)]*\) AS mine \(id\)\s+CROSS JOIN LATERAL \(([\s\S]*?) ORDER BY [^()]*? LIMIT \$[12]\) AS of_group/gu,
         (_, ofOne: string) => ofOne.replace("= mine.id", "IN (SELECT c0 FROM temp.given)"));
       statement = statement.replace(/SELECT kept\.\* FROM (unnest\([^)]*\)) AS asked \(hosting, own\)\s+CROSS JOIN LATERAL \(\s*(SELECT[\s\S]*?)\s+WHERE[\s\S]*?\) AS kept/u,
         "$2 WHERE (hosting_process_instance_id, process_instance_id) IN (SELECT asked.* FROM $1 AS asked)")
