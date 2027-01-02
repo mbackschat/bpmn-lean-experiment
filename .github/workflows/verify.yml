@@ -47,6 +47,7 @@ jobs:
         # A result other than the expected one is a finding to read, not a failed build.
         continue-on-error: true
         run: |
+          set +e
           node_modules/.bin/tsc -p tsconfig.harness.json --noEmit > types.txt 2>&1; echo "READING types: exit $?"; head -20 types.txt
           for round in 1 2; do
             timeout 600 node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=180000 \
