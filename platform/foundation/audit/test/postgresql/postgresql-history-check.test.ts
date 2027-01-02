@@ -341,6 +341,33 @@ if (baseUrl === undefined) {
     }
   });
 
+  test("the update refuses an index of its own that is unfinished or has another definition, and goes through once it is right", async () => {
+    const { runtime, drop, upgrade } = await createOwnDatabase(baseUrl, "known-history-damage");
+    const ask = async (text: string) => await runtime.query({ text });
+    const [name, table] = ["bpmn_platform.audit_work_actor_kind_ordinal_idx", storedStreams.work.sink];
+    const refused = async (what: string) => {
+      await assert.rejects(upgrade(), (error: Error & { code?: string }) => error.code === "P0001" && / definition: audit_work_actor_kind_ordinal_idx\. Drop/u.test(error.message), what);
+      assert.deepEqual((await ask("SELECT epoch::integer AS epoch FROM bpmn_platform_meta.schema_epoch")).rows, [{ epoch: 59 }]);
+      assert.equal((await ask(`SELECT to_regclass('bpmn_platform.action_history_damage') AS name`)).rows[0]!.name, null);
+      await ask(`DROP INDEX ${name}`);
+    };
+    const create = `CREATE INDEX audit_work_actor_kind_ordinal_idx ON ${table}`;
+    try {
+      for (const definition of ["(actor_id, ordinal)", "(actor_id, action_kind, ordinal DESC)", "(actor_id, action_kind, ordinal) WHERE ordinal > 7"]) {
+        await ask(`${create} ${definition}`);
+        await refused(definition);
+      }
+      await ask(`${create} (actor_id, action_kind, ordinal)`);
+      await ask(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = '${name}'::regclass`);
+      await refused("as an interrupted statement leaves it");
+      await ask(`${create} (actor_id, action_kind, ordinal)`);
+      await upgrade();
+      assert.equal((await ask("SELECT epoch::integer AS epoch FROM bpmn_platform_meta.schema_epoch")).rows[0]!.epoch, 60);
+    } finally {
+      await drop();
+    }
+  });
+
   test("a check that runs out of time goes on where it was, also in another Worker, and keeps the last result until its end", async () => {
     const { ask, due, step, found, drop } = await histories(2);
     try {

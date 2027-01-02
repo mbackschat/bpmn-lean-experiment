@@ -42,6 +42,33 @@ CREATE INDEX IF NOT EXISTS audit_incident_process_ordinal_idx ON bpmn_platform.a
 CREATE INDEX IF NOT EXISTS work_audit_outbox_host_ordinal_idx ON bpmn_platform.work_audit_outbox (hosting_process_instance_id, ordinal);
 CREATE INDEX IF NOT EXISTS operate_incident_action_audit_outbox_host_ordinal_idx ON bpmn_platform.operate_incident_action_audit_outbox (hosting_process_instance_id, ordinal);
 
+-- IF NOT EXISTS compares the name alone. One that was built before the update can be unfinished, which PostgreSQL never reads, or have other columns,
+-- which nobody would ever notice: the daily check counts the entries under the name.
+DO $migration$
+DECLARE
+  unusable text;
+BEGIN
+  -- The text of a definition depends on this setting, and on no search_path.
+  PERFORM set_config('quote_all_identifiers', 'off', true);
+  SELECT string_agg(expected.name, ', ' ORDER BY expected.name) INTO unusable
+  FROM (VALUES
+    ('audit_work_actor_kind_ordinal_idx', 'audit_work_events', '(actor_id, action_kind, ordinal)'),
+    ('audit_incident_actor_kind_ordinal_idx', 'audit_incident_events', '(actor_id, action_kind, ordinal)'),
+    ('audit_incident_kind_ordinal_idx', 'audit_incident_events', '(action_kind, ordinal)'),
+    ('audit_work_task_process_ordinal_idx', 'audit_work_events', '(task_process_instance_id, ordinal)'),
+    ('audit_incident_process_ordinal_idx', 'audit_incident_events', '(incident_process_instance_id, ordinal)'),
+    ('work_audit_outbox_host_ordinal_idx', 'work_audit_outbox', '(hosting_process_instance_id, ordinal)'),
+    ('operate_incident_action_audit_outbox_host_ordinal_idx', 'operate_incident_action_audit_outbox', '(hosting_process_instance_id, ordinal)')
+  ) AS expected (name, of_table, columns)
+  LEFT JOIN pg_index ON indexrelid = to_regclass('bpmn_platform.' || expected.name)
+  WHERE indisvalid IS NOT TRUE
+    OR pg_get_indexdef(indexrelid) IS DISTINCT FROM format('CREATE INDEX %s ON bpmn_platform.%s USING btree %s', expected.name, expected.of_table, expected.columns);
+  IF unusable IS NOT NULL THEN
+    RAISE EXCEPTION 'these indexes of the action history are unfinished or have another definition: %. Drop each and build it again as the README of the migrations says, then run the update again', unusable;
+  END IF;
+END
+$migration$;
+
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;
 
