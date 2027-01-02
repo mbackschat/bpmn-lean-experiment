@@ -6,6 +6,8 @@ import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { registerAsBefore } from "../support/earlier-registrations.ts";
 import { openLists } from "../support/open-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -23,7 +25,7 @@ if (baseUrl === undefined) {
 
   test("every instance is read anew and told as not read until then, the actions from before are found by their instance, and nothing of the rounds is left", async () => {
     const p = openLists(runtime);
-    await p.start("a", "b");
+    await registerAsBefore(runtime, processPublication("a"), processPublication("b"));
     const families = ["work.snapshot", "work.replaced-snapshots", "operate.incident-snapshot", "operate.replaced-snapshots", "operate.committed-execution", "operate.flow-node-occurrence"];
     await runtime.query({
       text: `

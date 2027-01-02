@@ -23,6 +23,7 @@ import {
   upgradedStructuredBinding,
 } from "../../../../modules/work/test/support/structured-completion-before-field-names.ts";
 import { completionAudit, completionBinding, publication, task } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { registerAsBefore } from "../support/earlier-registrations.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
@@ -63,7 +64,7 @@ if (baseUrl === undefined) {
   test("an open structured completion from before the upgrade is readable after it and is recovered", async () => {
     const work = new PostgresqlWorkRepository(runtime);
     const binding = upgradedStructuredBinding("open-before");
-    await work.recordConfirmedProcessInstance(publication);
+    await registerAsBefore(runtime, publication);
     // The rows of that time, as its release wrote them: the repository of today writes columns that were not there.
     const earlierText = textBeforeFieldNames(binding);
     const { hostingProcessInstanceId, taskId } = binding.task;

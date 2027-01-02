@@ -1,63 +1,33 @@
 /** Migrations 0037, 0038 and 0057 over a database that holds a direct start and a Message start in every state from before them. */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
+import { copyStored, migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { confirmedPublication, messageMetadata, messagePublication, sourceBytes, sourceSha256 } from "../support/definitions-repository-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
-const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
-  .map((owner) => fileURLToPath(new URL(`../../../../${owner}/migrations`, import.meta.url)));
 
 if (baseUrl === undefined) {
   test("the upgrade of the starts requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const databaseName = `bpmn_taken_address_upgrade_${randomUUID().replaceAll("-", "")}`;
-  const databaseUrl = new URL(baseUrl);
-  databaseUrl.pathname = `/${databaseName}`;
-  const connectionString = databaseUrl.toString();
-  const connect = (target: string, applicationName: string) => createPostgresqlRuntime({
-    connectionString: target, applicationName, maxConnections: 4, connectionTimeoutMs: 2_000, idleTimeoutMs: 2_000, queryTimeoutMs: 5_000,
-    statementTimeoutMs: 5_000, lockTimeoutMs: 2_000, idleInTransactionSessionTimeoutMs: 5_000,
-  });
-  const admin = connect(baseUrl, "taken-address-upgrade-admin");
-  const runtime = connect(connectionString, "taken-address-upgrade");
-
+  // The states are filled by the repositories of today, in a database of today, whose rows come into the earlier one in the columns that it has.
+  const [now, upgraded] = [migratedDatabase(baseUrl, "taken-address-now"), migratedDatabase(baseUrl, "taken-address-upgrade")];
+  const { runtime } = upgraded;
   before(async () => {
-    await admin.query({ text: `CREATE DATABASE "${databaseName}"` });
-    const prefix = await mkdtemp(join(tmpdir(), "taken-address-upgrade-prefix-"));
-    try {
-      for (const directory of migrationDirectories) for (const name of await readdir(directory)) {
-        if (Number(name.slice(0, 4)) <= 36) await copyFile(join(directory, name), join(prefix, name));
-      }
-      await runPostgresqlMigrations({ connectionString, migrationDirectories: [prefix] });
-    } finally { await rm(prefix, { recursive: true, force: true }); }
+    await now.createMigrated();
+    await upgraded.create();
+    await upgraded.migrate(36);
   });
+  after(async () => { try { await now.drop(); } finally { await upgraded.drop(); } });
 
-  after(async () => {
-    try { await runtime.close(); } finally {
-      try { await admin.query({ text: `DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)` }); }
-      finally { await admin.close(); }
-    }
-  });
-
-  /**
-   * The version as a server of that time stored it. A server of this release writes no version into the older schema: every process is
-   * stopped before the migrations run, and a server refuses an epoch that is not its own.
-   */
+  /** The version as a server of that time stored it. */
   async function storeAsBefore(metadata: ReturnType<typeof messageMetadata>) {
     const text = (value: string | null): Buffer | null => value === null ? null : Buffer.from(value, "utf8");
     const { source, startCapabilities } = metadata;
-    await runtime.query({
+    await now.runtime.query({
       text: `
         INSERT INTO bpmn_platform.definition_versions (process_id, version, source_kind, source_id, source_sha256, source_byte_length,
           source_declared_encoding, source_decoded_as, semantic_profile, start_capabilities_json)
@@ -70,51 +40,50 @@ if (baseUrl === undefined) {
   }
 
   test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken or be taken up without its command", async () => {
-    const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
-    const messages = new PostgresqlMessageStartPublicationRepository(runtime);
-    // The repositories write the business key, which the table has only since migration 0050, and the starter, since 0058. Their columns stand here until the upgrade.
-    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications ADD COLUMN business_key bytea, ADD COLUMN started_by bytea" });
-    await runtime.query({ text: "ALTER TABLE bpmn_platform.confirmed_process_instances ADD COLUMN starter_kind text, ADD COLUMN started_by bytea" });
-    await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
+    const [direct, messages] = [new PostgresqlConfirmedProcessInstanceRepository(runtime), new PostgresqlMessageStartPublicationRepository(runtime)];
+    const [filling, fillingMessages] = [new PostgresqlConfirmedProcessInstanceRepository(now.runtime), new PostgresqlMessageStartPublicationRepository(now.runtime)];
+    await new PostgresqlExactArtifactStore(now.runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
     const definition = await storeAsBefore(messageMetadata());
 
     const intent = { protocol: "direct-v1", intentSha256: "4".repeat(64) };
-    await direct.confirm(confirmedPublication("by schedule"));
+    await filling.confirm(confirmedPublication("by schedule"));
     for (const path of [[], ["starting"], ["starting", "indeterminate"], ["starting", "confirmed"], ["starting", "integrityFailure"]] as const) {
       const id = `direct ${path.at(-1) ?? "reserved"}`;
-      await direct.reserveDirect({
+      await filling.reserveDirect({
         ...confirmedPublication(id), intent, startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
       });
-      for (const state of path) assert.ok(await direct.compareAndSetState((await direct.get(id))!, state) !== null, `${id}: ${state}`);
+      for (const state of path) assert.ok(await filling.compareAndSetState((await filling.get(id))!, state) !== null, `${id}: ${state}`);
     }
     for (const [index, path] of ([[], ["starting"], ["starting", "indeterminate"], ["starting", "accepted"], ["starting", "integrityFailure"]] as const).entries()) {
       const id = `message ${path.at(-1) ?? "reserved"}`;
-      await messages.reserve(messagePublication(definition, id, index));
-      for (const state of path) assert.ok(await messages.compareAndSet((await messages.get(id))!, state) !== null, `${id}: ${state}`);
+      await fillingMessages.reserve(messagePublication(definition, id, index));
+      for (const state of path) assert.ok(await fillingMessages.compareAndSet((await fillingMessages.get(id))!, state) !== null, `${id}: ${state}`);
     }
     const confirmed = messagePublication(definition, "message confirmed", 5);
-    await messages.reserve(confirmed);
-    for (const state of ["starting", "accepted"] as const) await messages.compareAndSet((await messages.get(confirmed.publicationId))!, state);
-    await direct.confirm(confirmedPublication(confirmed.identity.processInstanceId));
+    await fillingMessages.reserve(confirmed);
+    for (const state of ["starting", "accepted"] as const) await fillingMessages.compareAndSet((await fillingMessages.get(confirmed.publicationId))!, state);
+    await filling.confirm(confirmedPublication(confirmed.identity.processInstanceId));
 
+    await copyStored(now.runtime, runtime, ["exact_artifacts", "definition_versions", "confirmed_process_instances", "message_start_publications"]);
+
+    // Without the columns that came since, each of which is looked at by itself below.
     const stored = async () => (await runtime.query({
       text: `
-        SELECT 'direct' AS kind, state, (to_jsonb(one) - 'deleted_at_epoch_ms' - 'deleted_after_days')::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
-        UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored')::text FROM bpmn_platform.message_start_publications AS one
+        SELECT 'direct' AS kind, state, (to_jsonb(one) - ARRAY['deleted_at_epoch_ms', 'deleted_after_days', 'starter_kind', 'started_by'])::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
+        UNION ALL SELECT 'message', state, (to_jsonb(one) - ARRAY['confirmation_stored', 'business_key', 'started_by'])::text FROM bpmn_platform.message_start_publications AS one
         ORDER BY kind, stored
       `,
     })).rows;
     const earlier = await stored();
     const states = (kind: string) => new Set(earlier.filter((row) => row.kind === kind).map(({ state }) => state));
     assert.deepEqual([states("direct").size, states("message").size, earlier.length], [5, 5, 13]);
-    const [directOpen, messageOpen] = [(await direct.get("direct indeterminate"))!, (await messages.get("message indeterminate"))!];
-    await assert.rejects(direct.compareAndSetState(directOpen, "addressTaken"));
-    await assert.rejects(messages.compareAndSet(messageOpen, "addressTaken"));
-    await assert.rejects(direct.confirm(confirmedPublication("found"), intent));
+    for (const change of [
+      "confirmed_process_instances SET state = 'addressTaken' WHERE state = 'indeterminate'", "message_start_publications SET state = 'addressTaken' WHERE state = 'indeterminate'",
+      "confirmed_process_instances SET direct_start_command = NULL WHERE state = 'confirmed' AND direct_intent_json IS NOT NULL",
+    ]) await assert.rejects(runtime.query({ text: `UPDATE bpmn_platform.${change}` }), { code: "23514" }, change);
 
-    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications DROP COLUMN business_key, DROP COLUMN started_by" });
-    await runtime.query({ text: "ALTER TABLE bpmn_platform.confirmed_process_instances DROP COLUMN starter_kind, DROP COLUMN started_by" });
-    await runPostgresqlMigrations({ connectionString, migrationDirectories });
+    await upgraded.migrate();
+    const [directOpen, messageOpen] = [(await direct.get("direct indeterminate"))!, (await messages.get("message indeterminate"))!];
     assert.deepEqual(await stored(), earlier);
     assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT business_key FROM bpmn_platform.message_start_publications" })).rows, [{ business_key: null }],
       "no start from before migration 0050 has a key");

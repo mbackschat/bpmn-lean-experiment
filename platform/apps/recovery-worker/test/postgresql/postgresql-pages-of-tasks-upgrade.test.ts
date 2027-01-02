@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { copyStored, migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { claimInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
 import { completeReview, openLists, reviewOf } from "../support/open-lists.ts";
-import { copyStored, tablesOfOne } from "../support/statement-plans.ts";
+import { tablesOfOne } from "../support/statement-plans.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 if (baseUrl === undefined) {

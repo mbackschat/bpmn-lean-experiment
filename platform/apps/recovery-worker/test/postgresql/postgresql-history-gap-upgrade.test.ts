@@ -9,13 +9,13 @@ import { fileURLToPath } from "node:url";
 
 import {
   PostgresqlExecutionRecoveryStep,
-  PostgresqlProcessInstanceRepository,
   readPostgresqlOccurrenceSnapshot,
 } from "@bpmn-lean/platform-operate";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 import { firstPage, headOnlyPage, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
+import { registerAsBefore } from "../support/earlier-registrations.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
@@ -60,7 +60,7 @@ if (baseUrl === undefined) {
 
   test("a history given up over a gap or an unknown instance is read once more, the one with the gap gets it, and a contradicted one stays given up", async () => {
     const id = registration.instance.processInstanceId;
-    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({ instance: registration.instance, locator: registration.locator });
+    await registerAsBefore(runtime, registration);
     for (const family of families) for (const [item, code] of [[id, "producerGap"], ["contradicted", "producerDivergence"], ["unknown", "impossibleAuthority"]] as const) {
       await runtime.query({
         text: `

@@ -15,7 +15,6 @@ import {
   IncidentMutationService,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
-  PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type { IncidentActionBinding } from "@bpmn-lean/platform-operate";
 import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
@@ -23,6 +22,7 @@ import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/
 
 import { cancellationBinding, heldStepBinding, incidentAudit, incidentBinding } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { registerAsBefore } from "../support/earlier-registrations.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
@@ -69,7 +69,7 @@ if (baseUrl === undefined) {
     const actions = new PostgresqlIncidentActionRepository(runtime);
     const sink = new PostgresqlIncidentAuditRepository(runtime);
     const history = new IncidentAuditSearchService(sink);
-    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    await registerAsBefore(runtime, processPublication("incident-instance", "Incident_Process"));
     const auditStep = new PostgresqlIncidentAuditRecoveryStep({ source: actions, sink });
     const deliver = async (): Promise<void> => {
       const prepared = await auditStep.prepare(new TextEncoder().encode("stream"), 100);

@@ -1,4 +1,5 @@
 /** A migrated database of its own for one test file, for the tests of every platform application. */
+import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
@@ -62,4 +64,36 @@ export function migratedDatabase(baseUrl: string, name: string) {
       }
     },
   };
+}
+
+/**
+ * Stores every row of `tables` in another database, which may be of an earlier migration, in place of those that it has there. The next row of each table
+ * gets a number behind them, as the numbers of an identity column go on by themselves only after rows that took theirs from it.
+ */
+export async function copyStored(from: PostgresqlRuntime, to: PostgresqlRuntime, tables: readonly string[]): Promise<void> {
+  await to.transaction(async (session) => {
+    // The rows are stored as they are, without the triggers that would count them again.
+    await session.query({ text: "SET LOCAL session_replication_role = replica" });
+    for (const table of tables) {
+      const { rows } = await from.query({ text: `SELECT to_jsonb(stored)::text AS row FROM bpmn_platform.${table} AS stored` });
+      assert.ok(rows.length > 0, table);
+      await session.query({ text: `DELETE FROM bpmn_platform.${table}` });
+      // PostgreSQL calculates some columns itself and takes no value for them.
+      const { rows: given } = await session.query({
+        text: "SELECT column_name::text AS name FROM information_schema.columns WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_generated = 'NEVER' ORDER BY ordinal_position", values: [table],
+      });
+      const columns = given.map(({ name }) => String(name)).toString();
+      for (const { row } of rows) {
+        await session.query({
+          text: `INSERT INTO bpmn_platform.${table} (${columns}) OVERRIDING SYSTEM VALUE SELECT ${columns} FROM jsonb_populate_record(NULL::bpmn_platform.${table}, $1::jsonb)`, values: [row],
+        });
+      }
+      const { rows: numbered } = await session.query({
+        text: "SELECT column_name::text AS name FROM information_schema.columns WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_identity = 'YES'", values: [table],
+      });
+      for (const { name } of numbered) {
+        await session.query({ text: `SELECT setval(pg_get_serial_sequence('bpmn_platform.${table}', '${String(name)}'), (SELECT max(${String(name)}) FROM bpmn_platform.${table}))` });
+      }
+    }
+  });
 }
