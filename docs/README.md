@@ -15,6 +15,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | Change BPMN import or source preservation | [XML ingestion decision](BPMN-XML-INGESTION-DECISION.md), [interchange admission](INTERCHANGE-ADMISSION-SPEC.md), [preserve-only admission](PRESERVE-ONLY-ADMISSION-SPEC.md) |
 | Change Temporal hosting | [Temporal lifecycle](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md), [Temporal defects ledger](TEMPORAL-DEFECTS-LEDGER.md) |
 | Work on Product 2 | [BPM platform proposal](BPM-PLATFORM-PROPOSAL.md), [platform implementation map](BPM-PLATFORM-IMPLEMENTATION-MAP.md), [UI design specification](BPM-PLATFORM-UI-DESIGN-SPEC.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Run the product: what a code, a setting, a log line or a wait means | [operations reference](OPERATIONS-REFERENCE-GUIDE.md), [backup guide](BACKUP-AND-RESTORE-GUIDE.md), [sign-in guide](SIGN-IN-GUIDE.md) |
 | Inspect external source provenance | [SOURCES.md](SOURCES.md) |
 
 ## Registry
@@ -111,6 +112,8 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [CIB-SEVEN-MIGRATION-GUIDE.md](CIB-SEVEN-MIGRATION-GUIDE.md) | Whoever deploys a model that ran on CIB Seven; every difference in behaviour of an accepted model and what to check in it |
 | [BACKUP-AND-RESTORE-GUIDE.md](BACKUP-AND-RESTORE-GUIDE.md) | Whoever operates Product 2; what to back up, what may be put back together, and what to do after a restore. After a change of its commands for Compose, or of the server's quick start, dispatch the evaluation distribution workflow, which else runs only at a version tag |
 | [SIGN-IN-GUIDE.md](SIGN-IN-GUIDE.md) | Whoever operates Product 2; how people sign in at a web server in front of it, what that server must do, how to check it, and what goes wrong where one line is missing |
+| [OPERATIONS-REFERENCE-GUIDE.md](OPERATIONS-REFERENCE-GUIDE.md) | Whoever operates Product 2; every limit, code, setting, log line and time they can meet, what it means and what to do, and what is removed when. The operations guard keeps it complete |
+| [OPERATIONS-LEFT-OUT-REGISTER.md](OPERATIONS-LEFT-OUT-REGISTER.md) | Contributors and reviewers; the entries of the same sets that the operations reference leaves out, each with its reason |
 | [BPM-PLATFORM-IMPLEMENTATION-MAP.md](BPM-PLATFORM-IMPLEMENTATION-MAP.md) | Product 2 contributors; modules, persistence, HTTP, UI, deployment, browser evidence and platform exclusions |
 | [BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md](BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md) | Platform contributors and owner; navigation, workspace boundaries, collection-to-detail flows and responsive composition |
 | [BPM-PLATFORM-UI-DESIGN-SPEC.md](BPM-PLATFORM-UI-DESIGN-SPEC.md) | Platform contributors and owner; visual language, component patterns and the source-grounded design preflight |

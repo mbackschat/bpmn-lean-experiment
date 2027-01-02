@@ -1,11 +1,16 @@
-/** Shows that each comparison of the operations documents with the sets they claim to list completely can fail. */
+/** Holds the two operations documents to the sets they claim to list completely, and shows that each comparison can fail. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { temporalTlsSettings } from "../packages/temporal-host/src/temporal-server.ts";
 import { tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import type { Source } from "./kernel-guard-scan.ts";
-import { operationsFindings } from "./operations-reference.ts";
+import { operationsFindings, repositoryInputs } from "./operations-reference.ts";
 import type { OperationsInputs } from "./operations-reference.ts";
+
+test("every limit, code, setting, log line and time stands once in the operations reference or in what it leaves out", () => {
+  assert.deepEqual(operationsFindings(repositoryInputs(temporalTlsSettings)), []);
+});
 
 const source = (file: string, text: string): Source => ({ file, text, nonblank: 0, ...tokenizeTypeScript(text) });
 
