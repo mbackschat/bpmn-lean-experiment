@@ -2,7 +2,7 @@
 
 For whoever deploys a model on this engine that ran on CIB Seven 2.2.0. Under the [CIB profile](../profiles/cibseven-2.2.0/README.md) an accepted model is meant to behave as in CIB Seven. Where CIB Seven departs from a clear requirement of BPMN 2.0.2, or its timer arithmetic from ISO 8601, the engine follows the standard, and this guide says what changes and what to check. The [relation register](CIB-BPMN-RELATION-REGISTER.md) owns the evidence for each row, and most rows are still deviation candidates there.
 
-The rows cover the differences found so far by running the same models on both engines; a new one is added with its register entry. Most features this engine lacks are refused at deployment, with a code that names the reason. What the BPM platform cannot send yet is no such refusal: a process that waits for a Signal from a program outside deploys, and [nobody can send it that Signal](#messages-and-signals-from-outside). A few deploy and stop only when an instance reaches them, so a test deployment does not find them: they are listed [at the end](#deploys-but-stops-when-run).
+The rows cover the differences found so far by running the same models on both engines; a new one is added with its register entry. Most features this engine lacks are refused at deployment, with a code that names the reason. What no program can ask of the platform is no such refusal: a process that waits for a condition which a program outside has evaluated deploys, and [nobody can have it evaluated](#messages-and-signals-from-outside). A few deploy and stop only when an instance reaches them, so a test deployment does not find them: they are listed [at the end](#deploys-but-stops-when-run).
 
 ## Tasks that run code
 
@@ -86,7 +86,7 @@ The rows cover the differences found so far by running the same models on both e
 
 ## Messages and Signals from outside
 
-A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT /api/v1/messages/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names), by the same name and to the same processes. A person sends one on the web page under **Operations → Messages**, or with **Send a Message** on the page of the instance that waits: the operations group to an instance that waits, and everybody who is signed in to begin a process. Where only models of the profile `bpmn-2.0.2` are deployed, no process takes Messages by name; there a Message is sent on the page of the version, under "Triggers". A Signal from a program outside cannot be sent yet; it comes before the first release (1 January 2027).
+A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT /api/v1/messages/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names), by the same name and to the same processes. A person sends one on the web page under **Operations → Messages and Signals**, or with **Send a Message** on the page of the instance that waits: the operations group to an instance that waits, and everybody who is signed in to begin a process. Where only models of the profile `bpmn-2.0.2` are deployed, no process takes Messages by name; there a Message is sent on the page of the version, under "Triggers". A Signal goes to [`PUT /api/v1/signals/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#signals-sent-by-their-names), [as told below](#signals-from-a-program).
 
 **Change each program that sends a Message** in these points:
 
@@ -112,9 +112,26 @@ One of CIB's own names is refused with a sentence that says this.
 
 | Your model has | In CIB Seven 2.2.0 | On the BPM platform today | What to do |
 |---|---|---|---|
-| A process that begins with a Message | Any program starts it with `/message` | The same request starts it, with variables and a business key. The model deploys unchanged, unless it passes one of the [limits below](#how-many-messages-and-processes). A person can also start it under **Operations → Messages**, with variables and a business key, or from "Triggers" on the version's page, without variables | **Change** the program as above |
+| A process that begins with a Message | Any program starts it with `/message` | The same request starts it, with variables and a business key. The model deploys unchanged, unless it passes one of the [limits below](#how-many-messages-and-processes). A person can also start it under **Operations → Messages and Signals**, with variables and a business key, or from "Triggers" on the version's page, without variables | **Change** the program as above |
 | A wait with a declared data output | The output is ignored | The Message is refused with `message-payload-required`, since it carries no content besides its variables | **Remove** the data output |
-| A wait for a Signal, or a process that begins with a Signal or a condition, where the Signal or the evaluation comes from a program outside | `/signal` and `/condition` | The model deploys. Only a Signal that another process instance throws arrives; nobody outside can send one or have a condition evaluated | **Do not move** processes yet that need it from outside. Signals between processes work |
+| A wait for a Signal, or a process that begins with one, where the Signal comes from a program outside | `/signal` | The model deploys, and the program sends the Signal [to a route of its own](#signals-from-a-program) | **Change** the program |
+| A process that begins with a condition, where a program outside has it evaluated | `/condition` | The model deploys, and nobody outside can have a condition evaluated | **Do not move** processes yet that need it |
+
+### Signals from a program
+
+A program sends `{"name": "price list changed"}` to [`PUT /api/v1/signals/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#signals-sent-by-their-names), with an identifier of its own for each Signal. A person sends one under **Operations → Messages and Signals**, where a question stands before it goes, since it reaches everybody and cannot be taken back.
+
+| In CIB Seven's `/signal` | Here |
+|---|---|
+| `name`, `variables` | The same, the variables as a list in the order of their names |
+| `executionId`, for one receiver | Refused. Send a Message, for which the model has to wait |
+| `tenantId`, `withoutTenantId` | Refused, since there are no tenants: leave them out only where everybody is meant |
+| The sender needs the right to each receiver, and without one nobody gets the Signal | The sender needs the operations group, which may send to all. **Check** who signs in for the program |
+| `204`, whoever received it | `200` with the numbers of those who went on, began, and did not take it, also where nobody was there |
+| A Signal is kept for nobody | The same. A `200` with nobody is no proof that nobody waited ([CIB-LIM-0205](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0205--the-temporal-host-reads-a-populations-receivers-at-different-instants)) |
+| Any number of receivers | At most 1,000. A Signal for more reaches nobody and is answered with `422` |
+
+A model under the profile `bpmn-2.0.2` takes no Signal by its name, and there is no other way to send it one from outside.
 
 ### How many Messages and processes
 
@@ -126,8 +143,6 @@ The engine takes fewer of these in one model than CIB Seven, which has no such l
 - **At most 64 processes begin with one Message name** (`host.population.messageStartSubscribersBound`). This one matters under the profile `bpmn-2.0.2` alone. Under the CIB profile a name can start only one process, as in CIB Seven, and a second process with it is refused (`409`). Where two deployments come at once for the last place, one of them is saved and waits (`409 versionPending`), and so does every later version of its process. **Deploy** a new version of one of the 64 that does not begin with the Message, and the waiting one is taken by itself. Or deploy the model under another process ID and give its Message another name.
 
 ## Signals, messages and conditions
-
-The rows about a Signal from outside tell how the engine treats it. The platform cannot send one yet ([above](#messages-and-signals-from-outside)), so read them to plan the move.
 
 | Your model has | In CIB Seven 2.2.0 | Here | Details |
 |---|---|---|---|
@@ -208,7 +223,7 @@ The rows about a Signal from outside tell how the engine treats it. The platform
 
 ## Who may do what
 
-**CIB Seven's rights are finer, and not every installation checks them.** In CIB Seven 2.2.0 a right belongs to a person or a group and to one thing, such as starting the process `Invoice` or completing its tasks. The engine checks rights where `authorizationEnabled` is on: it is on in the Tomcat and WildFly packages and in the production settings of CIB Seven Run, and off in the bare engine and with Spring Boot until you turn it on. Where it is on, the REST interface still lets every call through that names no user, until a real sign-in is set up for it; of the packages, only the production settings of Run have one. The BPM platform always checks and has one distinction: the operations group deploys, plans starts for a date, sends Messages to waiting instances, repairs incidents, and sees all claimed tasks and frees them, while everybody who is signed in reads all definitions and starts every process. Who may claim a task is decided by its candidate group; one without a group is for the operations group. So **do not move** a process yet that not everybody may start, or whose model not everybody may read. **Put** the people and programs that deploy into the operations group, and go through what your installation allows today: rights granted there do not come along, and a program that deploys without being in the group gets 403.
+**CIB Seven's rights are finer, and not every installation checks them.** In CIB Seven 2.2.0 a right belongs to a person or a group and to one thing, such as starting the process `Invoice` or completing its tasks. The engine checks rights where `authorizationEnabled` is on: it is on in the Tomcat and WildFly packages and in the production settings of CIB Seven Run, and off in the bare engine and with Spring Boot until you turn it on. Where it is on, the REST interface still lets every call through that names no user, until a real sign-in is set up for it; of the packages, only the production settings of Run have one. The BPM platform always checks and has one distinction: the operations group deploys, plans starts for a date, sends Messages to waiting instances and Signals to everybody, repairs incidents, and sees all claimed tasks and frees them, while everybody who is signed in reads all definitions and starts every process. Who may claim a task is decided by its candidate group; one without a group is for the operations group. So **do not move** a process yet that not everybody may start, or whose model not everybody may read. **Put** the people and programs that deploy into the operations group, and go through what your installation allows today: rights granted there do not come along, and a program that deploys without being in the group gets 403.
 
 **`camunda:candidateStarterUsers` and `camunda:candidateStarterGroups`** at a process look like such a right and are none: CIB Seven keeps nobody from starting the process because of them, and uses the two only to answer the query `startableByUser`. Here a model with one of them is refused at deployment with `extension.retained`. **Delete** them. Where only some people may really start the process, in CIB Seven a right decides that, and the advice above holds: do not move it yet.
 

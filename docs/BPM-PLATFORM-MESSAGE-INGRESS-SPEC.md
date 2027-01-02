@@ -185,7 +185,7 @@ Only a Message that did something is answered with a status of success, so that 
 
 **The list** answers `{ messages, next }` with at most 50 Messages, the one sent last first, each as above and with `sentBy`, its person, and `businessKey`. One without an answer is `undecided`, also where its sender was told `notTaken` or `operatorNeeded`: it may never have reached the engine, and then only its sender can send it again. `next` is the place at which the page ends, `null` where no older ones are, and `GET /api/v1/messages?before={sentAt},{commandId}` goes on from there, each part encoded for an address; what is sent meanwhile moves nothing. Of a name that is longer than 200 characters the list gives these and `…`. `unnamed` counts the records of this page that cannot be read. Each page is read through an index, however many Messages there are.
 
-**The web page** sends and lists them under [Operations → Messages](BPM-PLATFORM-UI-DESIGN-SPEC.md#messages-preflight), with an identifier that it makes for each Message and keeps in the tab until an answer stands.
+**The web page** sends and lists them under [Operations → Messages and Signals](BPM-PLATFORM-UI-DESIGN-SPEC.md#messages-preflight), with an identifier that it makes for each Message and keeps in the tab until an answer stands.
 
 ### How a sent Message is kept
 
@@ -201,6 +201,48 @@ Before the engine is asked, one row is written with the identifier, the person, 
 **How many a minute the engine delivers is less than that today.** It delivers one Message after another, and looks for the receiver of each among the instances that wait for the name. Measured once, on 2026-12-27 on a development server with Messages that have a correlation key ([figures](kernel/ARCHITECTURE-SPEC.md#population-ingress)), one took 0.45 s where one instance waited, 2 s where 300 did and 6.8 s where 3,000 did: about 130, 30 and 9 a minute. Messages sent by their name were not measured. Above the rate nothing is lost: a sender reads `undecided` or `notTaken` and sends the same again. The owner decided on 2027-01-01 that the engine must grow with more Workers ([owner intents](OWNER-INTENTS-REGISTER.md)).
 
 CIB Seven answers `204`, or `200` with the result where it is asked for, and `400` for none and for several, and keeps no identifier: a program that is cut off there does not know whether its Message arrived. It looks for a start also where `processInstanceId` is given, which it ignores then.
+
+## Signals sent by their names
+
+This is the way for a program that sent its Signals to CIB Seven's `/signal`. A Signal goes to everybody at once: every instance that waits for its name, in every version and whoever started it, and every process whose newest version begins with it. CIB Seven checks the sender's rights for each receiver before it notifies the first one. Here the operations group may send to all of them, and nobody else may send a Signal at all. A program that sends Signals therefore signs in as a member of that group.
+
+**A name never reaches a model under `bpmn-2.0.2`,** whose Signals are told apart by their namespace and `id`. The platform has no other route for those. Nothing in the answer tells that such a model waits for a Signal of the same name; the page says so before each Signal.
+
+| Method | Route | Meaning |
+|---|---|---|
+| `PUT` | `/api/v1/signals/{commandId}` | Sends the Signal, or answers what became of it where it was sent before |
+| `GET` | `/api/v1/signals/{commandId}` | Tells what became of it, and sends nothing |
+| `GET` | `/api/v1/signals` | Lists the Signals sent last |
+
+Sending and listing take the operations group, and anybody else gets `403`. A Signal that another person sent is `404` to whoever is not in the group. The body is one JSON object of at most 64 KiB, and `variables` go to every receiver:
+
+```ts
+type SendSignalRequest = Readonly<{ name: string; variables?: readonly VariableBinding[] }>;
+```
+
+CIB's `executionId`, `tenantId` and `withoutTenantId` are refused by their names with `400`, as is every other member that would narrow the receivers. Ignored in silence, each would turn a Signal for one receiver into one for all. To reach one instance, send a Message, for which its model has to wait.
+
+The answer is `{ commandId, sentAt, name, result }`:
+
+| Status | `result.kind` | What it means | What a sender does |
+|---|---|---|---|
+| `200` | `broadcast` | Done and stored by the engine, also where some did not take it or nobody was there. The numbers below say who did | Read the numbers, and do not send it again for those who failed: it would reach all others once more |
+| `422` | `tooManyReceivers` | More than 1,000 would have received it, so nobody did | Nothing helps but fewer who wait for one name |
+| `422` | `refused` | The engine does not take this content, and nobody received it; `refusal` says why | Change it, and take a new identifier |
+| `409` | `instanceSilent` | An instance that may be waiting did not answer, so nobody received it | Look at the Incidents page, and send it under a new identifier after that |
+| `409` | `engineUnable` | Nobody received it for a reason that lies in the engine; `code` says which | Tell whoever runs the platform |
+| `503` with `Retry-After` | `undecided`, `notTaken` | As for a Message | Send the same request again, which reaches nobody twice |
+| `503` | `operatorNeeded`, `mayHaveBeenDelivered` | As for a Message | As for a Message. Under a new identifier a Signal reaches everybody anew |
+
+`broadcast` counts one for each waiting step: `delivered` went on, `started` began, `noLongerWaiting` went on or ended before the Signal came to them, and `failed` stayed as they were, of whom `firstFailed` names the first 20, each by its `instance` or by the `startEventId` of the process that did not begin, with the `refusal`. Each of the others moved all the same. Those whom the receivers reached with Signals of their own are counted with them, since the engine does not tell them apart. `cutShort` says that these took the Signal past the 1,000, so that others were left out, whom nobody names. `startsNotAsked` counts the processes whose deployed version the engine [has lost](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#lost-deployments), so that nobody knows whether the Signal should have begun them.
+
+**Nobody reached is a finished Signal.** It is kept for nobody who comes to wait later, and the identifier keeps that answer. It is also no proof that nobody waited: the engine asks the instances one after another, and can miss one that comes to the step at that moment ([CIB-LIM-0205](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0205--the-temporal-host-reads-a-populations-receivers-at-different-instants)).
+
+**At more than 1,000 receivers** a Signal from outside reaches nobody ([CIB-LIM-0144](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0144--one-population-command-reaches-at-most-1000-receivers-its-cascades-included-and-a-scan-past-them-is-refused-for-the-cap-first)), and nobody can then send it at all until fewer wait. With long instance identifiers it is fewer, about 620 at 200 bytes each. Models whose instances wait for Signals with names of their own, one for each region for example, can be reached one group after another. Nobody is told beforehand how many wait: the platform cannot count them today, and a wrong number would mislead more than none.
+
+Everything else is as for a Message: an [answer that stands](#messages-sent-by-their-names), the errors without a result, the list with its pages, [one row for each](#how-a-sent-message-is-kept) in the same table with the same recovery, where neither kind waits for the other, and the 24 seconds after which a request is answered with `undecided`. A Signal for hundreds of instances can take longer than that. It goes on all the same, and the same request again tells its end. A server that ends in the middle leaves the engine at its work, or leaves the sending to whoever repeats it: nobody receives the Signal twice under one identifier, and nobody is passed over.
+
+CIB Seven answers `204` and says neither how many it reached nor whom, and all receivers succeed or fail together there.
 
 ## Correlated Messages of a version
 

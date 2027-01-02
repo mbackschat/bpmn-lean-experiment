@@ -23,7 +23,7 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 | one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.5 KB; more with more steps or large variables |
 | 200 instances a day with 10 such inputs each | about 5 MB a day, 1.8 GB a year |
 | one instance with a Timer every minute | about 1.3 GB a year |
-| one [Message that a program sends](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#how-a-sent-message-is-kept), beside the input that it is to its instance | about 1 KB with its indexes (calculated 2027-01-01) |
+| one [Message or Signal that a program sends](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#how-a-sent-message-is-kept), beside the input that it is to each instance | about 1 KB with its indexes (calculated 2027-01-01) |
 
 - **Watch the size and plan the disk for years.** `SELECT pg_size_pretty(pg_database_size(current_database()));` tells it. Measure your own growth over a few weeks, since the numbers above are only a guide. Each backup and each restore takes longer with it.
 - **Never delete rows by hand,** not even those of instances that ended long ago. Rows of several tables belong together, and sums of them are stored beside them. A missing one makes the pages of the instance or the numbers of its version unavailable or wrong, and can let a repeated start begin a second instance.
