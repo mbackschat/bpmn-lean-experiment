@@ -200,7 +200,7 @@ const lackedSql = ({ registrations, part }: ListTables): string => {
     FROM ${part} AS part ${registrationOf("part")}
     WHERE part.unread_cause = '${cause}' AND ${isOpen} ORDER BY part.unread_since_epoch_ms LIMIT ${counted}
   `);
-  return [neverAnswered, ofTimeToCome, notReadYet, ...notUsed].map((select) => `SELECT * FROM (${select}) AS lacked`).join(" UNION ALL ");
+  return [neverAnswered, ofTimeToCome, notReadYet, ...notUsed].map((select) => `SELECT * FROM (${select}) AS lacked`).reduce((all, select) => `${all} UNION ALL ${select}`);
 };
 
 const actedOnSql = (tables: ListTables): string => `

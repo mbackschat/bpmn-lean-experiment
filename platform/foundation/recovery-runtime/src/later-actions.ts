@@ -68,12 +68,12 @@ export const owedReadingsSql: readonly string[] = owedEvents.map(({ table, are }
  * owes a reading, which two small indexes tell. Only then the value is made.
  */
 export const owedActionsValueSql = (reading: string): string => `CASE WHEN ${owedEvents.map(({ table, are }) =>
-  `EXISTS (SELECT 1 FROM ${table} AS owed WHERE owed.hosting_process_instance_id = ${reading}.process_instance_id AND ${are})`).join(" OR ")} THEN ${laterActionsValueSql(reading)} END`;
+  `EXISTS (SELECT 1 FROM ${table} AS owed WHERE owed.hosting_process_instance_id = ${reading}.process_instance_id AND ${are})`).reduce((all, one) => `${all} OR ${one}`)} THEN ${laterActionsValueSql(reading)} END`;
 
 /** A SELECT, as `candidate_key`, of the instances with which the engine committed something since their reading, `atMost` of them. */
 export const committedSinceReadSql = (atMost: number): string => `
   SELECT owed.candidate_key FROM (
-    ${owedEvents.map(({ table, are }) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND action_outcome = 'committed' AND ${anyKeySql("hosting_process_instance_id")}`).join(" UNION ALL ")}
+    ${owedEvents.map(({ table, are }) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND action_outcome = 'committed' AND ${anyKeySql("hosting_process_instance_id")}`).reduce((all, one) => `${all} UNION ALL ${one}`)}
   ) AS owed GROUP BY owed.candidate_key LIMIT ${String(atMost)}
 `;
 

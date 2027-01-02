@@ -184,11 +184,11 @@ type PageRow = PostgresqlRow & Readonly<{
 const openTasks = "bpmn_platform.work_open_tasks";
 const order = ["rank", "stands_back", "place", "task_process_instance_id", "element_id", "activation"] as const;
 const orderTypes = ["smallint", "boolean", "bigint", "bytea", "bytea", "bigint"] as const;
-const inOrder = order.join(", ");
+const inOrder = order.toString();
 const pageKeys = `process_instance_id, holder, ${inOrder}`;
 
 /** That a row comes after the place whose values are the parameters from the number `first` on. Both indexes have the columns in this order. */
-const afterSql = (first: number): string => `AND (${inOrder}) > (${orderTypes.map((type, index) => `$${String(first + index)}::${type}`).join(", ")})`;
+const afterSql = (first: number): string => `AND (${inOrder}) > (${orderTypes.map((type, index) => `$${String(first + index)}::${type}`).toString()})`;
 
 const orderValues = ({ rank, standsBack, place, processInstanceId, elementId, activation }: TaskOrder): readonly unknown[] =>
   [rank, standsBack, place, Buffer.from(processInstanceId), Buffer.from(elementId), activation];
@@ -210,12 +210,12 @@ const withPage = (parts: string): string => `
   ${joinByKeySql("bpmn_platform.instance_readings", "reading", "reading.process_instance_id = page.process_instance_id")}
   ${joinByKeySql(openTasks, "task", ofTask("task.process_instance_id", "task", "page"))}
   ${joinByKeySql("bpmn_platform.work_claims", "claim", ofTask("claim.hosting_process_instance_id", "claim", "page"))}
-  ORDER BY page.section, page.holder, ${order.map((column) => `page.${column}`).join(", ")}
+  ORDER BY page.section, page.holder, ${order.map((column) => `page.${column}`).toString()}
 `;
 
 /** That a row of `table` is of the task of a row of `page`. */
 function ofTask(hosting: string, table: string, page: string): string {
-  return [`${hosting} = ${page}.process_instance_id`, ...["task_process_instance_id", "element_id", "activation"].map((column) => `${table}.${column} = ${page}.${column}`)].join(" AND ");
+  return ["task_process_instance_id", "element_id", "activation"].reduce((all, column) => `${all} AND ${table}.${column} = ${page}.${column}`, `${hosting} = ${page}.process_instance_id`);
 }
 
 /**
@@ -246,7 +246,7 @@ function inboxQuery({ holder, groups }: TaskScopes, after: TaskPlace | null, row
 
 /** Every task that somebody holds, by who holds it. The bytes of names in UTF-8 are in the order of their characters. */
 function claimedQuery(after: TaskPlace | null, rows: number, countTo: number): PostgresqlQuery {
-  const isAfter = after === null ? "" : `AND (holder, ${inOrder}) > ($3::bytea, ${orderTypes.map((type, index) => `$${String(4 + index)}::${type}`).join(", ")})`;
+  const isAfter = after === null ? "" : `AND (holder, ${inOrder}) > ($3::bytea, ${orderTypes.map((type, index) => `$${String(4 + index)}::${type}`).toString()})`;
   return {
     text: withPage(`
       counted AS MATERIALIZED (SELECT count(*) AS tasks_of_list FROM (SELECT 1 FROM ${openTasks} WHERE holder IS NOT NULL LIMIT $2) AS claimed_ones),

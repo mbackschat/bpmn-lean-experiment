@@ -37,7 +37,7 @@ const betweenTexts = "\n";
 
 /** The texts of an entry as one that is stored beside it, where the same words are found that `missingWords` finds in `texts`. */
 export function storedFindText(texts: FoundTexts): string {
-  return texts.flatMap((text) => text === null || text === undefined ? [] : [storable(comparable(text))]).join(betweenTexts);
+  return texts.flatMap((text) => text === null || text === undefined ? [] : [storable(comparable(text))]).map((text, index) => index === 0 ? text : `${betweenTexts}${text}`).join("");
 }
 
 /** The words of a search as they are compared with a text of `storedFindText`. */
