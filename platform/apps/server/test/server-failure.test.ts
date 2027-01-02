@@ -113,7 +113,7 @@ test("a web root that is missing or no directory ends the start once, before any
       const dataDirectory = join(parent, `data-${String(index)}`);
       assert.deepEqual(
         { settings, ...await serverProcess({ ...environment, ...settings, PLATFORM_DATA_DIRECTORY: dataDirectory }) },
-        { settings, status: 1, stdout: "", stderr: "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n" },
+        { settings, status: 1, stdout: "", stderr: '{"event":"starting","program":"server","revision":null}\nPLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n' },
       );
       assert.equal(existsSync(dataDirectory), false);
     }));

@@ -71,11 +71,12 @@ test("a server whose one person is outside the operations group says at its star
     }), /as far as this test goes/u);
     return lines.map((line) => JSON.parse(line) as object);
   };
-  assert.deepEqual(await startedWith({}), []);
-  assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","it"]' }), []);
+  const starting = { event: "starting", program: "server", revision: null };
+  assert.deepEqual(await startedWith({}), [starting]);
+  assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","it"]' }), [starting]);
   const told = { event: "nobodyIsOperator", message: "Nobody can deploy a process model, plan a start for a date, send a Message to a waiting instance, free a task that somebody else has claimed or repair an incident, and nobody sees a task for which the model names no group: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON." };
-  assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it" }), [told]);
-  assert.deepEqual(await startedWith({ PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers"]' }), [told]);
+  assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it" }), [starting, told]);
+  assert.deepEqual(await startedWith({ PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers"]' }), [starting, told]);
 });
 
 test("where a gateway says who somebody is, the two settings of the one person say nothing about who is an operator", () => {
@@ -134,7 +135,7 @@ test("the process ends once the server closed, whatever still waits for the engi
   server.stderr.setEncoding("utf8").on("data", (text: string) => { told += text; });
   server.stdout.once("data", () => { server.kill("SIGTERM"); });
   assert.deepEqual(await once(server, "close"), [0, null]);
-  assert.equal(told, "closed\n");
+  assert.equal(told, '{"event":"starting","program":"server","revision":null}\nclosed\n');
 });
 
 test("closes when publishing the origin fails", async () => {

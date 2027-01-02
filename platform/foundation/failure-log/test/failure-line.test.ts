@@ -44,6 +44,14 @@ test("a line of facts is one JSON line, and a sink that fails changes nothing", 
   assert.doesNotThrow(() => { writeFactLine({ event: "x" }, () => { throw new Error("closed"); }); });
 });
 
+test("a program tells the release that its image was built from, and nothing it cannot know", async () => {
+  const { writeStartLine } = await import("@bpmn-lean/platform-failure-log");
+  const lines: string[] = [];
+  const revision = "0123456789abcdef0123456789abcdef01234567";
+  for (const told of [revision, undefined, "unbound", "", `${revision}\n`]) writeStartLine("server", { BPMN_RELEASE_REVISION: told }, (line) => { lines.push(line); });
+  assert.deepEqual(lines.map((line) => JSON.parse(line) as unknown), [revision, null, null, null, null].map((known) => ({ event: "starting", program: "server", revision: known })));
+});
+
 test("a line says that a local file is damaged and which one, and quotes neither SQLite's message nor any other name", async () => {
   const { writeFailureLine } = await import("@bpmn-lean/platform-failure-log");
   const { FailureDiagnosis, LocalStoreFile } = await import("@bpmn-lean/platform-contracts");

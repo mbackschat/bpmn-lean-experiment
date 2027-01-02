@@ -29,6 +29,8 @@ FROM ${NODE_IMAGE} AS runtime-base
 ARG BPMN_EVALUATION_SOURCE_REVISION=unbound
 ARG BPMN_EVALUATION_SOURCE_TREE_SHA256=unbound
 ENV NODE_ENV=production
+# What each program writes at its start. A label can be read from outside the container only.
+ENV BPMN_RELEASE_REVISION=${BPMN_EVALUATION_SOURCE_REVISION}
 LABEL org.opencontainers.image.source="https://github.com/mbackschat/bpmn-lean-experiment"
 LABEL org.opencontainers.image.revision="${BPMN_EVALUATION_SOURCE_REVISION}"
 LABEL io.bpmn-lean.evaluation.source-tree-sha256="${BPMN_EVALUATION_SOURCE_TREE_SHA256}"

@@ -205,6 +205,7 @@ function dependencies(log: string[], overrides: Partial<NonNullable<Dependencies
       return { close: async () => void log.push("health closed") };
     },
     watch: () => void log.push("watch"),
+    writeLine: (line) => void log.push(line),
     ...overrides,
   };
 }
@@ -250,10 +251,19 @@ test("each command sets up what it names, once, with the settings given", async 
   assert.deepEqual(log, ["initialize 86400", "create bpmn-semantic"]);
 });
 
+const unknownRelease = '{"event":"starting","program":"engineWorker","revision":null}\n';
+
+test("the Worker tells the release its image was built from before it connects", async () => {
+  const log: string[] = [];
+  const revision = "0123456789abcdef0123456789abcdef01234567";
+  await runEvaluationWorkerCommand({ ...environment, BPMN_RELEASE_REVISION: revision }, [], dependencies(log));
+  assert.deepEqual(log.slice(0, 2), [unknownRelease.replace("null", `"${revision}"`), "connect"]);
+});
+
 test("the Worker serves health until it stops, then closes the health endpoint before the runtime", async () => {
   const log: string[] = [];
   await runEvaluationWorkerCommand(environment, [], dependencies(log));
-  assert.deepEqual(log, ["connect", "health 8080", "watch", "health closed", "shutdown"]);
+  assert.deepEqual(log, [unknownRelease, "connect", "health 8080", "watch", "health closed", "shutdown"]);
 });
 
 test("a poller failure is reported after the Worker closes down", async () => {
@@ -266,7 +276,7 @@ test("a poller failure is reported after the Worker closes down", async () => {
     } })),
     (error) => error === failure,
   );
-  assert.deepEqual(log, ["connect", "health 8080", "watch", "health closed", "shutdown"]);
+  assert.deepEqual(log, [unknownRelease, "connect", "health 8080", "watch", "health closed", "shutdown"]);
 });
 
 test("the process of a Worker that failed ends, though something of the SDK still keeps it alive", async () => {
@@ -286,7 +296,7 @@ test("a health endpoint that cannot start still shuts the runtime down", async (
     runEvaluationWorkerCommand(environment, [], dependencies(log, { startHealthServer: async () => { throw failure; } })),
     (error) => error === failure,
   );
-  assert.deepEqual(log, ["connect", "shutdown"]);
+  assert.deepEqual(log, [unknownRelease, "connect", "shutdown"]);
 });
 
 test("liveness needs a polling Worker, readiness also its Namespace and a process for Scripts, and nothing else is served", async () => {

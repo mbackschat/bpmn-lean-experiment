@@ -335,6 +335,7 @@ Every setting is an environment variable. A program that finds a missing or wron
 | Setting | Program | Default | What it sets | Read more |
 |---|---|---|---|---|
 | `BPMN_WORKER_IDENTITY` | engine Worker | none, required | The name under which Temporal lists the Worker. | [Server: 2. Write the settings into a file](../platform/apps/server/README.md#2-write-the-settings-into-a-file) |
+| `BPMN_RELEASE_REVISION` | server, recovery Worker, engine Worker | set in the image | The commit that the image was built from, for the line `starting`. Do not set it yourself: it would tell something else than what runs. | [Operations](OPERATIONS-SPEC.md) |
 | `BPMN_WORKER_HEALTH_PORT` | engine Worker | none, required | The port of its health addresses, 1 to 65535. | [Server: 2. Write the settings into a file](../platform/apps/server/README.md#2-write-the-settings-into-a-file) |
 | `BPMN_WORKER_SCRIPT_TIMEOUT_MS` | engine Worker | none, required | How long one Script may run, 1 to 55,000 milliseconds. | [Server: 2. Write the settings into a file](../platform/apps/server/README.md#2-write-the-settings-into-a-file) |
 | `BPMN_WORKER_EFFECTS_JSON` | engine Worker | none, required | The service handlers of this installation, as a JSON array; none twice. | [Service handlers: Writing a handler](../packages/effect-handlers/README.md#writing-a-handler) |
@@ -423,6 +424,7 @@ Most lines are JSON with an `event`. Search for the event first. A line with a f
 
 | Event | Program | When | What to do | Read more |
 |---|---|---|---|---|
+| `starting` | server, recovery Worker, engine Worker | At each start, once the settings are read. `revision` is the commit that the image was built from, `null` where the build did not say it. | Compare it between the parts: all must be of one release. | [Operations: Who asks which address](OPERATIONS-SPEC.md) |
 | `serverFailure` | server | The server could not start or close; it ends with 1. | Read `message` and `error`. | [Server: Running the server](../platform/apps/server/README.md#running-the-server) |
 | `nobodyIsOperator` | server | At the start, in single-user mode: the one person is in no operations group. | If somebody should deploy or repair, change the groups. | [Human work: Current actor and authorization](BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization) |
 | `internalFailure` | server | A request failed unexpectedly (500, or 503 for a list or history). | Read `error`; a sentence there is in the table below. | [Server: Running the server](../platform/apps/server/README.md#running-the-server) |

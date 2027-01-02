@@ -150,7 +150,7 @@ The logs of the server and the recovery Worker have one JSON line for each failu
 | Server | `/`. Without a web build in the server (`PLATFORM_WEB_ASSET_DIRECTORY`) nothing is served there: then `/readyz` with more failures allowed than your database needs for a restart. **There is no `/healthz`** ([more](../platform/apps/server/README.md#who-watches-the-server)) | `/readyz` |
 | Recovery Worker | Nothing. It ends itself when it hangs, if the container has an init process | The file is there and empty |
 
-**No running part shows which release it is.** The page About names the version of the web pages alone. So note which image you started each part from. `docker compose images` lists them, and images of a published release have their source revision in the label `org.opencontainers.image.revision`.
+**Each part writes at its start which release it is:** server, recovery Worker and engine Worker have a line `{"event":"starting","program":"server","revision":"…"}` in their logs. The revision is the commit that the image was built from, the same as in the image's label `org.opencontainers.image.revision`. All parts must have the same one. `null` means that the image was built without saying from which commit, as on a computer of your own; then `docker compose images` tells at least which image runs. The page About names the version of the web pages alone.
 
 ## 2. Sizes
 

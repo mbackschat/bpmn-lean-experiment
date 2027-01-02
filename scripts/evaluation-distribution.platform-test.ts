@@ -497,6 +497,8 @@ test("project images carry fail-closed demo source provenance", async () => {
     dockerfile,
     /org\.opencontainers\.image\.revision="\$\{BPMN_EVALUATION_SOURCE_REVISION\}"/u,
   );
+  assert.match(dockerfile, /^ENV BPMN_RELEASE_REVISION=\$\{BPMN_EVALUATION_SOURCE_REVISION\}$/mu, "what a program tells of itself is what its image's label says");
+  assert.match(compose, /^ {2}args:\n {4}BPMN_EVALUATION_SOURCE_REVISION: \$\{BPMN_EVALUATION_SOURCE_REVISION:-unbound\}$/mu);
   assert.match(
     dockerfile,
     /io\.bpmn-lean\.evaluation\.source-tree-sha256="\$\{BPMN_EVALUATION_SOURCE_TREE_SHA256\}"/u,
