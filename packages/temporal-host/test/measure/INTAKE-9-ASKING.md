@@ -27,3 +27,5 @@ Added on 2 January 2027 at 10:45, after the first courses of A, B, B2 and D and 
 D with three instances that may match each Message failed the third line as well (1,160 ms beside 130 ms), since its questions waited a second for a place that silent ones held. That wait is now a quarter of a second for B3 and D; the results of B3 and D with several candidates that were read before are marked with the second. No limit was changed.
 
 With the quarter of a second B3 passes all three lines too. Written before the next course: the same load, but the commands run in eight processes, so that they have 192 places instead of 24. I expect B3 to stand still in the jam as B4 did, since its places are all that limits the questions which are answered for nobody; D with one that may match to be as before; and D with three to show the same weakness as B3 or not.
+
+Read afterwards: with eight processes B3 had 185 open at second 110 and 11 from second 170 on, so it does not stand still and my expectation was wrong; D had 11 from second 110 on, with one and with three that may match.
