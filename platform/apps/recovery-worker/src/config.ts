@@ -28,8 +28,10 @@ const defaults = Object.freeze({
   // For one recovery Worker beside one Worker of the engine: the Workflows of that one run in one thread, which eight questions at once
   // filled, two of them for each instance (hosted measurement, 2026-12-29). More would let every command wait longer.
   readingsAtOnce: 4,
+  // With a single one the turns between the latest and the longest due are off, and a hundred silent ones would hold up the others for over a minute.
+  fewestSendingsAtOnce: 2,
   // An item without an answer leaves its place after half a second and ends after 7.5 s, so 15 of them come from one place at most.
-  questionsForEachReading: 20,
+  questionsForEachPlace: 20,
   pollingDelayMs: 250,
   auditBatchSize: 100,
   maxWorkTasksPerProcess: 1_000,
@@ -85,6 +87,10 @@ export type RecoveryWorkerConfig = Readonly<{
   readingsAtOnce: number;
   /** The most questions about instances that this Worker has under way at the engine, those among them that get no answer. */
   questionsAtMost: number;
+  /** How many actions of operators, and as many completions, this Worker sends at once, as long as the engine answers. */
+  sendingsAtOnce: number;
+  /** The same as `questionsAtMost` for the actions, and once more for the completions. */
+  sendingQuestionsAtMost: number;
   pollingDelayMs: number;
   auditBatchSize: number;
   maxWorkTasksPerProcess: number;
@@ -101,6 +107,7 @@ export function readRecoveryWorkerConfig(
 ): RecoveryWorkerConfig {
   const concurrencyPerFamily = readInteger(environment, "PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY", defaults.concurrencyPerFamily, limits.concurrency);
   const readingsAtOnce = readInteger(environment, "PLATFORM_RECOVERY_READINGS_AT_ONCE", Math.max(concurrencyPerFamily, defaults.readingsAtOnce), limits.concurrency);
+  const sendingsAtOnce = Math.max(concurrencyPerFamily, defaults.fewestSendingsAtOnce);
   const config: RecoveryWorkerConfig = {
     postgresqlRuntimeUrl: readRequired(environment, "PLATFORM_POSTGRESQL_RUNTIME_URL"),
     workerId: readRequired(environment, "PLATFORM_RECOVERY_WORKER_ID"),
@@ -214,7 +221,9 @@ export function readRecoveryWorkerConfig(
     ),
     concurrencyPerFamily,
     readingsAtOnce,
-    questionsAtMost: readInteger(environment, "PLATFORM_RECOVERY_QUESTIONS_AT_MOST", readingsAtOnce * defaults.questionsForEachReading, limits.questions),
+    questionsAtMost: readInteger(environment, "PLATFORM_RECOVERY_QUESTIONS_AT_MOST", readingsAtOnce * defaults.questionsForEachPlace, limits.questions),
+    sendingsAtOnce,
+    sendingQuestionsAtMost: sendingsAtOnce * defaults.questionsForEachPlace,
     pollingDelayMs: readInteger(
       environment,
       "PLATFORM_RECOVERY_POLLING_DELAY_MS",
@@ -273,6 +282,8 @@ export function snapshotRecoveryWorkerConfig(
     ["concurrencyPerFamily", limits.concurrency],
     ["readingsAtOnce", limits.concurrency],
     ["questionsAtMost", limits.questions],
+    ["sendingsAtOnce", limits.concurrency],
+    ["sendingQuestionsAtMost", limits.questions],
     ["pollingDelayMs", limits.durationMs],
     ["auditBatchSize", limits.auditBatchSize],
     ["maxWorkTasksPerProcess", limits.projectionItems],

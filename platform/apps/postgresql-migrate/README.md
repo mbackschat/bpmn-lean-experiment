@@ -392,6 +392,10 @@ The Incidents page now names the steps whose service is called again and again [
 
 `GET` of a Message start whose `PUT` the same server still works on is answered 503 `startUndecided` too. It was 404 `notFound`. With several servers, a 404 can still come from one that does not know of the `PUT`: send the same `PUT` again.
 
+### Tasks and actions without an answer in time
+
+While the engine does not answer for an instance, opening, claiming, giving back, freeing and completing one of its tasks is answered 503 `workSnapshotUnavailable` after 24 seconds. It was 500 `internalFailure` after 30 seconds before, whose message said that it may still take effect, although nothing had been stored. Send the same request again later. A completion that is stored and has no answer yet is 202 `indeterminate` instead of that 500, and so are the actions on incidents, held steps and instances in local mode. No migration belongs to it.
+
 ### Completions of an instance that waits for a service
 
 The `engineResult` of a refused completion with the kind `notTaken` can have the new member `waitsForService`, which is always `true`: the instance takes the completion only after all its services have answered. A strict reader of the former answer refuses it. No migration belongs to it, and refusals stored before keep their words. Replace all servers and recovery Workers together, since one of the version before takes a completion stored with the new member for damaged. So does the version before if you go back to it, which therefore needs the [backup from before the update](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#taking-a-backup). Reload the pages that are open.

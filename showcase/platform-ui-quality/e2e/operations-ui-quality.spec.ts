@@ -353,7 +353,7 @@ test("response-loss Retry keeps exact public bytes and private facts absent", as
   const exactRetry = page.getByRole("button", { name: "Submit Retry again" });
   await exactRetry.click();
   const indeterminate = page.getByRole("status").filter({
-    hasText: "Retry outcome is indeterminate. Submit the exact action again.",
+    hasText: "the platform goes on sending it by itself, at the latest after its next start. Other Retries and permissions for this Process instance may go first.",
   });
   await expect(indeterminate).toBeFocused();
   await page.getByRole("button", { name: "Submit Retry again" }).click();

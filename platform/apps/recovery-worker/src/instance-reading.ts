@@ -5,7 +5,7 @@ import type { PostgresqlInstanceHistory, PostgresqlOpenIncidents, PostgresqlOper
 import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
-  RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, unsettledReadingsSql,
+  RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unansweredAtOnce, unsettledAttemptsAtFault, unsettledReadingsSql,
   withActivitiesSql, withoutAttemptSql,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease, RecoveryShares } from "@bpmn-lean/platform-recovery-runtime";
@@ -28,8 +28,6 @@ const activityPauseMs = { shortest: 20_000, longest: 60_000, forEachInstance: 12
 const turnPace = { pauseMs: 250, pauseForEachReadingMs: 5, atOnce: 4, overdueAfterMs: 2_000 };
 /** How many instances the turn offers for one claim. The first may be under way elsewhere. */
 const offeredInTurn = 8;
-/** How many instances whose last question had no answer one look finds. After an outage of the engine they fill all places, and looks are 250 ms apart. */
-const unsettledAtOnce = 32;
 /** What the last reading counts for in the mean time that one takes. */
 const lastReadingShare = 0.2;
 
@@ -100,7 +98,7 @@ export class InstanceReading {
   /** The instances whose last question had no answer, once their pause is over. */
   async listUnsettled(): Promise<RecoveryCandidatePage> {
     const { database, family, longestWaitMs } = this.#options;
-    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family, longestWaitMs), key: columnKey("candidate_key") }, unsettledAtOnce);
+    return await this.#pager.inOrder(database, { text: unsettledReadingsSql(family, longestWaitMs), key: columnKey("candidate_key") }, unansweredAtOnce);
   }
 
   /** The instances of whose histories something has still to be read. */

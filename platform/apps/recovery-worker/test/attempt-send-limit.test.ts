@@ -50,6 +50,7 @@ test("what a family still has under way when its attempt ends sends the engine n
     retryDelayMs: 1_000,
     concurrency: 1,
     readingsAtOnce: 1,
+    sendingsAtOnce: 1,
     pollingDelayMs: 1_000,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
     confirmStore: async () => undefined,

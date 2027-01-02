@@ -464,7 +464,7 @@ function unavailableMessage(error: WorkSnapshotUnavailableError): string {
     return "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform.";
   }
   return error instanceof WorkTaskNotKnownError
-    ? "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is."
+    ? "This task cannot be read at the moment. Nothing was changed, and a claim on it stays as it is. Try again in a moment."
     : "The current Work snapshot is unavailable.";
 }
 

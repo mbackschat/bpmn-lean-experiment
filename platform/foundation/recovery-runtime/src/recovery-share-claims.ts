@@ -110,14 +110,14 @@ export class RecoveryShareClaims {
   }
 
   /**
-   * Notes the end of the attempt of `claim`, and says whether an item that had no answer may come next although nothing else is due: one of
-   * them was answered.
+   * Notes the end of the attempt of `claim`, and says whether an item may come next although nothing else is due: one that had no answer, as one of
+   * them was answered, or one of the news that waited for this answer.
    */
   end({ lease, attempt }: ShareClaim, isAnswered: boolean): boolean {
     this.places.end(attempt, isAnswered);
     if (isAnswered) this.#pages().find((list) => list === attempt.kind || (attempt.kind === latest && list === this.#news))?.answered(performance.now() - attempt.beganAtMs);
     this.#underWay.delete(keyText(lease.itemKey));
-    return isAnswered && attempt.kind === this.#unsettled;
+    return isAnswered && (attempt.kind === this.#unsettled || this.#news.isFreed);
   }
 
   /** From the items that had no answer, and in turns with them from the news that are due longest while those get none either. */
@@ -320,18 +320,21 @@ async function atMost(work: Promise<void>, ms: number): Promise<void> {
   clearTimeout(timer);
 }
 
-type Page = Readonly<{ queue: RecoveryQueue | null; isFull: boolean }>;
+type Page = Readonly<{ queue: RecoveryQueue | null; isFull: boolean; holdsBack: boolean }>;
+const emptyPage: Page = { queue: null, isFull: false, holdsBack: false };
 
 /** The items of one list: a page of it, which is asked for again once it is used up or old. */
 class SharedList {
   readonly #look: ListLook<Page>;
-  #page: Page = { queue: null, isFull: false };
+  #page = emptyPage;
   /** When the last look ended. Counted from its beginning, a slow one would be followed by the next at once. */
   #listedAtMs = -Infinity;
   /** Whether any item of the page was taken. */
   #gave = false;
   /** When an item of the list was answered last, how long that took, and how many pages were given up since. */
   #lastAnswer = { atMs: -Infinity, tookMs: 0, pagesSince: 0 };
+  /** Whether an item was answered since the last look began. */
+  #hasNewAnswer = false;
 
   constructor(
     private readonly store: RecoveryLeaseStore,
@@ -352,6 +355,11 @@ class SharedList {
     return this.#page.queue !== null;
   }
 
+  /** Whether the list held items back and may name one of them now, as another one was answered since. */
+  get isFreed(): boolean {
+    return this.#page.holdsBack && this.#hasNewAnswer;
+  }
+
   took(key: string): void {
     this.#look.took(key);
   }
@@ -359,6 +367,7 @@ class SharedList {
   /** Notes an answer of one of its items, whichever claim took it. */
   answered(tookMs: number): void {
     this.#lastAnswer = { atMs: performance.now(), tookMs, pagesSince: 0 };
+    this.#hasNewAnswer = true;
   }
 
   async claim(isLatest = false): Promise<RecoveryLease | null> {
@@ -387,7 +396,7 @@ class SharedList {
       else this.#gave = true;
       return lease;
     } catch (error: unknown) {
-      this.#page = { queue: null, isFull: false };
+      this.#page = emptyPage;
       await this.#look.failed(error);
       return null;
     }
@@ -398,11 +407,12 @@ class SharedList {
   }
 
   async #read(taken: ReadonlySet<string>): Promise<Page> {
+    this.#hasNewAnswer = false;
     try {
       const listed = await this.list();
       const keys = listed.filter((key) => !taken.has(keyText(key)));
       if (keys.length === 0) this.#look.worked();
-      return { queue: keys.length === 0 ? null : await RecoveryQueue.open(this.store, this.options, keys), isFull: listed.length >= this.pageSize };
+      return { queue: keys.length === 0 ? null : await RecoveryQueue.open(this.store, this.options, keys), isFull: listed.length >= this.pageSize, holdsBack: listed.holdsBack === true };
     } finally {
       this.#listedAtMs = performance.now();
     }
@@ -423,10 +433,10 @@ class SharedList {
     return nowMs - Math.max(atMs, this.#listedAtMs) >= recoveryBackoffMs(Math.max(refreshAfterMs, 2 * tookMs), pagesSince + 1, longestFamilyPauseMs);
   }
 
-  /** A full page is used up first, as the next one goes on behind it. One that gave nothing is no reason to ask again at once. */
+  /** A full page is used up first, as the next one goes on behind it. One that gave nothing is no reason to ask again at once, and one that holds others back is once an answer came. */
   #isToBeAskedFor(): boolean {
     const ageMs = performance.now() - this.#listedAtMs;
     const { queue, isFull } = this.#page;
-    return queue === null ? (isFull && this.#gave) || ageMs >= this.options.pollingDelayMs : !isFull && ageMs >= refreshAfterMs;
+    return queue === null ? (isFull && this.#gave) || this.isFreed || ageMs >= this.options.pollingDelayMs : !isFull && ageMs >= refreshAfterMs;
   }
 }

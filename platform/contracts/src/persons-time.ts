@@ -1,0 +1,8 @@
+/**
+ * Does `work` and answers it, or answers `late` once the person whose request asked for it must be told something. `work` goes on then, so
+ * whoever gives it must need nobody for its end. Where no person waits, or none any more, `work` has all the time it takes.
+ */
+export type InPersonsTime = <Answer>(work: () => Promise<Answer>, late: () => Answer) => Promise<Answer>;
+
+/** For work that no person waits for, as that of a recovery Worker, which has limits of its own. */
+export const withoutPerson: InPersonsTime = async (work) => await work();
