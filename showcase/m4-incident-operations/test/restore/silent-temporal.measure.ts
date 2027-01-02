@@ -165,7 +165,7 @@ async function play(platform: Platform, wire: Line): Promise<void> {
 
   // 1. Temporal hangs: nothing that is asked reaches it before the line opens.
   // One answer about the failing instances serves everybody for a moment, so the one from above has to be over.
-  await pause(6_000);
+  await pause(11_000);
   const before = await instances();
   wire.asked.isHeld = wire.answered.isHeld = true;
   const silentSince = Date.now();
