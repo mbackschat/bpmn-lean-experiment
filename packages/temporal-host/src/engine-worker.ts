@@ -2,8 +2,10 @@
  * The Worker that runs the engine's Workflows: `sdk-worker.ts`'s, which has the program of a Run judged before it builds the Workflow (`run-verdict.ts`)
  * and lets the Runs that have to be rebuilt pass one at a time (`rebuild-gate.ts`).
  */
+import v8 from "node:v8";
+
 import type { Client } from "@temporalio/client";
-import type { NativeConnection, WorkerOptions } from "@temporalio/worker";
+import { Runtime, type NativeConnection, type Worker, type WorkerOptions } from "@temporalio/worker";
 import { EvictionReason } from "@temporalio/worker/lib/replay";
 import type { Workflow } from "@temporalio/worker/lib/workflow/interface";
 import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-runner";
@@ -120,7 +122,21 @@ const judging = (workflow: Workflow, broke: () => void): Workflow => ({
   dispose: () => workflow.dispose(),
 });
 
+/** What an engine's Worker says at its start; the operators' guide quotes it (`docs/ARCHITECTURE.md`, The memory of an engine Worker). */
+const roomLine = (workflows: number, heapBytes: number): string =>
+  `This engine Worker keeps up to ${String(workflows)} Workflows in memory (Node.js may use ${String(Math.round(heapBytes / 1_048_576))} MiB of heap)`;
+
 class JudgingWorker extends DiscardableWorker {
+  /**
+   * The SDK chooses the figure by the heap limit and tells it at DEBUG alone, among all its options. This is the one that it handed to
+   * the core. The Worker's own logger would print its Task Queue below the sentence, so the process's writes it.
+   */
+  static override async create(options: WorkerOptions): Promise<Worker> {
+    const worker = await super.create(options);
+    Runtime.instance().logger.info(roomLine(worker.options.maxCachedWorkflows, v8.getHeapStatistics().heap_size_limit));
+    return worker;
+  }
+
   readonly #stopping = new AbortController();
   readonly #faults = this.#listening();
   readonly #gate = new RebuildGate(this.#stopping.signal, (event, rebuild, cause) => { this.#tell(event, rebuild, cause); });
