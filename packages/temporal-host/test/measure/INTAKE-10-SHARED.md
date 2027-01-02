@@ -18,3 +18,5 @@
 Besides, in every course each Message is taken exactly once.
 
 **D 7 is left out** if D meets lines 1 and 2 without it at 50, 75 and 90 %, with one instance that may match and with three. **The design is handed back** if D with D 7 misses a line. I expect D without it to miss the first line at 75 %.
+
+Added after the courses with 20 names at 50 and 75 % and before any with 200: with 20 names one process never has more than 20 looks under way, since those of one name go together, so nobody ever had to give way in them. **The same courses therefore run with 200 names too,** and D 7 is left out only if D meets the lines without it there as well. The need was read as 120 turns a second with one that may match and as 190 with three.

@@ -32,6 +32,8 @@ interface Course {
   readonly perSecond: number; readonly sendS: number; readonly endS: number;
   /** So many instances whose step never ends, each met by one Message, ten a second. */
   readonly silent?: number;
+  /** The Message names, 20 without it. With more names than places the looks of one process stand in each other's way. */
+  readonly names?: number;
 }
 const isSilent = (id: string): boolean => id.startsWith("silent");
 const kindOf = (id: string): string => /^(?:intake-)?([a-z]+)/u.exec(id)?.[1] ?? id;
@@ -98,10 +100,9 @@ function inPlaces(activities: Readonly<Record<string, Handler>>, queues: Readonl
   }]));
 }
 
-const names = Array.from({ length: 20 }, (_, at) => `Payment ${String(at)}`);
-
 async function course(context: TestContext, name: string, its: Course) {
   const { leaves, candidates, perSecond, sendS, endS, silent = 0 } = its;
+  const names = Array.from({ length: its.names ?? 20 }, (_, at) => `Payment ${String(at)}`);
   context.mock.method(console, "log", () => undefined);
   let temporal: TemporalStandIn;
   const nowMs = (): number => temporal.now - beganMs;
@@ -209,7 +210,8 @@ async function course(context: TestContext, name: string, its: Course) {
     await mark(at / 10 - 0.001);
     await until(at * 100);
     const isOne = at % (10 / perSecond) === 0;
-    if (isOne && at + aheadS * 10 < sendS * 10 && at + aheadS * 10 >= 0) begins(at + aheadS * 10, "instance");
+    // Waits begin for as long as Messages are sent, also those whose Message would come later.
+    if (isOne && at < sendS * 10) begins(at + aheadS * 10, "instance");
     if (isOne && at >= 0 && at < sendS * 10) send(at, "instance");
     if (at >= 0 && at < silent) send(at, "silent");
   }
@@ -232,6 +234,9 @@ for (const candidates of [1, 3] as const) {
   for (const leaves of [false, true]) {
     for (const use of [50, 75, 90] as const) test(`${leaves ? "left" : "gives way"}, ${String(candidates)} that may match, a stop of 20 s at ${String(use)} %`, async (context) => {
       await course(context, `shared-${leaves ? "left" : "way"}-${String(candidates)}-${String(use)}`, { turns: need[candidates] / (use / 100), leaves, candidates, stands: [30, 50], perSecond: 10, sendS: 240, endS: 410 });
+    });
+    for (const use of [50, 75, 90] as const) test(`${leaves ? "left" : "gives way"}, ${String(candidates)} that may match, 200 names, a stop of 20 s at ${String(use)} %`, async (context) => {
+      await course(context, `names-${leaves ? "left" : "way"}-${String(candidates)}-${String(use)}`, { turns: need[candidates] / (use / 100), leaves, candidates, names: 200, stands: [30, 50], perSecond: 10, sendS: 240, endS: 410 });
     });
     for (const silent of [0, 1_000]) test(`${leaves ? "left" : "gives way"}, ${String(candidates)} that may match, beside ${String(silent)} silent instances`, async (context) => {
       await course(context, `shared-beside-${leaves ? "left" : "way"}-${String(candidates)}-${String(silent)}`, { turns: need[candidates] / 0.75, leaves, candidates, perSecond: 5, sendS: 110, silent, endS: 170 });
