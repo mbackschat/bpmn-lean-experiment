@@ -187,7 +187,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
   const look = async (): Promise<unknown> => (await lookService.step(Date.now() + 10_000))?.error ?? null;
 
   return {
-    operate, work, engine, reported, givenUp, candidates, history, reading, due, prepare, store, turn, readOn, look,
+    operate, work, engine, /** The engine's answer about one instance. */ read, reported, givenUp, candidates, history, reading, due, prepare, store, turn, readOn, look,
     start: async (...ids: readonly string[]) => {
       for (const id of ids) {
         await operate.recordConfirmed(processPublication(id));
