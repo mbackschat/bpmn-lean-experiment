@@ -46,7 +46,7 @@ export function pageQuery(person: Person, size: number, after: Cursor | null, co
       WITH free AS MATERIALIZED (SELECT * FROM (${arms.join(" UNION ALL ")}) AS merged ORDER BY ${order.join(", ")} LIMIT $1),
       own AS MATERIALIZED (SELECT ${keys} FROM ${tasks} WHERE $2::bytea IS NOT NULL AND ${after === null ? "holder = $2 AND group_id = ANY ($3::bytea[])" : "false AND group_id = ANY ($3::bytea[])"} ORDER BY ${order.join(", ")} LIMIT $1),
       page AS MATERIALIZED (SELECT 0 AS section, own.* FROM own UNION ALL SELECT 1, free.* FROM free ORDER BY section, ${order.join(", ")} LIMIT $1),
-      counted AS MATERIALIZED (SELECT count(*) AS free_tasks FROM (SELECT 1 FROM ${tasks} WHERE holder IS NULL AND group_id = ANY ($3::bytea[]) LIMIT $4) AS some)
+      counted AS MATERIALIZED (SELECT count(*) AS free_tasks FROM (SELECT 1 FROM ${tasks} WHERE holder IS NULL AND group_id = ANY ($3::bytea[]) LIMIT $4) AS counted_rows)
       SELECT page.section, page.rank, page.stands_back, page.place, (SELECT free_tasks FROM counted) AS free_tasks, process.*, reading.read_at_epoch_ms, fresh.fresh_at_epoch_ms,
         CASE WHEN EXISTS (SELECT 1 FROM bpmn_platform.work_audit_outbox AS owed WHERE owed.hosting_process_instance_id = page.process_instance_id AND owed.reading_owed AND owed.action_outcome IN ('committed', 'indeterminate'))
           OR EXISTS (SELECT 1 FROM bpmn_platform.operate_incident_action_audit_outbox AS owed WHERE owed.hosting_process_instance_id = page.process_instance_id AND owed.reading_owed AND owed.action_outcome IN ('committed', 'indeterminate', 'outcomeUnknown'))

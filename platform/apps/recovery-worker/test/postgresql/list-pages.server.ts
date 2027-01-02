@@ -42,7 +42,8 @@ async function look(person: Person): Promise<void> {
 await runtime.query({ text: "SELECT 1" });
 const [beganAt, cpuBefore] = [performance.now(), process.cpuUsage()];
 const endsAt = Date.now() + task.seconds * 1_000;
-const isOver = (): boolean => Date.now() >= endsAt;
+// A statement that always fails would otherwise fill the log of the run: one try wrote 1.2 GB (2 January 2027).
+const isOver = (): boolean => Date.now() >= endsAt || failures.length >= 50;
 if (task.how === "clock") {
   for (let index = 0; !isOver(); index += 1) {
     await look(task.people[index % task.people.length]!);
