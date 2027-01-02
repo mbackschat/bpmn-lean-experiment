@@ -72,14 +72,14 @@ test("a server that is killed after the engine reached all, and before it stored
   });
 });
 
-test("a server that is killed while the engine still goes from one receiver to the next passes nobody over and reaches nobody twice", async (context) => {
+test("a server that is killed while the engine still goes from one receiver to the next passes nobody over and reaches nobody twice", async () => {
   const count = 30;
   await withPlatform(database, temporal(), async (platform) => {
     for (let offer = 0; offer < count; offer += 1) await startInstance(platform, "Offer", `many ${String(offer)}`);
     const unanswered = put(platform, "spread").then(() => "answered", () => "broken off");
     await delay(200);
     await platform.killServer();
-    context.diagnostic(`the sending to ${String(count)} offers was ${await unanswered} when the server was killed`);
+    assert.equal(await unanswered, "broken off", "or the server would have been killed after the sending and not in the middle of it");
   });
   await withPlatform(database, temporal(), async (platform) => {
     assert.deepEqual(await sent(platform, "spread"), [200, reached(count)]);
