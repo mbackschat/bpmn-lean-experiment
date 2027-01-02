@@ -144,6 +144,7 @@ const answers = {
   unsupportedMediaType: { status: 415, firstSubmission: "refused" },
   payloadTooLarge: { status: 413, firstSubmission: "refused" },
   conflict: { status: 409, firstSubmission: "refused" },
+  cancelUnderway: { status: 409, firstSubmission: "refused" },
   forbidden: { status: 403, firstSubmission: "refused" },
   notFound: { status: 404, firstSubmission: "refused" },
   instanceDeleted: { status: 410, firstSubmission: "refused" },
@@ -286,6 +287,10 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   assert.equal(
     message("conflict"),
     "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The incident may have changed: check its current details before you choose an action again.",
+  );
+  assert.equal(
+    message("cancelUnderway"),
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The Audit tab shows how the cancellation stands.",
   );
   assert.equal(
     message("forbidden"),

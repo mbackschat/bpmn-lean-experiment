@@ -336,6 +336,7 @@ const actionErrorStatus: ErrorStatus = {
   unsupportedMediaType: 415,
   payloadTooLarge: 413,
   conflict: 409,
+  cancelUnderway: 409,
   forbidden: 403,
   notFound: 404,
   instanceDeleted: 410,

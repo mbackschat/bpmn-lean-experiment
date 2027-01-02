@@ -30,7 +30,7 @@ Excluded scope includes causes, stack traces, retry or attempt counts, arbitrary
 4. Product 2 publishes only the engine's exact current incident, of any generation, and its matching Retry/Cancel interactions. It adds no cause, priority, retry count, host identity, or inferred status. An open incident it cannot present is not published as an incident but told by its step and a fixed reason ([notices](#incidents-product-2-cannot-present)).
 5. One configured operations group authorizes incident list, detail, actions, and incident audit. The fake development actor belongs to both the existing `reviewers` group and the new `operators` group.
 6. Every action ID is durably bound to actor, exact published interaction, and complete incident identity before Product 1 is called. Equivalent retries converge; changed content conflicts.
-7. Distinct Retry and Cancel action IDs are independently durable and may both reach Product 1. Product 2 assigns no priority and does not choose a semantic winner; the existing Workflow input order and semantic transition produce the exact outcomes.
+7. Distinct Retry and Cancel action IDs are independently durable and may both reach Product 1. Product 2 chooses no semantic winner among those it took; the existing Workflow input order and semantic transition produce the exact outcomes. It takes no new Retry or Release of an instance, though, [while a cancellation of it has no final result](#a-cancellation-comes-first) (owner, 2027-01-02, in place of the decision of 2026-08-14 that assigned no priority at all).
 8. Operate owns action state and a same-transaction audit outbox. The audit foundation owns a separate append-only incident-action sink; the existing Work audit contract and bytes do not change.
 9. The primary navigation destination becomes Operations, with Process instances, Incidents, and Audit tabs. Incident selection replaces the collection with a full-width Overview, Diagram, and Audit detail rather than opening a right inspector.
 
@@ -1154,9 +1154,17 @@ Two servers may send one action, as after a recovery lease changed hands, so an 
 
 The reservation binds action ID, actor ID, exact interaction kind and content, hosting Process identity, and complete incident identity, its generation included, before any Product 1 call. Only a won `reserved` or reconciliation-owned `indeterminate` transition initiates a call, and only the call of a won `reserved` transition is a first submission; an action found `submitting` may have been sent. `submitting` after restart is retried only with the same content-bound command; a concurrent equivalent request in one running server never adds another live call. Local mode sends its open actions again once at every start, all at once and for at most ten seconds, also one that is only `reserved`: the server ended before it sent that one, and the page has said that the platform goes on sending it; a later answer is still recorded, and an action that cannot be reconciled, or whose row or identity cannot be read, goes to the operator log without stopping the start. No database transaction spans Product 1.
 
-Equivalent retries return or reconcile the retained action. Another actor receives 403; changed content under the same action ID receives 409. Distinct action IDs are distinct explicit inputs. If authorized operators race Retry and Cancel, both reservations may cross Product 1, the Workflow orders the Updates, and Product 2 records each exact result. Product 2 makes no one-winner, one-call, or Retry-before-Cancel request-priority claim. At most one semantic transition can commit from the incident state, as the graduated engine specifications already establish.
+Equivalent retries return or reconcile the retained action. Another actor receives 403; changed content under the same action ID receives 409. Distinct action IDs are distinct explicit inputs. If authorized operators race Retry and Cancel, and the Retry is stored first or at the same moment, both reservations may cross Product 1, the Workflow orders the Updates, and Product 2 records each exact result. Product 2 makes no one-winner or one-call claim, and a Retry it took does not hold a later Cancel back. At most one semantic transition can commit from the incident state, as the graduated engine specifications already establish.
 
-In shared mode the recovery Worker sends the actions, and an instance that does not answer [holds up those of no other one](../platform/apps/recovery-worker/README.md). Of one instance at most three Retries and Releases are under way without an answer; a further one is accepted, shown as open and sent once one of them has its answer. This is a bound on the inputs that one instance has unanswered and no order between the kinds: no action waits for one of another kind, and a cancellation is never held back. So one that is given later can overtake a Retry or Release that waits for its place, which then finds the instance ended.
+In shared mode the recovery Worker sends the actions, and an instance that does not answer [holds up those of no other one](../platform/apps/recovery-worker/README.md). Of one instance at most three Retries and Releases are under way without an answer; a further one is accepted, shown as open and sent once one of them has its answer. This is a bound on the inputs that one instance has unanswered and no order between the kinds: no stored action waits for one of another kind, and a cancellation is never held back. So one that is given later can overtake a Retry or Release that waits for its place, which then finds the instance ended.
+
+### A cancellation comes first
+
+Who cancels an instance wants its work to stop, so a Retry or a Release given after that is declined while the cancellation has no final result: 409 `cancelUnderway`, and nothing of the action is stored, sent or written to the audit (owner, 2027-01-02). Both cancellations count, that of the whole instance and Cancel Process on a failed step, since both end the hosting instance.
+
+- **How long.** From the moment the cancellation is stored until it has an end: `committed`, `rejected` or `outcomeUnknown`. Mostly that is less than a second. While the engine or the instance does not answer it can take as long as that lasts. In local mode an open cancellation goes on only when it is submitted again or the server starts anew.
+- **Afterwards.** A cancellation that took effect leaves nothing to retry. After one that was rejected, and after one that the platform gave up as `outcomeUnknown`, a Retry or Release is taken again under a new action ID.
+- **What it does not hold back.** Another cancellation of the same instance, every action on other instances, and a Retry or Release stored before the cancellation or in the same moment. Asking again for such an earlier action under its own ID is answered as always.
 
 ### Repeated repairs
 
@@ -1262,6 +1270,7 @@ type IncidentActionApiErrorCode =
   | "unsupportedMediaType"
   | "payloadTooLarge"
   | "conflict"
+  | "cancelUnderway"
   | "forbidden"
   | "notFound"
   | "instanceDeleted"
@@ -1326,7 +1335,8 @@ The rule-to-evidence matrix is:
 | Incomplete aggregation | Make one nonclosed registration unknown, unavailable or unreadable; losing the other incidents, or returning them without the note, is a defect |
 | Authorization before observation | Use an actor outside the configured group; any Query, mutation, action row, outbox row, or audit row is a defect |
 | Content-bound recovery | Lose the first response after possible submission, restart, and retry with equal and changed content; only equal content may reconcile the same command |
-| No platform priority | Race distinct Retry and Cancel IDs and capture both Product 1 results; a platform one-winner slot or two committed semantic outcomes is a defect |
+| No platform priority among stored actions | Race distinct Retry and Cancel IDs, the Retry stored first, and capture both Product 1 results; a platform one-winner slot or two committed semantic outcomes is a defect |
+| A cancellation comes first | Give a Retry and a Release while a cancellation of the instance is `reserved`, `submitting` or `indeterminate`; anything but 409 `cancelUnderway`, a stored row or an engine call is a defect, and so is the same answer after the cancellation has its end, for another instance, or for another cancellation |
 | Honest terminal classification | Return a matching cancelled receipt without a retained Update result; classifying the action committed is a defect |
 | Audit durability | Stop after action commit, sink insert, and before acknowledgement; replay must converge without a missing or duplicate logical event |
 | Private-fact exclusion | Plant each forbidden host or diagnostic field recursively in contracts, UI models, audit, and configured logging sinks |

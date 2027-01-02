@@ -173,6 +173,8 @@ export const PublicApiErrorCode = {
   OperatorNeeded: "operatorNeeded",
   /** A completion of the task is on its way, so its claim stays until that is decided. Nothing was done. */
   CompletionUnderway: "completionUnderway",
+  /** A cancellation of the Process instance has no final result yet, so no Retry and no Release of it is taken. Nothing was done. */
+  CancelUnderway: "cancelUnderway",
   ScheduleIdTaken: "scheduleIdTaken",
   ScheduleNotInForce: "scheduleNotInForce",
   NoDiagram: "noDiagram",

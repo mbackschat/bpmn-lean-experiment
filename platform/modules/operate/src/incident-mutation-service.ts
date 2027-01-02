@@ -141,6 +141,7 @@ export class IncidentMutationService {
     switch (reservation.kind) {
       case "forbidden":
       case "conflict":
+      case "cancelUnderway":
         return { kind: reservation.kind };
       case "reserved":
       case "retained":

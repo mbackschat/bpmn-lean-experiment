@@ -388,6 +388,7 @@ test("keeps exact route error subsets, and takes every sentence with a code of t
     "unsupportedMediaType",
     "payloadTooLarge",
     "conflict",
+    "cancelUnderway",
     "forbidden",
     "notFound",
     "instanceDeleted",

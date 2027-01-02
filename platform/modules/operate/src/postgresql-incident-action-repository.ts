@@ -38,6 +38,7 @@ import {
   snapshotActionResult,
   snapshotAuditEvent,
   subjectColumns,
+  waitsForCancel,
 } from "./incident-values.js";
 import { finishedIncidentOf, lockHostOfFinishedIncident, removeFinishedIncident } from "./postgresql-finished-incidents.js";
 import {
@@ -129,6 +130,7 @@ export class PostgresqlIncidentActionRepository
       const retained = await selectAction(session, actionId, true);
       if (retained !== null) return classifyReservation(retained, binding);
       await requireRegistration(session, binding);
+      if (waitsForCancel(binding.interaction.kind) && await hasOpenCancel(session, binding)) return { kind: "cancelUnderway" };
       const subject = subjectColumns(binding);
       const inserted = await session.query({
         text: `
@@ -375,6 +377,22 @@ function decodeActionRow(row: PostgresqlRow): StoredIncidentAction {
     if (error instanceof OperateIncidentStoredValueError) throw error;
     throw new OperateIncidentStoredValueError(error);
   }
+}
+
+/** Whether a cancellation of the instance is stored without a final result. One that another transaction stores just now comes after this action. */
+async function hasOpenCancel(session: PostgresqlSession, binding: IncidentActionBinding): Promise<boolean> {
+  const { rows } = await session.query({
+    text: `
+      SELECT 1 AS found
+      FROM bpmn_platform.operate_incident_actions
+      WHERE hosting_process_instance_id = $1
+        AND action_kind IN ('cancelIncidentProcess', 'cancelInstance')
+        AND state IN ('reserved', 'submitting', 'indeterminate')
+      LIMIT 1
+    `,
+    values: [encodePostgresqlByteText(binding.hostingInstance.processInstanceId)],
+  });
+  return rows.length !== 0;
 }
 
 async function requireRegistration(

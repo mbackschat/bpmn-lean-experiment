@@ -66,6 +66,30 @@ for (const actionIndex of [0, 1] as const) {
   }
 }
 
+test("a Retry given after a cancellation whose answer was lost reaches neither the store nor the engine until that one is decided", async () => {
+  await withStore(async ({ processRepository, actionRepository }) => {
+    const published = incidentPublication("instance", true);
+    await processRepository.recordConfirmed(publication("instance"));
+    let isLost = true;
+    const gateway = gatewayFor([published], async ({ stimulus }) => {
+      if (isLost) throw new Error("the answer was lost");
+      return { kind: "semantic", commandId: stimulus.commandId, outcome: "rejected", code: null };
+    });
+    const actions = service(processRepository, actionRepository, gateway);
+    const [retry, cancel] = published.interactions;
+    const submit = (actionId: string, interaction: IncidentActionRequest) => actions.submitAuthorized({ actorId: "operator-a" }, actionId, interaction);
+    const open = await submit("cancel", cancel);
+    assert.equal(open.kind === "result" && open.result.state, "indeterminate");
+    const sent = gateway.actionCalls.length;
+    assert.deepEqual(await submit("retry", retry), { kind: "cancelUnderway" });
+    assert.deepEqual([await actionRepository.get("retry"), gateway.actionCalls.length], [null, sent]);
+    isLost = false;
+    const decided = await submit("cancel", cancel);
+    assert.equal(decided.kind === "result" && decided.result.state, "outcomeUnknown", "a refusal after a lost answer tells nothing");
+    assert.equal((await submit("retry", retry)).kind, "result");
+  });
+});
+
 test("durably rejects changed nested content under one action ID and forbids another actor", async () => {
   await withStore(async ({ processRepository, actionRepository, databaseFile }) => {
     const published = incidentPublication("instance", true);
