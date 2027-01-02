@@ -563,7 +563,7 @@ async function createHarness(options: Readonly<{
     actors,
     authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-    limits: { maxProcesses: 10, maxTasks: 10 },
+    limits: { maxProcesses: 10, shownTasks: 10, countedTasks: 1_000 },
     reportUnread: (failure) => assert.fail(failure),
     catalogs: {
       readHumanTaskCatalog: async () => structuredClone(options.catalog ?? catalog),

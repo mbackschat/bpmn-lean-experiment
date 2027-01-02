@@ -32,6 +32,9 @@ export type WorkProcessRegistration = ConfirmedProcessWorkPublication & DeepRead
   observation: WorkProcessObservation;
 }>;
 
+/** A registration with its number in the order of registration. */
+export type ListedWorkRegistration = WorkProcessRegistration & Readonly<{ place: number }>;
+
 /** A task occurrence stays paired with the hosting Process that supplied it. */
 export type WorkTaskReference = DeepReadonly<{
   hostingProcessInstanceId: string;

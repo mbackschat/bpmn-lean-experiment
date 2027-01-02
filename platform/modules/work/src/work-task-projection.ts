@@ -36,10 +36,13 @@ import {
 
 import type { EntrySearch } from "./instance-business-keys.js";
 import { searchedTask } from "./task-business-keys.js";
+import { boundedKey, compareTaskPlaces, encodeTaskPlace, ordersWithinInstance, TaskPart, WorkTaskList } from "./task-order.js";
+import type { TaskPlace } from "./task-order.js";
 import type { WorkClaimSnapshot } from "./work-contracts.js";
 import { claimInForce } from "./work-transition-values.js";
 import type {
   ActorVisibleSystemWorkTask,
+  ListedWorkTask,
   SystemWorkSnapshot,
   SystemWorkTask,
 } from "./work-service.js";
@@ -49,15 +52,6 @@ export type WorkTaskPolicies = Readonly<{
   authorization: TaskAuthorizationPolicy;
   operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
 }>;
-
-/** Which tasks a list is of. */
-export const WorkTaskList = {
-  /** Those that the actor may see, to work on. */
-  Inbox: "inbox",
-  /** All that anybody has claimed, for whoever may free them. */
-  Claimed: "claimed",
-} as const;
-export type WorkTaskList = typeof WorkTaskList[keyof typeof WorkTaskList];
 
 /** The actor may not see who has claimed what, nor free a task from somebody else. */
 export class ClaimsForbiddenError extends Error {
@@ -77,30 +71,41 @@ export function requireClaimOverseer({ actors, operationsAuthorization }: Pick<W
 /** Who holds the task, by a claim or because its model names them. */
 export const holdingOf = ({ task, storedClaim }: Pick<SystemWorkTask, "task" | "storedClaim">): WorkClaimSnapshot => claimInForce(storedClaim, task.namedPerson);
 
+/** What is asked of a list: its tasks that `search` finds, and the page of these that begins after `after`. */
+export type WorkTaskQuestion = Readonly<{ list?: WorkTaskList; search?: EntrySearch; after?: TaskPlace }>;
+
+export type WorkTaskPageSize = Readonly<{
+  shownTasks: number;
+  /** Up to how many tasks a list is counted. */
+  countedTasks: number;
+}>;
+
+type PlacedTask = Readonly<{ item: ListedWorkTask; at: TaskPlace }>;
+
 /** What a search looks at of the list, `tasks` in its order and before the cut. */
-type ListedEntries = Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: SystemWorkSnapshot["unsupportedTasks"] }>;
+type ListedEntries = Readonly<{ tasks: readonly PlacedTask[]; unsupportedTasks: SystemWorkSnapshot["unsupportedTasks"] }>;
 
 /**
- * The `list` of those entries that `search` finds, or of all without one. It gets the entries that the actor may see and no other, so
- * that nothing in the answer comes from a hidden one, and all of these, however many the list shows.
+ * One page of the `list` of those entries that `search` finds, or of all without one. The search gets the entries that the actor may see and no
+ * other, so that nothing in the answer comes from a hidden one, and all of these, however many a page shows.
  */
 export async function findWorkTasks(
-  system: SystemWorkSnapshot, policies: WorkTaskPolicies, shownTasks: number, search?: EntrySearch, list: WorkTaskList = WorkTaskList.Inbox,
+  system: SystemWorkSnapshot, policies: WorkTaskPolicies, size: WorkTaskPageSize, { search, list = WorkTaskList.Inbox, after }: WorkTaskQuestion,
 ): Promise<WorkTaskSnapshot> {
   const visible = list === WorkTaskList.Claimed ? claimedEntries(system, policies) : visibleEntries(system, policies);
-  if (search === undefined) return listOf(system, visible, policies, shownTasks);
+  if (search === undefined) return pageOf(system, visible, policies, size, after);
   const { matches, hasAllKeys } = await search([
-    ...visible.tasks.map((item) => searchedTask(item.task, item.registration.instance, list === WorkTaskList.Claimed ? holdingOf(item).claim?.actorId : undefined)),
+    ...visible.tasks.map(({ item }) => searchedTask(item.task, item.registration.instance, list === WorkTaskList.Claimed ? holdingOf(item).claim?.actorId : undefined)),
     ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
       hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
       texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
     })),
   ]);
   return {
-    ...listOf(system, {
+    ...pageOf(system, {
       tasks: visible.tasks.filter((_, index) => matches[index]),
       unsupportedTasks: visible.unsupportedTasks.filter((_, index) => matches[visible.tasks.length + index]),
-    }, policies, shownTasks),
+    }, policies, size, after),
     ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }),
   };
 }
@@ -108,18 +113,15 @@ export async function findWorkTasks(
 /**
  * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the
  * operations group gets it. That instances are missing concerns everybody who relies on the list; which ones, only that group.
- * Of more tasks than `shownTasks` the rest is counted. The actor's own ones come before any other, so that whoever claimed a
- * task finds it again. The others follow by priority and then by the place of their instance in `system`, which has the
- * instances as they were registered. A new instance's task therefore takes the place of none that waits with the same
- * priority; by an identity, which is random, it would push shown tasks out of the list that nobody has worked on.
+ * The actor's own tasks come before any other, so that whoever claimed a task finds it again. The others follow by priority and then by
+ * the place of their instance. A new instance's task therefore takes the place of none that waits with the same
+ * priority; by an identity, which is random, it would push shown tasks out of the page that nobody has worked on.
  */
 function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
   const { actors, authorization } = policies;
   const { id: actorId } = actors.resolveActor();
-  const isOwn = (item: SystemWorkTask) => holdingOf(item).claim?.actorId === actorId;
-  const visible = system.tasks.filter((item) => isTaskVisible(decideTask(item, actors, authorization)));
-  const byUrgency = compareUrgency(visible);
-  const tasks = visible.toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) || byUrgency(left, right));
+  const tasks = inOrder(system, (item) => !isTaskVisible(decideTask(item, actors, authorization)) ? null
+    : { part: holdingOf(item).claim?.actorId === actorId ? TaskPart.Own : TaskPart.Free });
   return { tasks, unsupportedTasks: isOperator(policies) ? system.unsupportedTasks : [] };
 }
 
@@ -129,45 +131,51 @@ function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies):
  */
 function claimedEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
   requireClaimOverseer(policies);
-  // Each name is compared with other names, not each task with other tasks: a few people can hold very many, and the server has one thread.
-  const claimed: SystemWorkTask[] = [];
-  const heldBy = new Map<string, SystemWorkTask[]>();
-  for (const item of system.tasks) {
+  const keys = new Map<string, Buffer>();
+  const tasks = inOrder(system, (item) => {
     const holder = holdingOf(item).claim?.actorId;
-    if (holder === undefined) continue;
-    claimed.push(item);
-    const held = heldBy.get(holder);
-    if (held === undefined) heldBy.set(holder, [item]);
-    else held.push(item);
-  }
-  const byUrgency = compareUrgency(claimed);
-  const tasks = [...heldBy].toSorted(([left], [right]) => compareUnicodeScalarStrings(left, right)).flatMap(([, held]) => held.toSorted(byUrgency));
+    if (holder === undefined) return null;
+    if (!keys.has(holder)) keys.set(holder, boundedKey(holder));
+    return { part: TaskPart.Claimed, holderKey: keys.get(holder)! };
+  });
   return { tasks, unsupportedTasks: [] };
 }
 
-/** By priority, then by the place of the instance among `tasks`, which stand as their instances were registered, then within one instance. */
-function compareUrgency(tasks: readonly SystemWorkTask[]): (left: SystemWorkTask, right: SystemWorkTask) => number {
-  const places = new Map<string, number>();
-  for (const { registration: { instance } } of tasks) {
-    if (!places.has(instance.processInstanceId)) places.set(instance.processInstanceId, places.size);
-  }
-  const placeOf = ({ registration: { instance } }: SystemWorkTask) => places.get(instance.processInstanceId) ?? places.size;
-  return (left, right) => priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right);
+/** The tasks that `partOf` gives a part, in the order of the list. Which ones of an instance stand back follows from all of its tasks, also from those that the actor may not see. */
+function inOrder(
+  system: SystemWorkSnapshot, partOf: (item: ListedWorkTask) => Omit<Extract<TaskPlace, { part: "own" | "free" }>, "order"> | Omit<Extract<TaskPlace, { part: "claimed" }>, "order"> | null,
+): readonly PlacedTask[] {
+  const ofInstance = Map.groupBy(system.tasks, ({ registration: { instance } }) => instance.processInstanceId);
+  return [...ofInstance.values()].flatMap((items) => [...ordersWithinInstance(items, items[0]!.place)].flatMap(([item, order]): readonly PlacedTask[] => {
+    const part = partOf(item);
+    return part === null ? [] : [{ item, at: { ...part, order } }];
+  })).toSorted((left, right) => compareTaskPlaces(left.at, right.at));
 }
 
 function isOperator({ actors, operationsAuthorization }: WorkTaskPolicies): boolean {
   return operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks) === OperationsAuthorizationDecision.Permitted;
 }
 
-function listOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }: ListedEntries, policies: WorkTaskPolicies, shownTasks: number): WorkTaskSnapshot {
+/** What a page tells of the whole list, whose tasks were counted as `counted`. Where the page is the whole list, that says nothing. */
+export function partOfList(counted: number, { countedTasks }: Pick<WorkTaskPageSize, "countedTasks">, after: TaskPlace | null, next: TaskPlace | null): Pick<WorkTaskSnapshot, "allTasks" | "nextPage"> {
+  if (after === null && next === null) return {};
+  return {
+    allTasks: { counted: Math.min(counted, countedTasks), ...(counted > countedTasks ? { isMore: true } : {}) },
+    ...(next === null ? {} : { nextPage: encodeTaskPlace(next) }),
+  };
+}
+
+function pageOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }: ListedEntries, policies: WorkTaskPolicies, size: WorkTaskPageSize, after: TaskPlace | undefined): WorkTaskSnapshot {
   const { actors, authorization } = policies;
   const unsupportedTasks = publicUnsupportedEntries(entries);
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
+  const following = after === undefined ? tasks : tasks.filter(({ at }) => compareTaskPlaces(at, after) > 0);
+  const page = following.slice(0, size.shownTasks);
   return {
-    tasks: tasks.slice(0, shownTasks).map((item) => ({
+    tasks: page.map(({ item }) => ({
       ...publicWorkTask(item, actors, authorization), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
     })),
-    ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
+    ...partOfList(tasks.length, size, after ?? null, following.length > page.length ? page.at(-1)!.at : null),
     ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
     ...(system.aged === undefined ? {} : { aged: system.aged }),
     ...(system.everyInstanceAskedSinceEpochMs === undefined ? {} : { everyInstanceAskedSinceEpochMs: system.everyInstanceAskedSinceEpochMs }),
@@ -223,20 +231,6 @@ function decideTask(item: SystemWorkTask, actors: ActorResolver, authorization: 
     namedPersonId: item.task.namedPerson,
   });
 }
-
-/** In the order of the characters' code points. It copies neither text, since a sort asks it very often. */
-function compareUnicodeScalarStrings(left: string, right: string): number {
-  const length = Math.min(left.length, right.length);
-  for (let index = 0; index < length; index += 1) {
-    const [leftUnit, rightUnit] = [left.charCodeAt(index), right.charCodeAt(index)];
-    if (leftUnit === rightUnit) continue;
-    // Half of a pair stands for a character above every one that takes a single unit.
-    return Number(isHalfOfPair(leftUnit)) - Number(isHalfOfPair(rightUnit)) || leftUnit - rightUnit;
-  }
-  return left.length - right.length;
-}
-
-const isHalfOfPair = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdfff;
 
 /** The Product 1 open-task fields the Work contract owns and republishes, and `namedPerson`, which stays here. */
 const ownedEngineTaskKeys = ["id", "name", "state", "metadata", "calledProcess", "namedPerson"] as const;
@@ -361,18 +355,6 @@ export function decodeStoredStructuredTask(
 function ownValue(value: unknown, name: string): unknown {
   if (typeof value !== "object" || value === null || !Object.hasOwn(value, name)) throw new UndecodableValueError(`stored Work structured task has no ${name}`);
   return Reflect.get(value, name);
-}
-
-/** A task without a form stands in the middle. */
-export function priorityOf({ structuredTask }: Pick<SystemWorkTask, "structuredTask">): number {
-  return structuredTask?.taskDefinition.worklistPriority ?? 50;
-}
-
-/** The later of two tasks of one element comes behind the earlier one. */
-export function compareWithinInstance(left: Pick<SystemWorkTask, "task">, right: Pick<SystemWorkTask, "task">): number {
-  return compareUnicodeScalarStrings(left.task.id.processInstanceId, right.task.id.processInstanceId) ||
-    compareUnicodeScalarStrings(left.task.id.elementId, right.task.id.elementId) ||
-    left.task.id.activation - right.task.id.activation;
 }
 
 function requireStoredJsonText(value: unknown, label: string): string {

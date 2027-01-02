@@ -16,22 +16,13 @@ import type { InstanceBusinessKeys } from "./instance-business-keys.js";
 import { decodeSnapshotTask, storedKey } from "./postgresql-work-snapshot-reader.js";
 import type { SnapshotTaskRow } from "./postgresql-work-snapshot-reader.js";
 import { decodePostgresqlClaim, decodePostgresqlRegistration } from "./postgresql-work-values.js";
-import { boundedKey, readShownTask, UnusableText } from "./stored-open-task.js";
+import { readShownTask, UnusableText } from "./stored-open-task.js";
 import type { ShownTask } from "./stored-open-task.js";
+import { boundedKey, TaskPart, WorkTaskList } from "./task-order.js";
+import type { TaskOrder, TaskPlace } from "./task-order.js";
 import { leftOutTasks } from "./work-repository-values.js";
 import type { SystemWorkTask } from "./work-service.js";
-import { claimShownTo, shownWorkTask, WorkTaskList } from "./work-task-projection.js";
-
-/** The place of a task among all of its priority. */
-type TaskOrder = Readonly<{ rank: number; standsBack: boolean; place: number; processInstanceId: string; elementId: string; activation: number }>;
-
-/** The parts of the lists, each of which has an order of its own. The actor's own tasks come before the free ones. */
-export const TaskPart = { Own: "own", Free: "free", Claimed: "claimed" } as const;
-
-/** After which task the next page begins, whether that is still there or not. */
-export type TaskPlace =
-  | Readonly<{ part: typeof TaskPart.Own | typeof TaskPart.Free; order: TaskOrder }>
-  | Readonly<{ part: typeof TaskPart.Claimed; holder: string; order: TaskOrder }>;
+import { claimShownTo, shownWorkTask } from "./work-task-projection.js";
 
 export type OpenTaskPage = Readonly<{
   tasks: WorkTaskSnapshot["tasks"];
@@ -268,7 +259,7 @@ function claimedQuery(after: TaskPlace | null, rows: number, countTo: number): P
       of_others AS MATERIALIZED (${claimed(pageKeys, ofAll(after === null ? ">= ''::bytea" : "> $3::bytea"), "$1")}),
       page AS MATERIALIZED (${after === null ? "" : "SELECT 2 AS section, of_same.* FROM of_same UNION ALL "}SELECT 2 AS section, of_others.* FROM of_others ORDER BY holder_key, ${inOrder} LIMIT $1)
     `),
-    values: [rows, countTo, ...(after?.part === TaskPart.Claimed ? [boundedKey(after.holder), ...orderValues(after.order)] : [])],
+    values: [rows, countTo, ...(after?.part === TaskPart.Claimed ? [after.holderKey, ...orderValues(after.order)] : [])],
   };
 }
 
@@ -297,5 +288,5 @@ function placeOf(row: PageRow): TaskPlace {
     rank: Number(row.rank), standsBack: row.stands_back === true, place: Number(row.place), processInstanceId: textOf(row.task_process_instance_id), elementId: textOf(row.element_id),
     activation: Number(row.activation),
   };
-  return Number(row.section) === 2 ? { part: TaskPart.Claimed, holder: textOf(row.holder), order } : { part: Number(row.section) === 1 ? TaskPart.Free : TaskPart.Own, order };
+  return Number(row.section) === 2 ? { part: TaskPart.Claimed, holderKey: boundedKey(textOf(row.holder)), order } : { part: Number(row.section) === 1 ? TaskPart.Free : TaskPart.Own, order };
 }

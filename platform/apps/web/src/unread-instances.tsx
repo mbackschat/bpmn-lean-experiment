@@ -1,11 +1,10 @@
 import { isFailedReading, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AwaitedReading, PublicAgedReadings, PublicUnreadInstance, PublicUnreadInstances } from "@bpmn-lean/platform-contracts";
-import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
+import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
-import { useIsFirstTime } from "./answer-age.ts";
-import type { OldAge } from "./answer-age.ts";
+import { countedInstancesText, stillCounts } from "./counted-text.ts";
 import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./unsupported-entries.module.css";
 
@@ -13,9 +12,9 @@ import styles from "./unsupported-entries.module.css";
 type FailedCause = Exclude<UnreadCause, AwaitedReading>;
 
 const summaries: Readonly<Record<FailedCause, (count: number) => string>> = {
-  [UnreadCause.Unanswered]: (count) => count === 1 ? "1 Process instance does not answer" : `${count} Process instances do not answer`,
-  [UnreadCause.Unknown]: (count) => count === 1 ? "1 Process instance is not known to the engine" : `${count} Process instances are not known to the engine`,
-  [UnreadCause.Unreadable]: (count) => `The state of ${count === 1 ? "1 Process instance" : `${count} Process instances`} cannot be read`,
+  [UnreadCause.Unanswered]: (count) => count === 1 ? "1 Process instance does not answer" : `${countedInstancesText(count, true)} Process instances do not answer`,
+  [UnreadCause.Unknown]: (count) => count === 1 ? "1 Process instance is not known to the engine" : `${countedInstancesText(count, true)} Process instances are not known to the engine`,
+  [UnreadCause.Unreadable]: (count) => `The state of ${count === 1 ? "1 Process instance" : `${countedInstancesText(count)} Process instances`} cannot be read`,
 };
 
 const reasons: Readonly<Record<FailedCause, string>> = {
@@ -69,7 +68,7 @@ export function AgedReadings({ aged, oldSinceEpochMs }: Readonly<{ aged: PublicA
     <div className={styles.notices} data-ui="aged-readings">
       {nothingReadSinceEpochMs !== null
         ? <p role="status">Nothing has been read from the engine since <Since epochMs={nothingReadSinceEpochMs} />. This list is as it was then, and its oldest reading is from <Since epochMs={oldestEpochMs} />.</p>
-        : <p>{`${processInstances} of ${ofProcessInstances} open Process instances ${processInstances === 1 ? "was" : "were"} read some time ago, the oldest at `}<Since epochMs={oldestEpochMs} />. What they show here may have changed since.</p>}
+        : <p>{`${countedInstancesText(processInstances, true)} of ${ofProcessInstances.toLocaleString("en-US")} open Process instances ${processInstances === 1 ? "was" : "were"} read some time ago, the oldest at `}<Since epochMs={oldestEpochMs} />. What they show here may have changed since.</p>}
     </div>
   );
 }
@@ -83,20 +82,6 @@ export function CheckedInstances({ sinceEpochMs }: Readonly<{ sinceEpochMs: numb
   return sinceEpochMs === null || sinceEpochMs === undefined ? null : (
     <div className={styles.notices} data-ui="checked-instances">
       <p>Every Process instance behind this list was checked by itself at <Since epochMs={sinceEpochMs} /> or later. Between two such checks the platform goes by the changes that the engine reports.</p>
-    </div>
-  );
-}
-
-/** Says how many entries are not shown, and by `children` when they will be. */
-export function OmittedEntries({ entries, children }: Readonly<{
-  entries: readonly Readonly<{ name: string; shown: number | undefined; omitted: number | undefined }>[];
-  children: ReactNode;
-}>) {
-  const lines = entries.flatMap(({ name, shown = 0, omitted }) =>
-    omitted === undefined ? [] : [`${shown} of ${shown + omitted} ${name} are shown.`]);
-  return lines.length === 0 ? null : (
-    <div className={styles.notices} data-ui="omitted-entries">
-      <p>{lines.map((line) => `${line} `)}{children}</p>
     </div>
   );
 }
@@ -116,7 +101,7 @@ export function NewInstances({ unread, entries, isEmpty }: Readonly<{
     .filter(({ cause }) => cause === UnreadCause.NotReadYet || (isEmpty && cause === UnreadCause.TaskCompleted))
     .reduce((sum, { processInstances }) => sum + processInstances, 0);
   if (count === 0) return null;
-  const instances = count === 1 ? "1 Process instance" : `${count} Process instances`;
+  const instances = count === 1 ? "1 Process instance" : `${countedInstancesText(count)} Process instances`;
   return (
     <div className={styles.notices} data-ui="new-instances">
       <p>{isEmpty ? `Checking ${instances} for ${entries}.` : `Updating ${instances}. Some entries may have changed.`}</p>
@@ -131,29 +116,6 @@ export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly
       <p role="status">{what} could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.{children}</p>
     </div>
   );
-}
-
-/**
- * The line about an old part of a page, with the button to read it again. Its age goes on counting and is not announced; `nothingNewer`
- * is, which therefore stays the same for as long as nothing newer comes, and names no time that moves. Near the permitted age the line can
- * come and go, so it is announced only the first time.
- */
-export function OldPart({ old, what, nothingNewer = null, children, onReadAgain }: Readonly<{
-  old: OldAge | null; what: string; nothingNewer?: ReactNode; children: ReactNode; onReadAgain: () => void;
-}>) {
-  const isFirstTime = useIsFirstTime(old !== null && nothingNewer !== null);
-  return old === null ? null : (
-    <div className={styles.notices} data-ui="old-part">
-      <p>{what} as of <Since epochMs={old.sinceEpochMs} />, {old.words} ago. {children}</p>
-      {nothingNewer === null ? null : <p {...(isFirstTime ? { role: "status" } : {})}>{nothingNewer}</p>}
-      <div><Button everyPress variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>
-    </div>
-  );
-}
-
-/** What `OldPart` announces where the server itself gave no answer since `sinceMs`, which is later than the time that the old part is from. `why` is the server's own reason. */
-export function NoNewerAnswer({ sinceMs, what, why = null }: Readonly<{ sinceMs: number; what: "answer" | "numbers"; why?: string | null }>) {
-  return <>The platform has given no newer {what} since <Since epochMs={sinceMs} />. {why === null ? null : `It says: ${why} `}This page tries again by itself.</>;
 }
 
 /** The note about a part of a page that is old and being read again. It takes no room, since it goes as soon as the answer is there. */
@@ -175,14 +137,16 @@ export function UnrecordedInstances() {
 
 /**
  * The line about instances of which the platform has lost its own record. It stands before the entries, because it lasts until
- * somebody has dealt with the loss. Nothing here tells whether such an instance has ended, or was recorded again meanwhile.
+ * somebody has dealt with the loss. Just after its start a server does not know the number yet, which the line says without an announcement. Nothing here tells whether such an instance has ended, or was recorded again meanwhile.
  */
-export function LostRecords({ count, entries, children }: Readonly<{
-  count: number | null | undefined;
+export function LostRecords({ count, isNotCounted = false, entries, children }: Readonly<{
+  count: number | null | undefined; isNotCounted?: boolean;
   entries: "tasks may be missing here" | "tasks may be missing on the Work page" | "incidents, held steps, untaken steps and waiting steps may be missing here";
   children?: ReactNode;
 }>) {
-  if (count === null || count === undefined) return null;
+  if (count === null || count === undefined) {
+    return !isNotCounted ? null : <div className={styles.notices} data-ui="lost-records"><p>{stillCounts} If it has, {entries}.</p></div>;
+  }
   return (
     <div className={styles.notices} data-ui="lost-records">
       <p role="status">The platform lost its record of {count === 1 ? "1 Process instance" : `${count} Process instances`} and cannot tell which. {count === 1 ? "Its" : "Their"} {entries}. {children}</p>
@@ -211,7 +175,7 @@ export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUn
         )}
       </div>
       {instances === undefined || unread.omittedInstances === undefined ? null : (
-        <p>{instances.length} of {instances.length + unread.omittedInstances} are named: those that could not be read for the longest time.</p>
+        <p>{instances.length} of {countedInstancesText(instances.length + unread.omittedInstances)} are named: those that could not be read for the longest time.</p>
       )}
       {instances === undefined ? null : (
         <DataTable

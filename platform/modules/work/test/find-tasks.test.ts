@@ -27,7 +27,7 @@ const task = ({ host = "host", own = host, name = null, elementId = "Step", grou
 } as SystemWorkTask);
 
 /** `keys` has the business key of an instance by `host/own`, and `callers` the instances that a called one was reached through. */
-function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, damaged = 0, groups = ["reviewers"], shownTasks = 500, ...more }: Partial<SystemWorkSnapshot> & Readonly<{
+function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, damaged = 0, groups = ["reviewers"], shownTasks = 100, ...more }: Partial<SystemWorkSnapshot> & Readonly<{
   keys?: Readonly<Record<string, string>>; callers?: Readonly<Record<string, readonly string[]>>; damaged?: number; groups?: readonly string[]; shownTasks?: number;
 }> = {}) {
   const state = { damaged, isAway: false, asked: [] as string[], reported: 0, read: 0 };
@@ -42,8 +42,11 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
     reportFailure: () => { state.reported += 1; },
   });
   const refuse = async () => assert.fail("a list asks for no single task");
+  // An instance is as old as its first task here.
+  const hosts = [...new Set(tasks.map(({ registration }) => registration.instance.processInstanceId))];
+  const listed = tasks.map((item) => ({ ...item, place: hosts.indexOf(item.registration.instance.processInstanceId) + 1 }));
   const service = new PostgresqlWorkSnapshotService({
-    shownTasks, reader: { read: async () => (state.read += 1, { value: { tasks, unsupportedTasks: [], unread: [], ...more }, freshness: null }) },
+    shownTasks, countedTasks: 1_000, reader: { read: async () => (state.read += 1, { value: { tasks: listed, unsupportedTasks: [], unread: [], ...more }, freshness: null }) },
     lookup: { find: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
     callersOf: () => [],
     withoutRecord: async () => assert.fail("every instance here has a record"),
@@ -51,11 +54,11 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
     authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });
   const answer = async (find: string) => {
-    const value = await taskKeys.addTo((await service.listTasks(taskKeys.searchFor(find))).value, find);
+    const value = await taskKeys.addTo((await service.listTasks(taskKeys.questionOf({ find }, WorkTaskList.Inbox))).value, find);
     return decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(value)));
   };
   const claimed = async (find?: string) => decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(
-    await taskKeys.addTo((await service.listTasks(find === undefined ? undefined : taskKeys.searchFor(find), WorkTaskList.Claimed)).value, find, true))));
+    await taskKeys.addTo((await service.listTasks(taskKeys.questionOf(find === undefined ? {} : { find }, WorkTaskList.Claimed))).value, find, true))));
   return { state, answer, claimed, found: async (find: string) => (await answer(find)).tasks.map(({ task: { id } }) => id.elementId) };
 }
 
@@ -206,9 +209,9 @@ test("the list of claimed tasks is cut like the other one, and looks at each hol
     const made = task({ elementId: "Check", host: `host-${String(index)}` });
     const actorId = `person-${String((index * 7) % 40).padStart(2, "0")}`;
     return { ...made, storedClaim: { claimGeneration: 1, claim: { get actorId() { names.read += 1; return actorId; }, generation: 1 } } };
-  }), { groups: ["operators"] });
-  const { tasks, omittedTasks } = await claimed();
-  assert.deepEqual([tasks.length, omittedTasks], [500, count - 500]);
+  }), { groups: ["operators"], shownTasks: 500 });
+  const { tasks, allTasks } = await claimed();
+  assert.deepEqual([tasks.length, allTasks], [500, { counted: 1_000, isMore: true }]);
   assert.deepEqual([...new Set(tasks.map(({ claim }) => claim!.actorId))], ["person-00", "person-01", "person-02", "person-03", "person-04"]);
   assert.ok(names.read < 3 * count, `${String(names.read)} looks for ${String(count)} tasks`);
 });
@@ -245,12 +248,12 @@ test("nobody else gets the list of claimed tasks, nor learns from a search wheth
   assert.deepEqual([state.asked, state.read], [[], 0], "nothing is read for them");
 });
 
-test("a task behind the 500 shown ones is found, and of 501 matches the last is counted", async () => {
-  const tasks = Array.from({ length: 502 }, (_, index) => task({ elementId: `Step_${String(index + 1)}`, host: `host-${String(index + 1)}`, name: index < 501 ? "Approve" : "Pay" }));
+test("a task behind the page is found, and matches that the page has no room for are counted", async () => {
+  const tasks = Array.from({ length: 102 }, (_, index) => task({ elementId: `Step_${String(index + 1)}`, host: `host-${String(index + 1)}`, name: index < 101 ? "Approve" : "Pay" }));
   const { found, answer } = listOf(tasks);
-  assert.deepEqual(await found("pay"), ["Step_502"]);
-  const { tasks: shown, omittedTasks } = await answer("approve");
-  assert.deepEqual([shown.length, omittedTasks], [500, 1]);
+  assert.deepEqual(await found("pay"), ["Step_102"]);
+  const { tasks: shown, allTasks } = await answer("approve");
+  assert.deepEqual([shown.length, allTasks], [100, { counted: 101 }]);
 });
 
 test("a search says of the list what the list says of itself", async () => {

@@ -5,19 +5,17 @@
  */
 import { hash } from "node:crypto";
 
-import { candidateGroupOf, storedFindText } from "@bpmn-lean/platform-contracts";
+import { storedFindText } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { StoredEntryKeys } from "./instance-business-keys.js";
 import { decodePostgresqlClaim, encodePostgresqlWorkText, numeric } from "./postgresql-work-values.js";
 import { searchedTask } from "./task-business-keys.js";
+import { groupIdOf, ordersWithinInstance } from "./task-order.js";
 import type { SystemWorkTask } from "./work-service.js";
-import { compareWithinInstance, encodeStructuredTask, priorityOf, shownWorkTask } from "./work-task-projection.js";
+import { encodeStructuredTask, shownWorkTask } from "./work-task-projection.js";
 import { claimInForce } from "./work-transition-values.js";
-
-/** So many tasks of one instance and group stand at its place. The others stand behind those of other instances with the same priority. */
-export const standsBackAfter = 20;
 
 /** The form of `shown_json`. Whoever changes what a task tells, or how, raises it: a stored text of another form is then decoded from the task itself. */
 export const shownTaskForm = 1;
@@ -29,15 +27,6 @@ export const openTaskColumns = [
   ["search_text", "text"], ["lacks_keys", "boolean"], ["shown_json", "text"], ["shown_form", "integer"], ["shown_hash", "bytea"],
 ] as const;
 
-/**
- * The name of a group or a person as the indexes of the open tasks have it, which have no room for a long one: the columns `group_key` and `holder_key`,
- * which PostgreSQL calculates by the same rule from the whole names. Two long names never become one, and the order is that of their first 200 bytes.
- */
-export function boundedKey(name: string): Buffer {
-  const bytes = Buffer.from(name);
-  return bytes.length <= 232 ? bytes : Buffer.concat([bytes.subarray(0, 200), hash("sha256", bytes, "buffer")]);
-}
-
 export type OpenTaskRow = Readonly<Record<typeof openTaskColumns[number][0], Uint8Array | string | number | boolean | null>>;
 
 type KnownTask = Pick<SystemWorkTask, "registration" | "task" | "structuredTask">;
@@ -46,24 +35,18 @@ type KnownTask = Pick<SystemWorkTask, "registration" | "task" | "structuredTask"
 export function openTaskRows(
   tasks: readonly (KnownTask & Readonly<{ keys: StoredEntryKeys; claim: PostgresqlRow | undefined }>)[], place: number,
 ): readonly OpenTaskRow[] {
-  const standingBack = new Set<KnownTask>();
-  const ofGroup = new Map<string, number>();
-  for (const item of tasks.toSorted((left, right) => priorityOf(right) - priorityOf(left) || compareWithinInstance(left, right))) {
-    const group = groupIdOf(item);
-    const before = ofGroup.get(group) ?? 0;
-    if (before >= standsBackAfter) standingBack.add(item);
-    ofGroup.set(group, before + 1);
-  }
+  const orders = ordersWithinInstance(tasks, place);
   return tasks.map((item) => {
     const { registration: { instance }, task, structuredTask, keys } = item;
     const group = groupIdOf(item);
+    const { rank, standsBack } = orders.get(item)!;
     const searched = searchedTask(task, instance);
     const shown = JSON.stringify({ ...shownWorkTask(item), ...(keys.shown === undefined ? {} : { businessKeys: keys.shown }) });
     return {
       task_process_instance_id: encodePostgresqlWorkText(task.id.processInstanceId, "task processInstanceId"), element_id: encodePostgresqlWorkText(task.id.elementId, "task elementId"),
       activation: task.id.activation, task_json: JSON.stringify(task), structured_task_json: encodeStructuredTask(item), worklist_priority: structuredTask?.taskDefinition.worklistPriority ?? null,
       group_id: Buffer.from(group), holder: holderOf(item), named_person: task.namedPerson === undefined ? null : Buffer.from(task.namedPerson),
-      rank: 100 - priorityOf(item), stands_back: standingBack.has(item), place,
+      rank, stands_back: standsBack, place,
       search_text: storedFindText([...searched.texts, ...keys.texts]), lacks_keys: !keys.isWhole,
       shown_json: shown, shown_form: shownTaskForm, shown_hash: shownTaskHash({ hostingProcessInstanceId: instance.processInstanceId, taskId: task.id, group, namedPerson: task.namedPerson }, shown),
     };
@@ -123,9 +106,6 @@ export function readShownTask(row: PostgresqlRow): ShownTask | UnusableText {
   const wanted = shownTaskHash({ hostingProcessInstanceId, taskId: { processInstanceId, elementId, activation: Number(row.activation) }, group, namedPerson: namedPersonId }, text);
   return Buffer.compare(wanted, stored) === 0 ? { shown: JSON.parse(text) as ShownTask["shown"], candidateGroupId: group === "" ? null : group, namedPersonId } : UnusableText.Damaged;
 }
-
-/** The group that the model names, or the empty text that stands for none, as no group is called so. */
-const groupIdOf = ({ task }: Pick<SystemWorkTask, "task">): string => candidateGroupOf(task) ?? "";
 
 /** Who holds the task by the rule of every list. A claim that cannot be read is left as it is, for whoever shows the task finds it out and tells of it. */
 function holderOf({ task, claim }: Pick<SystemWorkTask, "task"> & Readonly<{ claim: PostgresqlRow | undefined }>): Uint8Array | null {

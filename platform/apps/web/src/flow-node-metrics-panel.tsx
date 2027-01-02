@@ -24,7 +24,8 @@ import {
   stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
 import { RefreshNote } from "./refresh-note.tsx";
-import { NoNewerAnswer, NotReadAgain, OldPart, OldReading, Since } from "./unread-instances.tsx";
+import { NoNewerAnswer, OldPart } from "./partial-lists.tsx";
+import { NotReadAgain, OldReading, Since } from "./unread-instances.tsx";
 import styles from "./flow-node-metrics-panel.module.css";
 
 export type FlowNodeMetricsPanelProps = Readonly<{

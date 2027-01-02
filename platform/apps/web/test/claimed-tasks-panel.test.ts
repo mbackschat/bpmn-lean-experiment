@@ -57,7 +57,7 @@ async function opened(t: TestContext, api: Props["api"], searched: { find: strin
   visibleBrowser(t);
   const client = createQueryClient();
   let ids = 0;
-  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => `free-${String(ids += 1)}`, find: searched.find, onFind: () => undefined }),
+  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => `free-${String(ids += 1)}`, find: searched.find, onFind: () => undefined, after: undefined, onPage: () => undefined }),
     (children) => createElement(QueryClientProvider, { client, children }));
   const settle = async (): Promise<void> => {
     page.draw();
@@ -265,7 +265,7 @@ function markup(snapshot: object): string {
   client.setQueryData(["work", "claimed-tasks", null], { answer: snapshot });
   const never = async (): Promise<never> => assert.fail("drawing asks for nothing");
   return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(ClaimedTasksPanel, {
-    api: { listClaimedTasks: never, freeTask: never }, find: undefined, onFind: () => undefined,
+    api: { listClaimedTasks: never, freeTask: never }, find: undefined, onFind: () => undefined, after: undefined, onPage: () => undefined,
   }) }));
 }
 
@@ -292,3 +292,37 @@ async function loadPart<Part>(...files: readonly string[]): Promise<Part> {
   }
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Part;
 }
+
+test("a list of more claimed tasks than one page has says so and asks for the next page by its place", async (t) => {
+  const asked: unknown[] = [];
+  const api = {
+    listClaimedTasks: async (find?: string, after?: string) => { asked.push([find, after]); return { tasks: after === "K2" ? [] : [held], allTasks: { counted: 201 }, ...(after === undefined ? { nextPage: "K1" } : {}) }; },
+    freeTask: async () => assert.fail("nothing is freed"),
+  };
+  const browser = visibleBrowser(t);
+  const client = createQueryClient();
+  t.after(() => { client.clear(); });
+  let after: string | undefined;
+  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, find: "anna", onFind: () => undefined, after, onPage: (next) => { after = next; } }),
+    (children) => createElement(QueryClientProvider, { client, children }));
+  const html = async (): Promise<string> => {
+    page.draw();
+    do { await new Promise((resolve) => setTimeout(resolve, 5)); await page.settle(); } while (client.isFetching() > 0);
+    page.draw();
+    return browser.markup(page.result).replaceAll("<!-- -->", "");
+  };
+  const turn = (to: string | undefined) => { (propsOf(page.result).find((props) => "onPage" in props) as Readonly<{ onPage: (to: string | undefined) => void }>).onPage(to); };
+  const first = await html();
+  assert.match(first, /1 of 201 matching tasks are shown\. They stand in the order of their holders/u);
+  assert.match(first, />Next page</u);
+  turn("K1");
+  const second = await html();
+  assert.match(second, />First page</u);
+  assert.doesNotMatch(second, />Next page</u);
+  after = "K2";
+  const empty = await html();
+  assert.match(empty, /No task is left on this page\. Go to the first page\./u);
+  assert.doesNotMatch(empty, /Nobody has claimed a task/u);
+  assert.deepEqual(asked, [["anna", undefined], ["anna", "K1"], ["anna", "K2"]]);
+  page.leave();
+});

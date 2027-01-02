@@ -74,10 +74,10 @@ export async function comparePagesWithWholeList(
       const whole = await answerOf(async () => {
         const reader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: (failure) => { damaged.push(failure); } });
         const service = new PostgresqlWorkSnapshotService({
-          ...policies, reader, shownTasks: 10_000, lookup: { find: async () => null }, registrations: { getProcessRegistration: async () => null, getClaim: async () => assert.fail() },
+          ...policies, reader, shownTasks: 10_000, countedTasks: 10_000, lookup: { find: async () => null }, registrations: { getProcessRegistration: async () => null, getClaim: async () => assert.fail() },
           callersOf: () => [], withoutRecord: async () => "none",
         });
-        const read = await service.listTasks(undefined, which);
+        const read = await service.listTasks({ list: which });
         return { ...read, value: await new TaskBusinessKeys(keysOf(runtime)).addTo(read.value) };
       });
       assert.equal(pages === null, whole === null, "both are there or neither is");

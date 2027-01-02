@@ -56,7 +56,7 @@ if (baseUrl === undefined) {
     assert.deepEqual([read.value.tasks[0]?.task, read.value.tasks[0]?.storedClaim.claim?.actorId, read.value.tasks[0]?.structuredTask?.taskDefinition.worklistPriority], [task, "demo-user", 90]);
 
     const listedBy = async (groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
-      shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
+      shownTasks: 500, countedTasks: 1_000, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
       withoutRecord: async () => assert.fail("every instance here has a record"),
       actors: new FakeActorResolver({ id: "demo-user", groups }), authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     }).listTasks()).value;
@@ -71,7 +71,7 @@ if (baseUrl === undefined) {
     const task = { ...openTask("a", "Review", 1), namedPerson: "anna" };
     await storeOpenTasks(runtime, "a", [task]);
     const shown = async (id: string, groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
-      shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
+      shownTasks: 500, countedTasks: 1_000, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
       withoutRecord: async () => assert.fail("every instance here has a record"),
       actors: new FakeActorResolver({ id, groups }), authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     }).listTasks()).value.tasks.map(({ claim, claimGeneration }) => [claim?.actorId, claimGeneration]);

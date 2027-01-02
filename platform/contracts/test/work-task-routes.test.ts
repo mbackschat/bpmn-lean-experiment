@@ -70,7 +70,7 @@ test("the operator's list of claimed tasks and the freeing of one have their own
   assert.equal(claimedTasksPath(), "/api/v1/claimed-tasks");
   assert.deepEqual(matchClaimedTasksPath(claimedTasksPath("ada review")), { find: "ada review" });
   assert.deepEqual([matchClaimedTasksPath(workTasksPath()), matchWorkTasksPath(claimedTasksPath())], [null, null]);
-  assert.throws(() => matchClaimedTasksPath("/api/v1/claimed-tasks?holder=ada"), /must contain find alone/u);
+  assert.throws(() => matchClaimedTasksPath("/api/v1/claimed-tasks?holder=ada"), /must contain find and after alone/u);
 
   const freed = freedClaimPath("free/id ?");
   assert.equal(freed, "/api/v1/freed-claims/free%2Fid%20%3F");
@@ -97,7 +97,7 @@ test("rejects malformed paths, unsafe activations, fragments, and non-release qu
   );
   assert.throws(
     () => matchWorkTasksPath("/api/v1/work-tasks?private=value"),
-    /must contain find alone/u,
+    /must contain find and after alone/u,
   );
   assert.throws(
     () => matchWorkTaskCompletionPath(

@@ -9,12 +9,14 @@ import { anyKeySql, countedInstances, isReadSql, joinByKeySql, LostRecords, Post
 import type { ListFacts } from "@bpmn-lean/platform-recovery-runtime";
 
 import { PostgresqlOpenTaskPages } from "./postgresql-open-task-pages.js";
-import type { OpenTaskPage, PostgresqlOpenTaskPagesOptions, TaskPlace } from "./postgresql-open-task-pages.js";
+import type { OpenTaskPage, PostgresqlOpenTaskPagesOptions } from "./postgresql-open-task-pages.js";
 import { storedKey } from "./postgresql-work-snapshot-reader.js";
 import { decodePostgresqlRegistration } from "./postgresql-work-values.js";
+import { WorkTaskList } from "./task-order.js";
+import type { TaskPlace } from "./task-order.js";
 import { leftOutTasks } from "./work-repository-values.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
-import { decodeStoredUnsupportedTasks, requireClaimOverseer, WorkTaskList } from "./work-task-projection.js";
+import { decodeStoredUnsupportedTasks, requireClaimOverseer } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOpenTaskPagesOptions, "businessKeys" | "countedTasks" | "shownTasks"> & Readonly<{

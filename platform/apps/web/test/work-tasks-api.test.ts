@@ -194,3 +194,12 @@ function structuredDetail(amount: Readonly<{ minimum: number; maximum: number; d
     },
   };
 }
+
+test("asks for a page of both lists by its place, with and without a search", async () => {
+  const asked: string[] = [];
+  const client = new WorkApiClient("https://platform.example", async (input) => { const { pathname, search } = new URL(String(input)); asked.push(pathname + search); return Response.json({ tasks: [], allTasks: { counted: 0 } }); });
+  await client.listTasks(undefined, "W1");
+  await client.listTasks("a b", "W1");
+  await client.listClaimedTasks("ada", "K1");
+  assert.deepEqual(asked, ["/api/v1/work-tasks?after=W1", "/api/v1/work-tasks?find=a%20b&after=W1", "/api/v1/claimed-tasks?find=ada&after=K1"]);
+});

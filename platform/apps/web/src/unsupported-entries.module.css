@@ -12,3 +12,9 @@
 .notices p {
   color: var(--ui-color-muted);
 }
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}

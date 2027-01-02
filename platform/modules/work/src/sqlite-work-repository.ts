@@ -23,6 +23,7 @@ import type {
   WorkCompletionReservationResult,
   WorkCompletionSubmissionResult,
   WorkProcessObservation,
+  ListedWorkRegistration,
   WorkProcessRegistration,
   WorkReleaseTransitionInput,
   WorkReleaseTransitionResult,
@@ -147,14 +148,14 @@ export class SqliteWorkRepository {
   }
 
   /** At most `limit` registrations that are not closed and can be read, as they were registered, from the one behind `after` on. */
-  async listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>> {
+  async listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<ListedWorkRegistration>> {
     requirePositiveSafeInteger(limit, "limit");
-    const readable: WorkProcessRegistration[] = [];
+    const readable: ListedWorkRegistration[] = [];
     // The limit counts what can be read, since a page that is not full is taken for the last one.
     for (const row of this.#nonclosedRows(after)) {
       const read = this.#readRegistrationRow(row);
       if ("cause" in read) continue;
-      readable.push(read);
+      readable.push({ ...read, place: requirePositiveSafeInteger(row.place, "place") });
       if (readable.length === limit) break;
     }
     return readable;
@@ -166,7 +167,7 @@ export class SqliteWorkRepository {
 
   #nonclosedRows(after?: WorkProcessRegistration): Iterable<Record<string, SQLOutputValue>> {
     return this.#database.prepare(`
-      SELECT process_instance_id, public_instance_json, work_locator, observation
+      SELECT process_instance_id, public_instance_json, work_locator, observation, rowid AS place
       FROM work_processes
       WHERE observation != 'closed' ${after === undefined ? "" : "AND rowid > (SELECT rowid FROM work_processes WHERE process_instance_id = ?)"}
       ORDER BY rowid

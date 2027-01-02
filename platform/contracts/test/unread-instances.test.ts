@@ -133,10 +133,13 @@ test("both lists carry their age and what they leave out, and refuse every other
     for (const invalid of [undefined, null, -1, 1.5, "50"]) assert.throws(() => decode({ everyInstanceAskedSinceEpochMs: invalid }), TypeError);
   }
   const [tasks, incidents] = lists;
-  assert.deepEqual(tasks!({ omittedTasks: 1 }), { tasks: [], omittedTasks: 1 });
+  for (const more of [{ allTasks: { counted: 101 } }, { allTasks: { counted: 0 } }, { allTasks: { counted: 1_000, isMore: true }, nextPage: "W_-9" }]) assert.deepEqual(tasks!(more), { tasks: [], ...more });
+  for (const more of [
+    { allTasks: undefined }, { allTasks: 101 }, { allTasks: {} }, { allTasks: { counted: -1 } }, { allTasks: { counted: 1.5 } }, { allTasks: { counted: 1, isMore: false } },
+    { allTasks: { counted: 1, other: true } }, { nextPage: "W_-9" }, { allTasks: { counted: 101 }, nextPage: "a b" }, { allTasks: { counted: 101 }, nextPage: null }, { omittedTasks: 1 },
+  ]) assert.throws(() => tasks!(more), TypeError, JSON.stringify(more));
   assert.deepEqual(incidents!({ omittedIncidents: 1, omittedHeldSteps: 2 }), { incidents: [], omittedIncidents: 1, omittedHeldSteps: 2 });
   for (const omitted of [0, -1, 1.5, null]) {
-    assert.throws(() => tasks!({ omittedTasks: omitted }), TypeError);
     assert.throws(() => incidents!({ omittedIncidents: omitted }), TypeError);
     assert.throws(() => incidents!({ omittedHeldSteps: omitted }), TypeError);
   }

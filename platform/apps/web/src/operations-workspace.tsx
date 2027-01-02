@@ -64,6 +64,7 @@ export function OperationsWorkspace({
 }: OperationsWorkspaceProps) {
   const [localTab, setTab] = useState("process-instances");
   const [localFindClaimed, setFindClaimed] = useState<string>();
+  const [localAfterClaimed, setAfterClaimed] = useState<string>();
   const tab = navigation?.search.tab ?? (navigation === undefined ? localTab : "process-instances");
   useEffect(() => {
     if (initialInstance !== undefined) setTab("process-instances");
@@ -147,8 +148,14 @@ export function OperationsWorkspace({
               api={workApi}
               find={navigation === undefined ? localFindClaimed : navigation.search.findClaimed}
               onFind={(find) => {
-                if (navigation === undefined) setFindClaimed(find);
+                if (navigation === undefined) { setFindClaimed(find); setAfterClaimed(undefined); }
                 else navigation.navigate({ tab: "claimed-tasks", ...(find === undefined ? {} : { findClaimed: find }) });
+              }}
+              after={navigation === undefined ? localAfterClaimed : navigation.search.afterClaimed}
+              onPage={(after) => {
+                if (navigation === undefined) { setAfterClaimed(after); return; }
+                const { findClaimed } = navigation.search;
+                navigation.navigate({ tab: "claimed-tasks", ...(findClaimed === undefined ? {} : { findClaimed }), ...(after === undefined ? {} : { afterClaimed: after }) });
               }}
             />
           ),

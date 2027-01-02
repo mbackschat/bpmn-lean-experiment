@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeFindText, findTextMatcher, FindTextError, matchWorkTasksPath, maximumFindTextLength, storedFindText, storedFindWords, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { claimedTasksPath, decodeFindText, findTextMatcher, FindTextError, ListPlaceError, matchClaimedTasksPath, matchWorkTasksPath, maximumListPlaceLength, maximumFindTextLength, storedFindText, storedFindWords, workTasksPath } from "@bpmn-lean/platform-contracts";
 
 test("every word must occur in one of an entry's texts, whole or in part, whatever its case or how an accent is written", () => {
   const review = ["Prüfung der Bestellung", "Review_1", "Order", null, undefined, "ORDER-4711 b"];
@@ -16,12 +16,20 @@ test("a search has one word at least and 200 characters at most, and what is ref
   for (const value of ["", " \n", "\u{D83D}", 4711, undefined]) assert.throws(() => decodeFindText(value), FindTextError);
 });
 
-test("the address of the task list carries one search and nothing else", () => {
+test("the address of a list of tasks carries one search, and one place after which its page begins", () => {
   assert.equal(workTasksPath(), "/api/v1/work-tasks");
   const path = workTasksPath("Prüfung & 100% +1#");
   assert.deepEqual([matchWorkTasksPath("/api/v1/work-tasks"), matchWorkTasksPath(path), matchWorkTasksPath("/api/v1/work")], [{}, { find: "Prüfung & 100% +1#" }, null]);
-  for (const query of ["", "find", "find=", "find=%20", "find=a&find=b", "find=a&other=b", "private=value", `find=${"x".repeat(201)}`, "find=%ff"]) {
+  for (const query of ["", "find", "find=", "find=%20", "find=a&find=b", "find=a&other=b", "private=value", `find=${"x".repeat(201)}`, "find=%ff", "after=a&find=b", "after=a&after=b", "find=a&after=b&after=c", "find=a&"]) {
     assert.throws(() => matchWorkTasksPath(`/api/v1/work-tasks?${query}`), TypeError, query);
+  }
+  const longest = "a".repeat(maximumListPlaceLength);
+  for (const [pathOf, match] of [[workTasksPath, matchWorkTasksPath], [claimedTasksPath, matchClaimedTasksPath]] as const) {
+    assert.deepEqual([match(pathOf(undefined, longest)), match(pathOf("a&after=b", "W_-9"))], [{ after: longest }, { find: "a&after=b", after: "W_-9" }]);
+    for (const after of ["", "a b", "a%20b", "a=", "%FF", `${longest}a`]) {
+      assert.throws(() => match(`${pathOf()}?after=${after}`), { name: "ListPlaceError", message: "This page of the list cannot be read any more. Go to its first page." }, after);
+      assert.throws(() => pathOf(undefined, after), ListPlaceError, after);
+    }
   }
 });
 

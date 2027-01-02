@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { TaskPart, WorkTaskList } from "@bpmn-lean/platform-work";
+import { boundedKey, TaskPart, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { TaskPlace } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -59,7 +59,7 @@ if (baseUrl === undefined) {
     "a page among the free tasks": [WorkTaskList.Inbox, { part: TaskPart.Free, order: middle }, shownTasks],
     "a page among the own tasks": [WorkTaskList.Inbox, { part: TaskPart.Own, order: { ...middle, place: held - 100 } }, shownTasks],
     "the first page of the claimed tasks": [WorkTaskList.Claimed, null, shownTasks],
-    "a later page of the claimed tasks": [WorkTaskList.Claimed, { part: TaskPart.Claimed, holder: "person-5", order: { ...middle, place: held / 2 } }, shownTasks],
+    "a later page of the claimed tasks": [WorkTaskList.Claimed, { part: TaskPart.Claimed, holderKey: boundedKey("person-5"), order: { ...middle, place: held / 2 } }, shownTasks],
   };
 
   for (const [name, [which, place, expected]] of Object.entries(pages)) {

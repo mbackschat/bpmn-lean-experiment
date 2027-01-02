@@ -20,12 +20,15 @@ import {
 
 import {
   ClaimsForbiddenError,
+  encodeTaskPlace,
+  TaskPart,
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
   WorkTaskNotFoundError,
   WorkTaskNotRecordedYetError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
+import type { WorkTaskPageRequest } from "@bpmn-lean/platform-work";
 import {
   recordingInternalFailures,
   unexpectedInternalFailure, wholeHistory } from "@bpmn-lean/platform-contracts/testing";
@@ -61,7 +64,7 @@ test("serves the strict task snapshot and refuses a GET body before service entr
 
 test("a search reaches the list as it was typed, and one that is none or too long is refused with a reason", async () => {
   const asked: (string | undefined)[] = [];
-  const routes = createRoutes({ listTasks: async (find?: string) => { asked.push(find); return { value: { tasks: [] }, freshness: null }; } });
+  const routes = createRoutes({ listTasks: async ({ find }: WorkTaskPageRequest) => { asked.push(find); return { value: { tasks: [] }, freshness: null }; } });
   const answer = async (query: string) => await routes.handle(new Request(`http://platform.test/api/v1/work-tasks${query}`));
   assert.equal((await answer(`?find=${encodeURIComponent(" Prüfung 4711 ")}`))?.status, 200);
   assert.equal((await answer(`?find=${"x".repeat(200)}`))?.status, 200);
@@ -72,6 +75,23 @@ test("a search reaches the list as it was typed, and one that is none or too lon
   ] as const) {
     const refused = await answer(query);
     assert.deepEqual([refused?.status, await refused?.json()], [400, { error: { code: "invalidRequest", message } }]);
+  }
+  assert.equal(asked.length, 2);
+});
+
+test("the place of a page reaches its own list as it was read, and any other text is refused before the list is asked", async () => {
+  const asked: unknown[] = [];
+  const list = async (page: WorkTaskPageRequest) => { asked.push(page); return { value: { tasks: [] }, freshness: null }; };
+  const routes = createRoutes({ listTasks: list, listClaimedTasks: list });
+  const order = { rank: 50, standsBack: true, place: 3, processInstanceId: "process-1", elementId: "Review", activation: 1 };
+  const [free, claimed] = [{ part: TaskPart.Free, order }, { part: TaskPart.Claimed, holderKey: Buffer.from("ada"), order }] as const;
+  const answer = async (path: string) => await routes.handle(new Request(`http://platform.test/api/v1/${path}`));
+  assert.equal((await answer(`work-tasks?after=${encodeTaskPlace(free)}`))?.status, 200);
+  assert.equal((await answer(`claimed-tasks?find=ada&after=${encodeTaskPlace(claimed)}`))?.status, 200);
+  assert.deepEqual(asked, [{ after: free }, { find: "ada", after: claimed }]);
+  for (const path of ["work-tasks?after=x", `work-tasks?after=${encodeTaskPlace(claimed)}`, `claimed-tasks?after=${encodeTaskPlace(free)}`]) {
+    const refused = await answer(path);
+    assert.deepEqual([refused?.status, await refused?.json()], [400, { error: { code: "invalidRequest", message: "This page of the list cannot be read any more. Go to its first page." } }], path);
   }
   assert.equal(asked.length, 2);
 });
@@ -442,7 +462,7 @@ const freeing = (body: unknown = { taskId, heldBy: "ada", generation: 1 }, metho
 
 test("the list of claimed tasks takes a search and says what the inbox says of itself, and only operators get it", async () => {
   const asked: (string | undefined)[] = [];
-  const routes = createRoutes({ listClaimedTasks: async (find?: string) => { asked.push(find); return { value: { tasks: [] }, freshness: null }; } }, undefined, undefined, async () => true);
+  const routes = createRoutes({ listClaimedTasks: async ({ find }: WorkTaskPageRequest) => { asked.push(find); return { value: { tasks: [] }, freshness: null }; } }, undefined, undefined, async () => true);
   const answer = await routes.handle(new Request(`${claimedUrl}?find=ada`));
   assert.deepEqual([answer?.status, await answer?.json(), asked], [200, { tasks: [], unrecordedInstances: true }, ["ada"]]);
   assert.equal((await routes.handle(new Request(claimedUrl, { method: "DELETE" })))?.status, 405);

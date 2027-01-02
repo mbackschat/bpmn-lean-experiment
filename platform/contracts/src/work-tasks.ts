@@ -121,10 +121,15 @@ export type PublicWorkTask = DeepReadonly<{
  * whose own record the platform has lost, ended ones included; it is present exactly when there are any that nobody has dealt
  * with, whose tasks may be missing here without a name. `lostRecordsNotCounted` stands in its place while the server still counts them, for some
  * seconds after its start. `aged` is present exactly when an instance was read longer ago than the permitted age,
- * `everyInstanceAskedSinceEpochMs` as in `PublicIncidentSnapshot`, and
- * `omittedTasks` exactly when the reader may see so many more tasks than are shown. The tasks come in the order in which they
- * are to be worked on: the ones the reader has claimed, then by priority, then those of the instance registered first. In the answer to
- * a search `tasks` and `unsupportedTasks` are the matches, `omittedTasks` counts further ones, and the rest is as without it.
+ * `everyInstanceAskedSinceEpochMs` as in `PublicIncidentSnapshot`.
+ *
+ * The tasks come in pages, in the order in which they are to be worked on: the ones the reader has claimed, then by priority, then those of the
+ * instance registered first, of which a large one gives its first tasks of a group and lets those of others with the same priority go before
+ * the rest. `nextPage` is present exactly when a further page may have tasks, and is the place that asks for it. Only it tells whether more
+ * follows: a page can have fewer tasks than others, and even none, since those of instances that have just ended are left out.
+ * `allTasks` is present exactly when this page is not the whole list. It counts the tasks of the whole one, and `isMore` says that there are more
+ * than that. In the answer to
+ * a search `tasks` and `unsupportedTasks` are the matches, `allTasks` counts these, and the rest is as without it.
  * `unsearchedBusinessKeys` is there only, exactly when a business key could not be read, so that a match by it may be missing.
  *
  * The list of claimed tasks, which only the operations group gets, has the same form: `tasks` are all that anybody has claimed, the
@@ -139,7 +144,8 @@ export type WorkTaskSnapshot = DeepReadonly<{
   lostRecordsNotCounted?: true;
   aged?: PublicAgedReadings;
   everyInstanceAskedSinceEpochMs?: number;
-  omittedTasks?: number;
+  allTasks?: { counted: number; isMore?: true };
+  nextPage?: string;
   unsearchedBusinessKeys?: true;
 }>;
 

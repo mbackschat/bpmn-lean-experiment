@@ -146,7 +146,7 @@ export async function installPublicApiFixtures(
       if (work === FixtureWorkState.Aged || work === FixtureWorkState.Silent) {
         const oldestEpochMs = 1_798_372_800_000;
         return json(route, {
-          tasks: candidates, omittedTasks: 12,
+          tasks: candidates, allTasks: { counted: candidates.length + 12 }, nextPage: "W1",
           aged: { processInstances: 30, ofProcessInstances: 512, oldestEpochMs, nothingReadSinceEpochMs: work === FixtureWorkState.Silent ? oldestEpochMs + 20_000 : null },
         });
       }

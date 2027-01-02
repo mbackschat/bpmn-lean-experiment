@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { incidentsPath, isUnreadableAuditEvent, LocalStoreFile, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, incidentsPath, isUnreadableAuditEvent, LocalStoreFile, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -657,7 +657,8 @@ async function createLocalPlatformServer(
       operationsAuthorization,
       limits: {
         maxProcesses: snapshot.maxWorkProcesses,
-        maxTasks: snapshot.maxWorkTasks,
+        shownTasks: snapshot.maxWorkTasks,
+        countedTasks: currentListSizes.countedTasks,
       },
       catalogs: {
         readHumanTaskCatalog: ({ processId, version }) =>
@@ -738,12 +739,12 @@ async function createLocalPlatformServer(
     });
     const workRoutes = new WorkHttpRoutes({
       tasks: {
-        listTasks: async (find) => ({
-          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find)), find),
+        listTasks: async (page) => ({
+          value: await taskKeys.addTo(await workService.listTasks(taskKeys.questionOf(page, WorkTaskList.Inbox)), page.find),
           freshness: null,
         }),
-        listClaimedTasks: async (find) => ({
-          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find), WorkTaskList.Claimed), find, true),
+        listClaimedTasks: async (page) => ({
+          value: await taskKeys.addTo(await workService.listTasks(taskKeys.questionOf(page, WorkTaskList.Claimed)), page.find, true),
           freshness: null,
         }),
         getTaskDetail: (taskId) => workDetails.getTaskDetail(taskId),

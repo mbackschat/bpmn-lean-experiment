@@ -3,6 +3,9 @@ import type { PublicWorkTask, WorkTaskSnapshot } from "@bpmn-lean/platform-contr
 
 import { InstanceBusinessKeys } from "./instance-business-keys.js";
 import type { EntrySearch, SearchedEntry } from "./instance-business-keys.js";
+import type { WorkTaskList } from "./task-order.js";
+import type { WorkTaskPageRequest } from "./work-http-routes.js";
+import type { WorkTaskQuestion } from "./work-task-projection.js";
 
 /**
  * Names in a list of tasks the business keys of each task's own instance and of the one that was started. It comes after the
@@ -30,6 +33,11 @@ export class TaskBusinessKeys {
 
   searchFor(find: string): EntrySearch {
     return this.#keys.searchFor(find);
+  }
+
+  /** What the page asks of `list`, its search with the business keys. */
+  questionOf({ find, after }: WorkTaskPageRequest, list: WorkTaskList): WorkTaskQuestion {
+    return { list, ...(after === undefined ? {} : { after }), ...(find === undefined ? {} : { search: this.searchFor(find) }) };
   }
 }
 

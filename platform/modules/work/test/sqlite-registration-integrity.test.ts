@@ -17,6 +17,7 @@ test("an exact duplicate confirmed registration is retained", async () => {
     assert.deepEqual(await repository.listNonclosed(10), [{
       ...publication,
       observation: "indeterminate",
+      place: 1,
     }]);
   });
 });
