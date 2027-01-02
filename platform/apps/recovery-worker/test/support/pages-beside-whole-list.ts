@@ -58,8 +58,10 @@ const keysOf = (runtime: PostgresqlRuntime) => ({
 });
 
 /** Holds what a page tells against the whole list, field by field, for people who may see all, some and none of the tasks. */
-export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxAgeMs: number): Promise<void> {
-  for (const person of persons) {
+export async function comparePagesWithWholeList(
+  runtime: PostgresqlRuntime, maxAgeMs: number, people: readonly Readonly<{ id: string; groups: readonly string[] }>[] = persons, more: Partial<PostgresqlWorkTaskListOptions> = {},
+): Promise<void> {
+  for (const person of people) {
     const policies = {
       actors: new FakeActorResolver({ id: person.id, groups: [...person.groups] }), authorization: new TaskAuthorizationPolicy(operators), operationsAuthorization: new OperationsAuthorizationPolicy(operators),
     };
@@ -67,7 +69,7 @@ export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxA
       if (which === WorkTaskList.Claimed && !(person.groups as readonly string[]).includes(operators)) continue;
       const damaged: unknown[] = [];
       // The pages come first. Where nothing was read, the time that a list is from is the moment of the look, and theirs is then no later.
-      const { list } = tasksFor(runtime, maxAgeMs, person);
+      const { list } = tasksFor(runtime, maxAgeMs, person, more);
       const pages = await answerOf(async () => await allPages(list, which));
       const whole = await answerOf(async () => {
         const reader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: (failure) => { damaged.push(failure); } });
