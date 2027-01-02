@@ -43,4 +43,5 @@ test("the texts of an entry find the same words when they are stored as one, and
   }
   assert.ok(found > 2_000);
   assert.equal(storedFindText(["a\uD83D"]), "a\uFFFD");
+  assert.equal(storedFindText(["Order", "4711", "order", "4711-B"]), "order\n4711\n4711-b", "a text that an entry has twice, as most tasks have their instance, is stored once");
 });
