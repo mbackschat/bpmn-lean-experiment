@@ -14,7 +14,7 @@ One for each of F, V1, V2, R, N and C. A long job runs only if the round it need
 
 ## F. A busy part and ordinary Messages on a full Worker, four jobs
 
-**Arrangement:** two Workers with a whole processor each, one for the instances and one for parts, keys, commands and rooms. 120 instances a minute with one Message each, and one part with ten entries a second and as many removals; every sender is a Workflow. 180 s without ballast, then the Worker of the parts is filled to 85 % by pieces of 40 ms of work in the thread of its Workflows, 600 s, then 180 s without ballast.
+**Arrangement:** two Workers with a whole processor each, one for the instances and one for parts, keys, commands and rooms. 120 instances a minute with one Message each, and one part with ten entries a second and as many removals; every sender is a Workflow. 180 s without ballast, then the Worker of the parts is filled to 85 % by pieces of 40 ms of work in the thread of its Workflows, 600 s, then 180 s without ballast. How it is filled was changed after the first start, see the end.
 
 **Proof first:** two readings in a row at 80 to 90 %, the measured time itself at 80 to 92 %, one processor allowed, the machine at 75 % at most. Otherwise the job SAYS NOTHING, also with fewer than 20 changes of Run or 90 % of the entries or Messages that should have come.
 
@@ -78,3 +78,19 @@ Limits as for the healthy ones in R, for each of the two later phases against th
 ## What this cannot say
 
 One machine, no growth with more Workers, no day of running, and models with few Events. Messages to a silent instance with a key, a Worker that is cut off without an end (150 s, shown over the stand-in), and the thirty minutes of an instance that waits for its rebuild do not come up. Each stop happens once.
+
+## F after its first start (run 53251191758): another filling, the same limits
+
+F was NOT MEASURED. Its small round filled the Worker to 71 % and not further. **No limit is changed:** 80 to 90 % twice in a row before, 80 to 92 % in the measured time, one processor, and all that the table of F says.
+
+**What the readings say of the cause.** 15 pieces brought 36 %, the next 25 only 18 %, and the last five readings stood at 71 to 72 %. So 40 was the most it might add and it was reached, but more of them would have brought hardly anything. The time to settle was not too short, since three readings with 40 pieces were the same. The processor was not held back either: one second of sixty, and the machine was at 60 %.
+
+**Why more pieces did not help [calculated, not seen].** Each piece waited for a Timer of its own, worked, and set the next Timer. Temporal may fire a Timer up to one second late (`history.timerProcessorMaxTimeShift`, 1.31.2), so a round took far longer than the second that was planned. And each waited behind all others, so the fuller the Worker was, the more seldom they came. Half of the words of the part took 635 ms, seven times as long as before. What exactly left 29 % of the processor idle these readings do not say, and the new ones will.
+
+**The new filling.** This program sends a Signal for each piece, evenly spaced, to twelve Workflows in turn. The rate follows from the measured use: every 15 s the program reads what the pieces gained and sets the next rate from that, until two readings in a row without a change between them lie in the window. Nothing waits for a Timer, and a piece that comes while one waits at the same Workflow is dropped, so at most half a second of ballast ever waits.
+
+**While it is measured** the filling goes on following the use, by a tenth of the proven rate at a time and by a quarter at most. Within 82 to 88 % it stays as it is. If a reading goes above, the next 15 s get fewer pieces. The job is still judged by the mean of its 600 s, so an overshoot that lasts says SAYS NOTHING, as before. The limit of a quarter is there so that the filling can not hide a part that fills the Worker by itself: then the Worker goes above 92 % and the job says so. All readings and the least and the most rate stand in the result.
+
+**If the Worker again gets no fuller,** each reading names the three threads that used most, and the result says how long the Task of a piece took. If the first thread is near 100 % while the Worker is under 80 %, then a Worker of ours is full below 80 % of its processor, since its Workflows have one thread, and the window itself has to be judged anew, by the coordinator and not by this program.
+
+I expect 15 to 20 pieces a second, two readings in the window within four to six, and the small round whole with 80 %.

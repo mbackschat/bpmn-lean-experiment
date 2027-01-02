@@ -1,15 +1,14 @@
 name: Verify
-# A branch that is never merged: whether short Runs and the words of a busy part keep their limits on a full Worker with a whole processor of its own, what Messages
-# do while Workers or everything stand still, whether the waiting room keeps silent instances from slowing the others, also where 150 of them hang, and what one name
-# bears at 600 instances a minute. What refutes and what does not was written before anything ran, in packages/temporal-host/test/measure/INTAKE-6-FULL.md. Nothing
-# that is found turns a job red: read the lines that begin with RESULT, then those that begin with READING. `first` tries a small round of each; a long job measures
-# only if the round it needs is whole, and a part without a whole result says NOT MEASURED. A limit counts from the start of a job on its machine.
+# A branch that is never merged: whether short Runs and the words of a busy part keep their limits on a full Worker with a whole processor of its own. Its first start
+# on another branch could not fill the Worker, and only the filling was changed. What refutes and what does not was written before anything ran, in
+# packages/temporal-host/test/measure/INTAKE-6-FULL.md. Nothing that is found turns a job red: read the lines that begin with RESULT, then those that begin with
+# READING. The long jobs measure only if the small round is whole, and a part without a whole result says NOT MEASURED.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-full-1-${{ github.ref }}
+  group: measure-intake-full-2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -18,22 +17,12 @@ jobs:
     timeout-minutes: ${{ matrix.minutes }}
     outputs:
       # Each name is set by one part alone.
-      stops: ${{ steps.measure.outputs.whole_stops }}
       full: ${{ steps.measure.outputs.whole_full }}
-      killed: ${{ steps.measure.outputs.whole_killed }}
-      room: ${{ steps.measure.outputs.whole_room }}
-      name: ${{ steps.measure.outputs.whole_name }}
-      crowd: ${{ steps.measure.outputs.whole_crowd }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'first, small round of F', program: intake-full, mode: small, minutes: 20 }
-          - { part: 'first, small round of V1', program: intake-stops, mode: small-stop, minutes: 24 }
-          - { part: 'first, small round of V2', program: intake-stops, mode: small-kill, minutes: 16 }
-          - { part: 'first, small round of R', program: intake-silent, mode: small, minutes: 16 }
-          - { part: 'first, small round of N', program: intake-crowd, mode: small-name, minutes: 16 }
-          - { part: 'first, small round of C', program: intake-crowd, mode: small-crowd, minutes: 20 }
+          - { part: 'first, small round of F', program: intake-full, mode: small, minutes: 26 }
     env:
       CI: "true"
       KIND: key
@@ -95,7 +84,7 @@ jobs:
           timeout 240 ./.github/temporal-with-postgresql.sh
 
       - name: the measurement's own rules
-        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small-stop' }}
+        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small' }}
         continue-on-error: true
         run: node .github/trial-part.mjs part "rules" 420 150 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/intake-hanging.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts packages/temporal-host/test/failing-chains.test.ts packages/temporal-host/test/refused-input.test.ts"
 
@@ -137,22 +126,6 @@ jobs:
           - { part: 'F 2, a full Worker', program: intake-full, mode: full, needs: 'full', minutes: 38 }
           - { part: 'F 3, a full Worker', program: intake-full, mode: full, needs: 'full', minutes: 38 }
           - { part: 'F 4, a full Worker', program: intake-full, mode: full, needs: 'full', minutes: 38 }
-          - { part: 'V1 1, the instances Worker, kill', program: intake-stops, mode: stop, needs: 'stops', minutes: 30, what: instances, how: kill, silence: '150000', waits: '300000' }
-          - { part: 'V1 2, the instances Worker, stop', program: intake-stops, mode: stop, needs: 'stops', minutes: 30, what: instances, how: stop, silence: '150000', waits: '300000' }
-          - { part: 'V1 3, everything, kill', program: intake-stops, mode: stop, needs: 'stops', minutes: 30, what: everything, how: kill, silence: '150000', waits: '300000' }
-          - { part: 'V1 4, everything, stop', program: intake-stops, mode: stop, needs: 'stops', minutes: 30, what: everything, how: stop, silence: '150000', waits: '300000' }
-          - { part: 'V2 1, 300 parts', program: intake-stops, mode: kill, needs: 'killed', minutes: 26 }
-          - { part: 'V2 2, 300 parts', program: intake-stops, mode: kill, needs: 'killed', minutes: 26 }
-          - { part: 'R 1, control', program: intake-silent, mode: arm, needs: 'room', minutes: 32, arm: control, silent: '0' }
-          - { part: 'R 2, control', program: intake-silent, mode: arm, needs: 'room', minutes: 32, arm: control, silent: '0' }
-          - { part: 'R 3, one silent', program: intake-silent, mode: arm, needs: 'room', minutes: 32, arm: room, silent: '1' }
-          - { part: 'R 4, one silent', program: intake-silent, mode: arm, needs: 'room', minutes: 32, arm: room, silent: '1' }
-          - { part: 'R 5, ten silent', program: intake-silent, mode: arm, needs: 'room', minutes: 32, arm: room, silent: '10' }
-          - { part: 'R 6, ten silent', program: intake-silent, mode: arm, needs: 'room', minutes: 32, arm: room, silent: '10' }
-          - { part: 'N 1, one name at 600 a minute', program: intake-crowd, mode: name, needs: 'name', minutes: 26 }
-          - { part: 'N 2, one name at 600 a minute', program: intake-crowd, mode: name, needs: 'name', minutes: 26 }
-          - { part: 'C 1, 150 that hang', program: intake-crowd, mode: crowd, needs: 'crowd', minutes: 28 }
-          - { part: 'C 2, 150 that hang', program: intake-crowd, mode: crowd, needs: 'crowd', minutes: 28 }
     env:
       CI: "true"
       KIND: key
