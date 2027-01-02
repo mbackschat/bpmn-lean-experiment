@@ -45,6 +45,10 @@ export interface PartLimits {
   readonly runEvents?: number;
   /** Rule 3, second wording: the next Run says the words that nobody may have heard, instead of this one waiting until all are stored. */
   readonly carries?: boolean;
+  /** Rule 3, third part: one Event more for so many bytes that a Run begins with, so that its history stays larger than what each new Run stores again. */
+  readonly bytesAnEvent?: number;
+  /** So long a Run that must end lets what it sent be stored before: Temporal refuses an end in whose Task such a confirmation comes. */
+  readonly settleMs?: number;
 }
 
 /** What a Run still has to send as it ends, in the order of each line. */
@@ -76,6 +80,8 @@ export interface PartArgs {
 
 /** Rules 3, 19 and 30, in bytes: Temporal ends a Workflow that sends a Signal or begins a Run with more than 2 MiB. */
 export const partBytes = { signal: 200_000, most: 300_000, rest: 200_000, held: 350_000, words: 100_000, passes: 200_000, run: 448 * 1_024 - 4_000 } as const;
+/** A key's Run ends at so many Events of its own (rule 13), since a refused end has a Worker read all of them again. */
+export const keyRunEvents = 250;
 /** The words that one Run hands on to the next (rule 3); who misses another one asks again. */
 export const wordsHandedOn = 1_000;
 

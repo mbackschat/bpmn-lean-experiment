@@ -318,6 +318,8 @@ for (const [what, isStuck] of [["on their way", false], ["stuck", true]] as cons
     const part = partAlone(`settles-${String(isStuck)}`, slowWords(isStuck), { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents: 20, settleMs: 1_000, carries: true } });
     await part.begin();
     for (let at = 0; at < 60; at += 1) part.tell(putOf(at));
+    const beganMs = part.temporal.now;
+    if (isStuck) { await part.temporal.settle(() => part.runs().length >= 2, { patient: true, limit: 20_000 }); assert.equal(part.temporal.now - beganMs, 1_000); }
     await part.settled();
     const begun = (part.temporal.executions.get(`settles-${String(isStuck)}`) ?? []).slice(1).map(({ args }) => args as PartArgs);
     assert.ok(begun.length >= 1, JSON.stringify(part.runs()));

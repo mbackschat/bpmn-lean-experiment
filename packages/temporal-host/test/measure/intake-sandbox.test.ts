@@ -13,15 +13,16 @@ const signals = (workflowId: string, signalName: string, ...args: readonly unkno
 const schedules = (activityId: string, name: string): Event => ({ eventType: "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
   activityTaskScheduledEventAttributes: { activityId, activityType: { name }, taskQueue: { name: "q" }, input: { payloads: [] } } });
 
-function history(type: string, args: unknown, ...tasks: readonly (readonly [cause: readonly Event[], commands: readonly Event[]])[]) {
+function history(type: string, args: unknown, ...tasks: readonly (readonly [cause: readonly Event[], commands: readonly Event[], refusedBy?: Event])[]) {
   const events: Event[] = [{ eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED", workflowExecutionStartedEventAttributes: { workflowType: { name: type }, taskQueue: { name: "q" },
     input: { payloads: [payload(args)] }, workflowTaskTimeout: "10s", originalExecutionRunId: "r", firstExecutionRunId: "r", attempt: 1 } }];
-  for (const [cause, commands] of tasks) {
+  for (const [cause, commands, refusedBy] of tasks) {
     events.push(...cause);
     const [scheduledEventId, startedEventId] = [String(events.length + 1), String(events.length + 2)];
     events.push({ eventType: "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED", workflowTaskScheduledEventAttributes: { taskQueue: { name: "q" }, startToCloseTimeout: "10s", attempt: 1 } },
       { eventType: "EVENT_TYPE_WORKFLOW_TASK_STARTED", workflowTaskStartedEventAttributes: { scheduledEventId } },
-      { eventType: "EVENT_TYPE_WORKFLOW_TASK_COMPLETED", workflowTaskCompletedEventAttributes: { scheduledEventId, startedEventId } }, ...commands);
+      ...refusedBy === undefined ? [] : [{ eventType: "EVENT_TYPE_WORKFLOW_TASK_FAILED", workflowTaskFailedEventAttributes: { scheduledEventId, startedEventId, cause: "WORKFLOW_TASK_FAILED_CAUSE_UNHANDLED_COMMAND" } }, refusedBy],
+      ...refusedBy !== undefined ? [] : [{ eventType: "EVENT_TYPE_WORKFLOW_TASK_COMPLETED", workflowTaskCompletedEventAttributes: { scheduledEventId, startedEventId } }], ...commands);
   }
   return { events: events.map((event, index) => ({ ...event, eventId: String(index + 1), eventTime: new Date(Date.UTC(2027, 0, 1, 12, 0, index)).toISOString() })) };
 }
@@ -37,6 +38,8 @@ test("the part, the key and the command begin as written, and another step is no
   const begun = { limits: carries, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 };
   const comes = signaled("intakeEntries", { from: "I", puts: [{ id: 1, entry }], removals: [] });
   const ends: Event = { eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW", workflowExecutionContinuedAsNewEventAttributes: { newExecutionRunId: "r2", workflowType: { name: "runIntakePart" }, taskQueue: { name: "q" }, input: { payloads: [] } } };
+  // An end that Temporal refused since an entry came meanwhile: a Worker reads the Run again from its beginning, and it ends with both entries.
+  await replayHistory(history("runIntakePart", begun, [[comes], [], signaled("intakeEntries", { from: "I", puts: [{ id: 2, entry: { ...entry, wait: "W 2 " } }], removals: [] })], [[], [ends]]), "intake-part:P:1");
   // At its line it says nothing more and ends; the next Run first says what this one owed.
   await replayHistory(history("runIntakePart", begun, [[comes], [ends]]), "intake-part:P:1");
   await assert.rejects(replayHistory(history("runIntakePart", begun, [[comes], [signals("I", "intakeStored", [1])]]), "intake-part:P:1"), /Nondeterminism/u);

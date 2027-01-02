@@ -5,7 +5,7 @@ import { transportRetry } from "./activity-retry.js";
 import { canonicalBytes } from "./capacity.js";
 import {
   answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, partBytes, standingQuery,
-  storedSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyWorkflowId,
+  storedSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId,
   type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId,
 } from "./intake.js";
 
@@ -58,6 +58,8 @@ interface Lines<Item> {
   /** Sends what waits and may go. */
   readonly go: () => void;
   readonly busy: () => boolean;
+  /** Whether something sent is not known to be stored. */
+  readonly isUnderWay: () => boolean;
   /** What waits for a receiver that has ended, which hears nothing of it. */
   readonly drop: (to: string) => void;
   /** What is not known to be stored, by receiver and in order, that under way first. */
@@ -106,6 +108,7 @@ function lines<Item>(send: (to: string, items: readonly Item[]) => Promise<Left<
     },
     go,
     busy: () => waiting.size + sent.size > 0,
+    isUnderWay: () => sent.size > 0,
     drop: (to) => { waiting.delete(to); },
     owed: () => [...new Set([...sent.keys(), ...waiting.keys()])].map((to) => [to, [...new Set([...sent.get(to) ?? [], ...waiting.get(to) ?? []])]] as const),
   };
@@ -172,7 +175,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   /** What the server suggested as the last Signal came: no condition may read that (`workflow-host.ts`, `mustEnd`). */
   let mustEnd = false;
   /** What the last Run left counts twice for each Signal, as it is sent and as it is stored: it brings the end of this one no nearer. */
-  const line = (limits.runEvents ?? 0) + 2 * ((args.owed?.words.length ?? 0) + (args.owed?.passes.length ?? 0) + (args.dividing === undefined ? 0 : 6));
+  const line = (limits.runEvents ?? 0) + (limits.bytesAnEvent === undefined ? 0 : Math.floor(entries.bytes / limits.bytesAnEvent)) + 2 * ((args.owed?.words.length ?? 0) + (args.owed?.passes.length ?? 0) + (args.dividing === undefined ? 0 : 6));
   let taken = 0;
   const counts = (more: number): void => {
     const { continueAsNewSuggested, historyLength } = workflowInfo();
@@ -321,6 +324,11 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
       }
     }
     if (holds()) {
+      if (limits.settleMs !== undefined && limits.settleMs > 0) {
+        await condition(() => !acks.isUnderWay() && !passes.isUnderWay(), limits.settleMs);
+        // Entries that came meanwhile may have made it too large to end.
+        if (!holds()) { acks.go(); passes.go(); continue; }
+      }
       const under = dividing === null ? {} : { dividing: { children: dividing.children, opened: [...dividing.opened], owed: [...dividing.owed] } };
       const begins = { limits, bit: args.bit, entries: entries.all(), children, nextId, cleared, counted: { since, count }, ...under };
       const words = handedOn(acks.owed(), wordsHandedOn, Math.min(partBytes.words, partBytes.run - canonicalBytes(begins)));
@@ -341,9 +349,10 @@ export async function runIntakeKey(args: KeyArgs): Promise<void> {
   const waiting: string[] = [...args.waiting];
   /** The first one asked again, so the word that it has the turn may be lost. */
   let renewed = false;
-  /** What the server suggested as the last Signal came. */
+  const isLong = (): boolean => workflowInfo().continueAsNewSuggested || workflowInfo().historyLength >= keyRunEvents;
+  /** Whether it was so as the last Signal came. */
   let mustEnd = false;
-  setHandler(wantSignal, (command) => { mustEnd = workflowInfo().continueAsNewSuggested; if (!waiting.includes(command)) waiting.push(command); else if (waiting[0] === command) renewed = true; });
+  setHandler(wantSignal, (command) => { mustEnd = isLong(); if (!waiting.includes(command)) waiting.push(command); else if (waiting[0] === command) renewed = true; });
   setHandler(doneSignal, (command) => { const at = waiting.indexOf(command); if (at >= 0) waiting.splice(at, 1); });
   while (waiting.length > 0) {
     const [first] = waiting;
@@ -353,10 +362,10 @@ export async function runIntakeKey(args: KeyArgs): Promise<void> {
     for (;;) {
       if (await condition(() => waiting[0] !== first || renewed || mustEnd, wordMs)) break;
       if ((await activities.endedOf([first])).length > 0) { if (waiting[0] === first) waiting.shift(); break; }
-      if (workflowInfo().continueAsNewSuggested) break;
+      if (isLong()) break;
     }
     // Also in the middle of a turn, which an instance that is silent may hold for hours: the next Run gives it to the same command again.
-    if (workflowInfo().continueAsNewSuggested && waiting.length > 0) await continueAsNew<typeof runIntakeKey>({ waiting });
+    if (isLong() && waiting.length > 0) await continueAsNew<typeof runIntakeKey>({ waiting });
   }
 }
 

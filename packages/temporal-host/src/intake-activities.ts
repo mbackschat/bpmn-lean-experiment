@@ -13,7 +13,8 @@ import { populationPort } from "./population-port.js";
 const setting = (name: string, otherwise: number): number => Number(process.env[name] ?? otherwise);
 /** Rule 19, lowered by a trial that has to see a division. */
 const limits: PartLimits = { most: setting("INTAKE_MOST", 700), rest: setting("INTAKE_REST", 500), perSecond: setting("INTAKE_PER_SECOND", 10), brakeMs: setting("INTAKE_BRAKE_MS", 0),
-  runEvents: setting("INTAKE_RUN_EVENTS", 0), carries: process.env["INTAKE_CARRIES"] === "1" };
+  runEvents: setting("INTAKE_RUN_EVENTS", 0), carries: process.env["INTAKE_CARRIES"] === "1",
+  ...setting("INTAKE_BYTES_AN_EVENT", 0) === 0 ? {} : { bytesAnEvent: setting("INTAKE_BYTES_AN_EVENT", 0) }, ...setting("INTAKE_SETTLE_MS", 0) === 0 ? {} : { settleMs: setting("INTAKE_SETTLE_MS", 0) } };
 
 /** The signposts that this process met; one never becomes a part that holds entries again. */
 const signposts = new Map<string, Children>();
