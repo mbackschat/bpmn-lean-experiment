@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fullWord, heardOf, killedWord, messagesWord, mostWithin, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
+import { fullWord, heardOf, killedWord, messagesWord, mostWithin, nameWord, partPhase, sentOf, stopWord, unansweredOf, type Ended, type Filled, type Kept, type Killed, type PartPhase, type Stop, type Told } from "./full-rows.ts";
 import { gapsOf, runOf } from "./task-rows.ts";
 
 const data = (value: unknown) => ({ payloads: [{ data: new TextEncoder().encode(JSON.stringify(value)) }] });
@@ -18,6 +18,16 @@ test("each limit of the table refutes alone, and a Worker that is not full, or h
   for (const more of [{ changes: 19 }, { entries: 5_000 }]) assert.equal(word(more), "SAYS NOTHING", JSON.stringify(more));
   for (const its of [{ before: [79, 85] }, { before: [85] }, { before: [85, 91] }, { during: 93 }, { during: 79 }, { during: Number.NaN }, { processors: 2 }, { machinePercent: 76 }]) assert.equal(word({ longestMs: 9_000 }, its), "SAYS NOTHING", JSON.stringify(its));
   assert.match(fullWord({ ...phase, refusedChanges: 0 }, 6_000, filled, kept).why[0] ?? "", /never tried/u);
+});
+
+test("one name that is not divided has the limits of a busy part, and one for the looks that Messages bring", () => {
+  const word = (more: Partial<PartPhase> = {}, looks: { readonly n: number; readonly p95Ms: number | null; readonly unanswered: number } = { n: 6_000, p95Ms: 200, unanswered: 0 }, left: Partial<Kept> = {}, machine = 60) => nameWord({ ...phase, ...more }, 6_000, { ...kept, ...left }, looks, machine).word;
+  assert.equal(word(), "NOT REFUTED");
+  for (const more of [{ longestMs: 5_001 }, { lostTasks: 1 }, { wordP95Ms: 2_001 }, { wordMaxMs: 5_001 }, { mostEvents: 701 }]) assert.equal(word(more), "REFUTED", JSON.stringify(more));
+  assert.equal(word({}, { n: 6_000, p95Ms: 1_001, unanswered: 0 }), "REFUTED");
+  assert.equal(word({}, { n: 5_999, p95Ms: 200, unanswered: 1 }), "REFUTED");
+  assert.equal(word({}, undefined, { wordless: 1 }), "REFUTED");
+  for (const [more, looks, machine] of [[{ entries: 5_399 }, undefined, 60], [{}, { n: 5_399, p95Ms: 200, unanswered: 0 }, 60], [{}, undefined, 76]] as const) assert.equal(word(more, looks, {}, machine), "SAYS NOTHING");
 });
 
 test("the Messages beside it have limits of their own", () => {

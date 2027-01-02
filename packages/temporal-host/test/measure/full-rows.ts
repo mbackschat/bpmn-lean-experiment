@@ -71,6 +71,12 @@ export function fullWord(phase: PartPhase, expected: number, filled: Filled, { w
     ...over(phase.mostEvents, 700, "Events of a Run"), ...over(wordless, 0, "entries without a word"), ...(holds !== shouldHold ? [`it holds ${String(holds)} entries instead of ${String(shouldHold)}`] : [])]);
   return word.word === "NOT REFUTED" && phase.refusedChanges === 0 ? { ...word, why: ["but never tried: no end of a Run was refused"] } : word;
 }
+/** One part that takes all entries, removals and looks of a busy name; `looks` are those that Messages bring. */
+export function nameWord(phase: PartPhase, expected: number, { wordless, holds, shouldHold }: Kept, looks: { readonly n: number; readonly p95Ms: number | null; readonly unanswered: number }, machinePercent: number): Word {
+  return wordOf([...(!(machinePercent <= fullLimits.machine) ? [`the machine was ${String(machinePercent)} % full`] : []), ...(phase.entries < fullLimits.entries * expected ? [`only ${String(phase.entries)} of ${String(expected)} entries`] : []), ...(looks.n + looks.unanswered < fullLimits.entries * expected ? [`only ${String(looks.n + looks.unanswered)} looks`] : [])], [
+    ...over(phase.longestMs, 5_000, "ms without a completed Task"), ...over(phase.lostTasks, 0, "lost Tasks"), ...over(phase.wordP95Ms, 2_000, "ms for 95 % of the words"), ...over(phase.wordMaxMs, 5_000, "ms for one word"),
+    ...over(looks.p95Ms, 1_000, "ms for 95 % of the looks"), ...over(looks.unanswered, 0, "looks without an answer in 5 s"), ...over(phase.mostEvents, 700, "Events of a Run"), ...over(wordless, 0, "entries without a word"), ...(holds !== shouldHold ? [`it holds ${String(holds)} entries instead of ${String(shouldHold)}`] : [])]);
+}
 export interface Told { readonly n: number; readonly p95Ms: number | null; readonly lost: number; readonly foundNobody: number; readonly finishedAMinute: number }
 /** The Messages of the ordinary instances whose commands and parts the full Worker serves. */
 export const messagesWord = (told: Told, perMinute: number, minutes: number, filled: Filled): Word =>
