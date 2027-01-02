@@ -5,7 +5,7 @@ import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime
 
 import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
 import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js";
-import { sentMessagesDueSql } from "./postgresql-sent-message-repository.js";
+import { sentMessagesDueSql } from "./postgresql-sent-command-repository.js";
 import { historyBacklogSql } from "./postgresql-instance-history-state.js";
 import { countingWishSql, readingWishesTable } from "./postgresql-reading-wishes.js";
 import { uncountedInstancesSql } from "./postgresql-step-statistics.js";
