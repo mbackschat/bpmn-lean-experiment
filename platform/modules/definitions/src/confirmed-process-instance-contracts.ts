@@ -13,7 +13,7 @@ export const ConfirmedProcessInstanceState = {
   IntegrityFailure: "integrityFailure",
   /** The engine holds another start at the address. The row is no record of that instance, and a start proven to be it takes the row's place. */
   AddressTaken: "addressTaken",
-  /** The instance was confirmed and has ended, and its data is deleted or will be. The row stays as a note for good, so that its identity begins no second instance. */
+  /** The instance was confirmed and has ended, and its data is deleted or will be. The row stays as a note for 400 days at least, so that its identity begins no second instance. */
   Deleted: "deleted",
 } as const;
 

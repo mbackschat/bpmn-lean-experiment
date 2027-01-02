@@ -336,12 +336,13 @@ FROM work_audit_outbox WHERE instr(event_json, '"the ID of the instance"') > 0 O
 
 - **The first gives one action several rows,** one for each of its events, all with the same `action` and the same `state`. The state is what became of the action: only `committed` was certainly carried out. `cancelInstance` cancelled the whole instance, `cancelIncidentProcess` a step with an incident.
 - **The third names the person in `event_json`,** as `actorId`. Only `claimed`, `released` and `committed` were certainly carried out. An event that is so damaged that it lost the ID of the instance is missing there.
+- **None of them answers anything for an instance that was [deleted](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances),** since who acted on it is deleted too. With a shared database `SELECT state, deleted_at_epoch_ms FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = convert_to('the ID of the instance', 'UTF8')` tells it for 400 days at least: `deleted`, and when, in milliseconds since the beginning of 1970.
 - **The time** is `recordedAt` in `event_json`, unless that event is the damaged one. The second statement tells it in milliseconds since the beginning of 1970.
 - With a shared database a letter such as `ü` stands in `action` and `actor` as `\303\274`.
 
 ### The second copy of who acted
 
-With a shared database the action history holds each event a second time. The first statement is for what people did with tasks, the second for what operators did to steps and instances, but not for a release of the instance itself:
+With a shared database the action history holds each event a second time, until its instance is deleted, which removes both. The first statement is for what people did with tasks, the second for what operators did to steps and instances, but not for a release of the instance itself:
 
 ```sql
 SELECT ordinal, event_json

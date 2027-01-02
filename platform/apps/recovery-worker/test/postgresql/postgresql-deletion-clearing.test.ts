@@ -68,7 +68,7 @@ if (baseUrl === undefined) {
   const decide = async () => await runtime.transaction(async (session) => await decideDeletions(session));
   const clear = async (retentionMs: number | null = dayMs) => await runtime.transaction(async (session) => await clearDeletions(session, { only: null, onPicked: () => undefined, retentionMs }));
 
-  test("an instance goes an hour after the decision, the metrics of its version go on counting it, and its start is known for good", async () => {
+  test("an instance goes an hour after the decision, the metrics of its version go on counting it, and its start is known from then on", async () => {
     await ended(2, "gone", "kept");
     await ask(`UPDATE bpmn_platform.operate_process_instances SET ended_at_epoch_ms = ${databaseNow} WHERE process_instance_id = 'kept'::bytea`);
     await keep("days", 1);

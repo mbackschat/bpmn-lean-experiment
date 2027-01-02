@@ -38,7 +38,7 @@ const rowsInOrder = (retentionMs: number | null): readonly InstanceRows[] => [re
 
 /**
  * Every table whose rows are removed with their instance. The registrations of both lists go last, as they say that the instance was deleted; of the
- * row of its start the note stays. A table that is missing here keeps what it has of an instance for good.
+ * row of its start the note stays until `removeOldNotes`. A table that is missing here keeps what it has of an instance for good.
  */
 export const clearedTables: readonly string[] = [...rowsInOrder(null).flatMap(({ tables }) => tables), "recovery_leases", "action_history_damage", ...workRegistrationTables, ...operateRegistrationTables];
 

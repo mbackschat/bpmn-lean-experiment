@@ -97,21 +97,21 @@ Some of these files rest for a day before they are tried again, so after an upda
 
 The family `operate.history-deletion` deletes nothing. It gives [a time to ended instances that have none](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), a thousand in each item, and then counts about every ten minutes how many ended instances are past their days, for the page Incidents. After the update to migration 0064 every instance that ended before it needs a time, which changes its row once. No number is shown before all have one, which took 5 minutes for a million (hosted runner with 4 processors, 2027-01-02).
 
-The family `operate.instance-deletion` [deletes ended instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). Nobody can turn that on in this release, so it has nothing to do. Its one item is a turn of up to nine seconds, and whichever Worker has the item decides and clears alone. In each second it first clears up to 50 instances that were decided on at least an hour before, and then decides on up to 50 more. After a turn that found nothing it rests for a minute.
+The family `operate.instance-deletion` [deletes ended instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). Nobody can turn that on in this release, so it has nothing to do. Its one item is a turn of up to nine seconds, and whichever Worker has the item decides and clears alone. In each second it first clears up to 50 instances that were decided on at least an hour before, and then decides on up to 50 more. After a turn that found nothing it rests for a minute. Before that it removes up to 1,000 old notes and up to 1,000 Messages that reached nobody.
 
 What to know before changing the setting or the days of a version:
 
 - **An instance of whose data nothing went yet comes back whole:** soon after the deletion is turned off, and at the end of its hour when its version keeps its instances longer by then. One that waits by then, as one that failed, comes back when it is tried again, a day later at most. At most 50 come back in a second, so after an hour in which 50 a second were decided on it takes up to an hour until all are seen again.
 - **An instance whose data began to go stays deleted,** also when the days become longer. While the deletion is off the rest of its data waits.
-- **The note of the start stays for good.** It is the one thing that stops a repeated start under the same ID from running a second time. Nothing removes it in this release. A million notes take about 0.8 GB with their index (calculated for a process with one start event and an ID of 53 characters).
+- **The note of the start stays for 400 days at least,** and [for good where a planned start named the instance](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-long-the-note-of-a-deleted-instance-stays). It is the one thing that stops a repeated start under the same ID from running a second time. Once it is gone the same ID begins a second instance, so programs that repeat starts must use a new ID by then. A million notes take about 0.8 GB with their index (calculated for a process with one start event and an ID of 53 characters).
 
 One line in the log with the `family` `operate.instance-deletion` and a `step` names an instance that could not be deleted:
 
 | Member | Says |
 |---|---|
 | `processInstanceId` | which one; `itemKeySha256` where its name cannot be read |
-| `step` | `deciding`: everybody still sees it. `clearing`: nobody sees it any more, and its data is still there or went in part |
-| `tries` | how often it failed since it was due. It is missing where the database refused to hold the instance back as well: then this Worker alone leaves it out for ten minutes |
+| `step` | `deciding`: everybody still sees it. `clearing`: nobody sees it any more, and its data is still there or went in part. `note`: everything went but the note of its start. `message`: the line is about a sent Message that reached nobody, and `itemKeySha256` is the digest of its identifier |
+| `tries` | how often it failed since it was due. It is missing where the database refused to hold the instance back as well: then this Worker alone leaves it out for ten minutes. It is always missing for a note and a Message, which are left out in the same way |
 | `error` | in `cause` the answer of the database, with its code, or the `name` `DeletionTurnOverError` where the time of a whole turn was over: then something holds up the statements about this instance, such as a lock or a damaged index |
 
 It is tried again after 10 minutes, then after twice as long each time, and at least once a day, with a line each time. All others go on. Where a whole turn fails, as with a damaged table of the registrations, the log has the ordinary line of a family instead.

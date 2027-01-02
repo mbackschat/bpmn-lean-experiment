@@ -30,7 +30,7 @@ const encoder = new TextEncoder();
 /**
  * The file has the bytes of `serializeExecutionPublicationExport` and is made of one portion at a time, whatever a later kind of
  * record holds: only its batches are checked and passed on. `readPortion` answers the batches from a revision on, below the head of
- * `head`. Stored batches and gaps are never changed or removed, so what is read later belongs to the same history.
+ * `head`. Stored batches and gaps are never changed, and removed an hour after their instance was deleted at the earliest, so what is read later belongs to the same history.
  *
  * The first portion is read here, so that damage in it is answered as any other. Damage that a later one holds ends the stream with
  * an error although `byteLength` is told already, and the end of the file is written only once every batch of the head was passed
