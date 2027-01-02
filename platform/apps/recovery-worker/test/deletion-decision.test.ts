@@ -58,24 +58,26 @@ test("no row that a start locks is written for instances that are all held back"
 });
 
 test("an instance is marked in all three records or in none, one that cannot go is held back with its reason, and the rows that every start locks come last", async () => {
-  const due = ["goes", "read", "claimed", "vanished", "unconfirmed", "released"];
+  const due = ["goes", "read", "claimed", "vanished", "unconfirmed", "released", "mixed"];
   const { session, sent, one } = answering(isOn,
     [picks, due.map((name) => ({ key: key(name), days: name === "goes" ? 90 : 0 }))],
     [/AS is_released/u, due.filter((name) => name !== "vanished").map((name) => ({ key: key(name), is_released: name === "released", obstacle: name === "read" ? "historyBeingRead" : null }))],
-    [/FROM bpmn_platform\.work_processes WHERE/u, ["goes", "claimed", "unconfirmed", "released"].map((name) => ({ key: key(name) }))],
-    [/work_completions AS completion/u, ["goes", "claimed", "unconfirmed", "released"].map((name) => ({ key: key(name), obstacle: name === "claimed" ? "actionUndecided" : null }))],
+    [/FROM bpmn_platform\.work_processes WHERE/u, ["goes", "claimed", "unconfirmed", "released", "mixed"].map((name) => ({ key: key(name) }))],
+    [/work_completions AS completion/u, ["goes", "claimed", "unconfirmed", "released", "mixed"].map((name) => ({ key: key(name), obstacle: name === "claimed" ? "actionUndecided" : null }))],
+    [/copy\.hosting_process_instance_id <> given/u, [{ key: key("mixed") }]],
     [/RETURNING encode\(start/u, ["goes", "released"].map((name) => ({ key: key(name) }))]);
-  assert.deepEqual(await decideDeletions(session), { deleted: 2, heldBack: 4 });
+  assert.deepEqual(await decideDeletions(session), { deleted: 2, heldBack: 5 });
   assert.equal(one(picks)[0], 30);
-  assert.deepEqual(one(/work_completions AS completion/u).map(names), [["goes", "claimed", "unconfirmed", "released"], ["released"]]);
+  assert.deepEqual(one(/work_completions AS completion/u).map(names), [["goes", "claimed", "unconfirmed", "released", "mixed"], ["released"]]);
+  assert.deepEqual(names(one(/copy\.hosting_process_instance_id <> given/u)[0]), ["goes", "unconfirmed", "released", "mixed"]);
   const [noted, days] = one(/RETURNING encode\(start/u);
   assert.deepEqual([names(noted), days], [["goes", "unconfirmed", "released"], [90, 0, 0]]);
   for (const table of ["operate_process_instances", "work_processes"]) assert.deepEqual(one(new RegExp(`UPDATE bpmn_platform\\.${table} SET observation = 'deleted'`, "u")).map(names), [["goes", "released"]]);
   const [held, reasons] = one(/INSERT INTO bpmn_platform\.operate_history_deletion_held_back/u);
   assert.deepEqual(Object.fromEntries(names(held).map((name, index) => [name, (reasons as readonly string[])[index]])), {
-    read: "historyBeingRead", vanished: "stateUncertain", claimed: "actionUndecided", unconfirmed: "stateUncertain",
+    read: "historyBeingRead", vanished: "stateUncertain", claimed: "actionUndecided", unconfirmed: "stateUncertain", mixed: "entriesDisagree",
   });
   assert.deepEqual(sent.slice(-2).map(({ text, values }) => [/UPDATE bpmn_platform\.(\w+) SET settled_losses/u.exec(text)?.[1], values]), [["operate_incident_snapshot_control", [2]], ["work_snapshot_control", [2]]]);
   assert.ok(sent.every(({ text }, index) => index >= sent.length - 2 || !text.includes("snapshot_control")));
-  assert.equal(sent.length, 14, "whatever the number of instances");
+  assert.equal(sent.length, 15, "whatever the number of instances");
 });
