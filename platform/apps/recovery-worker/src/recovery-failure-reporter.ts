@@ -39,7 +39,7 @@ export function createRecoveryFailureReporter(options: FailureReporterOptions = 
       return;
     }
     if (family !== "engine" && error instanceof InstanceDeletionFailedError) {
-      writeFailureLine({ event, family, step: error.step, ...error.tries === null ? {} : { tries: error.tries }, ...error.step === LeftoverStep.Message ? digestOf(Buffer.from(error.key, "hex")) : instanceOf(error.key) }, new DiagnosedFailure(FailureDiagnosis.InstanceDeletionFails, { cause: error.cause }), writeLine);
+      writeFailureLine({ event, family, step: error.step, ...error.tries === null ? {} : { tries: error.tries }, ...error.step === LeftoverStep.Message || error.step === LeftoverStep.Signal ? digestOf(Buffer.from(error.key, "hex")) : instanceOf(error.key) }, new DiagnosedFailure(FailureDiagnosis.InstanceDeletionFails, { cause: error.cause }), writeLine);
       return;
     }
     if (family === "engine" || !(error instanceof RecoveryItemGivenUpError)) {

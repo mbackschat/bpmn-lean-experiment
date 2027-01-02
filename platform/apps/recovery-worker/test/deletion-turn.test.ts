@@ -15,12 +15,12 @@ const keyOf = (name: string): string => Buffer.from(name).toString("hex");
 const keys = (count: number, prefix = "i"): string[] => Array.from({ length: count }, (_, index) => keyOf(`${prefix}-${String(index)}`));
 
 /**
- * Two stores of instances, those to clear and those to decide on, and two of what is left of older ones, their notes and the Messages that reached nobody, over a clock that only the statements and the pauses move. A transaction that
+ * Two stores of instances, those to clear and those to decide on, and three of what goes by its own age, the notes of older ones, the Messages that reached nobody and the Signals, over a clock that only the statements and the pauses move. A transaction that
  * has an instance of `failing` fails, as `tookMs` says how long each takes, and one that sets an instance of `stuck` aside does too. The entries of those
  * of `disagreeing` are told with each decision. Nothing more is written once the attempt is over.
  */
-function platform({ toClear = [], toDecide = [], notes = [], messages = [], tookMs = () => 10, failing = new Set(), stuck = new Set(), disagreeing = [] }: Readonly<{
-  toClear?: string[]; toDecide?: string[]; notes?: string[]; messages?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>; stuck?: Set<string>; disagreeing?: readonly string[];
+function platform({ toClear = [], toDecide = [], notes = [], messages = [], signals = [], tookMs = () => 10, failing = new Set(), stuck = new Set(), disagreeing = [] }: Readonly<{
+  toClear?: string[]; toDecide?: string[]; notes?: string[]; messages?: string[]; signals?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>; stuck?: Set<string>; disagreeing?: readonly string[];
 }> = {}) {
   const began = 1_000_000;
   let nowMs = began;
@@ -80,7 +80,7 @@ function platform({ toClear = [], toDecide = [], notes = [], messages = [], took
     if (picked.length > 0) pending.push(() => { removed.push([what, picked.length, at]); const gone = new Set(picked); list.splice(0, list.length, ...list.filter((key) => !gone.has(key))); });
     return { isFull: picked.length === 1_000 };
   };
-  Object.assign(steps, { removeNotes: removes("notes", notes), removeMessages: removes("messages", messages) });
+  Object.assign(steps, { removeNotes: removes("notes", notes), removeMessages: removes("messages", messages), removeSignals: removes("signals", signals) });
   const engine = { asked: 0 };
   const deletion = new InstanceDeletion({
     steps, now: () => nowMs, pause: async (ms) => { nowMs += ms; }, reportFailure: (error) => { reported.push(error as InstanceDeletionFailedError); },
@@ -95,7 +95,7 @@ function platform({ toClear = [], toDecide = [], notes = [], messages = [], took
     return LeaseMutationResult.Applied;
   };
   return {
-    log, removed, reported, rests, engine, toClear, toDecide, notes, messages, failing, controller,
+    log, removed, reported, rests, engine, toClear, toDecide, notes, messages, signals, failing, controller,
     loseLease: () => { isOwned = false; },
     /** One turn of ten seconds, which begins `laterMs` after the one before, and not before the rest that it left is over, unless it `isEarly`. */
     turn: async (laterMs = 0, isEarly = false) => {
@@ -139,7 +139,7 @@ test("a Worker that gets the turn while the pause of the one before lasts does n
 
 test("nothing found is not looked for again for a minute, and nothing is decided while the clearing is behind", async () => {
   const idle = platform();
-  assert.equal((await idle.turn()).tookMs, 60, "both questions, as long a pause, and a short one before the Messages");
+  assert.equal((await idle.turn()).tookMs, 80, "both questions, as long a pause, and a short one before the Messages and before the Signals");
   assert.deepEqual([idle.rests, idle.log.map(([what]) => what)], [[60_000], ["clears", "decides"]]);
   const behind = platform({ toClear: keys(1_100), toDecide: keys(10, "d") });
   await behind.turn();
@@ -221,13 +221,13 @@ for (const [step, list] of [["clears", "toClear"], ["decides", "toDecide"]] as c
   });
 }
 
-test("old notes and Messages that reached nobody go once nothing is left to clear or decide on, a thousand in a transaction, and each has its pause", async () => {
-  const p = platform({ toClear: keys(60), notes: keys(2_500, "n"), messages: keys(300, "m"), tookMs: () => 200 });
+test("old notes, Messages that reached nobody and old Signals go once nothing is left to clear or decide on, a thousand in a transaction, and each has its pause", async () => {
+  const p = platform({ toClear: keys(60), notes: keys(2_500, "n"), messages: keys(300, "m"), signals: keys(200, "s"), tookMs: () => 200 });
   await p.turn();
-  assert.deepEqual(p.removed.map(([what, count]) => [what, count]), [["notes", 1_000], ["messages", 300]]);
-  const [[, , notesAt], [, , messagesAt]] = p.removed as [[string, number, number], [string, number, number]];
+  assert.deepEqual(p.removed.map(([what, count]) => [what, count]), [["notes", 1_000], ["messages", 300], ["signals", 200]]);
+  const [notesAt, messagesAt, signalsAt] = p.removed.map(([, , at]) => at) as [number, number, number];
   const last = p.log.at(-1)![1];
-  assert.ok(notesAt >= last + 2 * 200 && messagesAt >= notesAt + 2 * 200, JSON.stringify([last, p.removed]));
+  assert.ok(notesAt >= last + 2 * 200 && messagesAt >= notesAt + 2 * 200 && signalsAt >= messagesAt + 2 * 200, JSON.stringify([last, p.removed]));
   assert.ok(p.rests.at(-1)! <= 1_000, "more notes may be there at once");
   await p.turn();
   await p.turn();
@@ -243,7 +243,7 @@ test("while there is more to clear than fits into a turn no note goes, and one t
   assert.deepEqual([p.toClear, p.notes], [[], []]);
 });
 
-for (const [list, step] of [["notes", "note"], ["messages", "message"]] as const) {
+for (const [list, step] of [["notes", "note"], ["messages", "message"], ["signals", "signal"]] as const) {
   test(`one of a thousand ${list} that cannot be removed is left out for ten minutes and named, and the other 999 go in the same turn`, async () => {
     const all = keys(1_000, "n");
     const stuck = all[437]!;
@@ -320,9 +320,11 @@ test("the log names the instance, the step and how often it failed, and quotes n
   assert.match(JSON.stringify(disagrees.error), /action history/u);
   report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf("order-4"), "deciding", null, new Error("refused")));
   const leftOut = JSON.parse(lines.pop()!);
-  report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf("payment-4711"), "message", null, new Error("refused")));
-  const message = JSON.parse(lines.pop()!);
-  assert.deepEqual([message.step, message.processInstanceId, /^[0-9a-f]{64}$/u.test(message.itemKeySha256)], ["message", undefined, true], "its identifier is what a sender chose");
+  for (const step of ["message", "signal"] as const) {
+    report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf("payment-4711"), step, null, new Error("refused")));
+    const sent = JSON.parse(lines.pop()!);
+    assert.deepEqual([sent.step, sent.processInstanceId, /^[0-9a-f]{64}$/u.test(sent.itemKeySha256)], [step, undefined, true], "its identifier is what a sender chose");
+  }
   assert.deepEqual([leftOut.processInstanceId, "tries" in leftOut], ["order-4", false]);
   const told = lines.map((line) => JSON.parse(line));
   assert.deepEqual(told.map(({ family, step, tries, processInstanceId, error }) => [family, step, tries, processInstanceId, error.cause.code]), [

@@ -11,7 +11,7 @@ import type { RecoveryHandlerContext, RecoveryHandlerOutcome } from "@bpmn-lean/
 
 import { clearDeletions } from "./deletion-clearing.js";
 import { decidedAtOnce, decideDeletions } from "./deletion-decision.js";
-import { removeMessagesToNobody, removeOldNotes } from "./deletion-leftovers.js";
+import { removeMessagesToNobody, removeOldNotes, removeOldSignals } from "./deletion-leftovers.js";
 import type { PickOfLeftovers } from "./deletion-leftovers.js";
 
 type Session = Pick<PostgresqlSession, "query">;
@@ -21,8 +21,8 @@ type Context = Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs
 export const DeletionStep = Object.freeze({ Clearing: "clearing", Deciding: "deciding" } as const);
 export type DeletionStep = typeof DeletionStep[keyof typeof DeletionStep];
 
-/** What a transaction removes by its own age: the note of an instance that was deleted long ago, or a Message that reached nobody. */
-export const LeftoverStep = Object.freeze({ Note: "note", Message: "message" } as const);
+/** What a transaction removes by its own age: the note of an instance that was deleted long ago, a Message that reached nobody, or a Signal. */
+export const LeftoverStep = Object.freeze({ Note: "note", Message: "message", Signal: "signal" } as const);
 export type LeftoverStep = typeof LeftoverStep[keyof typeof LeftoverStep];
 
 /** One after the other at most, and after each a pause at least as long as it took, so that this never takes more than half of the time. */
@@ -44,8 +44,8 @@ const retentionKnownForMs = 600_000;
 
 /**
  * An ended instance that could not be decided on or cleared. It is held back, so that it holds up no other, and tried again later. Without `tries` the database
- * refused that as well, `cause` is why, and only this Worker leaves the instance out for a while. So it is with what is left of older ones: of a Message `key` has the
- * bytes of its identifier.
+ * refused that as well, `cause` is why, and only this Worker leaves the instance out for a while. So it is with what is left of older ones: of a Message or a Signal `key`
+ * has the bytes of its identifier.
  */
 export class InstanceDeletionFailedError extends Error {
   constructor(readonly key: string, readonly step: DeletionStep | LeftoverStep, readonly tries: number | null, cause: unknown) {
@@ -68,7 +68,7 @@ class DeletionTurnOverError extends Error {}
 export type InstanceDeletionOptions = Readonly<{
   retention: Pick<EngineRetention, "read">;
   reportFailure: (error: unknown) => void;
-  steps?: Readonly<{ decide: typeof decideDeletions; clear: typeof clearDeletions; removeNotes: typeof removeOldNotes; removeMessages: typeof removeMessagesToNobody }>;
+  steps?: Readonly<{ decide: typeof decideDeletions; clear: typeof clearDeletions; removeNotes: typeof removeOldNotes; removeMessages: typeof removeMessagesToNobody; removeSignals: typeof removeOldSignals }>;
   now?: () => number;
   pause?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 }>;
@@ -81,7 +81,7 @@ type Beat = Readonly<{ hasMore: boolean; everyMs: number }>;
  * in a second. A transaction that fails is taken back for all its instances, so they are then tried one by one, and one that fails alone is held
  * back. Which are still to be tried alone is kept from one turn to the next, so a turn that is over after the first failure loses nothing.
  *
- * Once nothing is left to clear or decide on, old notes and Messages that reached nobody go. They never make a turn fail, or they would hold up the instances.
+ * Once nothing is left to clear or decide on, old notes, Messages that reached nobody and old Signals go. They never make a turn fail, or they would hold up the instances.
  */
 export class InstanceDeletion {
   readonly #suspects: Record<DeletionStep, string[]> = { clearing: [], deciding: [] };
@@ -89,15 +89,15 @@ export class InstanceDeletion {
   #failed: Readonly<{ key: string; error: unknown }> | null = null;
   /** Those that could not be set aside either, with the time until which they are left out. */
   readonly #leftOut = new Map<string, number>();
-  readonly #leftoversLeftOut: Readonly<Record<LeftoverStep, Map<string, number>>> = { note: new Map(), message: new Map() };
+  readonly #leftoversLeftOut: Readonly<Record<LeftoverStep, Map<string, number>>> = { note: new Map(), message: new Map(), signal: new Map() };
   /** The parts of what failed together that are still to be tried. */
-  readonly #parts: Record<LeftoverStep, (readonly string[])[]> = { note: [], message: [] };
+  readonly #parts: Record<LeftoverStep, (readonly string[])[]> = { note: [], message: [], signal: [] };
   readonly #options: Required<InstanceDeletionOptions>;
   #retention: Readonly<{ ms: number | null; askedAtMs: number }> | null = null;
 
   constructor(options: InstanceDeletionOptions) {
     this.#options = {
-      steps: { decide: decideDeletions, clear: clearDeletions, removeNotes: removeOldNotes, removeMessages: removeMessagesToNobody }, now: Date.now, pause: async (ms, signal) => await pauseFor(ms, undefined, { signal }), ...options,
+      steps: { decide: decideDeletions, clear: clearDeletions, removeNotes: removeOldNotes, removeMessages: removeMessagesToNobody, removeSignals: removeOldSignals }, now: Date.now, pause: async (ms, signal) => await pauseFor(ms, undefined, { signal }), ...options,
     };
   }
 
@@ -153,11 +153,11 @@ export class InstanceDeletion {
     return { hasMore: cleared.hasMore || decided === null || decided.deleted + decided.heldBack >= decidedAtOnce, everyMs };
   }
 
-  /** Removes old notes and Messages that reached nobody, and answers how long to rest. `restMs` is the pause that the last transaction still has to have. */
+  /** Removes old notes, Messages that reached nobody and old Signals, and answers how long to rest. `restMs` is the pause that the last transaction still has to have. */
   async #leftovers(context: Context, endsAtMs: number, retentionMs: number | null, restMs: number): Promise<number> {
-    const { now, pause, steps: { removeNotes, removeMessages } } = this.#options;
+    const { now, pause, steps: { removeNotes, removeMessages, removeSignals } } = this.#options;
     let hasMore = false;
-    for (const [step, remove] of [[LeftoverStep.Note, removeNotes], [LeftoverStep.Message, removeMessages]] as const) {
+    for (const [step, remove] of [[LeftoverStep.Note, removeNotes], [LeftoverStep.Message, removeMessages], [LeftoverStep.Signal, removeSignals]] as const) {
       const parts = this.#parts[step];
       const leftOut = this.#leftoversLeftOut[step];
       do {

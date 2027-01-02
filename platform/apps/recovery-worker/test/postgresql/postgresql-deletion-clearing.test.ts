@@ -18,7 +18,7 @@ import type { Explained, PlanNode } from "../support/statement-plans.ts";
 
 const { clearDeletions, clearedTables } = await import(new URL("../../dist/deletion-clearing.js", import.meta.url).href) as typeof import("../../src/deletion-clearing.ts");
 const { decideDeletions } = await import(new URL("../../dist/deletion-decision.js", import.meta.url).href) as typeof import("../../src/deletion-decision.ts");
-const { removeMessagesToNobody, removeOldNotes } = await import(new URL("../../dist/deletion-leftovers.js", import.meta.url).href) as typeof import("../../src/deletion-leftovers.ts");
+const { removeMessagesToNobody, removeOldNotes, removeOldSignals } = await import(new URL("../../dist/deletion-leftovers.js", import.meta.url).href) as typeof import("../../src/deletion-leftovers.ts");
 const { InstanceDeletion } = await import(new URL("../../dist/deletion-turn.js", import.meta.url).href) as typeof import("../../src/deletion-turn.ts");
 
 type Options = ConstructorParameters<typeof InstanceDeletion>[0];
@@ -28,7 +28,7 @@ type Failed = Readonly<{ key: string; step: string; tries: number | null; cause:
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const hourMs = 3_600_000;
 const [stays, gone] = ["closed closed confirmed", "deleted deleted deleted"];
-const ownSteps = { decide: decideDeletions, clear: clearDeletions, removeNotes: removeOldNotes, removeMessages: removeMessagesToNobody };
+const ownSteps = { decide: decideDeletions, clear: clearDeletions, removeNotes: removeOldNotes, removeMessages: removeMessagesToNobody, removeSignals: removeOldSignals };
 const none = { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
 
 if (baseUrl === undefined) {
@@ -273,7 +273,7 @@ if (baseUrl === undefined) {
     const before = await rest();
     let steps = 0;
     const count = async (): Promise<never> => { steps += 1; throw new Error("nobody is to delete anything now"); };
-    const second = worker({ steps: { decide: count, clear: count, removeNotes: count, removeMessages: count } }, listed);
+    const second = worker({ steps: { decide: count, clear: count, removeNotes: count, removeMessages: count, removeSignals: count } }, listed);
     assert.deepEqual(await second.turn(), { ...none, claimed: 1, completed: 1 });
     assert.deepEqual([steps, await rest(), second.failures], [0, before, []]);
   });

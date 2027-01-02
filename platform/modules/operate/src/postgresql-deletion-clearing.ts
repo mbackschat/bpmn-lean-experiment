@@ -4,9 +4,12 @@ import type { InstanceRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { deletionInForceSql, heldBackDueSql, keyBytes } from "./postgresql-deletion-decision.js";
 import { dayMs, nowSql } from "./postgresql-history-deletion.js";
+import type { StoredKind } from "./sent-command-storage.js";
 import { forgottenAnswerLaterMs } from "./sent-commands.js";
+import type { FinalSendResult, SentReceivers } from "./sent-commands.js";
 
 type Session = Pick<PostgresqlSession, "query">;
+type SentKind = StoredKind<SentReceivers, FinalSendResult>["kind"];
 
 const processes = "bpmn_platform.operate_process_instances";
 const restTable = "bpmn_platform.operate_history_deletion_rest";
@@ -58,33 +61,35 @@ export function sentMessageRows(retentionMs: number | null): InstanceRows {
 export const isRegisteredSql = (named: string): string => `COALESCE((SELECT true FROM ${processes} AS registered WHERE registered.process_instance_id = ${named} LIMIT 1), false)`;
 
 /**
- * Picks and locks Messages whose answers name no instance and are older than `days`, those answered first at the front. None goes before Temporal has forgotten its answer, or
- * the same Message could be sent once more. Most of them reached nobody. Of a few the engine did not tell in time which instance hosts the one that it reached. The keys
- * are their identifiers.
+ * Picks and locks the Messages or the Signals whose answers name no instance and are older than `days`, those answered first at the front, up to `limit` of them and `bytes` of
+ * what is stored outside their rows, and always one. None goes before Temporal has forgotten its answer, or the same one could be sent once more. Most such Messages reached
+ * nobody. Of a few the engine did not tell in time which instance hosts the one that it reached. A Signal goes to many, so no instance takes it along. The keys are their identifiers.
  */
-export async function pickOldMessages(
-  session: Session, { days, retentionMs, limit, only, except }: Readonly<{ days: number; retentionMs: number; limit: number; only: readonly string[] | null; except: readonly string[] }>,
-): Promise<readonly string[]> {
+export async function pickOldCommands(
+  session: Session, { kind, days, retentionMs, limit, bytes, only, except }: Readonly<{ kind: SentKind; days: number; retentionMs: number; limit: number; bytes: number; only: readonly string[] | null; except: readonly string[] }>,
+): Promise<Readonly<{ keys: readonly string[]; isFull: boolean }>> {
   const { rows } = await session.query({
     text: `
-      SELECT encode(sent.command_id, 'hex') AS key FROM ${sentCommands} AS sent
-      WHERE sent.kind = 'message' AND sent.named_process_instance_id IS NULL AND sent.answered_at_epoch_ms <= ${nowSql} - $1::bigint
+      SELECT encode(sent.command_id, 'hex') AS key, COALESCE(pg_column_size(sent.result_json), 0) + pg_column_size(sent.value_names_json) AS size FROM ${sentCommands} AS sent
+      WHERE sent.kind = '${kind}' AND sent.named_process_instance_id IS NULL AND sent.answered_at_epoch_ms <= ${nowSql} - $1::bigint
         AND sent.command_id <> ALL($3::bytea[]) ${only === null ? "" : "AND sent.command_id = ANY($4::bytea[])"}
       ORDER BY sent.answered_at_epoch_ms LIMIT $2 FOR UPDATE SKIP LOCKED
     `,
     values: [Math.max(days * dayMs, retentionMs + forgottenAnswerLaterMs), limit, keyBytes(except), ...only === null ? [] : [keyBytes(only)]],
   });
-  return rows.map(({ key }) => key as string);
+  let total = 0;
+  const beyond = rows.findIndex(({ size }, index) => (total += Number(size)) > bytes && index > 0);
+  return { keys: (beyond === -1 ? rows : rows.slice(0, beyond)).map(({ key }) => key as string), isFull: beyond !== -1 || rows.length === limit };
 }
 
-/** Removes Messages by their identifiers. With the limit each is looked up by its key also where PostgreSQL takes the table for small. */
-export async function removeMessages(session: Session, keys: readonly string[]): Promise<void> {
+/** Removes Messages or Signals by their identifiers. With the limit each is looked up by its key also where PostgreSQL takes the table for small. */
+export async function removeCommands(session: Session, kind: SentKind, keys: readonly string[]): Promise<void> {
   await session.query({
     text: `
       DELETE FROM ${sentCommands} WHERE ctid = ANY(ARRAY(
-        SELECT message.place FROM unnest($1::bytea[]) AS given (command_id) CROSS JOIN LATERAL (
-          SELECT sent.ctid AS place FROM ${sentCommands} AS sent WHERE sent.kind = 'message' AND sent.command_id = given.command_id LIMIT 1
-        ) AS message
+        SELECT command.place FROM unnest($1::bytea[]) AS given (command_id) CROSS JOIN LATERAL (
+          SELECT sent.ctid AS place FROM ${sentCommands} AS sent WHERE sent.kind = '${kind}' AND sent.command_id = given.command_id LIMIT 1
+        ) AS command
       ))
     `,
     values: [keyBytes(keys)],
