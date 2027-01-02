@@ -7,8 +7,9 @@ import { test } from "node:test";
 
 import { Connection } from "@temporalio/client";
 
-const { Transmissions, gaveNoAnswer, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
+const { Transmissions, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
+const { gaveNoAnswer } = await import(new URL("../dist/no-answer.js", import.meta.url).href) as typeof import("../src/no-answer.ts");
 
 const { sendingBefore, sendingOnce } = await import(new URL("../dist/send-limit.js", import.meta.url).href) as typeof import("../src/send-limit.ts");
 
@@ -34,17 +35,19 @@ test("what Temporal did not answer for now is told from a fault of the program a
   const failing = async (work: () => Promise<unknown>): Promise<unknown> => await work().then(() => assert.fail("it was answered"), (error: unknown) => error);
   const asked = () => connection.withDeadline(Date.now() + 300, () => connection.workflowService.getSystemInfo({}));
   const wrapped = (error: unknown): Error => new Error("wrapped", { cause: error });
-  const status = (code: number): Error => Object.assign(new Error("status"), { code, details: "", metadata: {} });
+  const status = (code: number, details = ""): Error => Object.assign(new Error("status"), { code, details, metadata: {} });
   try {
     const away = await failing(asked);
     const over = await failing(() => sendingBefore(Date.now() - 1, asked));
-    const unanswered = [away, over, ...[1, 4, 8, 14].map(status)];
-    assert.deepEqual([...unanswered, ...unanswered.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 12 }, () => true));
+    // Beside those that end by themselves, all that the SDK sends again, and what the state of a Workflow or of the Namespace forbids for now.
+    const passing = [1, 2, 4, 8, 9, 10, 11, 14, 15].map((code) => status(code));
+    const unanswered = [away, over, ...passing, status(13, "Received RST_STREAM with code 2")];
+    assert.deepEqual([...unanswered, ...unanswered.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 24 }, () => true));
   } finally {
     await connection.close();
   }
-  const others = [new TypeError("a fault"), new Error("refused"), ...[2, 3, 5, 7, 9, 12, 13, 16].map(status), "thrown", null];
-  assert.deepEqual([...others, ...others.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 24 }, () => false));
+  const others = [new TypeError("a fault"), new Error("refused"), ...[3, 5, 7, 12, 13, 16].map((code) => status(code)), "thrown", null];
+  assert.deepEqual([...others, ...others.map(wrapped)].map(gaveNoAnswer), Array.from({ length: 20 }, () => false));
 });
 
 /** A length-delimited field of a protobuf message. */
