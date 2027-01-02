@@ -1,12 +1,12 @@
 name: Verify
 # A branch that is never merged: why the pages of open tasks lose their bars at 450,000 open, and whether other statements cure it. .github/list-pages.md has the parts and the bars, written before the first run.
-# small tries every part once, and beside it the suites, the tests and the types run. Only if small is whole the large parts begin. Read the lines that begin with READING and BAR; a job never turns red.
+# small tries every part once, and beside it the suites, the tests and the types run. A large job begins unless the small one found its own parts worthless. Read the lines that begin with READING and BAR; a job never turns red.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-list-pages-7-${{ github.ref }}
+  group: measure-list-pages-9-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   small:
@@ -14,7 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
-      whole: ${{ steps.measure.outputs.whole }}
+      people: ${{ steps.begin.outputs.people }}
+      backup: ${{ steps.begin.outputs.backup }}
+      others: ${{ steps.begin.outputs.others }}
+      outage: ${{ steps.begin.outputs.outage }}
     env:
       CI: "true"
       BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
@@ -88,9 +91,17 @@ jobs:
           export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 1620 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts try 18000 20000 1560 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING try 18000 20000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
           exit "$status"
 
+      # Whatever the measuring ended with, each large job asks for its own parts alone.
+      - name: Say which large jobs begin
+        id: begin
+        if: always()
+        continue-on-error: true
+        run: |
+          for job in people backup others outage; do
+            if grep -qaE "^READING .*: the large job $job may begin$" "$RUNNER_TEMP/out.log"; then echo "$job=true" >> "$GITHUB_OUTPUT"; fi
+          done
       - name: Read the results
         if: always()
         continue-on-error: true
@@ -197,6 +208,10 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      # One of the tests reads the workflow of the product, in whose place this one stands.
+      - name: Put the product's own workflow back for the tests
+        run: cp .github/verify-of-the-product.txt .github/workflows/verify.yml
+
       - name: Platform tests without a database
         continue-on-error: true
         env:
@@ -264,7 +279,7 @@ jobs:
   people:
     name: people 450000
     needs: small
-    if: needs.small.outputs.whole == 'true'
+    if: needs.small.outputs.people == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -340,7 +355,6 @@ jobs:
           export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 2520 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts people 450000 1000000 2460 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING people 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
           exit "$status"
 
       - name: Read the results
@@ -353,7 +367,7 @@ jobs:
   backup:
     name: backup 450000
     needs: small
-    if: needs.small.outputs.whole == 'true'
+    if: needs.small.outputs.backup == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -429,7 +443,6 @@ jobs:
           export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 3960 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts backup 450000 1000000 3900 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING backup 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
           exit "$status"
 
       - name: Read the results
@@ -442,7 +455,7 @@ jobs:
   others:
     name: others 450000
     needs: small
-    if: needs.small.outputs.whole == 'true'
+    if: needs.small.outputs.others == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -518,7 +531,6 @@ jobs:
           export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 2280 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts others 450000 1000000 2220 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING others 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
           exit "$status"
 
       - name: Read the results
@@ -531,7 +543,7 @@ jobs:
   outage:
     name: outage 450000
     needs: small
-    if: needs.small.outputs.whole == 'true'
+    if: needs.small.outputs.outage == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -607,7 +619,6 @@ jobs:
           export BPMN_TEST_POSTGRES_URL="$(cat "$RUNNER_TEMP/database-url")"
           timeout 2280 node platform/apps/recovery-worker/test/postgresql/list-pages.measure.ts outage 450000 1000000 2220 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
           echo "READING outage 450000 1000000: exit $status (0: all parts measured, 1: see what stands above, 124: cut off)" | tee -a "$RUNNER_TEMP/out.log"
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
           exit "$status"
 
       - name: Read the results

@@ -1,6 +1,6 @@
 /**
  * Whether the pages of open tasks keep their bars at 450,000 open (`.github/list-pages.md` has the question, the parts and the bars).
- * usage: node list-pages.measure.ts try|people|backup|others|outage <open> <ended> <seconds that the whole may take>. A result begins with READING, a verdict with BAR.
+ * usage: node list-pages.measure.ts try|people|backup|others|outage|actions <open> <ended> <seconds that the whole may take>. A result begins with READING, a verdict with BAR.
  */
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
@@ -31,7 +31,7 @@ import type { Reason, WorkerMessage, WorkerReport, WorkerTask } from "./list-pag
 
 const [kind, openText, endedText, secondsText] = process.argv.slice(2);
 const [open, ended] = [Number(openText), Number(endedText)];
-assert.ok(["try", "people", "backup", "others", "outage"].includes(kind!) && open >= 9_000 && open % templates === 0 && ended >= 1_000);
+assert.ok(["try", "people", "backup", "others", "outage", "actions"].includes(kind!) && open >= 9_000 && open % templates === 0 && ended >= 1_000);
 const isTry = kind === "try";
 const endsAt = Date.now() + Number(secondsText) * 1_000;
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL!;
@@ -69,14 +69,20 @@ let isLoading = false;
 /** Whether the programs of this part keep the plans of their statements. */
 let keepsPlans = false;
 const cutOff: string[] = [];
-/** What is wrong with the arrangement: another number of something than there has to be, or a program that fails. Any of it keeps the small trial from letting the large ones begin. */
-const unexpected: string[] = [];
+/** What makes the numbers of a part worthless: a step of it that did not run at all, books that do not agree, or a program that ended by itself. Only that keeps the large job with the same part from beginning. */
+const worthless: Readonly<{ part: string; what: string }>[] = [];
+/** What came out otherwise than hoped, as a claim that took too long. It is an answer and holds nothing back. */
+const results: string[] = [];
+let partNow = "the fill";
+const unexpected = { push: (...all: readonly string[]): void => { for (const what of all) worthless.push({ part: partNow, what }); } };
 /** Parts in which less was done than was meant, which depends on how much the computer can do. Their times say nothing about the bars, and the large parts begin all the same. */
 const short: string[] = [];
 /** How many such there were before this part. */
 let shortBefore = 0;
 /** One part under its own limit of time. What it has told stands, and the next one goes on. */
 async function part<Result>(name: string, limitMs: number, run: () => Promise<Result>): Promise<Result | undefined> {
+  // A program that ends in the pause before a part is missing in the part.
+  partNow = name.replace("what came before ", "");
   const limit = Math.min(limitMs, endsAt - Date.now() - 15_000);
   if (limit < 20_000) {
     cutOff.push(name);
@@ -129,7 +135,7 @@ async function countStatements(): Promise<void> {
   try {
     await statistics.query({ text: "SELECT pg_stat_statements_reset()" });
   } catch (error: unknown) {
-    unexpected.push(`THE STATEMENTS ARE NOT COUNTED: ${String(error).slice(0, 300)}`);
+    results.push(`THE STATEMENTS ARE NOT COUNTED: ${String(error).slice(0, 300)}`);
   }
 }
 /** Which statements took the time of each program, the dearest first: how long PostgreSQL carried them out, with what it waited for a processor, and how long it planned them. */
@@ -291,9 +297,9 @@ async function serve(task: Omit<ServerTask, "connectionString" | "maxAgeMs">, on
     server.on("message", (message: ServerReport) => { if (Array.isArray(message.looks)) resolve(message); else onLook(message.today); });
     server.once("exit", (code, signal) => { reject(new Error(`a server ended with ${String(code ?? signal)} before it told everything`)); });
   });
-  if (task.mayFail !== true) for (const failure of report.failures) unexpected.push(`${task.how}: ${failure}`);
+  if (task.mayFail !== true) for (const failure of report.failures) results.push(`${task.how}: ${failure}`);
   // That records are lost is told once by each list, as it should be.
-  for (const failure of report.reported) if (!failure.includes("Records of Process instances are gone")) unexpected.push(`${task.how}, reported: ${failure}`);
+  for (const failure of report.reported) if (!failure.includes("Records of Process instances are gone")) results.push(`${task.how}, reported: ${failure}`);
   return report;
 }
 
@@ -311,6 +317,13 @@ async function keepLook(): Promise<void> {
   });
 }
 const keysOf = (ids: readonly string[]) => ids.map((id) => Buffer.from(id));
+/** What writes the marks of the engine's list comes one after the other, as the engine has one list: else a page of the whole look could write back a mark that a step has replaced meanwhile. */
+let writing: Promise<unknown> = Promise.resolve();
+const inTurn = <Result>(write: () => Promise<Result>): Promise<Result> => {
+  const own = writing.then(write);
+  writing = own.catch(() => undefined);
+  return own;
+};
 /** A page of the engine's list with a mark for each of these instances, in portions as the list has them. */
 async function tellMarks(listed: readonly (readonly [id: string, mark: string])[]): Promise<void> {
   for (let from = 0; from < listed.length; from += 1_000) {
@@ -320,7 +333,9 @@ async function tellMarks(listed: readonly (readonly [id: string, mark: string])[
 }
 /** Each of them makes a step, and the engine's list tells it. */
 async function tellOfSteps(ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
+  if (ids.length > 0) await inTurn(async () => { await tellNextMarks(ids); });
+}
+async function tellNextMarks(ids: readonly string[]): Promise<void> {
   const { rows } = await product.query({ text: "SELECT process_instance_id AS id, listed_mark AS mark FROM bpmn_platform.instance_readings WHERE process_instance_id = ANY ($1::bytea[])", values: [keysOf(ids)] });
   assert.equal(rows.length, ids.length);
   await tellMarks(rows.map(({ id, mark }) => [Buffer.from(id as Uint8Array).toString(), `run:${String(Number(String(mark).slice("run:".length)) + 1)}`]));
@@ -346,7 +361,7 @@ async function engineLists(): Promise<void> {
   const started = due(notShown.started, listIsLateMs);
   const { rows: read } = await product.query({ text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.instance_readings WHERE process_instance_id = ANY ($1::bytea[])", values: [keysOf(started)] });
   for (const { id } of read) notShown.started.delete(String(id));
-  await tellMarks(read.map(({ id }) => [String(id), "run:1"]));
+  await inTurn(async () => { await tellMarks(read.map(({ id }) => [String(id), "run:1"])); });
   if (now - goneAt < 5_000) return;
   goneAt = now;
   const ended = due(notShown.ended, goneIsLateMs);
@@ -354,7 +369,7 @@ async function engineLists(): Promise<void> {
     text: `SELECT convert_from(stored.process_instance_id, 'UTF8') AS id FROM bpmn_platform.instance_readings AS stored WHERE stored.process_instance_id = ANY ($1::bytea[]) AND NOT ${isOpenSql("stored.process_instance_id")}`, values: [keysOf(ended)],
   });
   const gone = closed.map(({ id }) => String(id));
-  await tellMarks(gone.map((id) => [id, "missing"]));
+  await inTurn(async () => { await tellMarks(gone.map((id) => [id, "missing"])); });
   // The statement of a whole look (`deleteEnded`), which keeps only those whose history is not stored to its end.
   const { rows: deleted } = await product.query({
     text: `DELETE FROM bpmn_platform.instance_readings AS stored WHERE stored.process_instance_id = ANY ($1::bytea[]) AND stored.history_again_at_epoch_ms IS NULL AND NOT ${isOpenSql("stored.process_instance_id")}
@@ -396,21 +411,35 @@ async function startDoer(onReport: (report: DoerReport) => void, takesHeadLast =
   const doer = fork(fileURLToPath(new URL("list-pages.doer.ts", import.meta.url)), [connectionOf("doer"), keepsPlans ? "keepsPlans" : "plansAnew", String(connections)], { env: { ...process.env, TRIAL_TAKES_HEAD_LAST: takesHeadLast ? "yes" : "no" } });
   children.add(doer);
   if (doer.pid !== undefined) purposesOfChildren.set(doer.pid, "the people who do tasks");
-  const gone = new Promise<void>((resolve) => { doer.once("exit", () => { children.delete(doer); resolve(); }); });
+  let isMeantToEnd = false;
+  const gone = new Promise<void>((resolve) => {
+    doer.once("exit", (code, signal) => {
+      children.delete(doer);
+      if (!isMeantToEnd) unexpected.push(`those who do tasks ended by themselves with ${String(code ?? signal)}`);
+      resolve();
+    });
+  });
   await new Promise<void>((resolve, reject) => {
     doer.on("message", (report: DoerReport) => { onReport(report); if (report.isReady === true) resolve(); });
     void gone.then(() => { reject(new Error("those who do tasks ended before they began")); });
   });
-  return { send: (message) => { if (doer.connected) doer.send(message); }, end: async () => { if (doer.connected) doer.send({ stop: true } satisfies DoerMessage); await gone; } };
+  return { send: (message) => { if (doer.connected) doer.send(message); }, end: async () => { isMeantToEnd = true; if (doer.connected) doer.send({ stop: true } satisfies DoerMessage); await gone; } };
 }
 
 /** Recovery Workers as processes of their own, each of which tells every second what it did. */
 async function startWorkers(readsOnlyNamed: boolean, onReport: (report: WorkerReport) => void) {
+  let areMeantToEnd = false;
   const own = await Promise.all(Array.from({ length: recoveryWorkers }, async (_, index) => {
     const worker = fork(fileURLToPath(new URL("list-pages.worker.ts", import.meta.url)), [JSON.stringify({ connectionString: connectionOf("worker"), readsOnlyNamed, keepsPlans, number: index + 1 } satisfies WorkerTask)]);
     children.add(worker);
     if (worker.pid !== undefined) purposesOfChildren.set(worker.pid, `recovery Worker ${String(index + 1)} with its engine stand-in`);
-    const gone = new Promise<void>((resolve) => { worker.once("exit", () => { children.delete(worker); resolve(); }); });
+    const gone = new Promise<void>((resolve) => {
+      worker.once("exit", (code, signal) => {
+        children.delete(worker);
+        if (!areMeantToEnd) unexpected.push(`a recovery Worker ended by itself with ${String(code ?? signal)}`);
+        resolve();
+      });
+    });
     await new Promise<void>((resolve, reject) => {
       worker.on("message", (report: WorkerReport) => {
         onReport(report);
@@ -426,8 +455,9 @@ async function startWorkers(readsOnlyNamed: boolean, onReport: (report: WorkerRe
   return {
     tellEach, tell: (message: WorkerMessage) => { tellEach(() => message); },
     end: async (name: string): Promise<void> => {
+      areMeantToEnd = true;
       for (const { worker } of own) if (worker.connected) worker.send({ stop: true } satisfies WorkerMessage);
-      const timer = setTimeout(() => { for (const { worker } of own) worker.kill("SIGKILL"); unexpected.push(`${name}: a recovery Worker did not stop by itself`); }, 20_000);
+      const timer = setTimeout(() => { for (const { worker } of own) worker.kill("SIGKILL"); results.push(`${name}: a recovery Worker did not stop by itself`); }, 20_000);
       await Promise.all(own.map(async ({ gone }) => { await gone; }));
       clearTimeout(timer);
     },
@@ -444,17 +474,25 @@ async function settle(before: string, longestMs: number): Promise<void> {
   const from = Date.now();
   const first = await toBeRead();
   const notToldYet = (): number => notShown.steps.size + notShown.started.size;
-  let [left, lookedAt] = [first, 0];
+  let [left, lookedAt, changedAt] = [first, 0, Date.now()];
   if (first.due + first.owed + notToldYet() === 0) return;
   const failures: string[] = [];
   const workers = await startWorkers(false, (report) => { failures.push(...report.failures); });
-  while (left.due + left.owed + notToldYet() > 0 && Date.now() - from < longestMs) {
+  // What no Worker takes up for so long it will not take up in the next seconds either.
+  while (left.due + left.owed + notToldYet() > 0 && Date.now() - from < longestMs && Date.now() - changedAt < 15_000) {
     if (Date.now() - lookedAt > 5_000) { lookedAt = Date.now(); await keepLook(); }
     await engineLists();
     await pause(1_000);
-    left = await toBeRead();
+    const now = await toBeRead();
+    if (now.due !== left.due || now.owed !== left.owed) changedAt = Date.now();
+    left = now;
   }
   await workers.end(`before ${before}`);
+  const { rows: stay } = left.due === 0 || left.due > 20 ? { rows: [] } : await patient.query({
+    text: `SELECT convert_from(process_instance_id, 'UTF8') AS id, listed_mark, read_mark, answered_mark, readings_in_vain, unsettled_attempts, incomplete_readings, look_again_at_epoch_ms
+      FROM bpmn_platform.instance_readings WHERE due_at_epoch_ms IS NOT NULL AND read_mark IS DISTINCT FROM 'missing' ORDER BY process_instance_id LIMIT 3`,
+  });
+  for (const one of stay) tell(`${before}: this one stays due: ${JSON.stringify(one)}`);
   tell(`${before} begins with ${String(left.due)} instances due and ${String(left.owed)} owed a reading, after ${((Date.now() - from) / 1_000).toFixed(0)} s in which the Workers read what the part before had left: ${String(first.due)} due and ${String(first.owed)} owed`);
   for (const failure of new Set(failures)) tell(`before ${before} the recovery Worker told ${String(failures.filter((other) => other === failure).length)} times: ${failure}`);
 }
@@ -518,7 +556,7 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
     while (isLoading) {
       const at = Date.now();
       // A Worker of the product asks for such a page again.
-      await confirmPage().catch((error: unknown) => { notConfirmed.push(String(error).slice(0, 200)); });
+      await inTurn(confirmPage).catch((error: unknown) => { notConfirmed.push(String(error).slice(0, 200)); });
       await pause(Math.max(1, at + looksEveryMs - Date.now()));
     }
   })() : Promise.resolve()];
@@ -567,8 +605,8 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
       await workers.end(name);
       await tellStatements(name, seconds, isWhole ? 14 : 6);
       const refusals = claimed.filter(({ outcome }) => outcome !== "claimed");
-      if (hasNoneLeft) unexpected.push(`${name}: THE FREE TASKS RAN OUT after ${String(free.length)} claims`);
-      if (refusals.length > 0) unexpected.push(`${name}: ${String(refusals.length)} of ${String(claimed.length)} claims of free tasks were refused, the first: ${refusals[0]!.outcome}`);
+      if (hasNoneLeft) short.push(`${name}: THE FREE TASKS RAN OUT after ${String(free.length)} claims`);
+      if (refusals.length > 0) (refusals.length === claimed.length ? unexpected : results).push(`${name}: ${String(refusals.length)} of ${String(claimed.length)} claims of free tasks were refused, the first: ${refusals[0]!.outcome}`);
       tell(`${name}, ${String(recoveryWorkers)} recovery Workers: ${(stored / seconds).toFixed(1)} readings a second were stored, by why ${JSON.stringify(Object.fromEntries(reasons))}, ${String(notStored)} attempts stored nothing, from told to stored ${shown(waits)}; the work came at most ${latestMs.toFixed(0)} ms at a time`);
       if (isWhole) {
         tell(`${name}: a whole look wrote ${((confirmed - confirmedBefore) / seconds).toFixed(0)} rows a second of instances at rest anew${notConfirmed.length === 0 ? "" : `, and ${String(notConfirmed.length)} of its pages failed, the first: ${notConfirmed[0]!}`}`);
@@ -576,12 +614,14 @@ async function startLoad(name: string, isWhole: boolean): Promise<Load> {
         const behind = await count("SELECT count(*) AS count FROM bpmn_platform.instance_readings WHERE behind_since_epoch_ms IS NOT NULL");
         tell(`${name}: ${(tasksDone / seconds).toFixed(1)} tasks a second were done by people, ${String(somebodyElses.length)} more steps were made where somebody else had the task; claims ${shown(claimed.map(({ ms }) => ms))}; at its end ${String(behind)} readings are behind, and the list has yet to show ${String(notShown.steps.size)} steps, ${String(notShown.started.size)} new instances and that ${String(notShown.ended.size)} are gone`);
         if (tasksDone < 0.9 * 32 * seconds) short.push(`${name}: THE TASKS WERE NOT DONE, ${String(tasksDone)} in ${seconds.toFixed(0)} s`);
-        for (const failure of new Set(doerFailures)) unexpected.push(`${name}, those who do tasks: ${failure}`);
+        if (tasksDone === 0 || claimed.length === 0) unexpected.push(`${name}: nobody did or claimed a task`);
+        for (const failure of new Set(doerFailures)) results.push(`${name}, those who do tasks: ${failure}`);
       }
       for (const failure of new Set(failures)) tell(`${name}: the recovery Worker told ${String(failures.filter((other) => other === failure).length)} times: ${failure}`);
       if (stored < 0.9 * readingsASecond * seconds) short.push(`${name}: THE WORK WAS NOT THERE, ${String(stored)} readings in ${seconds.toFixed(0)} s`);
-      if (front >= open * 0.3) unexpected.push(`${name}: the front of the list has come to the instances that are read anywhere`);
-      if (failures.length > stored / 100) unexpected.push(`${name}: ${String(failures.length)} failures of the recovery Worker`);
+      if (stored === 0) unexpected.push(`${name}: the recovery Workers read nothing`);
+      if (front >= open * 0.3) short.push(`${name}: the front of the list has come to the instances that are read anywhere`);
+      if (failures.length > stored / 100) results.push(`${name}: ${String(failures.length)} failures of the recovery Worker`);
     },
   };
 }
@@ -690,8 +730,9 @@ async function looks(seconds: number, holdsSnapshot: boolean, keeps: boolean): P
   const pageShares = clock.looks.map(({ shares }) => shares.page);
   tell(`${name}: the page without waiting for a processor ${shown(ownOf(clock.looks, "page"))}; PostgreSQL's own processor for it ${shown(pageShares.map(({ ranMs }) => ranMs))}; the waiting of both sides ${shown(pageShares.map(({ waitedMs }) => waitedMs))}`);
   if (server.looks.length < 0.9 * people.length * seconds / 5.5) short.push(`${name}: THE PEOPLE WERE NOT THERE, ${String(server.looks.length)} looks`);
-  if (clock.forms.length === 0 || clock.plans.length === 0) unexpected.push(`${name}: the two forms were not compared`);
-  for (const one of clock.plans.filter(({ text }) => text.startsWith("NO PLAN"))) unexpected.push(`${name}: ${one.name} has ${one.text}`);
+  if (clock.forms.length === 0 || clock.looks.length === 0 || server.looks.length === 0) unexpected.push(`${name}: ${String(server.looks.length)} looks of people, ${String(clock.looks.length)} of the clock and ${String(clock.forms.length)} comparisons of the two forms`);
+  if (clock.plans.length === 0) results.push(`${name}: no plan was told`);
+  for (const one of clock.plans.filter(({ text }) => text.startsWith("NO PLAN"))) results.push(`${name}: ${one.name} has ${one.text}`);
   const empty = clock.looks.filter(({ kind: own, tasks }) => own === "first" && tasks === 0).length;
   if (empty > 0) unexpected.push(`${name}: ${String(empty)} first pages were empty`);
   const bound = holdsSnapshot ? inSlice(clock.looks, slices - 1) : clock.looks;
@@ -742,7 +783,8 @@ async function outage(many: number, seconds: number): Promise<void> {
   for (let from = 0; from < many; from += 5_000) await tellOfSteps(ids.slice(from, from + 5_000));
   const dueSql = "SELECT count(*) AS count FROM bpmn_platform.instance_readings WHERE due_at_epoch_ms IS NOT NULL";
   const due = await count(dueSql);
-  if (due < 0.99 * many) unexpected.push(`outage: ${String(due)} instances are due, and not ${String(many)}`);
+  if (due === 0) unexpected.push("outage: no instance is due");
+  else if (due < 0.99 * many) short.push(`outage: ${String(due)} instances are due, and not ${String(many)}`);
   tell(`outage: the list told of ${String(many)} instances in ${((Date.now() - began) / 1_000).toFixed(0)} s, ${String(due)} are due`);
   const oldAt = Date.now() + maxAgeMs + 5_000;
   while (Date.now() < oldAt) { await keepLook(); await pause(Math.min(5_000, Math.max(1, oldAt - Date.now()))); }
@@ -759,7 +801,7 @@ async function outage(many: number, seconds: number): Promise<void> {
   tellForms("outage", clock.forms);
   for (const { name: statement, text } of clock.plans) tell(`outage: plan of ${statement}: ${text}`);
   bar(`o1, with ${String(many)} behind every look at the list as it is gives a page`, clock.failed === 0 && clock.looks.length > 0, `${String(clock.failed)} failed and ${String(clock.looks.length)} gave one`);
-  if (clock.forms.length === 0) unexpected.push("outage: the two forms were not compared");
+  if (clock.forms.length === 0 || clock.looks.length === 0) unexpected.push(`outage: ${String(clock.looks.length)} looks and ${String(clock.forms.length)} comparisons of the two forms`);
   formBar(`o2, with ${String(many)} behind the proposed form of "behind" within 50 ms`, clock.forms, "behind", 50, use);
   formBar(`o3, with ${String(many)} behind the proposed form of "done since" within 100 ms`, clock.forms, "done since", 100, use);
   formBar(`o4, with ${String(many)} behind the proposed form of "ages" within 1 s`, clock.forms, "ages", 1_000, use);
@@ -823,9 +865,9 @@ async function actions(seconds: number): Promise<void> {
       const entries = claimed.length + released.length;
       tell(`${name}: ${(entries * 1_000 / tookMs).toFixed(0)} entries a second, ${String(entries)} in ${(tookMs / 1_000).toFixed(1)} s, each claim ${shown(claimed.map(({ ms }) => ms))}, each release ${shown(released.map(({ ms }) => ms))}; the disk was waited for ${String(writes)} times, each ${(wroteMs / Math.max(1, writes)).toFixed(2)} ms${disk === "slow" ? " and 5 ms more" : ""}, for ${(entries / Math.max(1, writes)).toFixed(2)} entries at a time`);
       const refused = [...claimed.filter(({ outcome }) => outcome !== "claimed"), ...released.filter(({ outcome }) => outcome !== "released")];
-      if (refused.length > 0) unexpected.push(`${name}: ${String(refused.length)} of ${String(entries)} were refused, the first: ${refused[0]!.outcome}`);
+      if (refused.length > 0) (refused.length === entries ? unexpected : results).push(`${name}: ${String(refused.length)} of ${String(entries)} were refused, the first: ${refused[0]!.outcome}`);
       tasks = (await freeTasks()).filter(({ hosting }) => !twinned.has(hosting));
-      if (tasks.length < free.length - twinned.size) unexpected.push(`${name}: ${String(free.length - twinned.size - tasks.length)} tasks have not become free again`);
+      if (tasks.length < free.length - twinned.size) results.push(`${name}: ${String(free.length - twinned.size - tasks.length)} tasks have not become free again`);
     }
   } finally {
     await statistics.query({ text: "ALTER ROLE trial_doer RESET ALL" });
@@ -907,6 +949,10 @@ async function crowd(seconds: number): Promise<void> {
   await doer.end();
   const use = await watching.stop();
   await load.stop();
+  // The engine's list shows now what was read of it, so that it is not due for ever.
+  const { rows: [stored] } = await product.query({ text: "SELECT read_mark AS mark FROM bpmn_platform.instance_readings WHERE process_instance_id = $1", values: [Buffer.from(id)] });
+  const mark = stored?.mark;
+  if (typeof mark === "string") await inTurn(async () => { await tellMarks([[id, mark]]); });
   tellUse("a claim beside a large reading", use);
   for (const how of ["next", "same"] as const) tell(`a reading of 1,000 tasks, ${how === "next" ? "each of them another one" : "all as before"}: ${shown(readings.filter((one) => one.how === how).map(({ from, to }) => to - from))}`);
   const metBy = (how: "next" | "same") => made.filter(({ at, ms }) => readings.some((one) => one.how === how && at < one.to && at + ms > one.from)).map(({ ms }) => ms);
@@ -915,7 +961,7 @@ async function crowd(seconds: number): Promise<void> {
   // The one of the two that is worse decides.
   timeBar("b3, a claim that meets a reading of an instance with 1,000 tasks within 200 ms", isWithin(met, 200) ? unchanged : met, 200, use, undefined, `where every task is another one ${shown(met)}; where all are as before ${shown(unchanged)}`);
   if (!made.some(({ outcome }) => outcome === "claimed")) unexpected.push("no claim of the large instance came through");
-  for (const failure of lists.reported) unexpected.push(`the large instance: ${String(failure)}`);
+  for (const failure of lists.reported) results.push(`the large instance: ${String(failure)}`);
 }
 
 /** So many instances of the list nothing was heard of for longer than it may be old, by the stored rows and not by the product's view. The look at the engine's list stands still. */
@@ -952,7 +998,8 @@ async function starts(many: number): Promise<void> {
   tellForms("starts, the list stands still", forms);
   for (const [form, text] of plans) tell(`starts, the list stands still: plan of the ages, ${form}: ${text}`);
   const all = [...inOrder.starts, ...standing.starts];
-  if (inOrder.starts.length < many || standing.starts.length < many) unexpected.push("starts: not every start was measured");
+  if (inOrder.starts.length === 0 || standing.starts.length === 0) unexpected.push("starts: no start was measured");
+  else if (inOrder.starts.length < many || standing.starts.length < many) short.push(`starts: ${String(inOrder.starts.length)} and ${String(standing.starts.length)} of ${String(many)} were measured`);
   if (all.some((one) => one.lost !== lost)) unexpected.push(`starts: another number of lost records than ${String(lost)}: ${all.map((one) => one.lost).toString()}`);
   const agedTold = standing.starts.map(({ aged }) => aged);
   tell(`starts: told as old ${agedTold.toString()}; by the stored rows ${expected.toString()} before and after, of ${String(open)}`);
@@ -998,12 +1045,14 @@ async function owed(many: number, seconds: number): Promise<void> {
   });
   await patient.query({ text: "VACUUM (ANALYZE) bpmn_platform.work_audit_outbox" });
   const stored = -before + await count("SELECT count(DISTINCT hosting_process_instance_id) AS count FROM bpmn_platform.work_audit_outbox WHERE reading_owed AND action_outcome = 'committed'");
-  if (stored !== many) unexpected.push(`owed: ${String(stored)} instances are owed a reading, and not ${String(many)}`);
+  if (stored !== many) (stored === 0 ? unexpected : short).push(`owed: ${String(stored)} instances are owed a reading, and not ${String(many)}`);
   const load = await startLoad("owed", false);
   const watching = watch();
   const { looks: seen, isWaitKnown, forms, plans, statements } = await serve({ how: "clock", people, seconds, plansEveryMs: seconds * 1_000 });
   const use = await watching.stop();
   await load.stop();
+  // Each of them made a step when its task was done, which the engine's list shows from now on.
+  for (let number = open - many; number < open; number += 1) notShown.steps.set(idAt(number), Date.now());
   tellUse("owed", use);
   timeBar(`b5, with ${String(many)} instances owed a reading what each look reads beside the page within 100 ms`, of(seen, "beside"), 100, use, isWaitKnown ? ownOf(seen, "beside") : undefined);
   formBar(`p5, the same with the proposed form of "done since" within 100 ms`, forms, "done since", 100, use);
@@ -1023,6 +1072,9 @@ async function same(): Promise<void> {
 
 // ---- The course of the trial
 
+/** The parts of the small trial that each large job has as well. Beside them each needs the fill, and that the pages agree with the whole list. */
+const partsOfJobs = { people: ["people", "people, plans kept"], backup: ["backup"], others: ["crowd", "starts", "today", "owed"], outage: ["outage"] } as const;
+
 try {
   tell(`${String(cpus().length)} processors, ${cpus()[0]?.model ?? "unknown"}`);
   const run = async (name: string, minutes: number, measure: () => Promise<void>): Promise<void> => {
@@ -1041,12 +1093,13 @@ try {
       case "others":
         await run("crowd", 3, async () => { await crowd(60); });
         await run("starts", 6, async () => { await starts(20); });
-        await run("actions", 8, async () => { await actions(8); });
         await run("today", 8, async () => { await today(300); });
         // More than the Workers read in the time that is left is owed after it, so it is the last one.
         await run("owed", 6, async () => { await owed(100_000, 90); });
         break;
       case "outage": await run("outage", 15, async () => { await outage(300_000, 240); }); break;
+      // No job asks for it any more: run 53281455981 has its answer.
+      case "actions": await run("actions", 8, async () => { await actions(8); }); break;
       case "try":
         await run("people", 2, async () => { await looks(20, false, false); });
         await run("people, plans kept", 2, async () => { await looks(20, false, true); });
@@ -1054,16 +1107,24 @@ try {
         await run("same", 2, same);
         await run("crowd", 2, async () => { await crowd(15); });
         await run("starts", 3, async () => { await starts(3); });
-        await run("actions", 8, async () => { await actions(8); });
         await run("today", 2, async () => { await today(30); });
         await run("owed", 2, async () => { await owed(1_500, 15); });
         await run("outage", 4, async () => { await outage(Math.floor(open * 2 / 3), 20); });
     }
   }
   for (const one of short) tell(`TOO LITTLE: ${one}`);
-  for (const one of unexpected.slice(0, 40)) tell(`UNEXPECTED: ${one}`);
-  tell(`measured to its end; cut off or failed: ${cutOff.length === 0 ? "nothing" : cutOff.toString()}; parts with too little work: ${String(short.length)}; unexpected: ${String(unexpected.length)}`);
-  if (cutOff.length > 0 || unexpected.length > 0) process.exitCode = 1;
+  for (const one of results.slice(0, 40)) tell(`RESULT: ${one}`);
+  for (const { part: name, what } of worthless.slice(0, 40)) tell(`UNEXPECTED, ${name}: ${what}`);
+  tell(`measured to its end; cut off or failed: ${cutOff.length === 0 ? "nothing" : cutOff.toString()}; parts with too little work: ${String(short.length)}; results beside the bars: ${String(results.length)}; unexpected: ${String(worthless.length)}`);
+  if (isTry) {
+    // A part that was not measured holds its large job back as well, but not the reading between two parts.
+    const failed = new Set([...worthless.map(({ part: name }) => name), ...cutOff]);
+    for (const [job, parts] of Object.entries(partsOfJobs)) {
+      const why = ["the fill", "same", ...parts].filter((name) => failed.has(name));
+      tell(why.length === 0 ? `the large job ${job} may begin` : `the large job ${job} is HELD BACK by ${why.toString()}`);
+    }
+  }
+  if (cutOff.length > 0 || worthless.length > 0) process.exitCode = 1;
 } finally {
   for (const forked of children) forked.kill("SIGKILL");
   await Promise.allSettled([patient.close(), product.close(), statistics.close()]);

@@ -228,3 +228,42 @@ What each part leaves for the next one, read through once in this order:
 | outage | most instances due | it is the last one |
 
 The bars stay as they are, and none is added.
+
+## The trial after that, written on 2 January 2027 before its first run
+
+Run 53281455981 had a small part with everything in it, and two lines kept the large jobs from beginning for the third time. Both are explained:
+
+- **"1 of 973 were refused: Query read timeout"** with a disk that takes 5 ms longer is an answer about the product and no reason to hold anything back.
+- **"10500 instances are due, and not 12000"** was the trial's fault. The part "owed" completes a task of the last 1,500 instances, and the Workers read them afterwards. But the stand-in's list never showed that step. So these instances stood there as read ahead of the list, and the step that "outage" then told of them was the one that had been read already. Exactly those 1,500 were missing. Now the list shows the step after "owed".
+- One or two instances also stayed due before every part, and each pause between two parts lasted its whole 40 seconds for them. One is the large instance of "crowd", whose reading the list never showed. The other probably comes from the played whole look, which reads the marks of a page and writes them back: a step in between was lost with that. Now all that the engine's list tells is written one after the other, the list shows what was read of "crowd", a pause ends after 15 seconds without a change, and the trial names what stays due.
+
+### What keeps a large job from beginning
+
+Only what would make its numbers worthless: a step that did not run at all, books that do not agree, or a program that ended by itself. Each such line says UNEXPECTED with its part, and holds back only the large job that has the same part. What goes wrong in the fill, or between the pages and the whole list, holds back all four. Everything else is told as RESULT, which is an answer, or as TOO LITTLE, which takes its bars the right to decide.
+
+| What the trial checks | UNEXPECTED, holds back | RESULT | TOO LITTLE |
+|---|---|---|---|
+| The fill is counted by the program under test | another number of anything | | |
+| A part | cut off or failed | | |
+| The pause before a part | | | the part says with how many due and owed it begins |
+| PostgreSQL counts the statements | | not there | |
+| Looks of the people, of the clock and both forms compared | none at all | single ones that failed, a plan that is not told, anything that a list reports | fewer looks than meant |
+| First pages | one is empty although the person has tasks | | |
+| Recovery Workers | one ended by itself, or they read nothing | more than 1 of 100 failures, one that had to be stopped | fewer than 9/10 of the readings |
+| People who do tasks | the program ended by itself, or nothing was done or claimed | single failures | fewer than 9/10 of the tasks, the free tasks ran out |
+| Claims of free tasks | all refused | some refused | |
+| The whole look that confirms instances at rest | wrote nothing | | |
+| The front of the list | | | it came to the instances that are read anywhere |
+| same: the pages and the whole list | differ in any field | | |
+| crowd | no claim came through | what the reading reports | |
+| starts | none measured, another number of lost records, another number of old instances than the stored rows have | | fewer starts than meant |
+| today | no look was told | its looks are cut off | |
+| owed | nobody is owed a reading | | another number than meant |
+| outage | nothing is due | looks that fail (bar o1) | fewer are due than meant |
+| The recorded actions in both forms | the two told or stored something else, or all refused | some refused, a task that did not become free again | |
+
+### What is no longer there
+
+The part with the recorded actions has its answer and runs in no job any more; `list-pages.measure.ts actions …` still measures it. The platform tests of this branch get the product's own `verify.yml` back before they run, since one of them reads it (`.github/verify-of-the-product.txt` is its copy).
+
+The bars stay as they are, and none is added.
