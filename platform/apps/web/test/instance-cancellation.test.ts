@@ -88,6 +88,7 @@ test("each answer is told for what it proves", async () => {
       [closed(status), "status", "known", `The instance had already ended: ${status}.`] as const),
     [async () => answered({ state: "rejected", engineResult: { kind: "processStopped" } }), "status", "known", "The instance had already stopped."],
     [refusal(409, "conflict"), "status", "known", "The instance is over."],
+    [refusal(410, "instanceDeleted"), "status", "known", "The instance is over."],
     [refusal(404, "notFound"), "error", "none",
       "Nothing was cancelled: this platform does not know the instance. Its database may have been put back to an older state since this page was opened. Search for the instance again."],
     [refusal(403, "forbidden"), "error", "none",
@@ -120,6 +121,14 @@ test("a cancellation whose first answer was lost and that the platform does not 
     message: "This platform no longer knows the instance or this cancellation, and sends nothing any more. The cancellation may have been sent before. Search for the instance again.",
     tone: "error", resubmit: false, end: "known",
   });
+});
+
+test("a cancellation that is asked for again after the instance was deleted tells its end and is not offered once more", async () => {
+  const answers = [new TypeError("network unavailable"), new IncidentOperationsApiError(410, "instanceDeleted", "private")];
+  const operation = new IncidentActionOperation({ submitAction: async () => { throw answers.shift(); } });
+  operation.begin("cancel", interaction);
+  await submitCancellation(operation);
+  assert.deepEqual(await submitCancellation(operation), { message: "The instance is over.", tone: "status", resubmit: false, end: "known" });
 });
 
 test("an uncertain cancellation says that the platform sends it by itself and it cannot be withdrawn, and is submitted again as the same", async () => {

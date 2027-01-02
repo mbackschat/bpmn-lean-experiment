@@ -592,6 +592,14 @@ The page Incidents now tells the operations group [how many ended instances are 
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time. For a million of them that took 5 minutes and added about 6 GB to PostgreSQL's write-ahead log (hosted runner with 4 processors, 2027-01-02). Plan for it where the log is archived or sent to a replica.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
 
+Migration 0065 prepares the lists and the starts for [instances that were deleted](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). No version can delete one yet, so nothing looks different.
+
+- **It holds up every start and every step while it looks at all instances,** like migration 0064, and builds the index of the ended ones anew.
+- Each [released instance](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) is asked for once more, also where the release is years old, since nobody noted until now when the engine last answered. One that runs in Temporal after all is then named on the page Incidents.
+- Nine answers of the interface can be 410 with the new code `instanceDeleted` once an instance was deleted: those to a start, a Message that starts, a task, a claim, a completion, an incident, an operator's action, the execution and the waiting steps. A program that refuses a code it does not know has to learn it before the first release that deletes.
+
+Migration 0066 adds an index of the leases of items of which an attempt settled nothing. After an outage of the engine the recovery Workers find those at once, however many others were listed meanwhile. It holds up the recovery Workers while it builds the index, and no start and no step.
+
 ### Open tasks and who holds them
 
 Migration 0067 stores beside each open task who may see it, who holds it, where it stands in the list and what a search looks at, so that the list of open tasks can be read page by page. It fills nothing in: every open instance counts as not read yet.

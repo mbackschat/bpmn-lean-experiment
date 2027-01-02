@@ -173,7 +173,8 @@ export class PostgresqlWorkRepository {
     if (retainedRow === undefined) {
       throw new WorkRepositoryIntegrityError("confirmed Work registration disappeared");
     }
-    const registration = decodePostgresqlRegistration(retainedRow);
+    // One that was deleted since was registered as well.
+    const registration = decodePostgresqlRegistration(retainedRow.observation === "deleted" ? { ...retainedRow, observation: "closed" } : retainedRow);
     const ordinal = requirePositiveSafeInteger(
       numeric(retainedRow.population_ordinal),
       "population_ordinal",
@@ -205,7 +206,7 @@ export class PostgresqlWorkRepository {
       text: `
         UPDATE bpmn_platform.work_processes
         SET observation = CASE
-          WHEN observation = 'closed' THEN 'closed'
+          WHEN observation IN ('closed', 'deleted') THEN observation
           ELSE $1
         END
         WHERE process_instance_id = $2
@@ -480,7 +481,7 @@ export class PostgresqlWorkRepository {
       if (result.state === "rejected" && result.engineResult.kind === "processClosed") {
         const changed = await session.query({
           text: `
-            UPDATE bpmn_platform.work_processes SET observation = 'closed'
+            UPDATE bpmn_platform.work_processes SET observation = CASE observation WHEN 'deleted' THEN observation ELSE 'closed' END
             WHERE process_instance_id = $1
           `,
           values: [text(binding.task.hostingProcessInstanceId, "processInstanceId")],

@@ -85,6 +85,7 @@ import {
   columnKey,
   instanceLookDueSql,
   InstanceLookService,
+  longestLeaseWaitMs,
   PostgresqlInstanceLookRepository,
   PostgresqlRecoveryLeaseStore,
   RecoveryCandidatePager,
@@ -254,12 +255,12 @@ function createDomainRecoveryLoops(
     bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
     sendingBefore,
     workerId: new TextEncoder().encode(config.workerId),
-    candidateLimit: config.candidateLimit,
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,
     itemDeadlineMs: config.itemDeadlineMs,
     retryDelayMs: config.retryDelayMs,
     concurrency: config.concurrencyPerFamily,
+    readingsAtOnce: config.readingsAtOnce,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
     confirmStore: async () => { await confirmRecoveryWorkerStore(storeCheck(database, config, store)); },
@@ -437,6 +438,7 @@ function createDomainRecoveryBindings(
   const instanceReading = new InstanceReading({
     database,
     family: RecoveryWorkerFamily.InstancesReading,
+    longestWaitMs: longestLeaseWaitMs(config),
     engine: engine.processReading,
     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: config.maxIncidentsPerProcess }),
     tasks: new PostgresqlOpenTasks({
@@ -623,10 +625,7 @@ function createDomainRecoveryBindings(
     {
       family: RecoveryWorkerFamily.InstancesReading,
       neededBy: null,
-      listCandidateKeys: async () => await instanceReading.listDue(),
-      listBacklog: async () => await instanceReading.listHistories(),
-      listWished: async () => await instanceReading.listWished(),
-      listAtRest: async () => await instanceReading.listTurn(),
+      shares: instanceReading.shares({ places: config.readingsAtOnce, questionsAtMost: config.questionsAtMost }),
       handle: async (lease, context) => await instanceReading.handle(lease, context),
     },
     {

@@ -60,6 +60,8 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
   maxAgeMs: number;
   /** Is asked for a new reading of an instance that is not current, or soon will not be. It does not change the answer. */
   wishes?: Pick<PostgresqlReadingWishes, "ask">;
+  /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. Asked only of one that is not registered. */
+  refuseDeleted?(processInstanceId: string): Promise<void>;
 }>;
 
 /**
@@ -81,10 +83,12 @@ export class PostgresqlExecutionProjectionReader {
   readonly #runtime: PostgresqlRuntime;
   readonly #maxAgeMs: number;
   readonly #wishes: PostgresqlExecutionProjectionReaderOptions["wishes"];
+  readonly #refuseDeleted: PostgresqlExecutionProjectionReaderOptions["refuseDeleted"];
 
   constructor(options: PostgresqlExecutionProjectionReaderOptions) {
     this.#runtime = options.runtime;
     this.#wishes = options.wishes;
+    this.#refuseDeleted = options.refuseDeleted;
     this.#maxAgeMs = requireProjectionMaximumAge(options.maxAgeMs);
   }
 
@@ -143,6 +147,7 @@ export class PostgresqlExecutionProjectionReader {
         exported,
       ],
     });
+    if (result.rows[0]?.registration_ordinal === null) await this.#refuseDeleted?.(processInstanceId);
     let read;
     try {
       read = decodeRead(result.rows, request, exported, this.#maxAgeMs);
@@ -204,7 +209,7 @@ const executionReadSql = `
     SELECT p.*
     FROM bpmn_platform.operate_process_instances AS p
     CROSS JOIN population_control AS control
-    WHERE p.process_instance_id = $1
+    WHERE p.process_instance_id = $1 AND p.observation <> 'deleted'
       AND p.population_ordinal <= control.population_head
   ),
   selected_batches AS MATERIALIZED (

@@ -1,3 +1,4 @@
+import type { InstanceDeletion } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
@@ -23,17 +24,16 @@ import {
   decodeStartCommandBytes,
   decodeStarter,
   decodePublicInstance,
+  deletionMember,
   encodeDirectIntent,
   encodePublicInstance,
+  holdsStart,
   requireAllowedTransition,
   requireDirectEvidence,
   requireOwnInstance,
   requireState,
   sameConfirmedRecord,
-  sameIntent,
-  samePublication,
   sameStart,
-  sameStartCommandBytes,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
@@ -46,6 +46,7 @@ import {
   requireBoolean,
   requireNonemptyByteText,
   requireNonemptyString,
+  requireNonnegativeSafeInteger,
   requireNullableString,
 } from "./postgresql-definition-values.js";
 
@@ -59,7 +60,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has a record of: a confirmed start or an accepted Message start. A start whose end is
+   * Which of `processInstanceIds` the platform has a record of: a confirmed start, also of an instance that is deleted by now, or an accepted Message start. A start whose end is
    * `open` is none yet, since the instance at its address may be that of another start, and a failed one is none at all. A planned
    * start is none in any state: its identity belongs to the date, whose instance the process's own timer or another planned start may
    * have begun. One that did begin it confirms it as every start does.
@@ -71,7 +72,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
         SELECT asked.process_instance_id, bool_or(one.decided) AS decided
         FROM unnest($1::bytea[]) AS asked (process_instance_id)
         CROSS JOIN LATERAL (
-          SELECT state = 'confirmed' AS decided FROM bpmn_platform.confirmed_process_instances
+          SELECT state IN ('confirmed', 'deleted') AS decided FROM bpmn_platform.confirmed_process_instances
           WHERE process_instance_id = asked.process_instance_id AND state NOT IN ('integrityFailure', 'addressTaken')
           UNION ALL SELECT state = 'accepted' FROM bpmn_platform.message_start_publications
           WHERE process_instance_id = asked.process_instance_id AND state NOT IN ('integrityFailure', 'addressTaken')
@@ -280,11 +281,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
         );
       }
       const existing = decodeRow(existingRow);
-      if (
-        !samePublication(existing, exact) ||
-        !sameIntent(existing.intent, decodeDirectIntent(intentJson)) ||
-        !sameStartCommandBytes(existing.startCommandBytes, startCommandBytes)
-      ) {
+      if (!holdsStart(existing, { ...exact, intent: decodeDirectIntent(intentJson), startCommandBytes })) {
         throw new ConfirmedProcessInstanceIntegrityError(
           exact.instance.processInstanceId,
         );
@@ -340,6 +337,7 @@ export function decodePostgresqlConfirmedProcessInstanceRecord(
       operatePending: requireBoolean(row, "operate_pending"),
       workPending: requireBoolean(row, "work_pending"),
       ...starterMember(decodePostgresqlStarter(row)),
+      ...deletionMember(state, decodeDeletion(row)),
     };
   } catch (error: unknown) {
     throw new ConfirmedProcessInstanceStoredValueError(error);
@@ -354,6 +352,11 @@ export function postgresqlStarter(starter: InstanceStarter | undefined): readonl
 
 function decodePostgresqlStarter(row: PostgresqlRow): InstanceStarter | undefined {
   return decodeStarter(row.starter_kind, row.started_by === null ? null : requireNonemptyByteText(row, "started_by"));
+}
+
+function decodeDeletion(row: PostgresqlRow): InstanceDeletion | undefined {
+  if ((row.deleted_at_epoch_ms ?? null) === null && (row.deleted_after_days ?? null) === null) return undefined;
+  return { deletedAtEpochMs: requireNonnegativeSafeInteger(row, "deleted_at_epoch_ms"), days: requireNonnegativeSafeInteger(row, "deleted_after_days") };
 }
 
 function requireNullablePostgresqlBytes(

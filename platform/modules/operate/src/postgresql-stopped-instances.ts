@@ -7,6 +7,11 @@ import { stoppedInstancesPage } from "./stopped-instance-row.js";
 import type { StoppedInstancesPosition } from "./stopped-instance-row.js";
 import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
 
+const isKeptSql = `NOT EXISTS (
+  SELECT 1 FROM bpmn_platform.operate_process_instances AS gone
+  WHERE gone.process_instance_id = operate_execution_publications.process_instance_id AND gone.observation = 'deleted'
+)`;
+
 /**
  * Counts the stopped instances and names the ones noticed last, or those before `after`. Both read the index that holds the
  * stopped instances alone (`operate_execution_publications_stop_noticed_at_idx`): the count its entries, the names as many of
@@ -21,13 +26,13 @@ export async function readPostgresqlStoppedInstances(session: PostgresqlSession,
           coalesce(current_stopped, 'endedOutsideEngine') AS stopped,
           substring(right(current_json, 120) FROM '"stopReason":"([A-Za-z]+)","stopped":"[A-Za-z]+"[}]$') AS stop_reason
         FROM bpmn_platform.operate_execution_publications
-        WHERE stop_noticed_at_epoch_ms IS NOT NULL
+        WHERE stop_noticed_at_epoch_ms IS NOT NULL AND ${isKeptSql}
           ${after === null ? "" : "AND (stop_noticed_at_epoch_ms, process_instance_id) < ($2::bigint, $3::bytea)"}
         ORDER BY stop_noticed_at_epoch_ms DESC, process_instance_id DESC
         LIMIT $1
       )
       SELECT (
-        SELECT count(*) FROM bpmn_platform.operate_execution_publications WHERE stop_noticed_at_epoch_ms IS NOT NULL
+        SELECT count(*) FROM bpmn_platform.operate_execution_publications WHERE stop_noticed_at_epoch_ms IS NOT NULL AND ${isKeptSql}
       )::text AS stopped_count, named.process_instance_id, process.public_identity_json, named.stopped, named.stop_reason,
         named.stop_noticed_at_epoch_ms::text AS noticed_at
       FROM (SELECT 1) AS always

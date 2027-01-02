@@ -4,6 +4,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { leaseDueAtSql } from "./lease-due.js";
 import {
   LeaseMutationResult,
   RecoveryLeaseIntegrityError,
@@ -78,13 +79,13 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
   }
 
   /**
-   * The items due longest come first, items due alike in the supplied order. A completed item that is supplied again is due anew
+   * The items due longest come first (`leaseDueAtSql`), items due alike in the supplied order. A completed item that is supplied again is due anew
    * from then, so it waits behind every item that a batch left out; in the supplied order alone the first items would take every
    * batch. One transaction adds the rows that are missing, reads the order and then deletes the family's abandoned rows, unless they are to be spared. It
    * deletes last: another Worker's insert may wait for a row deleted here, and this transaction must then wait for nothing itself.
    */
   async enqueueCandidates(input: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
-    const { family, candidateKeys, sparesAbandoned } = snapshotCandidates(input);
+    const { family, candidateKeys, sparesAbandoned, longestWaitMs } = snapshotCandidates(input);
     if (candidateKeys.length === 0) return [];
     const keys = candidateKeys.map((key) => Buffer.from(key));
     return await this.#runtime.transaction(async (session) => {
@@ -105,15 +106,16 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           SELECT
             lease.item_key,
             lease.attempt_count,
-            greatest(0, ceil(extract(epoch FROM coalesce(lease.next_attempt_at, lease.lease_expires_at) - clock_timestamp()) * 1000))::bigint
+            greatest(0, ceil(extract(epoch FROM due.at - clock_timestamp()) * 1000))::bigint
               AS due_in_ms
           FROM unnest($2::bytea[]) WITH ORDINALITY AS candidate(item_key, supplied_order)
           JOIN bpmn_platform.recovery_leases AS lease
             ON lease.family = $1 AND lease.item_key = candidate.item_key
+          CROSS JOIN LATERAL (SELECT ${leaseDueAtSql("lease", "$3 * interval '1 millisecond'", "clock_timestamp()")} AS at) AS due
           WHERE lease.state <> 'failed'
-          ORDER BY coalesce(lease.next_attempt_at, lease.lease_expires_at), candidate.supplied_order
+          ORDER BY due.at, candidate.supplied_order
         `,
-        values: [family, keys],
+        values: [family, keys, longestWaitMs],
       });
       if (!sparesAbandoned) await session.query({ text: deleteAbandonedRows, values: [family, keys] });
       return waiting.rows.map((row) => ({
@@ -130,7 +132,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
    * outer table would lease more than one item.
    */
   async claimFirst(input: ClaimFirstInput): Promise<RecoveryLease | null> {
-    const { family, itemKeys, firstAttempt, leaseToken, workerId, leaseDurationMs } = snapshotClaim(input);
+    const { family, itemKeys, firstAttempt, leaseToken, workerId, leaseDurationMs, longestWaitMs } = snapshotClaim(input);
     const claimed = await this.#runtime.query<ClaimedRow>({
       text: `
         /* recovery:claim-first */
@@ -140,10 +142,8 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           JOIN bpmn_platform.recovery_leases AS waiting
             ON waiting.family = $1 AND waiting.item_key = offered.item_key
           WHERE (NOT $3::boolean OR waiting.attempt_count = 0)
-            AND (
-              (waiting.state = 'ready' AND waiting.next_attempt_at <= clock_timestamp())
-              OR (waiting.state = 'leased' AND waiting.lease_expires_at <= clock_timestamp())
-            )
+            AND waiting.state <> 'failed'
+            AND ${leaseDueAtSql("waiting", "$7 * interval '1 millisecond'", "clock_timestamp()")} <= clock_timestamp()
           ORDER BY offered.place
           LIMIT 1
           FOR UPDATE OF waiting SKIP LOCKED
@@ -167,7 +167,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           lease.attempt_count,
           first.left_behind
       `,
-      values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs],
+      values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs, longestWaitMs],
     });
     if (claimed.rows.length === 0) return null;
     const row = exactlyOne(claimed.rows, "claim");

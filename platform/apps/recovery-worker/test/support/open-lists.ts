@@ -11,7 +11,7 @@ import {
 import type { BoundIncidentAction, EnginePopulationFinding, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { InstanceLookService, LeaseMutationResult, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage, RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
 
@@ -59,7 +59,7 @@ function everLater(): () => number {
  * Both lists over `runtime`. Every instance has one incident and one task, those named `held…` a held step too, and those named `parallel…`
  * the three tasks of a review, and the model gives the task of those named `named…` to Anna. The state of one named `silent…`, `past…` or `unknown…` is what its name says until the test gives it another.
  */
-export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number = everLater()) {
+export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number = everLater(), longestWaitMs = 300_000) {
   const operate = new PostgresqlProcessInstanceRepository(runtime);
   const work = new PostgresqlWorkRepository(runtime);
   const states = new Map<string, EngineState>();
@@ -132,7 +132,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     reportFailure: (error) => { reported.push(error); },
   });
   const reading = new InstanceReading({
-    database: runtime, family: readingFamily, engine: { read }, candidateLimit: 1_000, reportFailure: (error) => { reported.push(error); },
+    database: runtime, family: readingFamily, longestWaitMs, engine: { read }, candidateLimit: 1_000, reportFailure: (error) => { reported.push(error); },
     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: maxEntries }),
     candidates,
     history,
@@ -165,7 +165,11 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     },
   });
 
-  const due = async () => await reading.listDue();
+  /** All that is due, whatever the reason, as the loop has it in two lists. */
+  const due = async (): Promise<RecoveryCandidatePage> => {
+    const keys = [...await reading.listDue("news"), ...await reading.listDue("again")];
+    return keys.filter((key, place) => keys.findIndex((other) => Buffer.compare(key, other) === 0) === place).toSorted((left, right) => Buffer.compare(left, right)) as unknown as RecoveryCandidatePage;
+  };
   /** `leftBehind` is for an attempt after one that ended with its Worker, and `attempts` counts them all since one came through. */
   const prepare = async (key: Uint8Array, withinMs = 10_000, leftBehind = false, attempts = 1): Promise<RecoveryHandlerOutcome> => await reading.handle({ itemKey: key, leftBehind, attempt: attempts }, {
     deadlineEpochMs: Date.now() + withinMs,

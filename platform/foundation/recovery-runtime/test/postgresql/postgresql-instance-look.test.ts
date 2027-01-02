@@ -32,7 +32,8 @@ if (baseUrl === undefined) {
     });
   });
 
-  const due = async (now?: number) => (await runtime.query({ text: `${dueReadingsSql(now === undefined ? undefined : `${String(now)}::bigint`)} ORDER BY candidate_key` })).rows
+  const dueAt = (now?: string) => `${dueReadingsSql("news", now)} UNION ${dueReadingsSql("again", now)} ORDER BY candidate_key`;
+  const due = async (now?: number) => (await runtime.query({ text: dueAt(now === undefined ? undefined : `${String(now)}::bigint`) })).rows
     .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString());
   /** Makes open registrations of the instances. Whose they are and what else they tell plays no part here. */
   const register = async (...ids: readonly string[]) => {

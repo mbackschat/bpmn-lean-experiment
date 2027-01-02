@@ -21,11 +21,13 @@ export const IncidentListApiErrorCodes = [
 
 export type IncidentDetailApiErrorCode =
   | IncidentListApiErrorCode
-  | typeof PublicApiErrorCode.NotFound;
+  | typeof PublicApiErrorCode.NotFound
+  | typeof PublicApiErrorCode.InstanceDeleted;
 
 export const IncidentDetailApiErrorCodes = [
   ...IncidentListApiErrorCodes,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
 ] as const satisfies readonly IncidentDetailApiErrorCode[];
 
 export type IncidentActionApiErrorCode =
@@ -36,6 +38,7 @@ export type IncidentActionApiErrorCode =
   | typeof PublicApiErrorCode.Conflict
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.NotFound
+  | typeof PublicApiErrorCode.InstanceDeleted
   | typeof PublicApiErrorCode.IncidentSnapshotUnavailable
   | typeof PublicApiErrorCode.InternalFailure;
 
@@ -47,6 +50,7 @@ export const IncidentActionApiErrorCodes = [
   PublicApiErrorCode.Conflict,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
   PublicApiErrorCode.IncidentSnapshotUnavailable,
   PublicApiErrorCode.InternalFailure,
 ] as const satisfies readonly IncidentActionApiErrorCode[];

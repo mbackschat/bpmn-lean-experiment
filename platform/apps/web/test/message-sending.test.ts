@@ -99,7 +99,7 @@ test("only the first sending is told as one that sent nothing, and its identifie
     assert.deepEqual(open, []);
     const [repeat, still] = await told([undecided, cause]);
     // Whoever has left the group is refused the same entries too, and a colleague's sending would be a second Message.
-    if (words.source.includes("operations group")) assert.equal(repeat, `This try sent nothing. Only members of the operations group can send a Message to an instance that waits. What became of the earlier sending of this Message is still open: choose “Ask what became of it” before anybody sends it anew, since from another person it is a second Message.`);
+    if (words.source.includes("operations group")) assert.equal(repeat, `This try sent nothing. Only members of the operations group can send a Message to an instance that waits. What became of a Message that this page sent is still open: choose “Ask what became of it” before anybody sends it anew, since from another person it is a second Message.`);
     else assert.match(repeat, /What became of the earlier sending of this Message is still open\. Send the same entries again here/u);
     assert.deepEqual(still, ["id-1"]);
   }
@@ -123,7 +123,7 @@ test("whoever leaves the operations group while their Signal is open is sent to 
   };
   const requests = new OpenRequests({ getItem: () => null, setItem: () => undefined });
   await assert.rejects(sendOnce({ kind: signalKind, api: { send }, requests, request: { name: "price list changed" }, onOpen: () => undefined, createId: () => "id-1", wait: async () => undefined }), {
-    message: "This try sent nothing. Only members of the operations group can send a Signal. What became of the earlier sending of this Signal is still open: ask one of them to look for it among the Signals sent last before anybody sends it anew, since that is a second Signal, which reaches everybody who waits by then.",
+    message: "This try sent nothing. Only members of the operations group can send a Signal. What became of a Signal that this page sent is still open: ask one of them to look for it among the Signals sent last before anybody sends it anew, since that is a second Signal, which reaches everybody who waits by then.",
   });
 });
 

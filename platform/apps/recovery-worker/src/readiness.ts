@@ -45,12 +45,12 @@ async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessO
     leaseDurationMs: options.leaseDurationMs,
     workerId: snapshotNonemptyBytes(options.workerId),
     createLeaseToken: options.createLeaseToken,
-  }, { keys: [itemKey] });
-  const claimed = await queue.claim(false);
-  if (claimed === null) {
+  }, [itemKey]);
+  const lease = await queue.claim();
+  if (lease === null) {
     throw new StoreContractError("recovery-worker readiness lease was not claimed");
   }
-  const completed = await store.complete(claimed.lease, async () => undefined);
+  const completed = await store.complete(lease, async () => undefined);
   if (completed !== LeaseMutationResult.Applied) {
     throw new StoreContractError("recovery-worker readiness lease was lost");
   }

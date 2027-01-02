@@ -27,14 +27,16 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
         WHERE NOT EXISTS (
           SELECT 1 FROM ${gaps} AS later
           WHERE later.process_instance_id = gap.process_instance_id AND later.after_revision > gap.after_revision
+        ) AND NOT EXISTS (
+          SELECT 1 FROM ${processes} AS gone WHERE gone.process_instance_id = gap.process_instance_id AND gone.observation = 'deleted'
         )
         ORDER BY noticed_at_epoch_ms DESC
         LIMIT ${maximumCountedHistories}
       ), refused AS (
         SELECT process_instance_id, population_ordinal AS place
         FROM (SELECT DISTINCT process_instance_id FROM ${historyFaultsTable} LIMIT ${maximumCountedHistories}) AS fault
-        JOIN ${processes} USING (process_instance_id)
-        WHERE NOT EXISTS (
+        JOIN ${processes} AS process USING (process_instance_id)
+        WHERE process.observation <> 'deleted' AND NOT EXISTS (
           SELECT 1 FROM bpmn_platform.operate_execution_publications AS execution
           WHERE execution.process_instance_id = fault.process_instance_id AND execution.status = 'released'
         )

@@ -212,6 +212,10 @@ export {
 } from "./history-deletion.js";
 export { HistoryDeletionHttpRoutes } from "./history-deletion-http-routes.js";
 export { PostgresqlHistoryDeletionRepository, PostgresqlHistoryDeletionStep } from "./postgresql-history-deletion.js";
+export {
+  askHeldBackAgain, holdBack, markOperateDeleted, operateObstacles, pickDueInstances, readDeletionInForce, settleOperateRecords,
+} from "./postgresql-deletion-decision.js";
+export type { DueInstance } from "./postgresql-deletion-decision.js";
 export { InstanceWaitingStepsHttpRoutes } from "./instance-waiting-steps-http-routes.js";
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { StoppedInstancesHttpRoutes, type StoppedInstancesReading } from "./stopped-instances-http-routes.js";

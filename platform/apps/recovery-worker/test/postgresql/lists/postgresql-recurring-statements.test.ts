@@ -6,13 +6,15 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 
-import { OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
+import { historyBacklogSql, OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { longestUnreadSql, withActivitiesSql } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesSql, withoutAttemptSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
+import { grownPages, itemsGiven, withItemsOf } from "../../support/statement-pages.ts";
+import type { PagesRead } from "../../support/statement-pages.ts";
 import { copyInstance, tablesOfOne } from "../../support/statement-plans.ts";
 
 const { createRecoveryWorker } = await import(new URL("../../../dist/composition.js", import.meta.url).href) as typeof import("../../../src/composition.ts");
@@ -26,9 +28,10 @@ const mayReadMore: Readonly<Record<string, string>> = {
 /** More than the 5,000 that one statement of a whole look at the engine's list takes. */
 const [few, many] = [6_000, 24_000];
 /**
- * PostgreSQL goes through a whole table where that is cheaper than some hundred lookups by key, which it is up to about 100,000 instances, and does
- * no harm. So it plans here as beside this many: it takes the tables to have so many rows, a page read in order costs as much more as there
- * would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
+ * Beside few instances PostgreSQL may ask by key where it goes through whole tables beside many, so a test of this size would see nothing: the
+ * list of what somebody waits for took about 2 ms beside 6,000, 24,000 and 112,500 instances and 345 ms beside 450,000, before it asked by
+ * key itself (hosted, 2027-01-02). So it plans here as beside this many: it takes the tables to have so many rows, a page read in order costs as
+ * much more as there would be more of them, and no page counts as kept in memory. What it then reads is counted beside the instances that there are.
  */
 const planned = 450_000;
 const p = "bpmn_platform";
@@ -69,9 +72,9 @@ if (baseUrl === undefined) {
 
   /**
    * Runs the Worker until each family has asked twice and each statement of `earlier` has come again, and returns the most pages that each of its
-   * statements read. One that did not come again would be held to nothing.
+   * statements read, by how many items it was given, which are as many as `earlier` where it can be. One that did not come again would be held to nothing.
    */
-  const pagesRead = async (action: number, open: number, earlier: ReadonlyMap<string, number> = new Map()): Promise<ReadonlyMap<string, number>> => {
+  const pagesRead = async (action: number, open: number, earlier: ReadonlyMap<string, PagesRead> = new Map()): Promise<ReadonlyMap<string, PagesRead>> => {
     await moveSource(3_600_000);
     await runtime.transaction(async (session) => {
       for (const text of [
@@ -89,20 +92,32 @@ if (baseUrl === undefined) {
         `DELETE FROM ${p}.action_history_damage`,
         // It has something to compare.
         `UPDATE ${p}.audit_work_sink_head SET head = ${String(action)}`,
+        // As many instances as are open had no answer, and wait for almost the longest pause. They are none of these, or the turn would pass over all.
+        `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          SELECT '${readingFamily}', convert_to('silent-' || number, 'UTF8'), 'ready', clock_timestamp() + interval '280 seconds', 1 FROM generate_series(1, ${String(open)}) AS number`,
+        // As many were listed while nobody answered, and never tried.
+        `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          SELECT '${readingFamily}', convert_to('untried-' || number, 'UTF8'), 'ready', clock_timestamp() - interval '1 hour', 0 FROM generate_series(1, ${String(open)}) AS number`,
       ]) await session.query({ text });
     });
     for (const table of [...tables, "recovery_leases", "operate_reading_wishes", "work_audit_outbox"]) for (const text of ["VACUUM", "ANALYZE"]) await runtime.query({ text: `${text} ${p}.${table}` });
     await runtime.query({ text: `UPDATE pg_class SET reltuples = reltuples * ${String(planned / open)} WHERE relnamespace = '${p}'::regnamespace AND relkind IN ('r', 'i') AND reltuples >= ${String(open / 2)}` });
     assert.equal((await lists.candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 1_000)).length, 0, "the steps of the copies are not counted");
 
-    const most = new Map<string, number>();
+    const most = new Map<string, Map<number, number>>();
     const asked = new Map<string, number>();
     const watched = (session: PostgresqlSession): PostgresqlSession => ({
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
-        const times = (asked.get(query.text) ?? 0) + 1;
-        asked.set(query.text, times);
+        // Several families send the same statements for their items, each as many as it has.
+        const kind = `${String(itemsGiven(query))} ${query.text}`;
+        const times = (asked.get(kind) ?? 0) + 1;
+        asked.set(kind, times);
         // Explaining takes as long as the statement, and the turn would never rest if each of its readings took so much longer.
-        if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) most.set(query.text, Math.max(most.get(query.text) ?? 0, await pagesOf(session, query, open)));
+        if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) {
+          const comparable = withItemsOf(query, earlier.get(query.text));
+          const [items, pages, read] = [itemsGiven(comparable), await pagesOf(session, comparable, open), most.get(query.text) ?? new Map<number, number>()];
+          most.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
+        }
         return await session.query<Row>(query);
       },
     });
@@ -148,14 +163,23 @@ if (baseUrl === undefined) {
     const before = await pagesRead(1, few);
     await seedInPortions({ first: few, last: many - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
     const after = await pagesRead(2, many, before);
-    for (const [what, part] of [["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"],
-      ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`]] as const) {
+    for (const [what, part] of [
+      ["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"], ["the news", withoutAttemptSql(dueReadingsSql("news"), readingFamily)],
+      ["what is to be read again", withoutAttemptSql(dueReadingsSql("again"), readingFamily)], ["what had no answer", unsettledReadingsSql(readingFamily)], ["the histories", historyBacklogSql()],
+      ["ended instances without a time", "WITH undated"], ["the numbers of the ended instances", "ended_version"], ["the entries of the action history", `FROM ${p}.audit_work_events WHERE ordinal BETWEEN`],
+    ] as const) {
       for (const pages of [before, after]) assert.ok([...pages.keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
     }
-    const grown = [...after].filter(([text, pages]) => pages > (before.get(text) ?? 0) * 1.5 + 20);
-    context.diagnostic(`${String(after.size)} statements; those that read more: ${JSON.stringify(grown.map(([text, pages]) => [before.get(text) ?? null, pages, text.replaceAll(/\s+/gu, " ").slice(0, 300)]))}`);
+    const grown = [...after].flatMap(([text, pages]) => {
+      const more = grownPages(before.get(text) ?? new Map(), pages);
+      return more === null ? [] : [[text, more] as const];
+    });
+    const short = (text: string): string => text.replaceAll(/\s+/gu, " ").trim().slice(0, 300);
+    context.diagnostic(`${String(after.size)} statements; those that read more: ${JSON.stringify(grown.map(([text, more]) => [more, short(text)]))}`);
+    context.diagnostic(`pages by items given, before and after: ${JSON.stringify([...after].filter(([, pages]) => [...pages.keys()].some((items) => items > 0)).map(([text, pages]) => [short(text).slice(0, 60), [...before.get(text) ?? []], [...pages]]))}`);
     const reasons = Object.keys(mayReadMore);
-    assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, pages]) => `${String(before.get(text) ?? "not sent")} pages beside ${String(few)} open instances and ${String(pages)} beside ${String(many)}: ${text}`), []);
+    assert.deepEqual(grown.filter(([text]) => !reasons.some((part) => text.includes(part))).map(([text, { items, pages, earlier }]) =>
+      `${earlier === null ? "not sent" : `${String(earlier[1])} pages for ${String(earlier[0])} items`} beside ${String(few)} open instances and ${String(pages)} for ${String(items)} beside ${String(many)}: ${text}`), []);
     assert.deepEqual(reasons.filter((part) => !grown.some(([text]) => text.includes(part))), [], "a statement that does not read more needs no reason");
   });
 }

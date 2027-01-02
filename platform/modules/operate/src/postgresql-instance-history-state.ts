@@ -59,7 +59,7 @@ export function historyBacklogSql(): string {
   return `
     SELECT waiting.candidate_key
     FROM (SELECT reading.process_instance_id AS candidate_key FROM bpmn_platform.instance_readings AS reading WHERE ${isHistoryDueSql("reading")} OFFSET 0) AS waiting
-    WHERE (SELECT process.process_instance_id FROM ${processes} AS process WHERE process.process_instance_id = waiting.candidate_key) IS NOT NULL
+    WHERE (SELECT process.observation <> 'deleted' FROM ${processes} AS process WHERE process.process_instance_id = waiting.candidate_key)
     UNION
     SELECT unsettled.process_instance_id AS candidate_key
     FROM (
@@ -94,7 +94,7 @@ export async function readHistoryState(session: Pick<PostgresqlSession, "query">
         ${isExecutionWhole} AS is_execution_whole, ${areStepsWhole} AS are_steps_whole,
         COALESCE(execution.status = 'healthy' AND ${isExecutionWhole} AND ${areStepsAtHead} AND ${isStepOpenAfterEnd}, false) AS is_step_open_after_end,
         ${isGivenUp("execution")} AS is_execution_given_up, ${isGivenUp("steps")} AS are_steps_given_up
-      FROM ${histories} WHERE process.process_instance_id = $1
+      FROM ${histories} WHERE process.process_instance_id = $1 AND process.observation <> 'deleted'
     `,
     values: [encodePostgresqlByteText(processInstanceId)],
   });

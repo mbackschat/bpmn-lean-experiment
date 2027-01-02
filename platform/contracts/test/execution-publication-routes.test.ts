@@ -71,6 +71,7 @@ test("publishes only the selected route errors and canonical unavailable message
     PublicApiErrorCode.InvalidRequest,
     PublicApiErrorCode.MethodNotAllowed,
     PublicApiErrorCode.NotFound,
+    PublicApiErrorCode.InstanceDeleted,
     PublicApiErrorCode.Forbidden,
     PublicApiErrorCode.ExecutionPublicationUnavailable,
     PublicApiErrorCode.InternalFailure,

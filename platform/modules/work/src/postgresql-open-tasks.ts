@@ -49,7 +49,7 @@ export class PostgresqlOpenTasks {
 
   /** The stored registration of the instance, `null` where there is none, or what is wrong with it. A database that fails throws. */
   async registered(session: Pick<PostgresqlSession, "query">, processInstanceId: string): Promise<WorkProcessRegistration | Readonly<{ damage: unknown }> | null> {
-    const { rows: [row] } = await session.query({ text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1", values: [id(processInstanceId)] });
+    const { rows: [row] } = await session.query({ text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 AND observation <> 'deleted'", values: [id(processInstanceId)] });
     if (row === undefined) return null;
     try {
       return decodePostgresqlRegistration(row);
@@ -72,7 +72,7 @@ export class PostgresqlOpenTasks {
   /** `isKnownEnd` says that the instance is known to be over without the engine, which an engine that does not know it can not tell. */
   async prepare(registration: WorkProcessRegistration, answer: OpenWorkAnswer, isKnownEnd: boolean): Promise<InstancePart> {
     const { prepared, cause } = await this.#prepared(registration, answer, isKnownEnd);
-    let locked: LockedForReading | null = null;
+    let locked: LockedForReading | null | undefined;
     return {
       cause, isWhole: prepared.kind !== "unread" && cause === null, isLast: true,
       lock: async (session, actionHeads) => {
@@ -80,8 +80,9 @@ export class PostgresqlOpenTasks {
         return true;
       },
       store: async (session, readAtEpochMs) => {
-        if (locked === null) throw new TypeError("the tasks of an instance are stored under the lock of its registration");
-        await this.#store(session, registration, locked, prepared, readAtEpochMs);
+        if (locked === undefined) throw new TypeError("the tasks of an instance are stored under the lock of its registration");
+        // It was deleted since, or its record is lost. The next attempt finds it without one.
+        if (locked !== null) await this.#store(session, registration, locked, prepared, readAtEpochMs);
       },
     };
   }
@@ -183,14 +184,14 @@ export class PostgresqlOpenTasks {
 
 type LockedForReading = Readonly<{ observation: WorkProcessRegistration["observation"]; hadPart: boolean; place: number; actionHead: number }>;
 
-/** Locks the registration and reads what can have changed of it since the engine was asked. */
-async function lockForReading(session: PostgresqlSession, { instance }: WorkProcessRegistration, actionHead: number): Promise<LockedForReading> {
+/** Locks the registration and reads what can have changed of it since the engine was asked, `null` where there is none any more. */
+async function lockForReading(session: PostgresqlSession, { instance }: WorkProcessRegistration, actionHead: number): Promise<LockedForReading | null> {
   const { processInstanceId } = instance;
   const { rows: [row] } = await session.query({
-    text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 FOR UPDATE",
+    text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 AND observation <> 'deleted' FOR UPDATE",
     values: [id(processInstanceId)],
   });
-  if (row === undefined) throw new WorkRepositoryIntegrityError(`unknown Work registration ${processInstanceId}`);
+  if (row === undefined) return null;
   return {
     observation: decodePostgresqlRegistration(row).observation, hadPart: row.has_part === true, place: requirePositiveSafeInteger(numeric(row.population_ordinal), "population_ordinal"), actionHead,
   };

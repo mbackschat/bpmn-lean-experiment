@@ -92,6 +92,7 @@ export const InstanceWaitingStepsApiErrorCodes = [
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
   PublicApiErrorCode.InternalFailure,
 ] as const;
 

@@ -1,9 +1,11 @@
 import {
   decodeCanonicalDefinitionVersionStartCommand,
   decodePublicProcessInstanceIdentity,
+  InstanceDeletedError,
   UndecodableValueError,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  InstanceDeletion,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
@@ -101,16 +103,38 @@ export function decodeStartCommandBytes(
   return bytes === null ? null : snapshotStartCommandBytes(bytes);
 }
 
-/** A row without a command is `confirmed`: another start than a direct one, or a direct one found in the engine, whose intent alone is known. */
+/**
+ * A row without a command is `confirmed`: another start than a direct one, or a direct one found in the engine, whose intent alone is known.
+ * The note of a deleted instance has lost both.
+ */
 export function requireDirectEvidence(
   intent: DirectProcessInstanceIntent | null,
   startCommandBytes: Uint8Array | null,
   state: ConfirmedProcessInstanceState,
 ): void {
   if (intent === null && startCommandBytes !== null) throw new UndecodableValueError("a stored start command needs its intent");
-  if (startCommandBytes === null && state !== ConfirmedProcessInstanceState.Confirmed) {
+  if (startCommandBytes === null && !wasConfirmed(state)) {
     throw new UndecodableValueError("only a confirmed row may omit the start command");
   }
+}
+
+/** Whether the engine confirmed the start at some time, also where the instance is deleted by now. */
+export function wasConfirmed(state: ConfirmedProcessInstanceState): boolean {
+  return state === ConfirmedProcessInstanceState.Confirmed || state === ConfirmedProcessInstanceState.Deleted;
+}
+
+/** The member a row has for its deletion, which the note of a deleted instance has and no other row. */
+export function deletionMember(state: ConfirmedProcessInstanceState, deletion: InstanceDeletion | undefined): Readonly<{ deletion?: InstanceDeletion }> {
+  if ((state === ConfirmedProcessInstanceState.Deleted) !== (deletion !== undefined)) {
+    throw new UndecodableValueError("a stored instance tells when it was deleted exactly where it is deleted");
+  }
+  return deletion === undefined ? {} : { deletion: { ...deletion } };
+}
+
+/** The row, unless it is the note of a deleted instance, whose identity begins nothing more: that is thrown. */
+export function requireNotDeleted<Row extends ConfirmedProcessInstanceRecord | null>(record: Row): Row {
+  if (record?.deletion !== undefined) throw new InstanceDeletedError(record.instance.processInstanceId, record.deletion);
+  return record;
 }
 
 /** What Operate gets of a confirmed instance. */
@@ -182,6 +206,12 @@ export function sameStart(left: ConfirmedProcessInstanceRecord, right: Confirmed
     left.starter?.person === right.starter?.person;
 }
 
+/** Whether the row that stands at the address of `asked` is that very start. The note of a deleted instance has lost what it began with. */
+export function holdsStart(held: ConfirmedProcessInstanceRecord, asked: ConfirmedProcessInstanceStart): boolean {
+  return samePublication(held, asked) && (held.state === ConfirmedProcessInstanceState.Deleted ||
+    (sameIntent(held.intent, asked.intent) && sameStartCommandBytes(held.startCommandBytes, asked.startCommandBytes)));
+}
+
 export function sameConfirmedRecord(
   left: ConfirmedProcessInstanceRecord,
   right: ConfirmedProcessInstanceRecord,
@@ -227,10 +257,10 @@ export function lacksStartCommand(record: ConfirmedProcessInstanceRecord): boole
   return record.state === ConfirmedProcessInstanceState.Confirmed && record.intent !== null && record.startCommandBytes === null;
 }
 
-/** The row `held` makes in the place of `judged`, which a `confirmed` one never leaves, unless `held` is the same start and has the command it lacks. */
+/** The row `held` makes in the place of `judged`, which a `confirmed` or `deleted` one never leaves, unless `held` is the same start and has the command it lacks. */
 export function takenOver(judged: ConfirmedProcessInstanceRecord, held: ConfirmedProcessInstanceStart): ConfirmedProcessInstanceRecord {
   const completes = lacksStartCommand(judged) && samePublication(judged, held) && sameIntent(judged.intent, held.intent);
-  if ((judged.state === ConfirmedProcessInstanceState.Confirmed && !completes) || judged.instance.processInstanceId !== held.instance.processInstanceId) {
+  if ((wasConfirmed(judged.state) && !completes) || judged.instance.processInstanceId !== held.instance.processInstanceId) {
     throw new ConfirmedProcessInstanceIntegrityError(judged.instance.processInstanceId, "only another start of the same address takes the place of an unconfirmed one");
   }
   return snapshotRecord({
@@ -245,6 +275,7 @@ export function snapshotRecord(
   const intent = record.intent === null ? null : snapshotDirectIntent(record.intent);
   const startCommandBytes = decodeStartCommandBytes(record.startCommandBytes);
   requireDirectEvidence(intent, startCommandBytes, record.state);
+  deletionMember(record.state, record.deletion);
   return {
     ...structuredClone(record),
     intent,
@@ -276,8 +307,10 @@ function nextState(
       ];
     case ConfirmedProcessInstanceState.IntegrityFailure:
       return [ConfirmedProcessInstanceState.AddressTaken];
+    // Only the decision over ended instances deletes one, in the transaction that marks its other records.
     case ConfirmedProcessInstanceState.Confirmed:
     case ConfirmedProcessInstanceState.AddressTaken:
+    case ConfirmedProcessInstanceState.Deleted:
       return [];
     default:
       return assertNever(state);

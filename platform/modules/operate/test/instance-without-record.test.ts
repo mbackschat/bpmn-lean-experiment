@@ -21,7 +21,7 @@ function asking(start: Start | ((id: string) => Promise<Start>), population: () 
   let looks = 0;
   const instances = new InstanceWithoutRecord({
     engine: { instanceStart: async (id) => { asked.push(id); return typeof start === "function" ? await start(id) : start; } },
-    population: { look: async () => { looks += 1; return await population(); } }, sharedForMs,
+    population: { look: async () => { looks += 1; return await population(); } }, refuseDeleted: async () => undefined, sharedForMs,
   });
   return { instances, asked, looks: () => looks };
 }

@@ -380,6 +380,7 @@ test("keeps exact route error subsets, and takes every sentence with a code of t
   assert.deepEqual(IncidentDetailApiErrorCodes, [
     ...IncidentListApiErrorCodes,
     "notFound",
+    "instanceDeleted",
   ]);
   assert.deepEqual(IncidentActionApiErrorCodes, [
     "invalidRequest",
@@ -389,6 +390,7 @@ test("keeps exact route error subsets, and takes every sentence with a code of t
     "conflict",
     "forbidden",
     "notFound",
+    "instanceDeleted",
     "incidentSnapshotUnavailable",
     "internalFailure",
   ]);

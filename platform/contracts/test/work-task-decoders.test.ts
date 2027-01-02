@@ -485,6 +485,7 @@ test("Work errors accept the exact extended code set and reject private fields",
     "workSnapshotUnavailable",
     "operatorNeeded",
     "completionUnderway",
+    "instanceDeleted",
   ]);
   for (const code of WorkApiErrorCodes) {
     if (code === "formValidationFailed") continue;

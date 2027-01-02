@@ -7,6 +7,17 @@ import { submissionOwnedMs } from "./work-contracts.js";
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
 
+/** Whether the claim that a `completion` was made under still stands. A `reserved` one that lost its claim is never sent. */
+export const holdsItsClaimSql = `EXISTS (
+  SELECT 1 FROM bpmn_platform.work_claims AS claim
+  WHERE claim.hosting_process_instance_id = completion.hosting_process_instance_id
+    AND claim.task_process_instance_id = completion.task_process_instance_id
+    AND claim.element_id = completion.element_id
+    AND claim.activation = completion.activation
+    AND claim.claim_generation = completion.claim_generation
+    AND claim.actor_id = completion.actor_id
+)`;
+
 /**
  * The actions recovery may send, with an engine's answer known to be lost or with nobody left to wait for it.
  *
@@ -20,15 +31,7 @@ const openCompletions = `
   WHERE completion.state = 'indeterminate'
     OR (completion.state IN ('reserved', 'submitting')
         AND completion.submission_started_at <= clock_timestamp() - interval '${String(submissionOwnedMs)} milliseconds'
-        AND (completion.state = 'submitting' OR EXISTS (
-          SELECT 1 FROM bpmn_platform.work_claims AS claim
-          WHERE claim.hosting_process_instance_id = completion.hosting_process_instance_id
-            AND claim.task_process_instance_id = completion.task_process_instance_id
-            AND claim.element_id = completion.element_id
-            AND claim.activation = completion.activation
-            AND claim.claim_generation = completion.claim_generation
-            AND claim.actor_id = completion.actor_id
-        )))
+        AND (completion.state = 'submitting' OR ${holdsItsClaimSql}))
 `;
 
 export enum WorkPostgresqlRecoveryFamily {

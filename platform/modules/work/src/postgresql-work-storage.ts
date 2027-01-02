@@ -55,7 +55,7 @@ export async function readRegistration(
   const result = await session.query({
     text: `
       SELECT * FROM bpmn_platform.work_processes
-      WHERE process_instance_id = $1${lock ? " FOR UPDATE" : ""}
+      WHERE process_instance_id = $1 AND observation <> 'deleted'${lock ? " FOR UPDATE" : ""}
     `,
     values: [text(processInstanceId, "processInstanceId")],
   });

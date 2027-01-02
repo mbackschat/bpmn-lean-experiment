@@ -21,6 +21,8 @@ const maximumAnswers = 100;
 export type InstanceWithoutRecordOptions = Readonly<{
   engine: Pick<InstanceSearchEngine, "instanceStart">;
   population: Pick<EnginePopulationService, "look">;
+  /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. Temporal may still know it, or nobody could tell. */
+  refuseDeleted(processInstanceId: string): Promise<void>;
   /** For how long one answer serves all who ask for the same instance. */
   sharedForMs: number;
 }>;
@@ -42,6 +44,7 @@ export class InstanceWithoutRecord {
   }
 
   async ask(processInstanceId: string): Promise<InstanceWithoutRecordAnswer> {
+    await this.#options.refuseDeleted(processInstanceId);
     const shared = this.#answers.get(processInstanceId);
     if (shared !== undefined) return await shared;
     if (this.#asking >= askedAtOnce || this.#answers.size >= maximumAnswers) return "unknown";

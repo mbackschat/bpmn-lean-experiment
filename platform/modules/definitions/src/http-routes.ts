@@ -1,7 +1,9 @@
 import {
   DefinitionDeployStatus,
   ProcessInstanceStartStatus,
+  InstanceDeletedError,
   PublicApiErrorCode,
+  deletedInstanceWords,
   reportInternalFailure,
   undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
@@ -236,6 +238,10 @@ export class DefinitionHttpRoutes {
         // Why a stored one could not be sent was told there.
         if (error.start !== KeptBackStart.Unsent) reportInternalFailure(this.#reportInternalFailure, "DefinitionHttpRoutes", request, error.cause);
         return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
+      }
+      if (error instanceof InstanceDeletedError) {
+        return errorResponse(410, PublicApiErrorCode.InstanceDeleted,
+          `${deletedInstanceWords("The instance of this start", error)} Nothing was started. To start another instance, use a new startId.`);
       }
       // Nor is this one's for the operator: its sender alone can end it, or time does.
       if (error instanceof DefinitionVersionPendingError && error.cause instanceof DefinitionCallsUnfitError) {

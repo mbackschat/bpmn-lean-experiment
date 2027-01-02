@@ -649,6 +649,8 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.deepEqual([await unreadAt(49), await unreadAt(50)], [null, "c"], "one whose question waits is passed over");
     await store.putOff("a", -1);
     assert.equal(await unreadAt(50), "a", "and has its turn once that is over");
+    await store.putOff("a", 3_600_000);
+    assert.equal(await unreadAt(50), "a", "or where the clock was put back since, as no pause is that long");
     await store.close("a");
     await look(45, listed);
 

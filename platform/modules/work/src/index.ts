@@ -106,6 +106,8 @@ export {
   WorkAuditForbiddenError,
   WorkAuditService,
 } from "./work-audit-service.js";
+export { markWorkDeleted, settleWorkRecords, workObstacles } from "./postgresql-deletion-decision.js";
+export type { InstanceToDelete } from "./postgresql-deletion-decision.js";
 export { openTaskRows, readShownTask, shownTaskForm, standsBackAfter, UnusableText } from "./stored-open-task.js";
 export type { OpenTaskRow, ShownTask } from "./stored-open-task.js";
 export { InstanceBusinessKeys } from "./instance-business-keys.js";

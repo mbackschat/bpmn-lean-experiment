@@ -35,6 +35,7 @@ export function sqliteInstanceReleaseStore() {
   };
   const store: InstanceReleaseStore = {
     repository,
+    asksUntilAnswered: false,
     now: async () => at.now,
     register: async (processInstanceId, version = 1) => {
       await instances.recordConfirmed({ instance: { ...registration.instance, processInstanceId, definition: { ...registration.instance.definition, version } }, locator: registration.locator });

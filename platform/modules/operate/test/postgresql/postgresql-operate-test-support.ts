@@ -84,6 +84,7 @@ export async function resetOperateDatabase(
         bpmn_platform.operate_business_keys,
         bpmn_platform.operate_reading_wishes,
         bpmn_platform.operate_history_faults,
+        bpmn_platform.operate_history_deletion_held_back,
         bpmn_platform.operate_process_instances
       RESTART IDENTITY
     `,

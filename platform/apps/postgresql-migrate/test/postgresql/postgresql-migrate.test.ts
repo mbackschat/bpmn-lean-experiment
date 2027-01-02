@@ -80,8 +80,8 @@ const expectedMigrationNames = [
   "0062_starts-that-hold-their-starter__73db552db0ee00930fb26b36b1d218df8b0dd585340c9589b84042b87070b30b",
   "0063_history-days-of-versions__bc282a5fa3873ce72c52bb637701ea5e872043b1300631f56e7faf7ada972d88",
   "0064_ends-and-deletion-setting__a77cfdae55839d62b24b4174821c80d94804f8b15b785a3689c2bb4d18732c91",
-  "0065_filler-until-the-deletion-is-joined__d461b15180eb91e385feb4e4e0acc8d9c4eaab558565bf7afc4d19e2d43b6d41",
-  "0066_filler-until-the-index-of-tried-items-is-joined__5999ededfd043c581074cbbc1d4dc74194e9224a9755db543938280f2980d26b",
+  "0065_deleted-instances__fe41616d2d4cc6064baf3313863de7277989ed6c65eeb3d58fa6e8daac5489a8",
+  "0066_tried-leases__39c124396937488e1099f4ab878a3f7ee88a11dc6bf75e2272f17b303adf36b9",
   "0067_pages-of-open-tasks__3f2f51c89c7f1db78edb14752f84a2136912ad59ab1b99fcec215de89b6d613c",
 ] as const;
 const requiredRelations = [

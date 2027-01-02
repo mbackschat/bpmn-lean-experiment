@@ -72,7 +72,7 @@ export async function applyMessageStartRecovery(
 
 export async function isConfirmationStored(session: PostgresqlSession, { identity }: MessageStartPublicationRecord): Promise<boolean> {
   const { rows } = await session.query({
-    text: "SELECT 1 FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1 AND state = 'confirmed'",
+    text: "SELECT 1 FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1 AND state IN ('confirmed', 'deleted')",
     values: [encodePostgresqlText(identity.processInstanceId)],
   });
   return rows.length > 0;
@@ -89,7 +89,7 @@ export async function noteStoredConfirmation(session: PostgresqlSession, { publi
       SET confirmation_stored = true
       WHERE publication.publication_id = $1 AND publication.state = 'accepted' AND EXISTS (
         SELECT 1 FROM bpmn_platform.confirmed_process_instances AS confirmed
-        WHERE confirmed.process_instance_id = publication.process_instance_id AND confirmed.state = 'confirmed'
+        WHERE confirmed.process_instance_id = publication.process_instance_id AND confirmed.state IN ('confirmed', 'deleted')
       )
     `,
     values: [encodePostgresqlText(publicationId)],

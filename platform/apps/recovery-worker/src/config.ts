@@ -25,6 +25,11 @@ const defaults = Object.freeze({
   itemDeadlineMs: 10_000,
   retryDelayMs: 1_000,
   concurrencyPerFamily: 1,
+  // For one recovery Worker beside one Worker of the engine: the Workflows of that one run in one thread, which eight questions at once
+  // filled, two of them for each instance (hosted measurement, 2026-12-29). More would let every command wait longer.
+  readingsAtOnce: 4,
+  // An item without an answer leaves its place after half a second and ends after 7.5 s, so 15 of them come from one place at most.
+  questionsForEachReading: 20,
   pollingDelayMs: 250,
   auditBatchSize: 100,
   maxWorkTasksPerProcess: 1_000,
@@ -38,6 +43,7 @@ const limits = Object.freeze({
   candidateLimit: 1_000,
   batchSize: 1_000,
   concurrency: 1_000,
+  questions: 20_000,
   auditBatchSize: 1_000,
   projectionItems: 10_000,
   workerIdBytes: 1_024,
@@ -75,6 +81,10 @@ export type RecoveryWorkerConfig = Readonly<{
   itemDeadlineMs: number;
   retryDelayMs: number;
   concurrencyPerFamily: number;
+  /** How many instances this Worker reads at once, as long as the engine answers. */
+  readingsAtOnce: number;
+  /** The most questions about instances that this Worker has under way at the engine, those among them that get no answer. */
+  questionsAtMost: number;
   pollingDelayMs: number;
   auditBatchSize: number;
   maxWorkTasksPerProcess: number;
@@ -89,6 +99,8 @@ export type RecoveryWorkerConfig = Readonly<{
 export function readRecoveryWorkerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): RecoveryWorkerConfig {
+  const concurrencyPerFamily = readInteger(environment, "PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY", defaults.concurrencyPerFamily, limits.concurrency);
+  const readingsAtOnce = readInteger(environment, "PLATFORM_RECOVERY_READINGS_AT_ONCE", Math.max(concurrencyPerFamily, defaults.readingsAtOnce), limits.concurrency);
   const config: RecoveryWorkerConfig = {
     postgresqlRuntimeUrl: readRequired(environment, "PLATFORM_POSTGRESQL_RUNTIME_URL"),
     workerId: readRequired(environment, "PLATFORM_RECOVERY_WORKER_ID"),
@@ -200,12 +212,9 @@ export function readRecoveryWorkerConfig(
       defaults.retryDelayMs,
       limits.durationMs,
     ),
-    concurrencyPerFamily: readInteger(
-      environment,
-      "PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY",
-      defaults.concurrencyPerFamily,
-      limits.concurrency,
-    ),
+    concurrencyPerFamily,
+    readingsAtOnce,
+    questionsAtMost: readInteger(environment, "PLATFORM_RECOVERY_QUESTIONS_AT_MOST", readingsAtOnce * defaults.questionsForEachReading, limits.questions),
     pollingDelayMs: readInteger(
       environment,
       "PLATFORM_RECOVERY_POLLING_DELAY_MS",
@@ -262,6 +271,8 @@ export function snapshotRecoveryWorkerConfig(
     ["itemDeadlineMs", limits.durationMs],
     ["retryDelayMs", limits.durationMs],
     ["concurrencyPerFamily", limits.concurrency],
+    ["readingsAtOnce", limits.concurrency],
+    ["questionsAtMost", limits.questions],
     ["pollingDelayMs", limits.durationMs],
     ["auditBatchSize", limits.auditBatchSize],
     ["maxWorkTasksPerProcess", limits.projectionItems],
@@ -277,6 +288,9 @@ export function snapshotRecoveryWorkerConfig(
   requireText(value.temporalTaskQueue, "temporalTaskQueue");
   if (value.candidateLimit < value.batchSize) {
     throw new RangeError("candidateLimit must be greater than or equal to batchSize");
+  }
+  if (value.questionsAtMost < value.readingsAtOnce) {
+    throw new RangeError("PLATFORM_RECOVERY_QUESTIONS_AT_MOST must be at least as high as PLATFORM_RECOVERY_READINGS_AT_ONCE");
   }
   if (value.itemDeadlineMs >= value.leaseDurationMs) {
     throw new RangeError("itemDeadlineMs must be less than leaseDurationMs");

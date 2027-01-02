@@ -2,6 +2,7 @@ import {
   AuditDeliveryStandsStillMessage,
   CallerIdentifierTooLongError,
   FindTextError,
+  InstanceDeletedError,
   InvalidAuditCursorError,
   PublicApiErrorCode,
   LegacyWorkCompletionRequestBodyByteLimit,
@@ -16,6 +17,7 @@ import {
   decodeWorkFreeRequest,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
+  deletedInstanceWords,
   historyRefusalMessage,
   isUnreadableAuditEvent,
   matchClaimedTasksPath,
@@ -164,6 +166,7 @@ export class WorkHttpRoutes {
       if (error instanceof WorkAuditForbiddenError) return forbidden("The requested Work audit actor is forbidden.");
       if (error instanceof ClaimsForbiddenError) return forbidden("Only operators see which tasks others have claimed, and may free one.");
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("The Process instance of this task", error));
       const historyRefusal = historyRefusalMessage(error);
       if (historyRefusal !== null) {
         this.#report(request, error);

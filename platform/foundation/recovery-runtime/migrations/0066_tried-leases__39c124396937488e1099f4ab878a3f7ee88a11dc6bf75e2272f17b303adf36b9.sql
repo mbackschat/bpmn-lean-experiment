@@ -1,5 +1,8 @@
--- A filler without any change. This number belongs to the migration with the index of the items that were tried and not finished, which is built on
--- a branch of its own and takes the place of this file when the two are joined. No release has this file.
+-- The items of which an attempt settled nothing, in the order in which they are due again. While the engine answers nobody, the others gather in
+-- their thousands, and the statement that looks for these several times a second would go through all of them.
+CREATE INDEX recovery_leases_tried_idx
+  ON bpmn_platform.recovery_leases (family, state, next_attempt_at, lease_expires_at, item_key)
+  WHERE attempt_count > 0;
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;

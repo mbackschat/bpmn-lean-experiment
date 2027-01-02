@@ -17,7 +17,7 @@ const migrationOf = async (number: string): Promise<string> =>
   await readFile(new URL((await readdir(migrations)).find((name) => name.startsWith(`${number}_`))!, migrations), "utf8");
 const inSqlite = (text: string) => text
   .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
-  .replaceAll("statement_timestamp()", "now_ms()")
+  .replaceAll("statement_timestamp()", "now_ms()").replaceAll(/\binterval '(\d+) milliseconds'/gu, "$1").replaceAll("to_timestamp(0)", "0")
   .replaceAll("strpos(", "instr(")
   .replaceAll("''::bytea", "x''").replaceAll(/(\$\d+)::bytea(?!\[)/gu, "$1").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
   .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
@@ -172,7 +172,7 @@ function sqliteStore(): InstanceReadingsStore {
     CREATE TABLE bpmn_platform.operate_incident_action_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT, reading_owed BOOLEAN DEFAULT true);
     CREATE TABLE bpmn_platform.instance_action_heads (work_action_head INTEGER, operate_action_head INTEGER);
     INSERT INTO bpmn_platform.instance_action_heads VALUES (0, 0);
-    CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB, next_attempt_at INTEGER, lease_expires_at INTEGER);
+    CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB, next_attempt_at INTEGER, lease_expires_at INTEGER, attempt_count INTEGER);
     ${created.reduce((all, statement) => all + statement, "")}
     ${calculated}
   `);
@@ -197,7 +197,7 @@ function sqliteStore(): InstanceReadingsStore {
   const act = (table: string) => database.prepare(`INSERT INTO bpmn_platform.${table} (ordinal, hosting_process_instance_id, action_outcome) VALUES (?, ?, ?)`);
   const acts = { work: act("work_audit_outbox"), operate: act("operate_incident_action_audit_outbox") };
   const close = database.prepare("UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = ?");
-  const putOff = database.prepare("INSERT INTO bpmn_platform.recovery_leases VALUES ('net', ?, ?, NULL)");
+  const putOff = database.prepare("INSERT INTO bpmn_platform.recovery_leases VALUES ('net', ?, ?, NULL, 1)");
   const forget = database.prepare("DELETE FROM bpmn_platform.recovery_leases WHERE item_key = ?");
   return {
     session,
@@ -211,7 +211,7 @@ function sqliteStore(): InstanceReadingsStore {
       return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
     },
     register: async (id) => { register.run(Buffer.from(id)); },
-    due: async (nowEpochMs) => database.prepare(inSqlite(`${dueReadingsSql(String(nowEpochMs))} ORDER BY candidate_key`)).all()
+    due: async (nowEpochMs) => database.prepare(inSqlite(`${dueReadingsSql("news", String(nowEpochMs))} UNION ${dueReadingsSql("again", String(nowEpochMs))} ORDER BY candidate_key`)).all()
       .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString()),
     act: async (source, id, ordinal, outcome = "committed") => { acts[source].run(ordinal, Buffer.from(id), outcome); },
     putBack: async (since) => {

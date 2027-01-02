@@ -36,6 +36,7 @@ export {
   sameMessageStart,
 } from "./deployed-definition-decoder.js";
 export * from "./definitions.js";
+export * from "./deleted-instances.js";
 export * from "./diagnosed-failure.js";
 export * from "./undelivered-audit-events.js";
 export * from "./undecodable-value-error.js";

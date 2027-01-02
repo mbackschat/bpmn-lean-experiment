@@ -32,7 +32,7 @@ export function SendingWorkspace({ messagesApi, signalsApi, sendTo, onSendToTake
     <>
       <div className={styles.choice}>
         {isOperator === true || shown === "signal" ? <SingleChoice label="What to send" name="sendingKind" options={options} value={shown} onChange={(value) => { setChosen(value as Chosen); }} /> : null}
-        {isOperator === false ? <p>{signalKind.onlyOperators}</p> : null}
+        {isOperator === false ? <p>{openSignals.length > 0 ? signalKind.openWithoutRight : signalKind.onlyOperators}</p> : null}
         {isOperator === true && shown === "message" && openSignals.length > 0 ? <p role="status">A Signal that this page sent has no final answer yet. Choose “A Signal” above to ask what became of it.</p> : null}
       </div>
       <div hidden={shown !== "message"}>

@@ -280,3 +280,10 @@ test("the answer to the cancellation of an instance must name the same instance"
   }
   await assert.rejects(clientReturning(200, committed).submitAction("action-1", retry), IncidentOperationsProtocolError);
 });
+
+test("one incident and an action tell that their instance was deleted, which a list never does", async () => {
+  const body = { error: { code: "instanceDeleted", message: "The Process instance had ended, and its data was deleted." } };
+  const client = new IncidentOperationsApiClient("https://platform.example", async () => json(body, 410));
+  for (const ask of [() => client.getIncident(incidentId), () => client.submitAction("action-1", retry)]) await assert.rejects(ask, { name: "IncidentOperationsApiError", status: 410, ...body.error });
+  await assert.rejects(client.listIncidents(), { name: "IncidentOperationsProtocolError" });
+});

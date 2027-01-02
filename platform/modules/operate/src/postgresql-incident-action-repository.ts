@@ -393,7 +393,7 @@ async function requireRegistration(
         process_locator,
         observation
       FROM bpmn_platform.operate_process_instances
-      WHERE process_instance_id = $1
+      WHERE process_instance_id = $1 AND observation <> 'deleted'
       FOR SHARE
     `,
     values: [encodePostgresqlByteText(binding.hostingInstance.processInstanceId)],

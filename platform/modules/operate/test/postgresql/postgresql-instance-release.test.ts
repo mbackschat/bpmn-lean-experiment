@@ -36,6 +36,7 @@ if (baseUrl === undefined) {
     await ask("INSERT INTO bpmn_platform.operate_step_contributions VALUES ($1, '{}') ON CONFLICT (process_instance_id) DO UPDATE SET contribution_json = '{}'", Buffer.from(id));
   };
   const store: InstanceReleaseStore = {
+    asksUntilAnswered: true,
     repository,
     now: async () => await runtime.databaseClockEpochMs(),
     register: async (processInstanceId, version = 1) => {

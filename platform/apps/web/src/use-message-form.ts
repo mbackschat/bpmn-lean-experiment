@@ -5,6 +5,7 @@ import type { SentMessage } from "@bpmn-lean/platform-contracts";
 import { messageOf, noEntries } from "./message-entries.ts";
 import type { MessageEntries } from "./message-entries.ts";
 import { messageKind } from "./message-sending.ts";
+import { noVersion } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
 import type { SentMessagesApi } from "./sent-messages-api.ts";
 import type { OperatorRight } from "./signed-in-person.ts";
@@ -36,7 +37,7 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
   const { told, forgetTold, isReady, ...sending } = useSending({
     kind: messageKind, api, requests, operator, onAnswer, wait,
     requestOf: () => messageOf(entries),
-    mayNot: isForOperators ? `This try sent nothing. ${messageKind.onlyOperators}` : null,
+    mayNot: isForOperators ? `This try sent nothing. ${requests.open(messageKind.openRequest, noVersion).length > 0 ? messageKind.openWithoutRight : messageKind.onlyOperators}` : null,
   });
 
   const takeSendTo = useRef(onSendToTaken);

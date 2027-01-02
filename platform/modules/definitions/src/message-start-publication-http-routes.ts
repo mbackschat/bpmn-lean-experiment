@@ -1,5 +1,7 @@
 import {
   decodePutMessageStartPublicationRequest,
+  deletedInstanceWords,
+  InstanceDeletedError,
   InvalidBusinessKeyError,
   matchMessageStartPublicationPath,
   MessageStartPublicationStatus,
@@ -131,6 +133,10 @@ export class MessageStartPublicationHttpRoutes {
         PublicApiErrorCode.Conflict,
         heldStartMessage(error.held, "publication ID"),
       );
+    }
+    if (error instanceof InstanceDeletedError) {
+      return errorResponse(410, PublicApiErrorCode.InstanceDeleted,
+        `${deletedInstanceWords("The instance of this publication", error)} No other one was started. To start another instance, use a new publication ID.`);
     }
     if (error instanceof MessageStartPublicationNotFoundError) {
       return notFound("The exact definition version was not found.");

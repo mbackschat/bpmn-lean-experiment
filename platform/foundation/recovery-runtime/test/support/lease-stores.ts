@@ -7,9 +7,12 @@ import type { ClaimFirstInput, EnqueueCandidatesInput, FailLeaseInput, RecoveryL
 /** What a claim says beside its keys. */
 export const terms = { firstAttempt: false, leaseDurationMs: 1_000, workerId: Uint8Array.of(1), leaseToken: "00000000-0000-4000-8000-000000000001" };
 
+/** Of a loop that takes its items from one list. */
+type OneListOptions = Extract<RecoveryLoopOptions, { shares?: undefined }>;
+
 export function loopOptions(
-  overrides: Partial<RecoveryLoopOptions> = {},
-): RecoveryLoopOptions {
+  overrides: Partial<OneListOptions> = {},
+): OneListOptions {
   return {
     family: "ordinary-test",
     workerId: Uint8Array.of(9),
@@ -162,5 +165,58 @@ export class FakeLeaseStore implements RecoveryLeaseStore {
     } finally {
       this.outcomeTransactions -= 1;
     }
+  }
+}
+
+/** Keeps the leases as the database does by the clock of this process: what is under way is nobody else's, and what was given back waits for its pause. */
+export class ClockedStore implements RecoveryLeaseStore {
+  readonly #rows = new Map<string, { itemKey: Uint8Array; dueAt: number; attempts: number; isLeased: boolean }>();
+
+  /** The items whose attempts settled nothing and that are due again. */
+  unsettled(): Uint8Array[] {
+    return this.#due().filter(({ attempts }) => attempts > 0).map(({ itemKey }) => itemKey);
+  }
+
+  /** How many items have a row. */
+  get size(): number {
+    return this.#rows.size;
+  }
+
+  /** Whether nobody has the item and no attempt of it stayed without a result, as the list of the news has it. */
+  isNew(itemKey: Uint8Array): boolean {
+    return (this.#rows.get(keyId(itemKey))?.attempts ?? 0) === 0;
+  }
+
+  async enqueueCandidates({ candidateKeys }: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
+    for (const itemKey of candidateKeys) if (!this.#rows.has(keyId(itemKey))) this.#rows.set(keyId(itemKey), { itemKey, dueAt: Date.now(), attempts: 0, isLeased: false });
+    return candidateKeys.map((key) => this.#rows.get(keyId(key))!).toSorted((left, right) => left.dueAt - right.dueAt)
+      .map(({ itemKey, dueAt, attempts }) => ({ itemKey, attempts, dueInMs: Math.max(0, dueAt - Date.now()) }));
+  }
+
+  async claimFirst({ itemKeys, firstAttempt }: ClaimFirstInput): Promise<RecoveryLease | null> {
+    const due = this.#due();
+    const row = itemKeys.map((key) => due.find(({ itemKey }) => keyId(itemKey) === keyId(key))).find((each) => each !== undefined && !(firstAttempt && each.attempts > 0));
+    if (row === undefined) return null;
+    row.isLeased = true;
+    row.attempts += 1;
+    return { ...lease(1), itemKey: row.itemKey, attempt: row.attempts };
+  }
+
+  async complete({ itemKey }: RecoveryLease, apply: Parameters<RecoveryLeaseStore["complete"]>[1]): Promise<LeaseMutationResult> {
+    await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
+    this.#rows.delete(keyId(itemKey));
+    return LeaseMutationResult.Applied;
+  }
+
+  async retry({ itemKey }: RecoveryLease, { retryDelayMs }: RetryLeaseInput): Promise<LeaseMutationResult> {
+    Object.assign(this.#rows.get(keyId(itemKey))!, { isLeased: false, dueAt: Date.now() + retryDelayMs });
+    return LeaseMutationResult.Applied;
+  }
+
+  applyWhileOwned = async () => assert.fail("no intermediate write");
+  fail = async () => assert.fail("no failure");
+
+  #due() {
+    return [...this.#rows.values()].filter(({ isLeased, dueAt }) => !isLeased && dueAt <= Date.now()).toSorted((left, right) => left.dueAt - right.dueAt);
   }
 }

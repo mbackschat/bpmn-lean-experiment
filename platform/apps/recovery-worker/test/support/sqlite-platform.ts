@@ -26,7 +26,7 @@ const earlier = `
   CREATE TABLE bpmn_platform.work_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
   CREATE TABLE bpmn_platform.operate_process_instances (
     ordinal INTEGER PRIMARY KEY, process_instance_id BLOB UNIQUE, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation,
-    population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms, has_part DEFAULT false, ended_at_epoch_ms
+    population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms, has_part DEFAULT false, ended_at_epoch_ms, deletion_held DEFAULT false
   );
   CREATE TABLE bpmn_platform.operate_incident_actions (
     action_id PRIMARY KEY, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation, action_kind,
@@ -59,7 +59,7 @@ const earlier = `
   );
   CREATE TABLE bpmn_platform.operate_business_keys (hosting_process_instance_id, process_instance_id, process_id, business_key, PRIMARY KEY (hosting_process_instance_id, process_instance_id));
   CREATE TABLE bpmn_platform.operate_reading_wishes (process_instance_id PRIMARY KEY, asked_at_epoch_ms);
-  CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at);
+  CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at, attempt_count, lease_token, worker_id, failure_code, failure_evidence);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.operate_incident_action_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.work_snapshot_control VALUES (true, 0, 0);
@@ -89,7 +89,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   }
   database.exec(`ATTACH ':memory:' AS bpmn_platform; ${earlier}`);
   const files = await readdir(migrations);
-  for (const [number, wanted] of [["0047", /instance_action_heads|lost_instance_records/u], ["0052", /./u]] as const) {
+  for (const [number, wanted] of [["0047", /instance_action_heads/u], ["0052", /./u], ["0065", /lost_instance_records/u]] as const) {
     const text = await readFile(new URL(files.find((name) => name.startsWith(`${number}_`))!, migrations), "utf8");
     for (const [statement, named] of text.matchAll(/^CREATE (?:OR REPLACE )?(?:TABLE|VIEW) bpmn_platform\.([a-z_]+)[\s\S]*?;$/gmu)) {
       // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
@@ -180,12 +180,13 @@ function inSqlite(text: string): string {
     .replaceAll(/\bLIMIT CASE WHEN (\S+) THEN NULL::bigint ELSE\b/gu, "LIMIT CASE WHEN $1 THEN -1 ELSE")
     .replaceAll(/::[a-z]+(?:\[\])?/gu, "").replaceAll(/\bposition\(('[^']*') in ([a-z_.]+)\)/gu, "instr($2, $1)")
     .replaceAll(/floor\(extract\(epoch FROM (?:statement|clock)_timestamp\(\)\) \* 1000\)/gu, "now_ms()")
-    .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
+    .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()").replaceAll(/\binterval '(\d+) milliseconds'/gu, "$1").replaceAll("to_timestamp(0)", "0")
     // SQLite knows no such subquery and needs none: it finds the rows by their key.
     .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
     .replaceAll(" OFFSET 0)", ")")
     .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
     .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
+    .replaceAll(/= ANY \(\(SELECT ARRAY\[('[^']*')\]\)\)/gu, "= $1")
     .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(").replaceAll("jsonb_build_array(", "json_array(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }

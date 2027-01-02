@@ -27,15 +27,13 @@ import {
   decodePublicInstance,
   encodeDirectIntent,
   encodePublicInstance,
+  holdsStart,
   requireAllowedTransition,
   requireDirectEvidence,
   requireOwnInstance,
   requireState,
   sameConfirmedRecord,
-  sameIntent,
-  samePublication,
   sameStart,
-  sameStartCommandBytes,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
@@ -241,11 +239,7 @@ export class SqliteConfirmedProcessInstanceRepository
       `).get(exact.instance.processInstanceId);
       if (existingRow !== undefined) {
         const existing = decodeRow(existingRow);
-        if (
-          !samePublication(existing, exact) ||
-          !sameIntent(existing.intent, decodeDirectIntent(intentJson)) ||
-          !sameStartCommandBytes(existing.startCommandBytes, startCommandBytes)
-        ) {
+        if (!holdsStart(existing, { ...exact, intent: decodeDirectIntent(intentJson), startCommandBytes })) {
           throw new ConfirmedProcessInstanceIntegrityError(
             exact.instance.processInstanceId,
           );
