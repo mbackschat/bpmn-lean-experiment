@@ -19,8 +19,11 @@ on:
       - "platform/modules/**"
       - "deploy/repair/**"
       - "docs/BACKUP-AND-RESTORE-GUIDE.md"
+      - "docs/SIGN-IN-GUIDE.md"
       - "scripts/*.platform-test.ts"
       - "scripts/backup-guide-commands.ts"
+      - "scripts/sign-in-gateway.ts"
+      - "scripts/sign-in-guide-check.ts"
       - "scripts/local-database.ts"
       - "scripts/ci-change-selection.ts"
   push:
@@ -43,8 +46,11 @@ on:
       - "platform/modules/**"
       - "deploy/repair/**"
       - "docs/BACKUP-AND-RESTORE-GUIDE.md"
+      - "docs/SIGN-IN-GUIDE.md"
       - "scripts/*.platform-test.ts"
       - "scripts/backup-guide-commands.ts"
+      - "scripts/sign-in-gateway.ts"
+      - "scripts/sign-in-guide-check.ts"
       - "scripts/local-database.ts"
       - "scripts/ci-change-selection.ts"
   workflow_dispatch:
