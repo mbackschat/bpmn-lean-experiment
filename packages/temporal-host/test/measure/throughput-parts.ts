@@ -146,7 +146,7 @@ export interface Sample {
 
 const groups = new Map<string, string>();
 /** The control group of a running container, by the container's identifier, since a name is used again. */
-async function groupOf(name: string): Promise<string> {
+export async function groupOf(name: string): Promise<string> {
   const [id, pid] = (await docker("inspect", "--format", "{{.Id}} {{.State.Pid}}", name)).split(" ");
   const known = groups.get(id!);
   if (known !== undefined) return known;

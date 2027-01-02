@@ -119,10 +119,10 @@ export class World {
     }
   };
 
-  load(name: string): Load {
+  load(name: string, of: Kind | "short" = this.kind): Load {
     const engine: Engine = { processes: this.processes, send: this.send,
       workflowIdOf: (instanceId) => processInstanceWorkflowId(this.name, instanceId), updateIdOf: (stimulus) => inputUpdateId("command", stimulus) };
-    return new Load(engine, this.deployed, this.kind, name, () => this.#isOver, this.setup.people);
+    return new Load(engine, this.deployed, of, name, () => this.#isOver, this.setup.people);
   }
 
   workflowIdOf(instanceId: string): string { return processInstanceWorkflowId(this.name, instanceId); }

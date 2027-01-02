@@ -7,7 +7,7 @@
 import type { JsonValue } from "../../src/port.ts";
 import type { ProcessHost } from "../../src/process-port.ts";
 import type { CommandOutcome } from "../../src/intake.ts";
-import { completionOf, confirmed, keyOf, keyedPublicationOf, paid, publicationOf, startOf, type Kind } from "./throughput-model.ts";
+import { came, completionOf, confirmed, keyOf, keyedPublicationOf, paid, publicationOf, startOf, type Kind } from "./throughput-model.ts";
 
 export interface Engine {
   readonly processes: Pick<ProcessHost, "start" | "command" | "hostView">;
@@ -76,13 +76,13 @@ export class Load {
   readonly #engine: Engine;
   readonly #deployed: readonly Deployed[];
   readonly #looks: readonly number[];
-  readonly #kind: Kind;
+  readonly #kind: Kind | "short";
   readonly #over: () => boolean;
   readonly #name: string;
   #count = 0;
 
   /** The instances take turns over `deployed`. */
-  constructor(engine: Engine, deployed: Deployed | readonly Deployed[], kind: Kind, name: string, over: () => boolean, people: People = "usual") {
+  constructor(engine: Engine, deployed: Deployed | readonly Deployed[], kind: Kind | "short", name: string, over: () => boolean, people: People = "usual") {
     [this.#engine, this.#deployed, this.#kind, this.#name, this.#over] = [engine, [deployed].flat(), kind, name, over];
     this.#looks = looks[people];
   }
@@ -175,6 +175,8 @@ export class Load {
     const journey: Journey = { plannedMs, startedMs: null, finishedMs: null, lostMs: null };
     this.book.journeys.push(journey);
     try {
+      // A Process that a Message begins: the search of that Message, which finds nobody who waits. The prototype does not begin the Process from it, so the start stands behind it.
+      if (this.#kind === "short") await this.#answered("message by variable", plannedMs, () => this.#engine.send(publicationOf(`came-${instanceId}`, came, instanceId)));
       const { outcome, code } = await this.#answered("start", plannedMs,
         () => processes.start({ workflowId, program, config, population: { population, deploymentId }, start: startOf(instanceId) }));
       // The repeat of a start whose answer was lost finds its own instance.
@@ -182,6 +184,11 @@ export class Load {
       journey.startedMs = Date.now();
       await this.#done(workflowId, instanceId, "Approve", journey.startedMs);
       const approvedMs = Date.now();
+      if (this.#kind === "short") {
+        await this.#told(instanceId, "key", suffix);
+        journey.finishedMs = Date.now();
+        return;
+      }
       const [told, shipped] = await Promise.allSettled([this.#messages(instanceId, suffix), this.#done(workflowId, instanceId, "Ship", approvedMs)]);
       for (const part of [shipped, told]) if (part.status === "rejected") throw part.reason;
       journey.finishedMs = Date.now();

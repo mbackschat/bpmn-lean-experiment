@@ -1,14 +1,16 @@
 name: Verify
-# A branch that is never merged, the next trial after run 53267587014: S 1 and S 2, whether everybody gets through an instances' Worker that stood still,
-# this time with the instances counted over the parts into which theirs divided; and how long 1,024 first parts take to begin. What refutes and what does not was written before anything ran, in
-# packages/temporal-host/test/measure/INTAKE-8-BUNDLE.md. Nothing that is found turns a job red: read the lines that begin with RESULT, then those that begin
-# with READING. `first` tries a small round; a long job measures only if that is whole, and a part without a whole result says NOT MEASURED.
+# A branch that is never merged: what each kind of Workflow Task and question costs a Worker and the server (K), and how busy one Worker with one whole
+# processor is when real instances come at 75 to 600 a minute (U). The stop of 20 s on this server (T) follows in a second run, once the model has said with
+# these costs at which use a jam keeps itself going; its small round runs here. What counts was written before anything ran, in
+# packages/temporal-host/test/measure/INTAKE-11-COSTS.md. Nothing that is found turns a job red: read the lines that begin with RESULT, then those that begin
+# with READING. `first` tries each step of the long parts once; a long job measures only if its small round is whole, and a part without a whole result says
+# NOT MEASURED. Each job has a machine of its own, and on it one thing is measured after the other.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-cures-3-${{ github.ref }}
+  group: measure-intake-costs-1-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
@@ -17,20 +19,23 @@ jobs:
     timeout-minutes: ${{ matrix.minutes }}
     outputs:
       # Each name is set by one part alone.
-      slow: ${{ steps.measure.outputs.whole_slow }}
+      steps: ${{ steps.measure.outputs.whole_steps }}
+      rates: ${{ steps.measure.outputs.whole_rates }}
+      stop: ${{ steps.measure.outputs.whole_stop }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'first, small round of S', program: intake-slow, mode: small, minutes: 30 }
-          - { part: 'P, the first parts of a population', program: intake-slow, mode: opens, minutes: 20 }
+          - { part: 'first, small round of K', program: intake-costs, mode: small-steps, minutes: 30 }
+          - { part: 'first, small round of U', program: intake-costs, mode: small-rates, minutes: 25 }
+          - { part: 'first, small round of T', program: intake-costs, mode: small-stop, minutes: 30 }
     env:
       CI: "true"
       KIND: key
       SERVER_LOG: warn
       LIMIT_MINUTES: ${{ matrix.minutes }}
-      # The parts that the Workers begin by themselves follow the third part of rule 3.
-      INTAKE_PER_SECOND: '10'
+      # The parts that the Workers begin by themselves follow the third part of rule 3, and none divides by its rate, as version 9 has it.
+      INTAKE_PER_SECOND: '1000'
       INTAKE_CARRIES: '1'
       INTAKE_RUN_EVENTS: '250'
       INTAKE_BYTES_AN_EVENT: '1200'
@@ -85,9 +90,9 @@ jobs:
           timeout 240 ./.github/temporal-with-postgresql.sh
 
       - name: the measurement's own rules
-        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small' }}
+        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'small-steps' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 510 150 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/silent-phases.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/intake-hanging.test.ts packages/temporal-host/test/measure/intake-places.test.ts packages/temporal-host/test/measure/intake-slow.test.ts packages/temporal-host/test/measure/clean-ups.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts packages/temporal-host/test/failing-chains.test.ts packages/temporal-host/test/refused-input.test.ts"
+        run: node .github/trial-part.mjs part "rules" 510 230 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=180000 packages/temporal-host/test/measure/costs-rows.test.ts packages/temporal-host/test/measure/intake-words.test.ts packages/temporal-host/test/measure/intake-trial.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts packages/temporal-host/test/measure/slow-rows.test.ts packages/temporal-host/test/engine-worker.test.ts packages/temporal-host/test/worker-parts.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -123,15 +128,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: 'S 1, the instances Worker stands still', program: intake-slow, mode: stands, needs: 'slow', minutes: 28 }
-          - { part: 'S 2, the instances Worker stands still', program: intake-slow, mode: stands, needs: 'slow', minutes: 28 }
+          - { part: 'K 1, steps of instances', program: intake-costs, mode: instances, needs: 'steps', minutes: 45 }
+          - { part: 'K 2, steps of instances again', program: intake-costs, mode: instances, needs: 'steps', minutes: 45 }
+          - { part: 'K 3, parts, commands and rooms', program: intake-costs, mode: intake, needs: 'steps', minutes: 40 }
+          - { part: 'K 4, parts, commands and rooms again', program: intake-costs, mode: intake, needs: 'steps', minutes: 40 }
+          - { part: 'U 1, the short model', program: intake-costs, mode: rates, needs: 'rates', model: short, minutes: 38 }
+          - { part: 'U 2, the short model again', program: intake-costs, mode: rates, needs: 'rates', model: short, minutes: 38 }
+          - { part: 'U 3, the model of the trials before', program: intake-costs, mode: rates, needs: 'rates', model: ordinary, minutes: 38 }
     env:
       CI: "true"
       KIND: key
       SERVER_LOG: warn
       LIMIT_MINUTES: ${{ matrix.minutes }}
-      # The parts that the Workers begin by themselves follow the third part of rule 3.
-      INTAKE_PER_SECOND: '10'
+      # The parts that the Workers begin by themselves follow the third part of rule 3, and none divides by its rate, as version 9 has it.
+      INTAKE_PER_SECOND: '1000'
       INTAKE_CARRIES: '1'
       INTAKE_RUN_EVENTS: '250'
       INTAKE_BYTES_AN_EVENT: '1200'
@@ -210,15 +220,10 @@ jobs:
           MODE: ${{ matrix.mode }}
           PROGRAM: ${{ matrix.program }}
           EXPECTS_RESULT: '1'
-          SILENT: ${{ matrix.silent }}
-          FIRST: ${{ matrix.order }}
-          WHAT: ${{ matrix.what }}
-          HOW: ${{ matrix.how }}
-          PATIENCE: ${{ matrix.silence }} ${{ matrix.waits }}
+          MODEL: ${{ matrix.model }}
+          WAY: ${{ matrix.way }}
+          USE: ${{ matrix.use }}
         run: |
-          # V1 alone shortens the ten and the thirty minutes of rule 11.
-          read -r silence waits <<< "$PATIENCE" || true
-          if [ -n "$silence" ]; then export INTAKE_SILENCE_MS=$silence INTAKE_WAITS_MS=$waits; fi
           left=$(( LIMIT_MINUTES * 60 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
           node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
