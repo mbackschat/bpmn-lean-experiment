@@ -229,3 +229,16 @@ test("a stretch of many hundred entries that one record lost among the older one
     assert.ok(seen.refusals() <= 4_000, `${String(seen.refusals())} refusals`);
   }
 });
+
+test("where the database cannot read the last page of a record, a look is refused for the entries of that page alone", async () => {
+  const seen = history(20_000);
+  seen.pages.readEntries = true;
+  const ofPage = Array.from({ length: 15 }, (_, index) => 19_986 + index);
+  seen.unreadableEntries.set(seen.records.second, ofPage);
+  const { completeness, events } = await seen.look({ order: "newestFirst" });
+  assert.deepEqual([completeness.comparison, completeness.damaged, events.length], ["compared", ofPage.length, 50]);
+  assert.ok(seen.refusals() < 150, `${String(seen.refusals())} refusals`);
+  // An entry that differs beside it is found by its number, which has to be read too.
+  damage(seen.records.first, 19_900, "{}");
+  assert.equal((await seen.look({ order: "newestFirst" })).completeness.damaged, ofPage.length + 1);
+});

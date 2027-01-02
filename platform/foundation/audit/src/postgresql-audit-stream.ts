@@ -11,7 +11,7 @@ import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, Hi
 import { differingOrdinals } from "./postgresql-audit-differences.js";
 import { PostgresqlAuditRecord } from "./postgresql-audit-record.js";
 import type { RecordReading } from "./postgresql-audit-record.js";
-import { decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
+import { boundSql, decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { readKnownDamage } from "./postgresql-history-damage.js";
 import type { HistoryName } from "./postgresql-history-damage.js";
 import { incompleteIndexes } from "./postgresql-history-indexes.js";
@@ -207,7 +207,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
       if (selected === null) return [];
       // The order names the table, because the text of an ordinal goes by the same name.
       const { rows } = await this.#database.query<PostgresqlRow>({
-        text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ordinal >= $1::bigint AND ordinal <= $2::bigint
+        text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ordinal >= ${boundSql("$1")} AND ordinal <= ${boundSql("$2")}
           GROUP BY page.ordinal ORDER BY page.ordinal ${isDescending ? "DESC" : "ASC"} LIMIT ${parameter(limit, "limit")}::bigint`,
         values,
       });

@@ -264,3 +264,10 @@ test("a history stays closed where both records are complete and differ in more 
   neither.heads.second = 1;
   await assert.rejects(neither.look(), standsAtOdds);
 });
+
+test("where entries wait and the database cannot read the last page, those of that page alone are marked", async () => {
+  const { records, unreadableEntries, look } = undelivered(3_000, 2_500);
+  unreadableEntries.set(records.first, [2_999, 3_000]);
+  const { completeness } = await look({ order: "newestFirst" });
+  assert.deepEqual([completeness.comparison, completeness.damaged], ["compared", 2]);
+});

@@ -66,6 +66,13 @@ export function equalAuditBytes(left: unknown, right: Buffer): boolean {
   return left instanceof Uint8Array && Buffer.from(left).equals(right);
 }
 
+/**
+ * A number with which a statement bounds the entries that it reads. It stands in a query of its own, so that PostgreSQL does not know it while it
+ * plans: to estimate a range that ends in the last fiftieth of the entries, or in the first hundredth, it reads the last or first one, and where
+ * that one cannot be read it refuses every such statement, whatever it asks for (`ineq_histogram_selectivity`, PostgreSQL 18).
+ */
+export const boundSql = (parameter: string): string => `(SELECT ${parameter}::bigint)`;
+
 /** Identity columns are bytea; the action kind is text, and so is what is searched for in the event. */
 export function numberedParameters(values: unknown[]): (value: string | number, column: string | null) => string {
   return (value, column) => {

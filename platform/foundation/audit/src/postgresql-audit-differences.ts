@@ -5,7 +5,7 @@ import type { AuditFilter } from "./audit-filter.js";
 import { maximumDifferingEntries } from "./history-entry.js";
 import { contentHashesSql } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditTables } from "./postgresql-audit-stream.js";
-import { numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { boundSql, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
 import { readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
 
 const blockBits = 10;
@@ -109,7 +109,7 @@ function differingBlocksSql(stream: PostgresqlAuditTables, filters: readonly Aud
 function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly AuditFilter[], blocks: readonly number[], from: number, to: number): Statement {
   const values: unknown[] = [blocks, from, to];
   const contradicts = contradictsFiltersSql(filters, numberedParameters(values), "strpos");
-  const ofBlock = `ordinal >= ((listed.named - 1) << ${String(blockBits)}) AND ordinal < (listed.named << ${String(blockBits)}) AND ordinal BETWEEN $2::bigint AND $3::bigint`;
+  const ofBlock = `ordinal >= ((listed.named - 1) << ${String(blockBits)}) AND ordinal < (listed.named << ${String(blockBits)}) AND ordinal BETWEEN ${boundSql("$2")} AND ${boundSql("$3")}`;
   const record = (table: string, outcomeColumn: string, also: string) => `
       SELECT stored.* FROM unnest($1::bigint[]) AS listed (named) CROSS JOIN LATERAL (
         SELECT ordinal, event_id, action_id, ${outcomeColumn} AS action_outcome, event_json${also} FROM ${table} WHERE ${ofBlock}
@@ -120,7 +120,7 @@ function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly Au
     WITH places AS (
       SELECT ordinal FROM unnest($1::bigint[]) AS listed (named)
       CROSS JOIN LATERAL generate_series((listed.named - 1) << ${String(blockBits)}, (listed.named << ${String(blockBits)}) - 1) AS ordinal
-      WHERE ordinal BETWEEN $2::bigint AND $3::bigint
+      WHERE ordinal BETWEEN ${boundSql("$2")} AND ${boundSql("$3")}
     ), first_record AS MATERIALIZED (${record(stream.source, "action_outcome", "")}
     ), second_record AS MATERIALIZED (${record(stream.sink, stream.outcomeColumn, `, ${contradicts} AS contradicted`)}
     )

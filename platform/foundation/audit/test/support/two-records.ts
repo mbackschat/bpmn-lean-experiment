@@ -121,12 +121,19 @@ export function history(head: number) {
       const [from, to] = (/AS found\b/u.test(text) && text.includes("WITH places") ? values.slice(1) : values) as readonly [number, number];
       return ordinal >= from && ordinal <= to;
     };
+    // To estimate how many entries a range holds that ends in the last fiftieth of them, PostgreSQL 18 reads the last one, whatever the range
+    // (`ineq_histogram_selectivity`, seen on 2027-01-01). It does so only for a bound that it knows while it plans, as a parameter by itself is.
+    const bounds = [...text.matchAll(/ordinal (?:[<>]=?|BETWEEN) \$(\d+)(?:::bigint)?(?: AND \$(\d+)(?:::bigint)?)?/gu)].flatMap(([, ...places]) => places.flatMap((place) => place === undefined ? [] : [values[Number(place) - 1] as number]));
+    const isLastReadToPlan = (asked: Stored) => {
+      const last = Math.max(...bounds) > 0 ? sorted(asked.keys()).at(-1)! : 0;
+      return bounds.some((bound) => bound > last * 0.98) && unreadableEntries.get(asked)?.includes(last) === true;
+    };
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
-      if (unreadable.has(asked) || unreadableEntries.get(asked)?.some(reaches) === true) refuse();
+      if (isLastReadToPlan(asked) || unreadable.has(asked) || unreadableEntries.get(asked)?.some(reaches) === true) refuse();
     }
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
       rows.some(({ ordinal }) => unreadableEntries.get(record)?.includes(Number(ordinal)) === true) ? refuse() : answers(kind, rows);
-    if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
+    if (text.includes("ordinal BETWEEN (SELECT $1::bigint) AND (SELECT $2::bigint)") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
     }

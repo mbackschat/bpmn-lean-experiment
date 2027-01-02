@@ -104,10 +104,13 @@ if (baseUrl === undefined) {
       const down = (from: number, step: number, count: number) => Array.from({ length: count }, (_, index) => from - index * step);
       const inNewest = [...isLost].filter((ordinal) => ordinal > entries - 10_000).length;
 
+      const began = performance.now();
       const newest = await repository.search({ actorId: "person-0", order: "newestFirst", limit: 50 });
+      context.diagnostic(`a page beside the lost last page took ${String(statements)} statements and ${(performance.now() - began).toFixed(0)} ms`);
       assert.deepEqual(places(newest), expected(down(entries, people, 50)));
       assert.ok(newest.entries.some(({ kind }) => kind === "oneRecord"));
       assert.deepEqual([newest.completeness.comparison, newest.completeness.damaged, newest.completeness.missing], ["compared", inNewest, 0]);
+      // Each lost page is halved away once in the comparison, once in the selection and once where the entries are read.
       assert.ok(statements < 400, `${String(statements)} statements`);
       const ofInstance = await repository.snapshotHostingProcessInstance(`instance-${String(older % instances)}`, { maxEvents: 100, maxStoredBytes: 1_000_000 });
       assert.deepEqual([ofInstance.events.length, ofInstance.marks.filter(({ kind }) => kind === "unreadable")], [entries / instances - 1, [{ kind: "unreadable", position: 2, count: 1 }]]);
