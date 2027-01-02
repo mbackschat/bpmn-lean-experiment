@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
-import { definitionVersionStartPath, messageStartPublicationPath } from "@bpmn-lean/platform-contracts";
+import { definitionVersionStartPath, InstanceDeletedError, messageStartPublicationPath } from "@bpmn-lean/platform-contracts";
 import {
   BpmnDefinitionMessageStartGateway,
   BpmnEngineGateway,
@@ -26,6 +26,7 @@ import {
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationService,
   PostgresqlConfirmedProcessInstanceRepository,
+  PostgresqlMessageStartPublicationRepository,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 import type { DefinitionDeploymentService, DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
@@ -108,6 +109,27 @@ function assertGone({ status, body }: Awaited<ReturnType<Awaited<ReturnType<type
   assert.deepEqual([status, body.error?.code], [gone.status, gone.code], JSON.stringify(body));
   assert.match(body.error!.message, gone.message);
 }
+
+test("a Message start that hung until the instance of an equal one was cleared stores nothing of it", async () => {
+  const database = new ByteKeyedPostgresql();
+  const [rows, publications] = [new PostgresqlConfirmedProcessInstanceRepository(database.runtime), new PostgresqlMessageStartPublicationRepository(database.runtime)];
+  const definition: DefinitionMetadata = {
+    processId: "Process", version: 1, source: { kind: "bpmnSource", id: "source", sha256: "a".repeat(64), byteLength: 22, declaredEncoding: null, decodedAs: "UTF-8" },
+    semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+  };
+  await rows.reserveDirect({
+    instance: { processInstanceId: "instance", definition }, locator: "locator", intent: { protocol: "direct-start-v1", intentSha256: "2".repeat(64) },
+    startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
+  });
+  Object.assign(database.rows("confirmed_process_instances")[0]!, {
+    state: "deleted", deleted_at_epoch_ms: String(deletedAt), deleted_after_days: 90, direct_intent_json: null, direct_start_command: null, starter_kind: null, started_by: null,
+  });
+  await assert.rejects(publications.reserve({
+    publicationId: "publication", definition, messageStart: { startEventId: "MessageStart", channel: { kind: "directMessage", messageId: "Ordered" } }, startedBy: "anna",
+    identity: { processInstanceId: "instance", commandId: "command", workflowId: "workflow" }, intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) },
+  }), InstanceDeletedError);
+  assert.deepEqual(database.rows("message_start_publications"), []);
+});
 
 for (const isCleared of [false, true]) {
   const when = isCleared ? "after its data was cleared" : "before its data is cleared";

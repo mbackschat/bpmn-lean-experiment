@@ -6,7 +6,7 @@ import { PostgresqlIncidentActionRepository } from "@bpmn-lean/platform-operate"
 
 import { incidentAudit } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { openLists, retryOf } from "./open-lists.ts";
+import { openLists, retryOf, reviewActions } from "./open-lists.ts";
 
 const registrations = ["operate_process_instances", "work_processes"] as const;
 const controls = ["operate_incident_snapshot_control", "work_snapshot_control"] as const;
@@ -26,6 +26,19 @@ async function mark(runtime: PostgresqlRuntime, id: string, decidedAt: string): 
     await runtime.query({ text: `UPDATE bpmn_platform.${table} SET observation = 'deleted'${index === 0 ? decidedAt : ""} WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
   }
   for (const table of controls) await runtime.query({ text: `UPDATE bpmn_platform.${table} SET settled_losses = settled_losses + 1` });
+}
+
+/** Stores the notes of deleted instances, which stay when their data is cleared. */
+async function note(runtime: PostgresqlRuntime, ...ids: readonly string[]): Promise<void> {
+  for (const id of ids) {
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.confirmed_process_instances (process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending, deleted_at_epoch_ms, deleted_after_days)
+        VALUES ($1, '{}', $1, 'deleted', false, false, 1, 1) ON CONFLICT (process_instance_id) DO NOTHING
+      `,
+      values: [Buffer.from(id)],
+    });
+  }
 }
 
 const marks = async (runtime: PostgresqlRuntime, id: string) => await Promise.all(registrations.map(async (table) =>
@@ -73,17 +86,34 @@ export const deletedInstancesContract: Readonly<Record<string, (runtime: Postgre
     assert.equal(await actions.get(retry.actionId), null);
   },
 
+  "whoever acts on a task of a deleted instance stores nothing, before its data is cleared and after": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("gone", "sent");
+    const stored = async () => await Promise.all(["work_claims", "work_actions", "work_completions", "work_audit_outbox"].map(async (table) =>
+      Number((await runtime.query({ text: `SELECT count(*) AS stored FROM bpmn_platform.${table}` })).rows[0]?.stored)));
+    const held = reviewActions("gone");
+    assert.equal((await p.work.claimTask(held.claim)).kind, "claimed");
+    await note(runtime, "gone", "cleared");
+    for (const { claim, release, completion } of [held, reviewActions("cleared")]) {
+      assert.deepEqual(await p.work.claimTask(claim), { kind: "notFound" });
+      assert.deepEqual(await p.work.releaseTask(release), { kind: "notFound" });
+      assert.deepEqual(await p.work.reserveCompletion(completion), { kind: "notFound" });
+    }
+    assert.deepEqual(await stored(), [1, 1, 0, 1]);
+    const sent = reviewActions("sent");
+    const { binding } = sent.completion;
+    await p.work.claimTask(sent.claim);
+    assert.equal((await p.work.reserveCompletion(sent.completion)).kind, "reserved");
+    await runtime.query({ text: "DELETE FROM bpmn_platform.work_claims" });
+    assert.equal((await p.work.beginCompletionSubmission(binding.actionId, binding)).kind, "claimLost");
+    assert.equal((await stored())[0], 0, "only who begins an action makes the row of a claim");
+  },
+
   "a start that is delivered after the data of its instance was cleared stores nothing": async (runtime) => {
     const p = openLists(runtime);
     await p.start("runs");
     await p.turn();
-    await runtime.query({
-      text: `
-        INSERT INTO bpmn_platform.confirmed_process_instances (process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending, deleted_at_epoch_ms, deleted_after_days)
-        VALUES ($1, '{}', $1, 'deleted', false, false, 1, 1) ON CONFLICT (process_instance_id) DO NOTHING
-      `,
-      values: [Buffer.from("cleared")],
-    });
+    await note(runtime, "cleared");
     assert.equal(await p.operate.recordConfirmed(processPublication("cleared")), 0);
     await p.operate.takeUp(processPublication("cleared"), true, false);
     await p.work.recordConfirmedProcessInstance(processPublication("cleared"));

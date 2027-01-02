@@ -18,7 +18,7 @@ import { incidentAudit } from "../../../../modules/operate/test/support/incident
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { historyAnswer } from "./engine-history.ts";
 import type { EngineHistory } from "./engine-history.ts";
-import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { claimInput, completionAudit, completionBinding, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
 
 const { InstanceReading } = await import(new URL("../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../src/instance-reading.ts");
 
@@ -285,15 +285,27 @@ export async function operateOn(runtime: PostgresqlRuntime, binding: IncidentAct
 
 export const reviewOf = (id: string): WorkTaskReference => ({ hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation: 1 } });
 
+/** What a person does with the first task of the instance: claims it, gives it back and completes it. */
+export function reviewActions(id: string) {
+  const task = reviewOf(id);
+  const own = <Event extends object>(event: Event) => ({ ...event, ...task });
+  const claim = claimInput(`claim-${id}`, "ada", 0, `claim-${id}`);
+  const release = releaseInput(`release-${id}`, "ada", 1, `release-${id}`);
+  const binding: WorkCompletionBinding = { ...completionBinding(`complete-${id}`), actorId: "ada", task };
+  return {
+    claim: { ...claim, task, audit: { claimed: own(claim.audit.claimed), idempotent: own(claim.audit.idempotent), conflict: own(claim.audit.conflict) } },
+    release: { ...release, task, audit: { released: own(release.audit.released), idempotent: own(release.audit.idempotent), conflict: own(release.audit.conflict) } },
+    completion: { binding, audit: completionAudit(binding, "reserved") },
+  };
+}
+
 /** Claims the first task of the instance, completes it and records what the engine answered. */
 export async function completeReview(runtime: PostgresqlRuntime, id: string, outcome: Outcome): Promise<void> {
   const repository = new PostgresqlWorkRepository(runtime);
-  const task = reviewOf(id);
-  const own = <Event extends object>(event: Event) => ({ ...event, ...task });
-  const { audit: { claimed, idempotent, conflict }, ...claim } = claimInput(`claim-${id}`, "ada", 0, `claim-${id}`);
-  await repository.claimTask({ ...claim, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } });
-  const binding: WorkCompletionBinding = { ...completionBinding(`complete-${id}`), actorId: "ada", task };
-  assert.equal((await repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+  const { claim, completion } = reviewActions(id);
+  const { binding } = completion;
+  await repository.claimTask(claim);
+  assert.equal((await repository.reserveCompletion(completion)).kind, "reserved");
   await repository.beginCompletionSubmission(binding.actionId, binding);
   assert.equal((await repository.recordCompletionOutcome({
     binding, audit: completionAudit(binding, outcome),

@@ -61,7 +61,9 @@ export type WorkClaimTransitionInput = NamedForTask & DeepReadonly<{
 export type WorkClaimTransitionResult =
   | DeepReadonly<{ kind: "claimed"; result: WorkClaimResult }>
   | DeepReadonly<{ kind: "idempotent"; result: WorkClaimResult }>
-  | DeepReadonly<{ kind: "conflict" }>;
+  | DeepReadonly<{ kind: "conflict" }>
+  /** The instance was deleted. */
+  | DeepReadonly<{ kind: "notFound" }>;
 
 export type StoredWorkClaimReleaseAction =
   | DeepReadonly<{

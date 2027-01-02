@@ -2,8 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { isInstanceDeleted, readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
+import { requireNotDeleted } from "./confirmed-process-instance-values.js";
 import type {
   DefinitionMessageStartCapability,
 } from "./contracts.js";
@@ -18,6 +19,7 @@ import type {
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
 import { requireOwnPublication, requireTakeOver, storedMessageChannel, storedOperation } from "./message-start-publication-values.js";
+import { readConfirmedRecoveryRecord } from "./postgresql-confirmed-process-instance-recovery-storage.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodePostgresqlText,
@@ -43,7 +45,11 @@ export class PostgresqlMessageStartPublicationRepository
   ): Promise<MessageStartPublicationReservation> {
     const exact = snapshotRecord(record);
     try {
-      const inserted = await insertRecord(this.#runtime, exact, MessageStartPublicationState.Reserved);
+      const inserted = await this.#runtime.transaction(async (session) => {
+        const { processInstanceId } = exact.identity;
+        if (await isInstanceDeleted(session, processInstanceId)) requireNotDeleted(await readConfirmedRecoveryRecord(session, processInstanceId, false));
+        return await insertRecord(session, exact, MessageStartPublicationState.Reserved);
+      });
       if (inserted !== undefined) {
         return { inserted: true, record: requireOwnPublication(exact.publicationId, decodeRecord(inserted)) };
       }

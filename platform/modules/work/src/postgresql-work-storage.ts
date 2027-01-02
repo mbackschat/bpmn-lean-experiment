@@ -114,16 +114,19 @@ export async function lockClaim(
     `,
     values: taskSqlValues(task),
   });
-  const result = await session.query({
-    text: `${claimSelectSql} WHERE ${taskPredicate(1)} FOR UPDATE`,
-    values: taskSqlValues(task),
-  });
-  const row = result.rows[0];
-  if (row === undefined) throw new WorkRepositoryIntegrityError("claim row disappeared");
-  const stored = decodePostgresqlClaim(row);
+  const stored = await lockStoredClaim(session, task);
   const claim = claimInForce(stored, namedPerson);
   if (claim !== stored) await writeClaim(session, task, claim.claimGeneration, claim.claim?.actorId ?? null);
   return claim;
+}
+
+/** The claim as `lockClaim` gives it, for an action that is stored already and so made the row. Where the row is gone, nobody holds the task. */
+export async function lockStoredClaim(session: PostgresqlSession, task: WorkTaskReference): Promise<WorkClaimSnapshot> {
+  const { rows: [row] } = await session.query({
+    text: `${claimSelectSql} WHERE ${taskPredicate(1)} FOR UPDATE`,
+    values: taskSqlValues(task),
+  });
+  return row === undefined ? { claimGeneration: 0, claim: null } : decodePostgresqlClaim(row);
 }
 
 /**

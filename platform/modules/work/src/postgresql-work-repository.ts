@@ -44,6 +44,7 @@ import {
   claimSelectSql,
   insertAction,
   lockClaim,
+  lockStoredClaim,
   readAction,
   readCompletion,
   readRegistration,
@@ -244,6 +245,7 @@ export class PostgresqlWorkRepository {
     validateClaimInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
+        if (await isInstanceDeleted(session, task.hostingProcessInstanceId)) return { kind: "notFound" };
         const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedClaim(session, input, task, retained);
@@ -283,6 +285,7 @@ export class PostgresqlWorkRepository {
     validateReleaseInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
+        if (await isInstanceDeleted(session, task.hostingProcessInstanceId)) return { kind: "notFound" };
         const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedRelease(session, input, task, retained);
@@ -329,6 +332,7 @@ export class PostgresqlWorkRepository {
     requireCompletionAudit(input.audit, binding, "reserved");
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
+        if (await isInstanceDeleted(session, binding.task.hostingProcessInstanceId)) return { kind: "notFound" };
         const retained = await readCompletion(session, binding.actionId, true);
         if (retained !== null) {
           return sameJson(retained.binding, binding)
@@ -405,7 +409,7 @@ export class PostgresqlWorkRepository {
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
       // The claim's lock comes before the action's, as everywhere; an action that was sent once needs no claim any more.
       // Its reservation has stored who holds the task, so nobody has to be named for it.
-      const claim = observed.state === "reserved" ? await lockClaim(session, binding.task, undefined) : null;
+      const claim = observed.state === "reserved" ? await lockStoredClaim(session, binding.task) : null;
       const action = await readCompletion(session, actionId, true);
       if (action === null || !sameJson(action.binding, binding)) return { kind: "conflict" };
       if (action.state === "reserved" && (claim === null || !holdsClaim(claim, binding))) {
@@ -453,7 +457,8 @@ export class PostgresqlWorkRepository {
     return await this.runtime.transaction(async (session) => {
       const observed = await readCompletion(session, binding.actionId, false);
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
-      const claim = await lockClaim(session, binding.task, undefined);
+      // A deleted instance is no reason to refuse the answer: without it the action would keep the data of the instance for good.
+      const claim = await lockStoredClaim(session, binding.task);
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };
       const { result, audit } = settledCompletion(input, binding, current);

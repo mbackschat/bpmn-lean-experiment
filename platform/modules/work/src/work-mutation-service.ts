@@ -185,6 +185,9 @@ export class WorkMutationService {
         return result;
       case "conflict":
         return { kind: "conflict" };
+      case "notFound":
+        await this.options.refuseDeleted?.(task.hostingProcessInstanceId);
+        return { kind: "notFound" };
     }
   }
 
@@ -202,6 +205,7 @@ export class WorkMutationService {
       audit: { released: event("released"), idempotent: event("idempotent"), conflict: event("conflict") },
     });
     await this.deliverEvents();
+    if (result.kind === "notFound") await this.options.refuseDeleted?.(task.hostingProcessInstanceId);
     return result;
   }
 

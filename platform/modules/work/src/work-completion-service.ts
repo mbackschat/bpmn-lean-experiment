@@ -163,8 +163,10 @@ export class WorkCompletionService {
       }),
     });
     switch (reservation.kind) {
-      case "conflict":
       case "notFound":
+        await this.options.refuseDeleted?.(binding.task.hostingProcessInstanceId);
+        return { kind: "conflict" };
+      case "conflict":
         return { kind: "conflict" };
       case "reserved":
       case "retained":
