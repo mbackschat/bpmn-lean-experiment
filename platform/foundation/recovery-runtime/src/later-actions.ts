@@ -70,10 +70,17 @@ export const owedReadingsSql: readonly string[] = owedEvents.map(({ table, are }
 export const owedActionsValueSql = (reading: string): string => `CASE WHEN ${owedEvents.map(({ table, are }) =>
   `EXISTS (SELECT 1 FROM ${table} AS owed WHERE owed.hosting_process_instance_id = ${reading}.process_instance_id AND ${are})`).reduce((all, one) => `${all} OR ${one}`)} THEN ${laterActionsValueSql(reading)} END`;
 
-/** A SELECT, as `candidate_key`, of the instances with which the engine committed something since their reading, `atMost` of them. */
+/**
+ * A SELECT, as `candidate_key`, of the instances with which the engine committed something since their reading, `atMost` of them. After an outage a
+ * hundred thousand can be owed a reading. Each of the two indexes gives its instances in their order, so that no more of them are read.
+ */
 export const committedSinceReadSql = (atMost: number): string => `
   SELECT owed.candidate_key FROM (
-    ${owedEvents.map(({ table, are }) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND action_outcome = 'committed' AND ${anyKeySql("hosting_process_instance_id")}`).reduce((all, one) => `${all} UNION ALL ${one}`)}
+    ${owedEvents.map(({ table, are }) => 
+      `SELECT * FROM (
+        SELECT DISTINCT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND action_outcome = 'committed' AND ${anyKeySql("hosting_process_instance_id")}
+        ORDER BY hosting_process_instance_id LIMIT ${String(atMost)}
+      ) AS acted_on`).reduce((all, one) => `${all} UNION ALL ${one}`)}
   ) AS owed GROUP BY owed.candidate_key LIMIT ${String(atMost)}
 `;
 
