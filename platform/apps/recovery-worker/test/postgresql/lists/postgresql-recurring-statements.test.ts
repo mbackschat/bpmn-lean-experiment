@@ -130,11 +130,15 @@ if (baseUrl === undefined) {
     let ended: unknown = null;
     const missing = (): readonly string[] => [...earlier.keys()].filter((text) => !most.has(text));
     worker.run().catch((error: unknown) => { ended = error; });
-    for (const until = Date.now() + 60_000; recoveryWorkerFamilies.some((family) => (batches.get(family) ?? 0) < 2) || missing().length > 0;) {
-      assert.ok(ended === null && Date.now() < until, `the Worker asked ${JSON.stringify([...batches])} times, ended with ${String(ended)} and did not send again what it sent beside fewer instances:\n${missing().join("\n")}`);
-      await pause(50);
+    // A Worker left running keeps the process of a failed test alive until somebody stops it.
+    try {
+      for (const until = Date.now() + 60_000; recoveryWorkerFamilies.some((family) => (batches.get(family) ?? 0) < 2) || missing().length > 0;) {
+        assert.ok(ended === null && Date.now() < until, `the Worker asked ${JSON.stringify([...batches])} times, ended with ${String(ended)} and did not send again what it sent beside fewer instances:\n${missing().join("\n")}`);
+        await pause(50);
+      }
+    } finally {
+      await worker.close();
     }
-    await worker.close();
     await moveSource(-3_600_000);
     return most;
   };
