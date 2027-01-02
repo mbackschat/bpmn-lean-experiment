@@ -42,6 +42,18 @@ test("a page holds each member once and follows a population that changes", asyn
   assert.deepEqual(texts(await pager.page(session, items, 10)), ["e"]);
 });
 
+test("a page says that its population holds members back while one of its own members stands for them", async () => {
+  const { database, session } = open();
+  for (const id of ["a", "b", "c", "d"]) insertItem(database, id);
+  const pager = new RecoveryCandidatePager();
+  const held = { ...items, text: "SELECT id, id = CAST('d' AS BLOB) AS holds_back FROM items WHERE state = 'open'", holdsBack: "holds_back" };
+
+  const pages = [];
+  for (let round = 0; round < 4; round += 1) pages.push(await pager.page(session, held, 2));
+  assert.deepEqual(pages.map((page) => [texts(page), page.holdsBack === true]), [[["a", "b"], false], [["c", "d"], true], [["a", "b"], false], [["c", "d"], true]]);
+  assert.equal((await pager.page(session, items, 2)).holdsBack, undefined, "a population that does not say so holds none back");
+});
+
 test("a key of several columns is walked in the order of the columns", async () => {
   const { database, session } = open();
   database.exec("CREATE TABLE schedules (process BLOB, version INTEGER, id BLOB)");

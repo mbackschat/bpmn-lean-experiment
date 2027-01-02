@@ -29,6 +29,11 @@ export type RecoveryCandidatePopulation = Readonly<{
   /** A SELECT without parameters that returns at least the key columns. */
   text: string;
   key: RecoveryCandidateKey;
+  /**
+   * A column that is true for a member while others, which are not in the population yet, join it once one like this member is settled. A loop that
+   * shares its places then asks for the next page as soon as it has an answer and not only after its pause.
+   */
+  holdsBack?: string;
   /** The lease key of one member; by default the bytes of its key, which is then one column. */
   itemKey?: (row: PostgresqlRow) => Uint8Array;
 }>;
@@ -53,7 +58,7 @@ export class RecoveryCandidatePager {
     limit: number,
   ): Promise<RecoveryCandidatePage> {
     validateBoundedInteger(limit, "candidateLimit", recoveryBounds.candidateCount);
-    const { family, key, itemKey = onlyColumn(key) } = population;
+    const { family, key, holdsBack, itemKey = onlyColumn(key) } = population;
     const place = this.#places.get(family);
     const result = await session.query<CyclicRow>({
       text: pageStatement(population, place !== undefined),
@@ -61,7 +66,7 @@ export class RecoveryCandidatePager {
     });
     const last = result.rows.filter((row) => row.wrapped).at(-1) ?? result.rows.at(-1);
     if (last !== undefined) this.#places.set(family, key.of(last));
-    return asPage(result.rows.map((row) => leaseKey(row, key, itemKey)));
+    return asPage(result.rows.map((row) => leaseKey(row, key, itemKey)), holdsBack !== undefined && result.rows.some((row) => Boolean(row[holdsBack])));
   }
 
   /**
@@ -130,26 +135,27 @@ type CyclicRow = PostgresqlRow & Readonly<{ wrapped: boolean }>;
 type WalkedRow = PostgresqlRow & Readonly<{ is_wanted: boolean; members: unknown }>;
 
 /** Both halves stop at the limit by themselves, so an index on the key spares reading the population. */
-function pageStatement({ text, key: { columns, place } }: RecoveryCandidatePopulation, continued: boolean): string {
+function pageStatement({ text, key: { columns, place }, holdsBack }: RecoveryCandidatePopulation, continued: boolean): string {
+  const taken = holdsBack === undefined ? columns : `${columns}, ${holdsBack}`;
   if (!continued) {
-    return `SELECT ${columns}, false AS wrapped FROM (${text}) AS population ORDER BY ${columns} LIMIT $1`;
+    return `SELECT ${taken}, false AS wrapped FROM (${text}) AS population ORDER BY ${columns} LIMIT $1`;
   }
   return `
     WITH population AS NOT MATERIALIZED (${text}),
     ahead AS (
-      SELECT ${columns}, false AS wrapped FROM population
+      SELECT ${taken}, false AS wrapped FROM population
       WHERE (${columns}) > (${place}) ORDER BY ${columns} LIMIT $1
     ),
     behind AS (
-      SELECT ${columns}, true AS wrapped FROM population
+      SELECT ${taken}, true AS wrapped FROM population
       WHERE (${columns}) <= (${place}) ORDER BY ${columns} LIMIT $1
     ),
     page AS (
-      SELECT ${columns}, wrapped
+      SELECT ${taken}, wrapped
       FROM (SELECT * FROM ahead UNION ALL SELECT * FROM behind) AS cycle
       ORDER BY wrapped, ${columns} LIMIT $1
     )
-    SELECT ${columns}, wrapped FROM page ORDER BY ${columns}
+    SELECT ${taken}, wrapped FROM page ORDER BY ${columns}
   `;
 }
 
@@ -179,6 +185,6 @@ function detachedKey(value: unknown): Uint8Array {
 }
 
 /** The only place that makes a page. */
-function asPage(keys: readonly Uint8Array[]): RecoveryCandidatePage {
-  return keys as RecoveryCandidatePage;
+function asPage(keys: readonly Uint8Array[], holdsBack = false): RecoveryCandidatePage {
+  return (holdsBack ? Object.assign(keys, { holdsBack }) : keys) as RecoveryCandidatePage;
 }

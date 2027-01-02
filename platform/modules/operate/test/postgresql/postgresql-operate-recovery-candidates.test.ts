@@ -58,6 +58,7 @@ if (baseUrl === undefined) {
 
   const family = OperatePostgresqlRecoveryFamily.IncidentAction;
   const untried = async () => textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 1_000)).toSorted();
+  const holdsBack = async () => (await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 1_000)).holdsBack === true;
   const unanswered = async () => textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listUnansweredActions(300_000));
 
   test("of the Retries and Releases of one instance only as many are offered as are missing to three without an answer, the oldest first, and every cancellation", async () => {
@@ -78,6 +79,7 @@ if (baseUrl === undefined) {
     for (const [tried, next] of [[0, given.slice(0, 3)], [1, given.slice(1, 3)], [2, given.slice(2, 3)], [3, []]] as const) {
       if (tried > 0) await insertLease(runtime, given[tried - 1]!, { state: "leased", seconds: 30 });
       assert.deepEqual(await untried(), [...always, ...next].toSorted(), `${String(tried)} tried`);
+      assert.equal(await holdsBack(), tried < 3, "once three are tried only their answers change the list");
     }
     // One that was given up takes none of the three, and neither does one that has its answer. A cancellation that was sent does not count.
     await insertLease(runtime, given[0]!, { state: "failed", seconds: 0 });
@@ -93,9 +95,9 @@ if (baseUrl === undefined) {
     await insertProcess(runtime, "host", "active");
     for (const actionId of ["a", "b", "c", "d"]) await insertIncidentAction(runtime, actionId, "host", "reserved");
     for (const [index, actionId] of ["d", "c"].entries()) await insertIncidentAudit(runtime, index + 1, `event-${actionId}`, actionId);
-    assert.deepEqual(await untried(), ["a", "c", "d"]);
+    assert.deepEqual([await untried(), await holdsBack()], [["a", "c", "d"], true]);
     await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_actions SET state = 'committed' WHERE action_id = $1", values: [Buffer.from("d")] });
-    assert.deepEqual(await untried(), ["a", "b", "c"]);
+    assert.deepEqual([await untried(), await holdsBack()], [["a", "b", "c"], false]);
   });
 
   test("an action without an answer is offered again once its pause or the lease of its Worker is over, also where its instance has three such, and no other one", async () => {

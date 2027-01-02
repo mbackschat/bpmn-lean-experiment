@@ -50,7 +50,7 @@ const unansweredOfOneInstance = 3;
 
 /**
  * The undecided actions that were not sent yet. Of the Retries and Releases of one instance only as many as are missing to `unansweredOfOneInstance`, the
- * ones given first before the others. The others follow once an answer came. Cancellations are not limited, and no kind waits for another one.
+ * ones given first before the others. The others follow once an answer came, and `holds_back` says of an action that its instance has such others. Cancellations are not limited, and no kind waits for another one.
  *
  * None waits for the action history, which can stand still for days at an event that cannot be read: a cancellation held back until then would end an
  * instance that somebody has repaired meanwhile.
@@ -59,8 +59,9 @@ const unansweredOfOneInstance = 3;
  * would take a time that grows with the square of their number.
  */
 const untriedActionsSql = `
-  SELECT candidate_key FROM (
+  SELECT candidate_key, is_limited AND untried > ${String(unansweredOfOneInstance)} - tried_of_instance AS holds_back FROM (
     SELECT candidate_key, is_limited, was_tried, tried_of_instance,
+      count(*) OVER (PARTITION BY instance, is_limited, was_tried) AS untried,
       row_number() OVER (PARTITION BY instance, is_limited, was_tried ORDER BY given, candidate_key) AS place
     FROM (
       SELECT action.action_id AS candidate_key, action.hosting_process_instance_id AS instance, kind.is_limited, lease.item_key IS NOT NULL AS was_tried,
@@ -109,6 +110,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
           family,
           text: untriedActionsSql,
           key: columnKey("candidate_key"),
+          holdsBack: "holds_back",
         }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentAudit:
         return await this.#pager.singleton(this.runtime, auditStreamKey, `
