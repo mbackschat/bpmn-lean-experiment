@@ -188,6 +188,7 @@ const lackedSql = ({ registrations, part }: ListTables): string => {
     WHERE reading.read_at_epoch_ms BETWEEN (SELECT ${latest} + 1) AND (SELECT ${String(Number.MAX_SAFE_INTEGER)}) AND ${isOpen}
       AND COALESCE((SELECT part.unread_cause IS NULL FROM ${part} AS part WHERE part.process_instance_id = reading.process_instance_id), true) LIMIT ${counted}
   `;
+  // One that was registered anew after its registration was lost is due like any without a part, but the list has what was read of it before.
   // At most twice as many are looked at, or a silent engine would have all of them read here to find that each has gone unanswered.
   const notReadYet = `
     SELECT '${UnreadCause.NotReadYet}', count(*), NULL::bigint, NULL::bytea, NULL::text, NULL::bytea, NULL::text
@@ -195,7 +196,8 @@ const lackedSql = ({ registrations, part }: ListTables): string => {
       SELECT process.process_instance_id FROM ${registrations} AS process WHERE NOT process.has_part AND ${isOpen} AND ${anyKeySql("process.process_instance_id")} LIMIT ${String(2 * countedInstances + 2)}
     ) AS process
     ${joinByKeySql(readings, "reading", "reading.process_instance_id = process.process_instance_id")}
-    WHERE ${isReadSql("reading")} OR (reading.read_at_epoch_ms IS NULL AND reading.unanswered_since_epoch_ms IS NULL)
+    WHERE (${isReadSql("reading")} OR (reading.read_at_epoch_ms IS NULL AND reading.unanswered_since_epoch_ms IS NULL))
+      AND (SELECT part.process_instance_id FROM ${part} AS part WHERE part.process_instance_id = process.process_instance_id) IS NULL
   `;
   const notUsed = ([UnreadCause.Unknown, UnreadCause.Unreadable] as const).map((cause) => `
     SELECT part.unread_cause, 1, part.unread_since_epoch_ms, ${registration}
