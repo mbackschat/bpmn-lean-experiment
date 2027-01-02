@@ -144,8 +144,8 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
     this.#names = names;
   }
 
-  #nameOf({ text, plannedAnew = false }: PostgresqlQuery): string | undefined {
-    if (this.#names === null || plannedAnew || !isOnePlannedStatement.test(text)) return undefined;
+  #nameOf({ text, plannedAnew }: PostgresqlQuery): string | undefined {
+    if (this.#names === null || plannedAnew === true || !isOnePlannedStatement.test(text)) return undefined;
     const known = this.#names.get(text);
     if (known !== undefined || this.#names.size >= mostKeptPlans) return known;
     const name = `kept-${String(this.#names.size + 1)}`;
