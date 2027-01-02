@@ -77,6 +77,7 @@ test("a Retry given after a cancellation whose answer was lost reaches neither t
     });
     const actions = service(processRepository, actionRepository, gateway);
     const [retry, cancel] = published.interactions;
+    assert.ok(cancel !== undefined);
     const submit = (actionId: string, interaction: IncidentActionRequest) => actions.submitAuthorized({ actorId: "operator-a" }, actionId, interaction);
     const open = await submit("cancel", cancel);
     assert.equal(open.kind === "result" && open.result.state, "indeterminate");
