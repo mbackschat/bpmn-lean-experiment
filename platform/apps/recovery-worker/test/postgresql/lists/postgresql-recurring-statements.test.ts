@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 
-import { OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
+import { historyBacklogSql, OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { longestUnreadSql, withActivitiesSql } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesSql, withoutAttemptSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -80,6 +80,9 @@ if (baseUrl === undefined) {
           VALUES (${String(action)}, 'event-${String(action)}', 'action-${String(action)}', 'committed', '{}', true, 'open-2', true)`,
         `INSERT INTO ${p}.work_audit_source_head (singleton, head) VALUES (true, ${String(action)}) ON CONFLICT (singleton) DO UPDATE SET head = excluded.head`,
         `TRUNCATE ${p}.recovery_leases`,
+        // As many instances as are open had no answer. They are none of these, or the turn would pass over all.
+        `INSERT INTO ${p}.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          SELECT '${readingFamily}', convert_to('silent-' || number, 'UTF8'), 'ready', 'infinity', 1 FROM generate_series(1, ${String(open)}) AS number`,
       ]) await session.query({ text });
     });
     for (const table of [...tables, "recovery_leases", "operate_reading_wishes", "work_audit_outbox"]) for (const text of ["VACUUM", "ANALYZE"]) await runtime.query({ text: `${text} ${p}.${table}` });
@@ -134,7 +137,10 @@ if (baseUrl === undefined) {
     const before = await pagesRead(1, few);
     await seedInPortions({ first: few, last: many - 1 }, async (first, last) => { await copyInstance(runtime, "open-0", first, last, 0, tables); });
     const after = await pagesRead(2, many);
-    for (const [what, part] of [["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"]] as const) {
+    for (const [what, part] of [
+      ["the turn", longestUnreadSql(readingFamily)], ["what somebody waits for", "WITH offered"], ["the news", withoutAttemptSql(dueReadingsSql("news"), readingFamily)],
+      ["what is to be read again", withoutAttemptSql(dueReadingsSql("again"), readingFamily)], ["what had no answer", unsettledReadingsSql(readingFamily)], ["the histories", historyBacklogSql()],
+    ] as const) {
       for (const pages of [before, after]) assert.ok([...pages.keys()].some((text) => text.includes(part)), `the Worker did not ask for ${what}`);
     }
     const grown = [...after].filter(([text, pages]) => pages > (before.get(text) ?? 0) * 1.5 + 20);

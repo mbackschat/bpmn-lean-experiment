@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { syncBuiltinESMExports } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
 
 import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemLeftBehindError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
 import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopOptions, RecoveryLoopRun } from "../dist/index.js";
 import { FakeLeaseStore, lease, loopOptions, QueueStore, terms } from "./support/lease-stores.ts";
+import { movedOnUntilOver, stoppedClock } from "./support/stopped-clock.ts";
 
 test("validates every loop bound before candidate discovery", () => {
   let discoveryCalls = 0;
@@ -92,13 +91,13 @@ test("a batch orders its items once and offers each claim a few of them, however
 test("a batch goes on behind the items that another Worker took meanwhile, and leaves them to the next one", async () => {
   const store = new QueueStore();
   const keys = Array.from({ length: 30 }, (_, index) => Uint8Array.of(index));
-  const queue = await RecoveryQueue.open(store, loopOptions(), { keys });
+  const queue = await RecoveryQueue.open(store, loopOptions(), keys);
   const elsewhere = [0, 2, ...Array.from({ length: 20 }, (_, index) => index + 5)];
   for (const id of elsewhere) assert.ok(await store.claimFirst({ ...terms, family: "ordinary-test", itemKeys: [Uint8Array.of(id)] }));
   const taken: number[] = [];
-  for (let claimed = await queue.claim(false); claimed !== null; claimed = await queue.claim(false)) taken.push(claimed.lease.itemKey[0]!);
+  for (let claimed = await queue.claim(); claimed !== null; claimed = await queue.claim()) taken.push(claimed.itemKey[0]!);
   assert.deepEqual(taken, [1, 3, 4, 25, 26, 27, 28, 29]);
-  assert.equal(await queue.claim(true), null);
+  assert.equal(await queue.claimLatest(), null);
 });
 
 test("an item that becomes due during a batch is taken behind the ones due before, and none is asked for too early", async () => {
@@ -107,13 +106,13 @@ test("an item that becomes due during a batch is taken behind the ones due befor
   const queue = await RecoveryQueue.open({
     ...store, enqueueCandidates: async () => [[1, 0], [2, 0], [3, 40], [4, 60_000]].map(([id, dueInMs]) => ({ itemKey: Uint8Array.of(id!), dueInMs: dueInMs!, attempts: 1 })),
     claimFirst: async ({ itemKeys }: ClaimFirstInput) => { offered.push(itemKeys.map(([id]) => id!)); return lease(itemKeys[0]![0]!); },
-  } as unknown as RecoveryLeaseStore, loopOptions(), { keys: [] });
-  await queue.claim(false);
-  await queue.claim(false);
-  assert.equal(await queue.claim(false), null);
+  } as unknown as RecoveryLeaseStore, loopOptions(), []);
+  await queue.claim();
+  await queue.claim();
+  assert.equal(await queue.claim(), null);
   await wait(45);
-  await queue.claim(false);
-  assert.equal(await queue.claim(false), null);
+  await queue.claim();
+  assert.equal(await queue.claim(), null);
   assert.deepEqual(offered, [[1, 2], [2], [3]]);
 });
 
@@ -122,8 +121,8 @@ test("an item told as due later than one behind it keeps its turn, and the one b
   const queue = await RecoveryQueue.open({
     ...new QueueStore(), enqueueCandidates: async () => [[1, 40], [2, 0], [3, 0]].map(([id, dueInMs]) => ({ itemKey: Uint8Array.of(id!), dueInMs: dueInMs!, attempts: 1 })),
     claimFirst: async ({ itemKeys }: ClaimFirstInput) => lease(itemKeys[0]![0]!),
-  } as unknown as RecoveryLeaseStore, loopOptions(), { keys: [] });
-  const next = async () => (await queue.claim(false))?.lease.itemKey[0];
+  } as unknown as RecoveryLeaseStore, loopOptions(), []);
+  const next = async () => (await queue.claim())?.itemKey[0];
   assert.deepEqual([await next(), await next(), await next()], [2, 3, undefined]);
   await wait(45);
   assert.deepEqual([await next(), await next()], [1, undefined]);
@@ -346,34 +345,11 @@ test("a claim that fails ends the batch once the attempts under way are settled"
   assert.deepEqual([claims, settled], [2, 1]);
 });
 
-/** Stops the clock and every timer, the loop's pauses included, until the test moves them on. */
-function stoppedClock(context: TestContext): void {
-  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
-  // The loop imports the timer by its name, which follows the mocked one only so.
-  syncBuiltinESMExports();
-  context.after(() => {
-    context.mock.timers.reset();
-    syncBuiltinESMExports();
-  });
-}
-
-/** Moves the stopped clock on in steps of `stepMs` until `running` ends; each step comes only once the loop has nothing left to do. */
-async function movedOnUntilOver(context: TestContext, running: Promise<void>, stepMs: number): Promise<void> {
-  let over = false;
-  const ended = running.finally(() => { over = true; });
-  for (let turn = 0; !over && turn < 10_000; turn += 1) {
-    await new Promise((resolve) => { setImmediate(resolve); });
-    if (!over) context.mock.timers.tick(stepMs);
-  }
-  assert.ok(over, "the loop never ended");
-  await ended;
-}
-
 test("a list or a claim that fails stays in its family, which tries again ever later, and only a store that is none ends it", async (context) => {
   stoppedClock(context);
   const slow = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
   const gone = new Error("connect ECONNREFUSED");
-  for (const failing of ["listBacklog", "listCandidateKeys", "enqueueCandidates", "claimFirst"] as const) {
+  for (const failing of ["listCandidateKeys", "enqueueCandidates", "claimFirst"] as const) {
     const controller = new AbortController();
     const store = new FakeLeaseStore([lease(1), lease(2)]);
     const reported: unknown[] = [];
@@ -396,7 +372,6 @@ test("a list or a claim that fails stays in its family, which tries again ever l
     };
     await movedOnUntilOver(context, new RecoveryLoop(store, loopOptions({
       batchSize: 1, pollingDelayMs: 1, retryDelayMs: 20,
-      listBacklog: async () => { if (failing === "listBacklog") await fails(); return [] as never; },
       listCandidateKeys: async () => { if (failing === "listCandidateKeys") await fails(); return [Uint8Array.of(1)] as never; },
       confirmStore: async () => { if (storeIsGone) throw gone; },
       reportFailure: (error) => { reported.push(error); },

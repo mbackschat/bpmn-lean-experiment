@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { DefinitionsRecoveryFamily, PostgresqlDefinitionsRecoveryCandidateSource } from "@bpmn-lean/platform-definitions";
 import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSource, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { dueReadingsSql, longestUnreadSql } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withoutAttemptSql } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlWorkRecoveryCandidateSource, WorkPostgresqlRecoveryFamily } from "@bpmn-lean/platform-work";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -126,7 +126,9 @@ if (baseUrl === undefined) {
     "histories to be read on": [1, histories],
     "instances wished for": [1, wished],
     "step statistics": [0, operate(StepStatistics)],
-    "instances to be read": [running + 1, (over: PostgresqlRuntime) => async () => (await over.query({ text: dueReadingsSql() })).rows],
+    "instances with news": [running + 1, (over: PostgresqlRuntime) => async () => (await over.query({ text: withoutAttemptSql(dueReadingsSql("news"), "instances.reading") })).rows],
+    "instances to be read again": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: withoutAttemptSql(dueReadingsSql("again"), "instances.reading") })).rows],
+    "instances without an answer": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: unsettledReadingsSql("instances.reading"), values: [1] })).rows],
     "instances unread for longest": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: longestUnreadSql("instances.reading"), values: [1] })).rows],
     "incident actions": [0, operate(IncidentAction)],
     "incident audit": [0, operate(IncidentAudit)],

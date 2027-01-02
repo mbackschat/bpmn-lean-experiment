@@ -28,7 +28,6 @@ import type {
   RetryLeaseInput,
 } from "./recovery-contracts.js";
 import {
-  keyText,
   snapshotFailure,
   snapshotLease,
   snapshotLeaseTerms,
@@ -37,8 +36,8 @@ import {
   validateNonnegativeBoundedInteger,
 } from "./recovery-values.js";
 import { RecoveryQueue } from "./recovery-queue.js";
-import type { ClaimedCandidate } from "./recovery-queue.js";
-import type { RecoveryQueueCandidates } from "./recovery-queue.js";
+import { NoClaim, RecoveryShareClaims } from "./recovery-share-claims.js";
+import type { ShareClaim } from "./recovery-share-claims.js";
 import { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";
 
 type MutableRun = {
@@ -55,14 +54,12 @@ type SettledField = "completed" | "retried" | "permanentlyFailed";
 /** `familyFailure` is what ended the batch early: the list of the family's items, or a claim. */
 type Batch = { readonly run: MutableRun; familyFailure: RecoveryCause; storeFailure: RecoveryCause };
 
-/** While both are due, one of this many claims takes an item of the backlog for its first attempt. */
-const claimsPerBacklog = 4;
-
-/** Likewise one of this many takes an item that somebody asks for, so that half of the claims stay with the round. */
-const claimsPerWished = 4;
-
 /** From this attempt on an item that was left behind waits. The first repeat comes at once, as any Worker may be stopped in the middle of an attempt. */
 const leftBehindWaitsFromAttempt = 3;
+
+type Shared = Readonly<{ batch: Batch; claims: RecoveryShareClaims }>;
+
+type ListCandidateKeys = NonNullable<RecoveryLoopOptions["listCandidateKeys"]>;
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
@@ -82,14 +79,8 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
   readonly #options: RecoveryLoopOptions;
-  /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for the backlog. */
-  #claimsOfOthers = claimsPerBacklog - 1;
-  /** Likewise for the items asked for. */
-  #claimsOfUnasked = claimsPerWished - 1;
-  /** The items still asked for after a reading, as text, the one read last at the end. */
-  #askedAgain: readonly string[] = [];
-  /** How often in a row a look for the items of these lists failed, and until when there is no other. */
-  readonly #failedLooks = { listWished: { inARow: 0, againAtEpochMs: 0 }, listAtRest: { inARow: 0, againAtEpochMs: 0 } };
+  /** Where the loop shares its places, and what it did since that was last taken (`#takeShared`). */
+  readonly #shared: Shared | null;
   /** What stops `runUntilAborted`, once that was called. */
   #stop: AbortSignal | null = null;
 
@@ -103,23 +94,27 @@ export class RecoveryLoop {
       ...terms,
       reportFailure: guardedFailureReport(options.reportFailure),
     };
+    const { shares } = options;
+    if (shares === undefined) {
+      this.#shared = null;
+    } else {
+      const batch = emptyBatch();
+      this.#shared = { batch, claims: new RecoveryShareClaims(store, { ...this.#options, onFailure: async () => { await this.#confirmStore(batch); } }, shares) };
+    }
   }
 
-  /** Claims and settles at most one configured batch, and throws where the family's list or a claim failed. */
+  /** Claims and settles at most one configured batch, and with `shares` all that is due; throws where the family's list or a claim failed. */
   async runOnce(): Promise<RecoveryLoopRun> {
-    const { run, familyFailure } = await this.#runBatch();
+    if (this.#shared !== null) await this.#settleShared(this.#shared, null);
+    const { run, familyFailure } = this.#shared === null ? await this.#runBatch(this.#options.listCandidateKeys!) : takeShared(this.#shared);
     if (familyFailure !== null) throw familyFailure.error;
     return { ...run };
   }
 
-  async #runBatch(): Promise<Batch> {
-    const batch: Batch = {
-      run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
-      familyFailure: null,
-      storeFailure: null,
-    };
+  async #runBatch(listCandidateKeys: ListCandidateKeys): Promise<Batch> {
+    const batch = emptyBatch();
     try {
-      await this.#settleItems(batch);
+      await this.#settleItems(batch, listCandidateKeys);
     } catch (error: unknown) {
       this.#options.reportFailure(error);
       batch.familyFailure = { error };
@@ -128,8 +123,76 @@ export class RecoveryLoop {
     return batch;
   }
 
-  async #settleItems(batch: Batch): Promise<void> {
-    const next = this.#claims(await RecoveryQueue.open(this.#store, this.#options, await this.#candidates()), batch);
+  /**
+   * Gives each place that is free to the next item and never waits for a batch to end: until the loop is stopped, or without `observe` until
+   * nothing is due. The claims follow one another, as in a batch.
+   */
+  async #settleShared({ batch, claims }: Shared, observe: (() => Promise<void>) | null): Promise<void> {
+    const { leaseDurationMs, pollingDelayMs, reportFailure } = this.#options;
+    const attempts = new Set<Promise<void>>();
+    let observedAtMs = performance.now();
+    let hasEnded = false;
+    let wake = (): void => undefined;
+    /** Ends early when the loop is stopped, and with `forAttempts` when one of them ends. */
+    const pause = async (ms: number, forAttempts: boolean): Promise<void> => {
+      await new Promise<void>((resolve) => {
+        const end = () => { clearTimeout(timer); this.#stop?.removeEventListener("abort", end); resolve(); };
+        const timer = setTimeout(end, ms);
+        this.#stop?.addEventListener("abort", end, { once: true });
+        wake = forAttempts ? end : () => undefined;
+      });
+    };
+    const settle = async ({ lease, attempt }: ShareClaim, endsEpochMs: number): Promise<void> => {
+      let isAnswered = false;
+      try {
+        isAnswered = await this.#handleLease({ lease, endsEpochMs }, batch);
+      } catch (error: unknown) {
+        reportFailure(error);
+        await this.#confirmStore(batch);
+      }
+      claims.places.end(attempt, isAnswered);
+    };
+    try {
+      while (this.#stop?.aborted !== true) {
+        if (observe !== null && (batch.storeFailure !== null || performance.now() - observedAtMs >= pollingDelayMs)) {
+          observedAtMs = performance.now();
+          await observe();
+        }
+        hasEnded = false;
+        // Read before the lease is asked for, which begins later by the database's clock.
+        const endsEpochMs = Date.now() + leaseDurationMs;
+        const claimed = await claims.next();
+        // No family can go on then, so this is told before any pause.
+        if (observe !== null && batch.storeFailure !== null && typeof claimed === "string") continue;
+        switch (claimed) {
+          case NoClaim.NothingDue:
+            if (observe === null && attempts.size === 0) return;
+            // The lists rest, though a place is free.
+            await pause(pollingDelayMs, observe === null);
+            break;
+          case NoClaim.NoRoom:
+            // An attempt may have ended since the places were counted.
+            if (!hasEnded) await pause(Math.min(pollingDelayMs, claims.places.nextChangeInMs(performance.now())), true);
+            break;
+          default: {
+            batch.run.claimed += 1;
+            const attempt = settle(claimed, endsEpochMs).finally(() => {
+              attempts.delete(attempt);
+              hasEnded = true;
+              wake();
+            });
+            attempts.add(attempt);
+          }
+        }
+      }
+    } finally {
+      await Promise.all(attempts);
+      await claims.ended();
+    }
+  }
+
+  async #settleItems(batch: Batch, listCandidateKeys: ListCandidateKeys): Promise<void> {
+    const next = this.#claims(await RecoveryQueue.open(this.#store, this.#options, await listCandidateKeys()), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
     });
@@ -138,23 +201,13 @@ export class RecoveryLoop {
     }
   }
 
-  async #candidates(): Promise<RecoveryQueueCandidates> {
-    const page = await this.#options.listCandidateKeys();
-    const due = new Set(page.map(keyText));
-    const backlog = (await this.#options.listBacklog?.() ?? []).filter((key) => !due.has(keyText(key)));
-    return { keys: [...page, ...backlog], backlog };
-  }
-
   /**
    * Leases the next due item of `queue` at each call, `null` once none is due or the batch is full. The claims
    * follow one another, so that a family with nothing to do costs no claim, however many attempts it may make at once.
-   * An item is taken once in a batch, though its retry may be due before the batch ends; only one that is asked for may come again.
+   * An item is taken once in a batch, though its retry may be due before the batch ends.
    * Once the loop is stopped none is taken any more, so that the stop waits for the attempts under way and not for the batch.
-   *
-   * A backlog may take longer than the others can wait, so it gets a share of the claims and not all of them. So do the items asked for.
    */
   #claims(queue: RecoveryQueue, batch: Batch): () => Promise<Leased | null> {
-    const taken: string[] = [];
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
@@ -162,89 +215,17 @@ export class RecoveryLoop {
       over = true;
       // Read before the lease is asked for, which begins later by the database's clock.
       const endsEpochMs = Date.now() + this.#options.leaseDurationMs;
-      const claimed = await this.#claimNext(queue, taken);
-      if (claimed === null) return null;
-      taken.push(keyText(claimed.lease.itemKey));
+      const lease = await queue.claim();
+      if (lease === null) return null;
       over = false;
       batch.run.claimed += 1;
-      return { lease: claimed.lease, endsEpochMs };
+      return { lease, endsEpochMs };
     };
     return () => {
       const claimed = earlier.then(claim);
       earlier = claimed.catch(() => undefined);
       return claimed;
     };
-  }
-
-  /**
-   * A kind whose turn it is comes before the round and otherwise after it, so that no claim is lost while anything is due.
-   *
-   * One reading may not be all that an item asked for needs, as a long history is read in parts. So it may have several turns in a
-   * batch, which takes seconds, but never two in a row. Out of its turn it comes only if the batch has not taken it yet. So where
-   * nothing else is due the batch ends and the pause follows: an instance that moves on faster than it is read would otherwise be
-   * asked without one.
-   */
-  async #claimNext(queue: RecoveryQueue, taken: readonly string[]): Promise<ClaimedCandidate | null> {
-    const backlogTurn = this.#claimsOfOthers >= claimsPerBacklog - 1;
-    const askedTurn = this.#claimsOfUnasked >= claimsPerWished - 1;
-    const backlog = async () => this.#count(await queue.claimUntried(), { asked: false });
-    const asked = async () => this.#count(await this.#claimAsked((key) => askedTurn ? key !== taken.at(-1) : !taken.includes(key)), { asked: true });
-    return (backlogTurn ? await backlog() : null)
-      ?? (askedTurn ? await asked() : null)
-      ?? this.#count(await queue.claimOther(), { asked: false })
-      ?? (backlogTurn ? null : await backlog())
-      ?? (askedTurn ? null : await asked())
-      ?? await this.#claimAtRest();
-  }
-
-  async #claimAtRest(): Promise<ClaimedCandidate | null> {
-    const keys = await this.#looked("listAtRest");
-    return keys.length === 0 ? null : await (await RecoveryQueue.openAsked(this.#store, this.#options, keys)).claim(true);
-  }
-
-  /** What `kind` names. A look that fails is reported, and the next one follows after a pause, which grows while the looks fail. */
-  async #looked(kind: "listWished" | "listAtRest"): Promise<readonly Uint8Array[]> {
-    const { [kind]: list } = this.#options;
-    if (list === undefined || Date.now() < this.#failedLooks[kind].againAtEpochMs) return [];
-    try {
-      const keys = await list();
-      this.#failedLooks[kind] = { inARow: 0, againAtEpochMs: 0 };
-      return keys;
-    } catch (error: unknown) {
-      this.#options.reportFailure(error);
-      const inARow = this.#failedLooks[kind].inARow + 1;
-      this.#failedLooks[kind] = { inARow, againAtEpochMs: Date.now() + recoveryBackoffMs(this.#options.retryDelayMs, inARow) };
-      return [];
-    }
-  }
-
-  #count(claimed: ClaimedCandidate | null, { asked }: Readonly<{ asked: boolean }>): ClaimedCandidate | null {
-    if (claimed === null) return null;
-    this.#claimsOfOthers = claimed.firstReading && !asked ? 0 : this.#claimsOfOthers + 1;
-    this.#claimsOfUnasked = asked ? 0 : this.#claimsOfUnasked + 1;
-    return claimed;
-  }
-
-  /**
-   * Leases an item that is asked for now, as whoever asks waits for the answer and a batch may take seconds. A look that fails keeps no
-   * other item from its claim, which itself tells whether the store is at fault.
-   *
-   * A reading that was not enough leaves no trace in the lease, so the loop itself remembers whose turn it was. Otherwise the item
-   * asked for first would take every turn for as long as it is asked for.
-   */
-  async #claimAsked(mayCome: (key: string) => boolean): Promise<ClaimedCandidate | null> {
-    const keys = await this.#looked("listWished");
-    const asked = new Set(keys.map(keyText));
-    this.#askedAgain = this.#askedAgain.filter((key) => asked.has(key));
-    const turn = (key: Uint8Array) => this.#askedAgain.indexOf(keyText(key));
-    const next = keys.filter((key) => mayCome(keyText(key))).toSorted((left, right) => turn(left) - turn(right));
-    if (next.length === 0) return null;
-    const claimed = await (await RecoveryQueue.openAsked(this.#store, this.#options, next)).claimUntried();
-    if (claimed !== null) {
-      const key = keyText(claimed.lease.itemKey);
-      this.#askedAgain = [...this.#askedAgain.filter((other) => other !== key), key];
-    }
-    return claimed;
   }
 
   /** Reports each bounded result before polling again, until the caller aborts. */
@@ -256,9 +237,19 @@ export class RecoveryLoop {
     if (typeof observeRun !== "function") {
       throw new TypeError("recovery observeRun must be a function");
     }
+    const shared = this.#shared;
+    if (shared !== null) {
+      const observe = async () => {
+        const { run, storeFailure, familyFailure } = takeShared(shared);
+        await observeRun(run, storeFailure, familyFailure);
+      };
+      await this.#settleShared(shared, observe);
+      await observe();
+      return;
+    }
     let failuresInARow = 0;
     while (!signal.aborted) {
-      const { run, familyFailure, storeFailure } = await this.#runBatch();
+      const { run, familyFailure, storeFailure } = await this.#runBatch(this.#options.listCandidateKeys!);
       failuresInARow = familyFailure === null ? 0 : run.claimed > 0 ? 1 : failuresInARow + 1;
       await observeRun({ ...run }, storeFailure, familyFailure);
       if (!signal.aborted) {
@@ -274,22 +265,23 @@ export class RecoveryLoop {
     }
   }
 
-  async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<void> {
+  /** Says whether the attempt ended with an answer, which an item that is settled or given up had. */
+  async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<boolean> {
     if (isUnrecoverableKey(lease.itemKey)) {
       await this.#fail({ lease, endsEpochMs }, { failureCode: unrecoverableKeyReason, failureEvidence: lease.itemKey }, null, batch);
-      return;
+      return false;
     }
     // A claim that took as long as the lease itself: another Worker may have the item by now.
     if (Date.now() >= endsEpochMs) {
       batch.run.leaseLost += 1;
-      return;
+      return false;
     }
     const handlerLease = snapshotLease(lease);
     const fencedLease = snapshotLease(lease);
     const fenced: Leased = { lease: fencedLease, endsEpochMs };
     if (lease.leftBehind === true && lease.attempt >= leftBehindWaitsFromAttempt && this.#options.handlesLeftBehind !== true) {
       await this.#putOff(fenced, batch);
-      return;
+      return false;
     }
     let outcome: RecoveryHandlerOutcome;
     let writesUnderWay = 0;
@@ -317,10 +309,10 @@ export class RecoveryLoop {
       // wait for that row until the lock timeout. The lease runs out instead.
       if (writesUnderWay > 0) {
         batch.run.retried += 1;
-        return;
+        return false;
       }
       await this.#applyRetry(fenced, { retryDelayMs: await this.#pauseAfter(error, fenced) }, batch);
-      return;
+      return false;
     }
 
     try {
@@ -332,7 +324,7 @@ export class RecoveryLoop {
           const settled = await this.#settle(fenced, "completed", async () =>
             await this.#store.complete(fencedLease, async (session) => { written.givenUp = await own.watch(session, outcome.apply); }), batch, { own, ifFailed: outcome.ifFailed });
           if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, written.givenUp.cause ?? null));
-          return;
+          return true;
         }
         case RecoveryHandlerOutcomeKind.Undecided: {
           const retryDelayMs = await this.#growingPauseMs(fenced);
@@ -344,17 +336,18 @@ export class RecoveryLoop {
             batch,
             { own, ifFailed: outcome.ifFailed },
           );
-          return;
+          return false;
         }
         case RecoveryHandlerOutcomeKind.Fail:
           await this.#fail(fenced, outcome, outcome.cause, batch);
-          return;
+          return true;
         default:
           throw new TypeError("recovery handler returned an unknown outcome kind");
       }
     } catch (error: unknown) {
       this.#options.reportFailure(error);
       await this.#applyRetry(fenced, { retryDelayMs: await this.#growingPauseMs(fenced) }, batch);
+      return false;
     }
   }
 
@@ -483,6 +476,18 @@ export class RecoveryLoop {
   }
 }
 
+function emptyBatch(): Batch {
+  return { run: { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 }, familyFailure: null, storeFailure: null };
+}
+
+/** What was done since the last call, while attempts go on that count for the next one. */
+function takeShared({ batch, claims }: Shared): Batch {
+  const taken: Batch = { run: { ...batch.run }, familyFailure: claims.failure, storeFailure: batch.storeFailure };
+  Object.assign(batch.run, emptyBatch().run);
+  batch.storeFailure = null;
+  return taken;
+}
+
 function isLostToAnother(error: unknown): boolean {
   return error instanceof RecoveryRaceLostError || isLostWait(error);
 }
@@ -557,8 +562,12 @@ function validateLoopOptions(options: RecoveryLoopOptions): void {
   if (typeof options.createLeaseToken !== "function") {
     throw new TypeError("recovery createLeaseToken must be a function");
   }
-  if (typeof options.listCandidateKeys !== "function") {
-    throw new TypeError("recovery listCandidateKeys must be a function");
+  if (options.shares === undefined) {
+    if (typeof options.listCandidateKeys !== "function") throw new TypeError("recovery listCandidateKeys must be a function");
+  } else {
+    validateBoundedInteger(options.shares.pageSize, "pageSize", recoveryBounds.candidateCount);
+    validateBoundedInteger(options.shares.attemptsAtMost, "attemptsAtMost", Number.MAX_SAFE_INTEGER);
+    if (options.shares.attemptsAtMost < options.concurrency) throw new RangeError("recovery attemptsAtMost must not be less than concurrency");
   }
   if (typeof options.handle !== "function") {
     throw new TypeError("recovery handle must be a function");

@@ -614,15 +614,17 @@ export function historyConfirmedAtSql(instance: string): string {
 }
 
 /**
- * The open instances to be read now, as `candidate_key`. Each reason is a SELECT of its own over an index that holds little besides what is
- * due, so that an instance at rest costs nothing, and neither does one that ended and was read since:
+ * The open instances to be read now, as `candidate_key`: the `news` of them, and those to be read `again`, of which there may be all at once.
+ * Each reason is a SELECT of its own over an index that holds little besides what is
+ * due, so that an instance at rest costs nothing, and neither does one that ended and was read since. The news are
  *
  * - what the row of the reading says by itself (`due_at_epoch_ms`, which PostgreSQL calculates): one that was never answered, or not whole and
  *   whose pause is over, one of which the list shows another mark than was read and answered, or the same for longer than its pause, and
  *   one whose time to look again has come;
  * - a registration of which no reading stored its part yet: one that was never read, or the second of a start;
- * - an action that was committed for it since, or may have been;
- * - a reading from before Temporal was put back, from before the clock was, or of another release.
+ * - an action that was committed for it since, or may have been.
+ *
+ * To be read again is an instance with a reading from before Temporal was put back, from before the clock was, or of another release.
  *
  * Whoever learns something writes his own row alone and never has to say that the instance is due. A pause whose end the clock has lost
  * counts as over as soon as its reading is one of a time to come.
@@ -630,14 +632,15 @@ export function historyConfirmedAtSql(instance: string): string {
  * Without the OFFSET, PostgreSQL may walk all instances in the order of the page that is made of this, to spare the sorting: that reads
  * everything just when nothing is due. Each index has a range, and both ends of each range are given and told late, for a similar reason (`anyKeySql`).
  */
-export function dueReadingsSql(now: string = nowSql): string {
+export function dueReadingsSql(which: "news" | "again", now: string = nowSql): string {
   const ofReading = (column: string, from: string, to: string): string =>
     `SELECT reading.process_instance_id AS candidate_key FROM ${readingsTable} AS reading WHERE ${between(`reading.${column}`, from, to)}`;
   const before = (since: string): string => ofReading("read_at_epoch_ms", "0", `(SELECT ${since} - 1 WHERE ${since} <= ${latestTimeSql(now)})`);
-  const reasons = [
+  const reasons = which === "news" ? [
     ofReading("due_at_epoch_ms", "0", now),
     ...registrationTables.map((table) => `SELECT process_instance_id AS candidate_key FROM ${table} WHERE NOT has_part AND observation IN ('active', 'indeterminate') AND ${anyKeySql("process_instance_id")}`),
     ...owedReadingsSql,
+  ] : [
     ofReading("read_at_epoch_ms", `${latestTimeSql(now)} + 1`, latest),
     before("(SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)"),
     before(`(SELECT put_back_at_epoch_ms FROM ${lookTable})`),
@@ -646,6 +649,28 @@ export function dueReadingsSql(now: string = nowSql): string {
   ];
   const [first, ...others] = reasons.map((reason) => `SELECT candidate_key FROM (${reason} OFFSET 0) AS reason`);
   return `SELECT candidate_key FROM (${others.reduce((all, reason) => `${all} UNION ${reason}`, first!)}) AS due WHERE ${isOpenSql("due.candidate_key")}`;
+}
+
+/**
+ * Without the instances that `family` has an attempt at under way, or that the last one of settled nothing of: those wait for their pause in
+ * their lease, and `unsettledReadingsSql` has them.
+ */
+export function withoutAttemptSql(text: string, family: string): string {
+  return `SELECT candidate_key FROM (${text}) AS found WHERE (
+    SELECT lease.item_key FROM bpmn_platform.recovery_leases AS lease WHERE lease.family = '${family}' AND lease.item_key = found.candidate_key AND lease.attempt_count > 0
+  ) IS NULL`;
+}
+
+/** The open instances whose last attempt settled nothing and whose pause, or the lease of a Worker that ended, is over, the longest first. The limit is `$1`. */
+export function unsettledReadingsSql(family: string): string {
+  // Each half follows the index of the leases, in which a row has only one of the two times. Sorted by one of them alone, it would not:
+  // PostgreSQL does not see that an index is in the order of its next column where this one is NULL.
+  const half = (state: string, since: string, other: string): string => `SELECT candidate_key, since FROM (
+    SELECT lease.item_key AS candidate_key, lease.${since} AS since FROM bpmn_platform.recovery_leases AS lease
+    WHERE lease.family = '${family}' AND lease.state = '${state}' AND lease.${other} IS NULL AND lease.${since} <= statement_timestamp() AND lease.attempt_count > 0 AND ${isOpenSql("lease.item_key")}
+    ORDER BY lease.next_attempt_at, lease.lease_expires_at LIMIT $1
+  ) AS ${state}`;
+  return `SELECT candidate_key FROM (${half("ready", "next_attempt_at", "lease_expires_at")} UNION ALL ${half("leased", "lease_expires_at", "next_attempt_at")}) AS unsettled ORDER BY since LIMIT $1`;
 }
 
 /**

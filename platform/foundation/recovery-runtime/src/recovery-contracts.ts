@@ -162,7 +162,45 @@ declare const pagedByRecoveryRuntime: unique symbol;
  */
 export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByRecoveryRuntime]: true }>;
 
-export type RecoveryLoopOptions = Readonly<{
+/**
+ * How a loop shares its places among several lists of due items, instead of taking one page after the other as a batch. An item that gets
+ * no answer then holds up none of any list for longer than half a second, and a list that fails stops its own items alone.
+ *
+ * An item that gets its answer late is not given up before its attempt ends, so more attempts are under way than there are places: as a rule
+ * twice as many at most (`RecoveryPlaces`), and `attemptsAtMost` in any case.
+ */
+export type RecoveryShares = Readonly<{
+  /** The items that come first and may have every place. Half of the places take those that became due last, so that what is new does not wait behind many that get no answer. */
+  listNews: () => Promise<RecoveryCandidatePage>;
+  /** The items whose last attempt settled nothing, which the other lists may leave out. One is tried at a time, beside the places. */
+  listUnsettled: () => Promise<RecoveryCandidatePage>;
+  /** The others. One of four claims is for them in turns, and those of one list hold `places` at most while others are due. */
+  listOthers: readonly Readonly<{ list: () => Promise<RecoveryCandidatePage>; places: number }>[];
+  /**
+   * Which items somebody asks to be read now, the one asked for first at the front, whether or not another list has them. One of four
+   * claims is for them. It is asked anew at each such claim, and
+   * the lease rows of all that it names are then looked up, so it must be cheap, short and leave out an item that was read since.
+   * One whose reading fails keeps its pause and then waits like the others, and one that is named again after its reading has its
+   * next turn after all others named.
+   */
+  listWished: () => Promise<RecoveryCandidatePage>;
+  /**
+   * Which items to take while nothing else is due, the one to be taken first at the front, for work that has a pace of its own: it is asked
+   * anew before each such claim, and one of what it names is taken.
+   */
+  listAtRest: () => Promise<RecoveryCandidatePage>;
+  /** How many items a page of `listNews` or `listOthers` has at most, so that one of fewer is known to be the whole list. */
+  pageSize: number;
+  /** The most attempts under way at once. Where it is no more than `concurrency`, an item without an answer holds its place, as in a batch. */
+  attemptsAtMost: number;
+}>;
+
+/** Where a loop takes its items from: page by page from the one list `listCandidateKeys`, or as `shares` say. */
+export type RecoveryCandidateSource =
+  | Readonly<{ listCandidateKeys: () => Promise<RecoveryCandidatePage>; shares?: undefined }>
+  | Readonly<{ shares: RecoveryShares; listCandidateKeys?: undefined }>;
+
+export type RecoveryLoopOptions = RecoveryCandidateSource & Readonly<{
   family: string;
   workerId: Uint8Array;
   batchSize: number;
@@ -176,25 +214,6 @@ export type RecoveryLoopOptions = Readonly<{
   createLeaseToken: () => string;
   /** At least 0 and less than 1, `Math.random` without it. */
   random?: () => number;
-  listCandidateKeys: () => Promise<RecoveryCandidatePage>;
-  /**
-   * Which items wait for work that may take long for each of them, so that the ones of `listCandidateKeys` must not wait behind them. One of
-   * each four claims is for their first attempts while others are due too. One that is on that page as well counts as one of the others.
-   */
-  listBacklog?: () => Promise<RecoveryCandidatePage>;
-  /**
-   * Which items somebody asks to be read now, the one asked for first at the front, whether or not they are on the page of
-   * `listCandidateKeys`. One of each four claims is for them while others are due too. It is asked anew at each such claim, and
-   * the lease rows of all that it names are then looked up, so it must be cheap, short and leave out an item that was read since.
-   * One whose reading fails keeps its pause and then waits like the others, and one that is named again after its reading has its
-   * next turn after all others named.
-   */
-  listWished?: () => Promise<RecoveryCandidatePage>;
-  /**
-   * Which items to take while nothing else is due, the one to be taken first at the front, for work that has a pace of its own: it is asked
-   * anew before each such claim, one of what it names is taken, and the batch ends once it names nothing.
-   */
-  listAtRest?: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,

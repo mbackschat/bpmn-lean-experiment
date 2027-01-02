@@ -211,7 +211,7 @@ function sqliteStore(): InstanceReadingsStore {
       return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
     },
     register: async (id) => { register.run(Buffer.from(id)); },
-    due: async (nowEpochMs) => database.prepare(inSqlite(`${dueReadingsSql(String(nowEpochMs))} ORDER BY candidate_key`)).all()
+    due: async (nowEpochMs) => database.prepare(inSqlite(`${dueReadingsSql("news", String(nowEpochMs))} UNION ${dueReadingsSql("again", String(nowEpochMs))} ORDER BY candidate_key`)).all()
       .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString()),
     act: async (source, id, ordinal, outcome = "committed") => { acts[source].run(ordinal, Buffer.from(id), outcome); },
     putBack: async (since) => {

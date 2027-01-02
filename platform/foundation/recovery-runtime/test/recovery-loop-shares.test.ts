@@ -1,267 +1,333 @@
-/** Which of the waiting items a loop takes next: the shares of the backlog and of what somebody asks for, and what is left for a loop at rest. */
+/** How a loop shares its places among several lists: which item comes next, and that no silent item, slow list or failing list holds up the others. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import { RecoveryHandlerOutcomeKind, RecoveryLoop } from "../dist/index.js";
-import type { RecoveryCandidatePage, RecoveryLoopOptions } from "../dist/index.js";
-import { loopOptions, QueueStore, terms } from "./support/lease-stores.ts";
+import type { RecoveryCandidatePage, RecoveryHandlerOutcome, RecoveryLoopRun, RecoveryShares } from "../dist/index.js";
+import { ClockedStore, loopOptions } from "./support/lease-stores.ts";
+import { movedOnUntilOver, stoppedClock } from "./support/stopped-clock.ts";
 
-test("one of four claims is for the backlog, from batch to batch, and an endless flow of it delays the others no further", async () => {
-  for (const batchSize of [1, 3]) {
-    const store = new QueueStore();
-    const read: number[] = [];
-    const known = [1, 2, 3, 4, 5];
-    let newest = 100;
-    const unread = [100];
-    const loop = new RecoveryLoop(store, loopOptions({
-      batchSize,
-      listBacklog: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      listCandidateKeys: async () => known.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey }) => {
-        const id = itemKey[0]!;
-        read.push(id);
-        if (unread.includes(id)) unread.splice(unread.indexOf(id), 1);
-        // More start than are read.
-        for (let count = 0; count < 2 && newest < 160; count += 1) unread.push(newest += 1);
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-      },
-    }));
-    while (read.length < 40) await loop.runOnce();
-    const kinds = read.slice(0, 40).map((id) => id >= 100);
-    assert.deepEqual(kinds, kinds.map((_, index) => index % 4 === 0), String(batchSize));
-    // The items of one batch wait again in the order in which they are supplied, so a round may begin with another of them.
-    const others = read.slice(0, 40).filter((id) => id < 100);
-    assert.ok(known.every((id) => Math.abs(others.filter((other) => other === id).length - 6) <= 1), "each of the others keeps its share of the rounds");
-    const news = read.filter((id) => id >= 100);
-    assert.deepEqual(news, news.toSorted((left, right) => left - right), "the one waiting longest first");
-  }
-});
+/** The lists of the readings, by what they have. */
+const kinds = ["news", "unsettled", "again", "histories", "wished", "atRest"] as const;
+type Kind = typeof kinds[number];
+type Listed = () => readonly number[] | Promise<readonly number[]>;
+type Terms = Readonly<{ places?: number; attemptsAtMost?: number; pageSize?: number; retryDelayMs?: number; store?: ClockedStore; confirmStore?: () => Promise<void> }>;
 
-test("an item of the backlog is claimed first however many wait, and one that is due as well comes like the others that are", async () => {
-  const order = async (isDue: boolean) => {
-    const read: number[] = [];
-    const known = Array.from({ length: 50 }, (_, index) => index + 1);
-    await new RecoveryLoop(new QueueStore(), loopOptions({
-      batchSize: 100,
-      listCandidateKeys: async () => (isDue ? [...known, 200] : known).map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      listBacklog: async () => [Uint8Array.of(200)] as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey }) => { read.push(itemKey[0]!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
-    })).runOnce();
-    assert.equal(read.length, 51, "each once");
-    return read.indexOf(200);
+const keyOf = (id: number): Uint8Array => Uint8Array.of(id >> 8, id & 255);
+const idOf = (key: Uint8Array): number => key[0]! * 256 + key[1]!;
+const complete: RecoveryHandlerOutcome = { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+const unsettled: RecoveryHandlerOutcome = { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
+const after = async (ms: number): Promise<void> => { await new Promise((resolve) => { setTimeout(resolve, ms); }); };
+const range = (first: number, count: number): number[] => Array.from({ length: count }, (_, index) => first + index);
+
+/** A loop with the pauses and deadlines of the readings. */
+function loopOver(
+  lists: Partial<Record<Kind, Listed>>, handle: (id: number) => Promise<RecoveryHandlerOutcome>,
+  { places = 4, attemptsAtMost = 80, pageSize = 1_000, retryDelayMs = 1_000, store = new ClockedStore(), confirmStore }: Terms = {},
+) {
+  const reported: unknown[] = [];
+  const list = (kind: Kind) => async () => (await lists[kind]?.() ?? []).map(keyOf) as unknown as RecoveryCandidatePage;
+  const shares: RecoveryShares = {
+    listNews: list("news"), listUnsettled: list("unsettled"), listWished: list("wished"), listAtRest: list("atRest"),
+    listOthers: [{ list: list("again"), places: Math.max(1, Math.floor(places / 2)) }, { list: list("histories"), places: Math.max(1, Math.floor(places / 4)) }], pageSize, attemptsAtMost,
   };
-  assert.deepEqual([await order(false), await order(true)], [0, 50]);
-});
-
-test("an item of the backlog whose first attempt failed waits in the round like the others, and takes no turn from the next one", async () => {
-  const read: number[] = [];
-  const unread = [100];
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    batchSize: 1,
-    listBacklog: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listCandidateKeys: async () => [1, 2, 3, 4, 5].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    handle: async ({ itemKey }) => {
-      const id = itemKey[0]!;
-      read.push(id);
-      if (id === 100) return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
-      if (id === 101) unread.pop();
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  }));
-  while (read.length < 7) await loop.runOnce();
-  assert.deepEqual(read.splice(0), [100, 1, 2, 3, 4, 5, 100]);
-  unread.push(101);
-  while (read.length < 4) await loop.runOnce();
-  assert.deepEqual(read, [101, 1, 2, 3]);
-});
-
-/** Runs a family of ten known items, of which `wished` names the ones asked for, until `count` attempts were made. */
-async function readWithWishes(count: number, wished: () => readonly number[], overrides: Partial<RecoveryLoopOptions> = {}): Promise<number[]> {
-  const read: number[] = [];
-  const { handle } = loopOptions(overrides);
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    listCandidateKeys: async () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listWished: async () => wished().map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    ...overrides,
-    handle: async (each, context) => { read.push(each.itemKey[0]!); return await handle(each, context); },
-  }));
-  while (read.length < count) await loop.runOnce();
-  return read.slice(0, count);
+  const { listCandidateKeys: _, ...options } = loopOptions();
+  const loop = new RecoveryLoop(store, {
+    ...options, shares, concurrency: places, pollingDelayMs: 250, retryDelayMs, leaseDurationMs: 30_000, itemDeadlineMs: 10_000,
+    handle: async ({ itemKey }) => await handle(idOf(itemKey)), reportFailure: (error) => { reported.push(error); }, ...(confirmStore === undefined ? {} : { confirmStore }),
+  });
+  return { loop, reported, store };
 }
 
-test("items asked for and the backlog have one of four claims each, and the round keeps half of them however many there are", async () => {
-  for (const batchSize of [1, 3]) {
-    let next = 100;
-    // Each reading of either kind is followed by a new one of its kind.
-    const [unread, asked] = [[100], [200]];
-    const read = await readWithWishes(48, () => asked, {
-      batchSize,
-      listBacklog: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey: [id] }) => {
-        if (id === unread[0]) unread[0] = next += 1;
-        if (id === asked[0]) asked[0] = id! + 1;
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-      },
-    });
-    const kinds = read.map((id) => id >= 200 ? "asked for" : id >= 100 ? "backlog" : "round");
-    assert.deepEqual(kinds, kinds.map((_, index) => (["backlog", "asked for", "round", "round"] as const)[index % 4]), String(batchSize));
-  }
-});
+type Report = Readonly<{ at: number; run: RecoveryLoopRun; storeFailure: unknown; familyFailure: unknown }>;
 
-test("without anything asked for the claims are the ones of the round", async () => {
-  const round = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  assert.deepEqual(await readWithWishes(20, () => []), [...round, ...round]);
-});
+/** Lets the loop run for `ms` of stopped time and then ends it. */
+async function runFor(context: TestContext, loop: RecoveryLoop, ms: number): Promise<readonly Report[]> {
+  const controller = new AbortController();
+  const began = Date.now();
+  const reports: Report[] = [];
+  setTimeout(() => { controller.abort(); }, ms);
+  await movedOnUntilOver(context, loop.runUntilAborted(controller.signal, (run, storeFailure, familyFailure) => {
+    reports.push({ at: Date.now() - began, run, storeFailure: storeFailure?.error ?? null, familyFailure: familyFailure?.error ?? null });
+  }), 10);
+  return reports;
+}
 
-test("the items asked for are read before the round in the order of the asking, also one that is not on the family's page, and go to the end of the round", async () => {
-  const asked = [77, 9];
-  const read = await readWithWishes(20, () => asked, {
-    handle: async ({ itemKey: [id] }) => {
-      if (asked.includes(id!)) asked.splice(asked.indexOf(id!), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
+for (const kind of kinds) {
+  test(`an item that gets no answer holds up no other one of its list: ${kind}`, async (context) => {
+    stoppedClock(context);
+    const unread = new Set(range(1, 10));
+    const readAt = new Map<number, number>();
+    // One place, which the silent item has first.
+    const { loop } = loopOver({ [kind]: () => [...unread] }, async (id) => {
+      if (id === 1) { await after(7_500); return unsettled; }
+      readAt.set(id, Date.now());
+      unread.delete(id);
+      return complete;
+    }, { places: 1 });
+    await runFor(context, loop, 7_000);
+    assert.equal(readAt.size, 9);
+    assert.ok(Math.max(...readAt.values()) <= 3_000, `the last one was read after ${String(Math.max(...readAt.values()))} ms`);
   });
-  assert.deepEqual(read.slice(0, 11), [77, 1, 2, 3, 9, 4, 5, 6, 7, 8, 10]);
-  assert.equal(read.indexOf(9, 5) > 14, true, "the round does not read it at once again");
-});
+}
 
-test("an item that is asked for and whose reading failed waits for its turn in the round, and the next one asked for takes the place", async () => {
-  const asked = [10, 9];
-  const read = await readWithWishes(14, () => asked, {
-    batchSize: 1,
-    handle: async ({ itemKey: [id] }) => {
-      if (id === 10) return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
-      if (id === 9) asked.pop();
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  });
-  assert.deepEqual(read, [10, 1, 2, 3, 9, 4, 5, 6, 7, 8, 10, 1, 2, 3]);
-});
-
-test("a look for the items asked for that fails is reported, keeps no claim of the round, and is made again only after a growing pause", async (context) => {
-  context.mock.timers.enable({ apis: ["Date"], now: 0 });
-  const failures: unknown[] = [];
-  const looks: number[] = [];
-  const failure = new Error("no answer");
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    retryDelayMs: 1_000,
-    listCandidateKeys: async () => [1, 2, 3].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listWished: async () => { looks.push(Date.now()); throw failure; },
-    reportFailure: (error) => { failures.push(error); },
-  }));
-  for (let second = 0; second < 8; second += 1) {
-    assert.deepEqual(await loop.runOnce(), { claimed: 3, completed: 3, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
-    context.mock.timers.tick(1_000);
-  }
-  assert.deepEqual(looks, [0, 1_000, 3_000, 7_000]);
-  assert.deepEqual(failures, [failure, failure, failure, failure]);
-});
-
-test("an item asked for whose reading is under way elsewhere holds up no other one asked for, and is read once that has ended", async () => {
-  const store = new QueueStore();
-  await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [Uint8Array.of(9)] });
-  const elsewhere = await store.claimFirst({ ...terms, family: "ordinary-test", itemKeys: [Uint8Array.of(9)] });
-  const asked = [9, 8];
+test("one of four claims is for what somebody asks for and one for the lists beside the news in turns", async (context) => {
+  stoppedClock(context);
   const read: number[] = [];
-  const loop = new RecoveryLoop(store, loopOptions({
-    batchSize: 1,
-    listCandidateKeys: async () => [1, 2, 3, 4, 5, 6, 7].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listWished: async () => asked.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    handle: async ({ itemKey: [id] }) => {
-      read.push(id!);
-      if (asked.includes(id!)) asked.splice(asked.indexOf(id!), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  }));
-  while (read.length < 3) await loop.runOnce();
-  await store.complete(elsewhere!, async () => undefined);
-  while (read.length < 5) await loop.runOnce();
-  assert.deepEqual(read, [8, 1, 2, 3, 9]);
+  const next: Record<string, number> = { news: 1_000, wished: 2_000, again: 3_000, histories: 4_000 };
+  const lists = Object.fromEntries(Object.keys(next).map((kind) => [kind, () => [next[kind]!]]));
+  const { loop } = loopOver(lists, async (id) => {
+    read.push(id);
+    // Each reading is followed by a new one of its kind.
+    for (const kind of Object.keys(next)) if (next[kind] === id) next[kind] = id + 1;
+    return complete;
+  }, { places: 1, pageSize: 1 });
+  await runFor(context, loop, 200);
+  const kindsRead = read.slice(0, 16).map((id) => ["news", "wished", "again", "histories"][Math.floor(id / 1_000) - 1]);
+  assert.deepEqual(kindsRead, range(0, 16).map((index) => ["wished", "news", index % 8 === 2 ? "again" : "histories", "news"][index % 4]));
 });
 
-test("an item that is still asked for after its reading has its next turn after the others asked for, and never comes twice in a row", async () => {
-  const known = Array.from({ length: 60 }, (_, index) => index + 1);
-  const asked = [201, 3, 202, 203];
-  const read = await readWithWishes(60, () => asked, {
-    batchSize: 60,
-    listCandidateKeys: async () => known.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    handle: async ({ itemKey: [id] }) => {
-      // Both 201 and 3 have more to read than one reading takes.
-      if (id === 202 || id === 203) asked.splice(asked.indexOf(id), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  });
-  // The round comes to 3 itself just before the turn of the wishes, which then passes it over.
-  assert.deepEqual(read.slice(0, 25), [201, 1, 2, 3, 202, 4, 5, 6, 3, 7, 8, 9, 203, 10, 11, 12, 201, 13, 14, 15, 3, 16, 17, 18, 201]);
-  assert.deepEqual(read.filter((id, index) => id === read[index - 1]), [], "no two readings of one item in a row");
+test("half of the places take the news that became due last, and the others what has waited longest", async (context) => {
+  stoppedClock(context);
+  const read: number[] = [];
+  const { loop } = loopOver({ news: () => range(1, 100) }, async (id) => { read.push(id); await after(100); return complete; });
+  await runFor(context, loop, 50);
+  assert.deepEqual(read, [100, 99, 1, 2]);
 });
 
-test("where nothing else is due a batch ends once each item asked for was read, so that a pause comes before the next reading", async () => {
-  for (const listed of [[], [8, 9]]) {
-    const batches: number[] = [];
-    const read: number[] = [];
-    const asked = async () => [8, 9].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
-    const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-      listWished: asked, listCandidateKeys: async () => listed.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey: [id] }) => { read.push(id!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
-    }));
-    for (let batch = 0; batch < 6; batch += 1) {
-      await loop.runOnce();
-      assert.deepEqual([...new Set(read)].sort(), [8, 9]);
-      batches.push(read.splice(0).length);
+test("the lists beside the news hold no more than their places while news are due, and all of them otherwise", async (context) => {
+  stoppedClock(context);
+  for (const hasNews of [true, false]) {
+    let [underWay, most, next] = [0, 0, 1_000];
+    // The page of the news is always full, so there are always more.
+    const { loop } = loopOver({ news: () => hasNews ? range(next, 20) : [], again: () => range(1, 500) }, async (id) => {
+      if (id >= 1_000) next = Math.max(next, id + 1);
+      else most = Math.max(most, underWay += 1);
+      await after(id < 1_000 ? 400 : 20);
+      if (id < 1_000) underWay -= 1;
+      return complete;
+    }, { pageSize: 20 });
+    await runFor(context, loop, 2_000);
+    assert.equal(most, hasNews ? 2 : 4);
+  }
+});
+
+test("items that fall silent together do not hide that the others get their answers, and then only leave their places", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  const silent = 300;
+  const toldAt = new Map<number, number>(range(1, silent).map((id) => [id, 0]));
+  const waited: number[] = [];
+  let [underWay, most] = [0, 0];
+  const { loop } = loopOver({ news: () => [...toldAt.keys()].filter((id) => store.isNew(keyOf(id))), unsettled: () => store.unsettled().map(idOf).slice(0, 8) }, async (id) => {
+    most = Math.max(most, underWay += 1);
+    await after(id <= silent ? 7_500 : 60);
+    underWay -= 1;
+    if (id <= silent) return unsettled;
+    waited.push(Date.now() - toldAt.get(id)!);
+    toldAt.delete(id);
+    return complete;
+  }, { store });
+  let next = 1_000;
+  // Ten steps a second.
+  const tell = () => { toldAt.set(next += 1, Date.now()); if (next < 1_000 + 600) setTimeout(tell, 100); };
+  setTimeout(tell, 100);
+  await runFor(context, loop, 61_000);
+  waited.sort((left, right) => left - right);
+  context.diagnostic(`half ${String(waited[300])}, 95 % ${String(waited[570])}, longest ${String(waited.at(-1))} ms, at most ${String(most)} attempts at once`);
+  assert.equal(waited.length, 600);
+  assert.ok(waited.at(-1)! <= 3_000, `the longest waited ${String(waited.at(-1))} ms`);
+  assert.ok(most <= 80, `${String(most)} attempts at once`);
+});
+
+test("an engine that answers late to everything loses no answer and is asked about nine at once at most", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  const read = new Map<number, number>();
+  let [underWay, most, next] = [0, 0, 1];
+  const { loop } = loopOver({ news: () => range(next, 50).filter((id) => store.isNew(keyOf(id)) && !read.has(id)) }, async (id) => {
+    most = Math.max(most, underWay += 1);
+    await after(1_000);
+    underWay -= 1;
+    read.set(id, (read.get(id) ?? 0) + 1);
+    while (read.has(next)) next += 1;
+    return complete;
+  }, { store });
+  await runFor(context, loop, 30_000);
+  assert.ok(most <= 9, `${String(most)} at once`);
+  assert.ok(read.size >= 200, `${String(read.size)} answers in 30 seconds`);
+  assert.ok([...read.values()].every((times) => times === 1), "none is asked for again");
+});
+
+test("while the engine answers nobody hardly more is asked than twice as many as there are places", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  let [underWay, most] = [0, 0];
+  const { loop } = loopOver({ news: () => range(1, 200).filter((id) => store.isNew(keyOf(id))), unsettled: () => store.unsettled().map(idOf).slice(0, 8) }, async () => {
+    most = Math.max(most, underWay += 1);
+    await after(7_500);
+    underWay -= 1;
+    return unsettled;
+  }, { store });
+  await runFor(context, loop, 60_000);
+  context.diagnostic(`${String(most)} at once`);
+  assert.ok(most <= 24, `${String(most)} at once`);
+});
+
+test("with as many attempts allowed as there are places no more are ever under way, and items that had no answer have one of them", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  const silent = new Set(range(1, 40));
+  let [underWay, most, silentUnderWay, mostSilent, next] = [0, 0, 0, 0, 1_000];
+  for (const id of silent) {
+    await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [keyOf(id)] });
+    await store.retry((await store.claimFirst({ family: "ordinary-test", itemKeys: [keyOf(id)], firstAttempt: false } as never))!, { retryDelayMs: 0 });
+  }
+  const { loop } = loopOver({ news: () => range(next, 20), unsettled: () => store.unsettled().map(idOf).slice(0, 8) }, async (id) => {
+    most = Math.max(most, underWay += 1);
+    if (silent.has(id)) mostSilent = Math.max(mostSilent, silentUnderWay += 1);
+    await after(silent.has(id) ? 7_500 : 60);
+    underWay -= 1;
+    if (silent.has(id)) { silentUnderWay -= 1; return unsettled; }
+    next = Math.max(next, id + 1);
+    return complete;
+  }, { store, attemptsAtMost: 4 });
+  await runFor(context, loop, 30_000);
+  assert.deepEqual([most, mostSilent], [4, 1]);
+  assert.ok(next > 1_000 + 800, `${String(next - 1_000)} others were read`);
+});
+
+for (const broken of kinds) {
+  test(`a list that fails, and one that is slow, stops its own items alone: ${broken}`, async (context) => {
+    stoppedClock(context);
+    for (const how of ["fails", "slow"] as const) {
+      const failure = new Error("canceling statement due to statement timeout");
+      const askedAt: number[] = [];
+      const read = new Map<Kind, number>();
+      const lists = Object.fromEntries(kinds.map((kind, index) => [kind, async () => {
+        if (kind === broken) {
+          askedAt.push(Date.now());
+          await after(how === "slow" ? 5_000 : 10);
+          throw failure;
+        }
+        return [index * 1_000 + 1 + (read.get(kind) ?? 0)];
+      }]));
+      let [confirmed, lastReadAt, longestGap] = [0, Date.now(), 0];
+      const { loop, reported } = loopOver(lists, async (id) => {
+        const kind = kinds[Math.floor(id / 1_000)]!;
+        read.set(kind, (read.get(kind) ?? 0) + 1);
+        [longestGap, lastReadAt] = [Math.max(longestGap, Date.now() - lastReadAt), Date.now()];
+        await after(20);
+        return complete;
+      }, { pageSize: 1, confirmStore: async () => { confirmed += 1; } });
+      const reports = await runFor(context, loop, 20_000);
+      // Nothing is ever at rest while the other lists have items.
+      for (const kind of kinds) if (kind !== broken && kind !== "atRest") assert.ok(read.get(kind)! > 50, `${kind} was read ${String(read.get(kind))} times while ${broken} ${how}`);
+      assert.ok(longestGap <= 300, `nothing was read for ${String(longestGap)} ms while ${broken} ${how}`);
+      assert.ok(reported.length > 0 || broken === "atRest" && askedAt.length === 0);
+      assert.equal(confirmed, reported.length, "the store is asked after each failure");
+      const pauses = askedAt.slice(1).map((at, index) => at - askedAt[index]! - (how === "slow" ? 5_000 : 10));
+      pauses.slice(0, 4).forEach((pause, index) => assert.ok(Math.abs(pause - Math.min(5_000, 1_000 * 2 ** index)) <= 600, `${broken} ${how}: pauses ${String(pauses)}`));
+      const isTold = !["wished", "atRest"].includes(broken);
+      assert.equal(reports.at(-1)!.familyFailure, isTold ? failure : null);
     }
-    // With readings of the round between them a turn of the wishes comes now and then, and it may be for one read before.
-    assert.ok(batches.every((count) => count <= (listed.length === 0 ? 2 : 3)), String(batches));
-  }
-});
-
-test("the items for a loop at rest are read after all that is due, one for each time that they are named, and end the batch", async () => {
-  const read: number[] = [];
-  const due = [1, 2];
-  const named = [[8, 9], [9], []];
-  let failed = false;
-  const store = new QueueStore();
-  const loop = new RecoveryLoop(store, loopOptions({
-    batchSize: 10,
-    listCandidateKeys: async () => due.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listAtRest: async () => {
-      if (failed) throw new Error("no answer");
-      return (named.shift() ?? []).map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
-    },
-    handle: async ({ itemKey: [id] }) => {
-      read.push(id!);
-      if (due.includes(id!)) due.splice(due.indexOf(id!), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  }));
-  assert.equal((await loop.runOnce()).claimed, 4);
-  assert.deepEqual(read, [1, 2, 8, 9]);
-  assert.equal((await loop.runOnce()).claimed, 0);
-  failed = true;
-  due.push(3);
-  assert.equal((await loop.runOnce()).claimed, 1, "a look that fails costs no other item");
-});
-
-test("an item for a loop at rest whose attempt failed is taken again once its pause is over", async () => {
-  let attempts = 0;
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    batchSize: 1,
-    listCandidateKeys: async () => [] as unknown as RecoveryCandidatePage,
-    listAtRest: async () => [Uint8Array.of(8)] as unknown as RecoveryCandidatePage,
-    handle: async () => {
-      attempts += 1;
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
-    },
-  }));
-  for (let batch = 0; batch < 2; batch += 1) await loop.runOnce();
-  assert.equal(attempts, 2);
-});
-
-test("an item asked for is read out of its turn where nothing else is due", async () => {
-  const asked = [8, 9];
-  const read = await readWithWishes(2, () => asked, {
-    listCandidateKeys: async () => [] as never,
-    handle: async () => { asked.shift(); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
   });
-  assert.deepEqual(read, [8, 9]);
+}
+
+test("a list that works again is told as working, and a store that is none to work with is told at once", async (context) => {
+  stoppedClock(context);
+  const gone = new Error("connect ECONNREFUSED");
+  let asked = 0;
+  const { loop } = loopOver({ again: () => { asked += 1; if (asked === 1) throw gone; return []; } }, async () => complete);
+  const reports = await runFor(context, loop, 3_000);
+  assert.deepEqual([reports[0]!.familyFailure, reports.at(-1)!.familyFailure, reports.every(({ storeFailure }) => storeFailure === null)], [gone, null, true]);
+
+  const { loop: lost } = loopOver({ news: () => { throw gone; } }, async () => complete, { confirmStore: async () => { throw gone; } });
+  const [first] = await runFor(context, lost, 1_000);
+  assert.deepEqual([first!.storeFailure, first!.run.errors], [gone, 1]);
+  assert.ok(first!.at < 50);
+});
+
+test("the items asked for are read in the order of the asking and before the news, also one that no list has", async (context) => {
+  stoppedClock(context);
+  const asked = [770, 9];
+  const read: number[] = [];
+  const news = new Set(range(1, 8));
+  const { loop } = loopOver({ news: () => [...news], wished: () => asked }, async (id) => {
+    read.push(id);
+    news.delete(id);
+    if (asked.includes(id)) asked.splice(asked.indexOf(id), 1);
+    return complete;
+  }, { places: 1 });
+  await runFor(context, loop, 100);
+  assert.deepEqual(read, [770, 1, 2, 3, 9, 4, 5, 6, 7, 8]);
+});
+
+test("an item that is still asked for after its reading has its next turn after the others, never twice in a row, and with a pause where nothing else is due", async (context) => {
+  stoppedClock(context);
+  const asked = [201, 202, 203];
+  const read: number[] = [];
+  let news = 1;
+  const { loop } = loopOver({ news: () => news <= 20 ? [news] : [], wished: () => asked }, async (id) => {
+    read.push(id);
+    if (id === news) news += 1;
+    // Only 201 has more to read than one reading takes.
+    if (id === 202 || id === 203) asked.splice(asked.indexOf(id), 1);
+    return complete;
+  }, { places: 1, pageSize: 1 });
+  await runFor(context, loop, 1_000);
+  assert.deepEqual(read.slice(0, 16), [201, 1, 2, 3, 202, 4, 5, 6, 203, 7, 8, 9, 201, 10, 11, 12]);
+  assert.ok(read.slice(0, 26).every((id, index) => id !== read[index - 1]), "no two readings of one item in a row");
+  const rest = read.slice(read.indexOf(20) + 1);
+  assert.ok(rest.length >= 2 && rest.length <= 5 && rest.every((id) => id === 201), `${String(rest)} in the second in which nothing else was due`);
+});
+
+test("an item asked for whose reading failed, or is under way elsewhere, keeps no other one asked for waiting", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [keyOf(7)] });
+  await store.claimFirst({ family: "ordinary-test", itemKeys: [keyOf(7)], firstAttempt: false } as never);
+  const asked = [7, 10, 9];
+  const read: number[] = [];
+  const { loop } = loopOver({ wished: () => asked }, async (id) => {
+    read.push(id);
+    if (id === 10) return unsettled;
+    asked.splice(asked.indexOf(id), 1);
+    return complete;
+  }, { store, places: 1 });
+  await runFor(context, loop, 800);
+  assert.deepEqual(read, [10, 9]);
+});
+
+test("the items for a loop at rest are read after all that is due, one for each time that they are named", async (context) => {
+  stoppedClock(context);
+  const named = [[8, 9], [9], []];
+  const due = new Set([1, 2]);
+  const read: number[] = [];
+  const { loop } = loopOver({ news: () => [...due], atRest: () => named.shift() ?? [] }, async (id) => { read.push(id); due.delete(id); return complete; }, { places: 1 });
+  await runFor(context, loop, 1_000);
+  assert.deepEqual(read, [1, 2, 8, 9]);
+});
+
+test("a loop that is stopped takes no more, waits for what is under way, and tells all that it did", async (context) => {
+  stoppedClock(context);
+  const store = new ClockedStore();
+  let [begun, ended] = [0, 0];
+  const { loop } = loopOver({ news: () => range(1, 100).filter((id) => store.isNew(keyOf(id))) }, async () => { begun += 1; await after(300); ended += 1; return complete; }, { store });
+  const reports = await runFor(context, loop, 1_000);
+  assert.equal(ended, begun);
+  const sum = (field: keyof RecoveryLoopRun) => reports.reduce((total, { run }) => total + run[field], 0);
+  assert.deepEqual([sum("claimed"), sum("completed")], [begun, begun]);
+  assert.ok(reports.length >= 3, "it tells what it does as it goes");
+});
+
+test("what the observer throws ends the loop once its attempts are over", async (context) => {
+  stoppedClock(context);
+  const failure = new Error("observer failure");
+  let ended = 0;
+  const { loop } = loopOver({ news: () => [1, 2] }, async () => { await after(1_000); ended += 1; return complete; });
+  const running = loop.runUntilAborted(new AbortController().signal, () => { throw failure; });
+  await assert.rejects(movedOnUntilOver(context, running, 10), failure);
+  assert.equal(ended, 2);
 });

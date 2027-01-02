@@ -336,23 +336,6 @@ if (baseUrl === undefined) {
     assert.deepEqual(claimed, [1, 2, 3, 1, 2, 3]);
   });
 
-  test("a claim takes an item never read before all others on its turn, after them without it, and only for its first attempt", async () => {
-    await reset(firstRuntime);
-    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
-    const [others, unread] = [[1, 2, 3].map((id) => Uint8Array.of(id)), [8, 9].map((id) => Uint8Array.of(id))];
-    // The others have waited longer, as those of a round do.
-    for (const lease of await claimDue(store, claim("turns", others, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
-    const next = async (turn: boolean, retryDelayMs?: number) => {
-      const [lease] = await claimDue(store, { ...claim("turns", [...unread, ...others], "worker", 1), leaseDurationMs: 30_000, backlog: unread, turn });
-      if (lease !== undefined && retryDelayMs !== undefined) await store.retry(lease, { retryDelayMs });
-      return lease?.itemKey[0];
-    };
-    assert.deepEqual([await next(false), await next(true, 60_000), await next(true, 0)], [1, 8, 9]);
-    assert.deepEqual([await next(true), await next(true), await next(false), await next(true)], [2, 3, 9, undefined], "8 is not due, and 9 waits behind the others");
-    await reset(firstRuntime);
-    assert.deepEqual([await next(false), await next(false), await next(false), await next(false), await next(false)], [1, 2, 3, 8, 9], "without others due they need no turn");
-  });
-
   test("items asked for are taken in the order of the asking and only for their first attempt, also one that has no row yet", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
@@ -360,8 +343,8 @@ if (baseUrl === undefined) {
     for (const lease of await claimDue(store, claim("asked", round, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
     const next = async (retryDelayMs?: number) => {
       const claimed = await (await RecoveryQueue.openAsked(store, { ...claim("asked", asked, "worker"), leaseDurationMs: 30_000 }, asked)).claimUntried();
-      if (claimed !== null && retryDelayMs !== undefined) await store.retry(claimed.lease, { retryDelayMs });
-      return claimed?.lease.itemKey[0];
+      if (claimed !== null && retryDelayMs !== undefined) await store.retry(claimed, { retryDelayMs });
+      return claimed?.itemKey[0];
     };
     assert.deepEqual([await next(0), await next(60_000), await next(), await next()], [9, 7, 6, undefined], "6 is under way, and 3 had an attempt");
     const rest = await claimDue(store, claim("asked", [...round, ...asked.filter(([id]) => id !== 3)], "worker"));
@@ -372,14 +355,14 @@ if (baseUrl === undefined) {
     await reset(firstRuntime);
     const keys = Array.from({ length: 60 }, (_, index) => Uint8Array.of(index));
     const open = async (runtime: PostgresqlRuntime, worker: string, leaseDurationMs: number, some = keys) =>
-      await RecoveryQueue.open(new PostgresqlRecoveryLeaseStore(runtime), { ...claim("shared-round", some, worker), leaseDurationMs }, { keys: some });
+      await RecoveryQueue.open(new PostgresqlRecoveryLeaseStore(runtime), { ...claim("shared-round", some, worker), leaseDurationMs }, some);
     const queues = [await open(firstRuntime, "worker-a", 30_000), await open(secondRuntime, "worker-b", 30_000)];
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const taken = await Promise.all(queues.map(async (queue) => {
       const own: number[] = [];
-      for (let claimed = await queue.claim(false); claimed !== null; claimed = await queue.claim(false)) {
-        own.push(claimed.lease.itemKey[0]!);
-        await store.complete(claimed.lease, async () => undefined);
+      for (let claimed = await queue.claim(); claimed !== null; claimed = await queue.claim()) {
+        own.push(claimed.itemKey[0]!);
+        await store.complete(claimed, async () => undefined);
       }
       return own;
     }));
@@ -388,14 +371,14 @@ if (baseUrl === undefined) {
 
     const some = keys.slice(0, 3);
     const dying = await open(firstRuntime, "worker-a", 100, some);
-    assert.ok(await dying.claim(false));
+    assert.ok(await dying.claim());
     const heir = await open(secondRuntime, "worker-b", 30_000, some);
-    assert.deepEqual([(await heir.claim(false))?.lease.itemKey[0], (await heir.claim(false))?.lease.itemKey[0]], [1, 2], "what it had not begun is free at once");
+    assert.deepEqual([(await heir.claim())?.itemKey[0], (await heir.claim())?.itemKey[0]], [1, 2], "what it had not begun is free at once");
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
-    const inherited = await heir.claim(false);
-    assert.deepEqual([inherited?.lease.itemKey[0], inherited?.lease.attempt, inherited?.lease.leftBehind], [0, 2, true]);
+    const inherited = await heir.claim();
+    assert.deepEqual([inherited?.itemKey[0], inherited?.attempt, inherited?.leftBehind], [0, 2, true]);
     assert.ok(inherited);
-    await store.retry(inherited.lease, { retryDelayMs: 0 });
+    await store.retry(inherited, { retryDelayMs: 0 });
     const [again] = await claimDue(store, claim("shared-round", some.slice(0, 1), "worker-a"));
     assert.deepEqual([again?.attempt, again?.leftBehind], [3, undefined], "an attempt that gave the item back left nothing behind");
   });
@@ -410,9 +393,9 @@ if (baseUrl === undefined) {
         transaction: async <Result>(run: (session: PostgresqlSession) => Promise<Result>) => await firstRuntime.transaction(run),
         query: async (query: PostgresqlQuery) => { asked.push(query); return { rows: [], rowCount: 0 }; },
       } as unknown as PostgresqlRuntime;
-      const queue = await RecoveryQueue.open(new PostgresqlRecoveryLeaseStore(observed), claim("pages", keys, "worker"), { keys });
+      const queue = await RecoveryQueue.open(new PostgresqlRecoveryLeaseStore(observed), claim("pages", keys, "worker"), keys);
       await firstRuntime.query({ text: "VACUUM (ANALYZE) bpmn_platform.recovery_leases" });
-      assert.equal(await queue.claim(false), null);
+      assert.equal(await queue.claim(), null);
       assert.equal(asked.reduce((sum, { values }) => sum + (values![1] as unknown[]).length, 0), waiting, "each waiting item is offered once");
       const [plan] = (await firstRuntime.query({ text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${asked[0]!.text}`, values: asked[0]!.values! })).rows;
       const { Plan: root } = (plan!["QUERY PLAN"] as [{ Plan: Readonly<Record<string, number>> }])[0];

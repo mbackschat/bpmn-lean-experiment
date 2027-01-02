@@ -76,6 +76,7 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
   assert.equal(config.itemDeadlineMs, 10_000);
   assert.equal(config.retryDelayMs, 1_000);
   assert.equal(config.concurrencyPerFamily, 1);
+  assert.deepEqual([config.readingsAtOnce, config.questionsAtMost], [4, 80]);
   assert.equal(config.pollingDelayMs, 250);
   assert.equal(config.auditBatchSize, 100);
   assert.equal(config.maxWorkTasksPerProcess, 1_000);
@@ -88,6 +89,18 @@ test("an engine address needs a word on TLS, and the files of a secured connecti
   assert.throws(() => readRecoveryWorkerConfig(address), /^TemporalSettingsError: PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server$/u);
   assert.equal(readRecoveryWorkerConfig({ ...address, PLATFORM_TEMPORAL_TLS: "off" }).temporalTls, null);
   assert.deepEqual(snapshotRecoveryWorkerConfig(readRecoveryWorkerConfig({ ...address, PLATFORM_TEMPORAL_TLS: "on", PLATFORM_TEMPORAL_TLS_SERVER_NAME: "t" })).temporalTls, { serverName: "t" });
+});
+
+test("the readings have as many places as all families where those have more, and as many questions as the operator allows", () => {
+  const limitsOf = (environment: NodeJS.ProcessEnv) => {
+    const { readingsAtOnce, questionsAtMost } = readRecoveryWorkerConfig({ ...required, ...environment });
+    return [readingsAtOnce, questionsAtMost];
+  };
+  assert.deepEqual(limitsOf({ PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY: "2" }), [4, 80]);
+  assert.deepEqual(limitsOf({ PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY: "8" }), [8, 160]);
+  assert.deepEqual(limitsOf({ PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY: "8", PLATFORM_RECOVERY_READINGS_AT_ONCE: "2" }), [2, 40]);
+  assert.deepEqual(limitsOf({ PLATFORM_RECOVERY_QUESTIONS_AT_MOST: "4" }), [4, 4]);
+  assert.throws(() => limitsOf({ PLATFORM_RECOVERY_QUESTIONS_AT_MOST: "3" }), /PLATFORM_RECOVERY_QUESTIONS_AT_MOST must be at least as high as PLATFORM_RECOVERY_READINGS_AT_ONCE/u);
 });
 
 test("rejects unsafe bounds and inconsistent batch and lease relationships", () => {

@@ -135,7 +135,18 @@ A batch stores the lease rows of its items and reads their order once, at its st
 
 Every Worker lists what is pending before each batch, so a list costs what is pending and never what is finished: it finds its rows through an index of the pending ones alone. For the histories these are the instances whose last reading left something of it, and the closed ones that the [step metrics](#stored-sums-of-the-step-metrics) do not hold for good or of which a stored status asks for more. An accepted Message start stays on its list until recovery has seen that its instance is confirmed, and a mark that nothing else reads then takes it off. The one-time schedules are an exception, whose list still compares each started one with its instance.
 
-The family of the readings gives two kinds of items a share of the claims while others are due too. Of each four claims one is for a [history that is still to be read on](#the-history-in-a-reading), and another one for an instance that somebody acted on or [looks at](#instances-somebody-looks-at). So at least half of the claims stay with the instances of which something new is told, however many of the two kinds there are. That is half of the claims and not of the time. Each Worker keeps the shares by itself, over all its lanes.
+The family of the readings takes no batches. Its places are shared by six lists, and each has its own page and, after a failure, its own pause, so that one that fails or is slow stops its own instances alone:
+
+| List | Its share |
+|---|---|
+| the instances of which [something new is told](#readings-of-the-open-instances) | comes first and may have every place. Half of the places take what became due last, so that it does not wait behind many without an answer |
+| what somebody acted on or [looks at](#instances-somebody-looks-at), and the turn where it did not go on for two seconds | one of four claims |
+| what is to be read again after an update, a restored Temporal or a clock that was put back | every other one of the one claim in four for the lists beside the news, and half of the places at most while others are due |
+| a [history that is still to be read on](#the-history-in-a-reading) | the other ones of these claims, and a quarter of the places |
+| the instances whose last question had no answer, once their pause is over | one at a time, beside the places |
+| [the turn through all instances](#the-turn-through-all-instances) | when nothing else is due |
+
+So at least half of the claims stay with the instances of which something new is told. That is half of the claims and not of the time. Each Worker keeps the shares by itself, over all its places. A question without an answer leaves its place after half a second and goes on; [the guide of the Worker](../platform/apps/recovery-worker/README.md) says how many may then be under way. It counts no longer once two questions that began later were answered. By that order, and not by a time, the Worker tells an engine that is slow for all, which it must not ask more and more, from one that is silent about some instances.
 
 A worker applies an outcome only when the row still carries its lease token and expected state. Lease expiry makes work reclaimable after process loss. A lease row whose item was decided elsewhere is deleted by a later batch of its family, a day after it was due. Duplicate work remains safe through existing content identities, unique constraints, exact stored-result comparisons, and idempotent producer operations. A lease, attempt count, worker identity, cursor, or poll schedule is private infrastructure state and never enters a Product 1 command or public BPMN fact.
 
@@ -252,7 +263,7 @@ The recovery Workers read an open instance again when something new is told of i
 | in turn, [the longest unread first](#the-turn-through-all-instances) | Temporal's list may lack a step of it without a sign, and nobody would notice an engine without a Worker |
 | after another release read it, Temporal was restored from a backup, or the clock of the database was put back | what is stored may be in another form, newer than the engine, or of an unknown age |
 
-**What is due is found by indexes.** A recovery Worker asks for it with each batch, and an instance at rest costs that question nothing, however many there are; neither does one whose end was read. Nobody has to say that an instance is due. Each reason of the table shows in the row that is written for it anyway, and migration 0056 gives each an index that holds little besides what is due:
+**What is due is found by indexes.** A recovery Worker asks for it every quarter of a second in the shipped setting, and an instance at rest costs that question nothing, however many there are; neither does one whose end was read. Nobody has to say that an instance is due. Each reason of the table shows in the row that is written for it anyway, and migration 0056 gives each an index that holds little besides what is due:
 
 | What shows it | Where |
 |---|---|
@@ -263,7 +274,7 @@ The recovery Workers read an open instance again when something new is told of i
 
 Statistics of PostgreSQL that are not up to date do not change that: the statement leads it to these indexes whatever it knows of the tables, and the three tables are cleared up and analyzed after 1 % of their rows changed.
 
-The page of due instances goes on by key where the last one ended, since an instance may stay due for good and must hold up no other.
+What is due by the last row of the table is a list of its own, as after an update it has every open instance. Neither list has the instances that an attempt is under way for or had no result: those wait in their lease, and a third statement finds them there by the index of the leases. Each page of due instances goes on by key where the last one ended, since an instance may stay due for good and must hold up no other.
 
 **The look** at Temporal's list asks no Worker of the engine: 500 instances a page, all pages, then a pause. The pause is four times as long as Temporal took for the pages, so that looks fill a fifth of the time. Where a look and its pause would then take more than 15 seconds, half of the shipped maximum age, the pause ends there, but it is never shorter than the pages took, so that looks fill half of the time at most, nor than `PLATFORM_PROJECTION_REFRESH_AFTER_MS`. An instance whose mark did not change is as fresh as the last look, without a question to the engine. One that the list shows twice with different marks, as in two Runs, is read, since nothing tells which mark is the newer. The list is written after the instance. The longest delay measured for a single step is 871 ms, but Temporal promises no limit. So an instance whose reading the list has not caught up with is not read again at once but after 5 seconds, then after twice as long each time, up to 5 minutes; every other mark has it read at the next poll. Proven is this on Temporal's SQLite visibility store only.
 
@@ -319,7 +330,7 @@ No number of open instances takes a list away. What grows with it is the time un
 | Questions to Temporal's lists | 10 a second for each Namespace and frontend, unless `frontend.namespaceRPS.visibility` says otherwise; [3 of them for each recovery Worker](#readings-of-the-open-instances) | the recovery Worker waits and writes a line; the lists grow older until Temporal has room, and the Incidents page cannot tell meanwhile which steps fail again and again |
 | Steps among 5,000 open instances | about 20 a second (measured on 2026-12-31 with four cores): a step then shows after 12 seconds in the median and 26 at the longest on Temporal's SQLite store, 13 and 28 on PostgreSQL. With 10 a second it is 9 and 18, 10 and 20 | the oldest reading was 28 seconds old at 20 a second, so above that the lists begin to say that they are old |
 | The first reading of all instances, as after the update that sets the readings aside, or where thousands start at once | none; for 5,000 instances that started within about four minutes (measured on 2026-12-31 with four cores) an instance showed after 38 seconds in the median and 127 at the longest on Temporal's SQLite store, 19 and 48 on PostgreSQL | until then the lists count the instances that they lack, and often say that they are old |
-| Steps of many instances at once | what four readings at a time and the engine's Workers bring | the lists and pages grow older and say so; an export is refused until its instance is read |
+| Steps of many instances at once | what [four readings at a time](../platform/apps/recovery-worker/README.md) and the engine's Workers bring | the lists and pages grow older and say so; an export is refused until its instance is read |
 | Instances with an Activity under way | about 2,500, from where each is read less often than every 30 seconds (derived) | the incident list says that a part of it is older than permitted; an incident shows after up to a minute |
 | The first reading of a long history | 100 batches at a time | the lists have the instance at once, its page only when all is read |
 | A step that Temporal's list lacks without a sign | [one turn through all instances](#the-turn-through-all-instances) | a new task or incident is missing for so long; only the quiet line since when every instance was asked itself says that this can be |
