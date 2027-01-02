@@ -5,6 +5,7 @@
  *   instances    one thing after the other to instances of the smallest and of the largest model, warm and as the first thing behind a new Worker.
  *   intake       the same for parts of 20 and 700 entries, commands and rooms.
  *   rates        real instances that come at a steady rate to one Worker for everything with one whole processor.
+ *   record       the same above capacity with a record of every step, one course after the other (`step-record.ts`; limits in `INTAKE-13-COLLAPSE.md`).
  *   stop         one Worker for everything with so much of a processor that it is so busy; it stands still for 20 s, and the Messages go on. Above 100 % it is
  *                asked for more than it can do, and read is how much still ends well.
  */
@@ -14,12 +15,13 @@ import type { Client } from "@temporalio/client";
 
 import type { AsksBy, HeldEntry, Look } from "../../src/intake.ts";
 import type { JsonValue, Wire } from "../../src/port.ts";
-import { costOf, falls, finishesOf, idleOf, pricesOf, whyNoCourse, whyNoRate, type Rate, type Span, type Tried } from "./costs-rows.ts";
+import { costOf, falls, finishesOf, idleOf, pricesOf, wasFull, whyNoCourse, whyNoRate, type Rate, type Span, type Tried } from "./costs-rows.ts";
 import { each, fact, proves, resultLine, runs, until } from "./intake-entries.ts";
 import { World, mode, reading, rounded, setting, within } from "./intake-world.ts";
 import { kindOf, paced, sleep, type Deployed } from "./throughput-load.ts";
 import { came, completionOf, documents, keyOf, keyedPublicationOf, modelsOfCosts, paid, publicationOf } from "./throughput-model.ts";
-import { Disk, busiest, groupOf, grown, namespace, prepared, refusals, requests, requestsDuring, threadsOf, useOf, writeMsOf } from "./throughput-parts.ts";
+import { Disk, busiest, fullnessOf, groupOf, grown, namespace, prepared, refusals, requests, requestsDuring, threadsOf, useOf, writeMsOf } from "./throughput-parts.ts";
+import { PlacesRead, endingsOf, historiesOf, historiesOfRuns, minutesOf } from "./step-record.ts";
 import { spread, windowOf } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -358,12 +360,26 @@ async function ratesOf(what: string, model: Model, rates: readonly number[], { s
 // --- A stop of the one Worker -------------------------------------------------------------------------------------------------------------------------
 
 /** One course, in seconds: instances begin, Messages follow `leadS` later to them in turn; `needS` is measured, then the Worker gets its share. */
-interface Course { readonly way: Way; readonly use: number; readonly perMinute: number; readonly leadS: number; readonly warmS: number; readonly needS: number; readonly settleS: number; readonly standsS: number; readonly goesOnS: number; readonly tailS: number }
+interface Course { readonly way: Way; readonly use: number; readonly perMinute: number; readonly leadS: number; readonly warmS: number; readonly needS: number; readonly settleS: number; readonly standsS: number; readonly goesOnS: number; readonly tailS: number;
+  /** With a record of every step; `events` is after how many of them a part begins anew (0: as the server suggests), `places` how many steps each of the Worker's two halves takes at once. */
+  readonly record?: { readonly events: number; readonly places: number } }
 const namesOfACourse = Array.from({ length: 20 }, (_, at) => `${paid}-${String(at)}`);
 
+/** One line for each minute after the return, so that none is cut. */
+function tellsMinutes(what: string, minutes: Awaited<ReturnType<typeof stopOf>>["minutesAfter"]): void {
+  if (minutes === null) return;
+  for (let at = 0; at < Math.max(minutes.parts.length, minutes.commands.length, minutes.places.length); at += 1) {
+    reading(`${what}, minute ${String(at + 1)}, how steps ended in the histories, and places:`, { parts: minutes.parts[at] ?? {}, someCommands: minutes.commands[at] ?? {}, someInstances: minutes.instances[at] ?? {}, places: minutes.places[at] ?? {} });
+    for (const [queue, all] of Object.entries(minutes.steps)) if (all[at] !== undefined) reading(`${what}, minute ${String(at + 1)}, steps in the Worker of ${queue.includes("intake") ? "the intake" : "the instances"}:`, all[at]);
+  }
+}
+
 async function stopOf(course: Course) {
-  const { way, use, perMinute, leadS, warmS, needS, settleS, standsS, goesOnS, tailS } = course;
-  const world = await World.open("stop", "plain", 1, 1, cured);
+  const { way, use, perMinute, leadS, warmS, needS, settleS, standsS, goesOnS, tailS, record } = course;
+  const metricsPort = 9_320;
+  const world = await World.open("stop", "plain", 1, 1, record === undefined ? cured
+    : { ...cured, adds: { INTAKE_TELLS: "1", INTAKE_METRICS_PORT: String(metricsPort), INTAKE_RUN_EVENTS: String(record.events), INTAKE_PLACES: String(record.places) } });
+  const places = record === undefined ? null : new PlacesRead(metricsPort);
   const disk = await Disk.begin();
   let isOver = false;
   goBy(way);
@@ -397,17 +413,21 @@ async function stopOf(course: Course) {
     await sleep(3_000);
     const from = await world.sample();
     await sleep((settleS - 3) * 1_000);
-    const limited = useOf(from, await world.sample(), share);
+    const atTheStop = await world.sample();
+    const limited = useOf(from, atTheStop, share);
+    const full = { before: fullnessOf(from, atTheStop, "worker-1", share), after: { usedPercent: 0, fullPeriodsPercent: 0 } };
     const openBefore = await open();
     await world.workers.pauseOne("worker-1", true);
     await sleep(standsS * 1_000);
     await world.workers.pauseOne("worker-1", false);
     const backMs = Date.now();
     const marks: { readonly s: number; readonly open: number; readonly workerPercent: number }[] = [];
-    for (let [last, s] = [await world.sample(), 0]; s <= goesOnS; s += 15) {
+    const atTheReturn = await world.sample();
+    for (let [last, s] = [atTheReturn, 0]; s <= goesOnS; s += 15) {
       await sleep(backMs + s * 1_000 - Date.now());
       const now = await world.sample();
       marks.push({ s, open: await open(), workerPercent: s === 0 ? 0 : useOf(last, now, share).workersOfTheirSharePercent[0]! });
+      if (s === Math.min(60, goesOnS)) full.after = fullnessOf(atTheReturn, now, "worker-1", share);
       last = now;
     }
     isOver = true;
@@ -429,12 +449,19 @@ async function stopOf(course: Course) {
     const kinds: Record<string, number> = {};
     for (const { kind } of ends) kinds[kind] = (kinds[kind] ?? 0) + 1;
     const minutes = marks.filter(({ s }) => s % 60 === 0).map(({ open: count }) => count);
-    return { sent, needOfAProcessor: rounded(need, 3), share: rounded(share, 3), wantedPercent: Math.round(use * 100), usedBeforeTheStopPercent: rounded(limited.workersOfTheirSharePercent[0]!, 1), machinePercent: Math.max(needed.machinePercent, limited.machinePercent),
+    await places?.end();
+    const minutesAfter = record === undefined || places === null ? null : {
+      steps: minutesOf(await world.workers.log("worker-1"), backMs), places: places.minutes(backMs),
+      parts: endingsOf(await historiesOf(world.client, `intake-part:${world.name}:`, 400), backMs),
+      commands: endingsOf(await historiesOf(world.client, `intake-command:${world.name}:`, 150), backMs),
+      instances: endingsOf(await historiesOfRuns(world.client, Array.from({ length: 150 }, (_, at) => ({ workflowId: world.workflowIdOf(idOf(Math.floor(at * sent / 150))) }))), backMs),
+    };
+    return { sent, minutesAfter, full, needOfAProcessor: rounded(need, 3), share: rounded(share, 3), wantedPercent: Math.round(use * 100), usedBeforeTheStopPercent: rounded(limited.workersOfTheirSharePercent[0]!, 1), machinePercent: Math.max(needed.machinePercent, limited.machinePercent),
       openBefore, openEachMinute: minutes, falls: falls(openBefore, minutes),
       finished: finishesOf(ends.flatMap(({ kind, endedMs }) => kind === "committed" ? [endedMs] : []), backMs + goesOnS * 250, backMs + goesOnS * 1_000, perMinute, use),
       waitingForDiskPercent: limited.waitingForDiskPercent, takenByTheHostPercent: limited.takenByTheHostPercent, diskMs: spread(disk.between(from.atMs, endMs)), openAfterTheLast: openAtTheEnd, marks, oldOnes, oldOnesOpenAfterTwoMinutes: ends.slice(0, oldOnes).filter(({ endedMs }) => endedMs > backMs + 120_000).length, kinds,
       took: spread(ends.flatMap(({ ms }) => ms === null ? [] : [ms])) };
-  } finally { isOver = true; goBy("places"); await disk.end(); await world.close(); }
+  } finally { isOver = true; goBy("places"); await places?.end(); await disk.end(); await world.close(); }
 }
 
 const long = { perMinute: 300, leadS: 60, warmS: 30, needS: 60, settleS: 23, standsS: 20, goesOnS: 240, tailS: 60 } as const;
@@ -454,6 +481,20 @@ await runs({
       const why = whyNoCourse(told);
       resultLine(`T, a stop of 20 s, ${way}, at ${String(Math.round(use * 100))} %:`, { word: why.length > 0 ? "SAYS NOTHING" : use > 1 ? told.finished.isEnough ? "IT STILL FINISHES" : "IT COLLAPSES" : told.falls ? "IT ENDS" : "IT KEEPS ITSELF GOING", why, ...told });
     });
+  },
+  record: async () => {
+    begins();
+    for (const text of setting("COURSES", "").split(",")) {
+      const [way, use, perMinute, events, places] = text.split(":") as [Way, string, string, string, string];
+      await within(`C ${text}`, 900, async () => {
+        const told = await stopOf({ ...long, way, use: Number(use), perMinute: Number(perMinute), record: { events: Number(events), places: Number(places) } });
+        const why = [...wasFull(told.full.before.usedPercent, told.full.after.usedPercent) ? [] : ["the Worker was not full before the stop"], ...told.machinePercent > 85 ? [`the machine was ${String(told.machinePercent)} % busy`] : []];
+        const { minutesAfter, ...rest } = told;
+        tellsMinutes(`C ${text}`, minutesAfter);
+        resultLine(`C, a stop of 20 s, ${way}, at ${use}, ${perMinute} a minute, a part begins anew after ${events} Events, ${places} places:`, { word: why.length > 0 ? "SAYS NOTHING" : told.finished.isEnough ? "IT STILL FINISHES" : "IT COLLAPSES", why, ...rest });
+      });
+      begins();
+    }
   },
   "small-steps": async () => await proves("steps", "SMALL ROUND OF K", async () => {
     begins();
@@ -477,6 +518,29 @@ await runs({
       fact(`tries of the disk in 30 s, ${model}`, rows.at(-1)?.triesOfTheDisk, (count) => count >= 20);
       fact(`ms of one of the server's writes, ${model}`, rows.at(-1)?.writeMs ?? undefined, (ms) => ms > 0 && ms < 1_000);
       fact(`percent of its Worker at 90 a minute, ${model}`, rows.at(-1)?.workerPercent, (percent) => percent > 2 && percent < 90);
+    }
+  }),
+  "small-record": async () => await proves("record", "SMALL ROUND OF C", async () => {
+    for (const record of [{ events: 40, places: 100 }, { events: 0, places: 20 }]) {
+      const what = `after ${String(record.events)} Events, ${String(record.places)} places`;
+      const told = await stopOf({ way: "left", use: 1.1, perMinute: 240, leadS: 10, warmS: 10, needS: 20, settleS: 15, standsS: 10, goesOnS: 60, tailS: 15, record });
+      const { minutesAfter, ...rest } = told;
+      tellsMinutes(`SMALL ROUND, NOT A RESULT, ${what}`, minutesAfter);
+      reading(`SMALL ROUND, NOT A RESULT, ${what}:`, rest);
+      const queues = Object.values(minutesAfter?.steps ?? {});
+      const kindsIn = (type: string): readonly Readonly<Record<string, unknown>>[] => queues.flatMap((minutes) => minutes.flatMap((minute) => minute.kinds[type] === undefined ? [] : [minute.kinds[type]]));
+      const sumOf = (type: string, field: string): number => kindsIn(type).reduce((sum, kind) => sum + Number(kind[field] ?? 0), 0);
+      fact(`Workers that told of their steps, ${what}`, queues.length, (count) => count === 2);
+      fact(`steps of instances that the Worker told of, ${what}`, sumOf("runProcess", "lives"), (count) => count >= 200);
+      fact(`steps of parts that the Worker told of, ${what}`, sumOf("runIntakePart", "lives"), (count) => count >= 20);
+      fact(`ms for which a step of an instance was held, ${what}`, sumOf("runProcess", "heldMs") / sumOf("runProcess", "lives"), (ms) => ms > 1 && ms < 30_000);
+      fact(`queues whose places were read, ${what}`, Object.keys(minutesAfter?.places[0] ?? {}).length, (count) => count >= 2);
+      fact(`most places in use at once, ${what}`, Math.max(0, ...Object.values(minutesAfter?.places[0] ?? {}).map(({ most }) => most)), (count) => count >= 1 && count <= record.places);
+      fact(`steps done in the histories of parts, ${what}`, minutesAfter?.parts.reduce((sum, { done = 0 }) => sum + done, 0), (count) => count >= 20);
+      fact(`steps done in the histories of instances, ${what}`, minutesAfter?.instances.reduce((sum, { done = 0 }) => sum + done, 0), (count) => count >= 100);
+      fact(`percent of its share that the Worker used in the first minute after the stop, ${what}`, told.full.after.usedPercent, (percent) => percent > 60 && percent <= 110);
+      fact(`percent of the periods in which the share was used up, ${what}`, told.full.after.fullPeriodsPercent, (percent) => percent > 20 && percent <= 100);
+      if (record.events > 0) fact(`Runs of parts that began anew, ${what}`, minutesAfter?.parts.reduce((sum, { "began anew": count = 0 }) => sum + count, 0), (count) => count >= 1);
     }
   }),
   "small-stop": async () => await proves("stop", "SMALL ROUND OF T", async () => {

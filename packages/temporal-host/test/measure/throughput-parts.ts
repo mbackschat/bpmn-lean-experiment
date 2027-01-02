@@ -121,6 +121,9 @@ export class Workers {
     return Object.fromEntries([...told].sort(([, left], [, right]) => right - left).slice(0, 12));
   }
 
+  /** All that one of them said. */
+  async log(name: string): Promise<string> { return await docker("logs", name); }
+
   /** Lets one of them stand still; what it was given stays with it. */
   async pauseOne(name: string, isPaused: boolean): Promise<void> { await docker(isPaused ? "pause" : "unpause", name); }
 
@@ -139,7 +142,7 @@ export class Workers {
 export interface Sample {
   readonly atMs: number;
   /** Seconds of processor time by container, and how long the container was held back at its share. */
-  readonly used: ReadonlyMap<string, { readonly cpuS: number; readonly heldBackS: number; readonly memoryMiB: number }>;
+  readonly used: ReadonlyMap<string, { readonly cpuS: number; readonly heldBackS: number; readonly memoryMiB: number; readonly periods?: number; readonly fullPeriods?: number }>;
   /** `taken` is the time in which the machine had work and its host gave it no processor; it is a part of `busy`. */
   readonly machine: { readonly busy: number; readonly disk: number; readonly taken: number; readonly all: number };
   readonly loop: EventLoopUtilization;
@@ -163,7 +166,7 @@ export async function sampled(names: readonly string[]): Promise<Sample> {
     const group = await groupOf(name);
     const stat = await readFile(`${group}/cpu.stat`, "utf8");
     const of = (field: string): number => Number(new RegExp(`^${field} (\\d+)$`, "mu").exec(stat)?.[1] ?? 0) / 1_000_000;
-    return [name, { cpuS: of("usage_usec"), heldBackS: of("throttled_usec"), memoryMiB: Math.round(Number(await readFile(`${group}/memory.current`, "utf8")) / 1_048_576) }] as const;
+    return [name, { cpuS: of("usage_usec"), heldBackS: of("throttled_usec"), memoryMiB: Math.round(Number(await readFile(`${group}/memory.current`, "utf8")) / 1_048_576), periods: of("nr_periods") * 1_000_000, fullPeriods: of("nr_throttled") * 1_000_000 }] as const;
   })));
   const [user = 0, nice = 0, system = 0, idle = 0, disk = 0, irq = 0, softirq = 0, steal = 0] =
     (await readFile("/proc/stat", "utf8")).split("\n")[0]!.trim().split(/\s+/u).slice(1).map(Number);
@@ -257,6 +260,11 @@ export function useOf(from: Sample, to: Sample, share: Shares) {
     senders: { loopPercent: percent(senders), processors: Math.round((to.ownS - from.ownS) / seconds * 100) / 100, memoryMiB: Math.round(process.memoryUsage().rss / 1_048_576) }, parts };
 }
 export type Use = ReturnType<typeof useOf>;
+/** How much of its share a container used between two samples, not rounded to hundredths of a processor as in `useOf`, and in how many of its periods it had used it up. */
+export function fullnessOf(from: Sample, to: Sample, name: string, share: number): { readonly usedPercent: number; readonly fullPeriodsPercent: number } {
+  const [before, after] = [from.used.get(name)!, to.used.get(name)!];
+  return { usedPercent: percent((after.cpuS - before.cpuS) / ((to.atMs - from.atMs) / 1_000 * share)), fullPeriodsPercent: percent(((after.fullPeriods ?? 0) - (before.fullPeriods ?? 0)) / Math.max(1, (after.periods ?? 0) - (before.periods ?? 0))) };
+}
 
 /** The requests that each part of the server served, by its own counters: `matching AddWorkflowTask` and the like. */
 export async function requests(): Promise<ReadonlyMap<string, number>> {

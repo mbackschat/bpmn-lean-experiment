@@ -8,6 +8,7 @@ import { Context } from "@temporalio/activity";
 import type { CommandArgs, CommandOutcome, DeliverMessage, EntriesMessage, HeldEntry, WordMessage } from "../../src/intake.ts";
 import { overQueryService } from "../fixtures/query-service.ts";
 import { TemporalStandIn, condition, defineQuery, defineSignal, getExternalWorkflowHandle, inOrder, setHandler, sleep, workflowInfo } from "../temporal-stand-in.ts";
+import { HeldSteps } from "./held-steps.ts";
 import { keyOf, keyedPublicationOf } from "./throughput-model.ts";
 
 Object.assign(process.env, { INTAKE_PER_SECOND: "100000" });
@@ -27,8 +28,14 @@ const turnMs = 145 / Number(process.env["TURNS"] ?? 25);
  */
 const prices = process.env["PRICES"] === "K" ? { task: { instance: 3.8, rival: 3.8, silent: 3.8, part: 3.3, command: 3, key: 3, room: 7.5 } as Readonly<Record<string, number>>, question: 3,
   rebuild: { instance: 23, rival: 23, silent: 23, part: 36 } as Readonly<Record<string, number>>, rebuildOther: 9, ownStep: Number(process.env["OWN_STEP"] ?? 0) } : null;
+/** After so many Events a part begins anew; the trials on the server have 250. */
+const runEvents = Number(process.env["RUN_EVENTS"] ?? 2_000);
 /** Instances whose next Task is such a step. */
 const ownSteps = new Set<string>();
+/** Instances whose next Task asks a local Activity, as the step does that sends its entries (`workflow-host.ts`, `wayTo`). */
+const asksHere = new Set<string>();
+/** Steps of an instance before its entry and after its Message that have nothing to do with the Message; the small one of trial K has three and one, five and three with the others. */
+const [stepsBefore, stepsAfter] = [Number(process.env["BEFORE"] ?? 5), Number(process.env["AFTER"] ?? 3)];
 /** What one Worker uses at 300 a minute, in percent of itself: 140 ms for each instance with K's prices, 145 without. */
 const usedAt300 = Number(process.env["USED_AT_300"] ?? (prices === null ? 72.5 : 70));
 const rest = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -173,12 +180,12 @@ class Farm {
 
 /** Each Activity goes to a Worker with a free place, and to one that stands still as long as that one had asked. */
 class Places {
-  readonly #farm: Farm;
+  readonly #farm: Farm | HeldSteps;
   readonly #free = new Map<string, number[]>();
   readonly #lines = new Map<string, ((p: number) => void)[]>();
   readonly #grabs = new Map<string, number>();
   #next = 0;
-  constructor(farm: Farm) { this.#farm = farm; }
+  constructor(farm: Farm | HeldSteps) { this.#farm = farm; }
   async run(queue: string, work: (p: number) => Promise<unknown>): Promise<unknown> {
     if (!this.#free.has(queue)) { this.#free.set(queue, Array.from({ length: this.#farm.all }, () => queue === searchQueue("q") ? intakePlaces.searches : queue === roomQueue(intakeQueue("q")) ? intakePlaces.rooms : 100)); this.#lines.set(queue, []); }
     const [free, line] = [this.#free.get(queue)!, this.#lines.get(queue)!];
@@ -212,7 +219,17 @@ async function course(context: TestContext, name: string, its: Course) {
   context.mock.method(console, "log", () => undefined);
   let temporal: TemporalStandIn;
   const nowMs = (): number => temporal.now - beganMs;
-  const farm = new Farm(its, nowMs);
+  const plain = new Farm(its, nowMs);
+  // HELD=1: steps that hold places and have a time of their own; it needs the prices of PRICES=K.
+  const farm = process.env["HELD"] !== "1" ? plain : new HeldSteps({ nowMs, stoodMs: (p) => plain.stoodMs(p), awake: (p) => plain.awake(p), isThere: (p) => plain.isThere(p),
+    price: (of, isTask) => {
+      const [kind, scale] = [kindOf(of), its.scale ?? 1];
+      return { stepMs: ((isTask ? prices!.task[kind] ?? 3 : prices!.question) + (isTask && ownSteps.delete(of) ? prices!.ownStep : 0)) * scale, rebuildMs: (prices!.rebuild[kind] ?? prices!.rebuildOther) * scale, activations: isTask && asksHere.delete(of) ? 2 : 1 };
+    },
+    comes: (of) => {
+      const run = (temporal as unknown as { readonly executions: ReadonlyMap<string, readonly { readonly jobs: readonly unknown[]; readonly info: { readonly runId: string } }[]> }).executions.get(of)?.at(-1);
+      return { waiting: run?.jobs.length ?? 0, runId: run?.info.runId ?? "" };
+    } }, plain.all);
   /** Since when Temporal shows a Workflow Task that nobody did. */
   const owed = new Map<string, number>();
   const taken = new Map<string, number>();
@@ -272,13 +289,13 @@ async function course(context: TestContext, name: string, its: Course) {
       await tell(from, "intakeWordAnswer", id, isLate ? { kind: "late" } : isMine ? { kind: "taken", answer: { kind: "committed" } } : standing());
     }) as never);
     setHandler(defineSignal<[string]>("intakeSummon") as never, (async (room: string) => { await tell(room, "intakeCanAnswer"); }) as never);
-    for (let step = 0; step < 5; step += 1) { ownSteps.add(workflowId); await sleep(10); }
+    for (let step = 0; step < stepsBefore; step += 1) { ownSteps.add(workflowId); if (step === stepsBefore - 1) asksHere.add(workflowId); await sleep(10); }
     isOpen = true;
     await getExternalWorkflowHandle(part).signal(defineSignal("intakeEntries") as never, { from: workflowId, puts: [{ id: 1, entry }], removals: [] } satisfies EntriesMessage as never);
     await condition(() => isTaken);
     const { vars: _, ...removed } = entry;
     await getExternalWorkflowHandle(part).signal(defineSignal("intakeEntries") as never, { from: workflowId, puts: [], removals: [{ ...removed, revision: 2 }] } satisfies EntriesMessage as never);
-    for (let step = 0; step < 3; step += 1) { ownSteps.add(workflowId); await sleep(10); }
+    for (let step = 0; step < stepsAfter; step += 1) { ownSteps.add(workflowId); await sleep(10); }
     endedAt.push(Date.now() - beganMs);
   };
   temporal = new TemporalStandIn({ now: beganMs - aheadS * 1_000, scheduler: inOrder,
@@ -293,7 +310,7 @@ async function course(context: TestContext, name: string, its: Course) {
   };
   const nameOf = (at: number): string => names[at % names.length]!;
   const start = (type: string, workflowId: string, args: unknown): void => { void temporal.as("a client", async () => { await temporal.client().workflow.start(type, { workflowId, taskQueue: "q", args: [args] as never }); }); };
-  for (const part of new Set(names.map((of) => partId(name, of)))) start("runIntakePart", part, { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents: 2_000, carries: true }, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 });
+  for (const part of new Set(names.map((of) => partId(name, of)))) start("runIntakePart", part, { limits: { most: 700, rest: 500, perSecond: 100_000, runEvents, carries: true, ...runEvents === 250 ? { bytesAnEvent: 1_200, settleMs: 1_000 } : {} }, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 });
   const told: { readonly id: string; readonly isSilent: boolean; readonly fromMs: number; endedMs: number; outcome: CommandOutcome | null }[] = [];
   const begins = (id: string, at: number): void => {
     start("runInstance", id, { of: nameOf(at), key: keyOf(id), accepts: true });
@@ -348,6 +365,7 @@ async function course(context: TestContext, name: string, its: Course) {
     ms: { all: [share(healthy(0, sendS), 0.5), share(healthy(0, sendS), 0.95), share(healthy(0, sendS), 1)], from110: [share(healthy(110, 230), 0.5), share(healthy(110, 230), 0.95)] }, kinds, curedS, ...its.toSilent === undefined ? {} : { silentEndedS: told.filter((one) => one.isSilent).map(({ endedMs }) => Number.isFinite(endedMs) ? Math.round(endedMs / 1_000) : "open") }, tasks: farm.tasks, questions: farm.questions, ...farm.counts, attempts: farm.attempts.get("silent-0") ?? 0,
     twice: [...taken.values()].filter((count) => count > 1).length };
   context.diagnostic(`RESULT ${name} ${JSON.stringify(result)}`);
+  if (farm instanceof HeldSteps) for (const thread of ["instances", "intake"] as const) context.diagnostic(`MINUTES ${thread} ${JSON.stringify(farm.minutesOf(0, thread))}`);
   assert.equal(result.twice, 0);
 }
 

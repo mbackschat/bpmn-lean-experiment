@@ -2,7 +2,12 @@
  * The evaluation distribution's `bpmn-worker` process (`Dockerfile` target `bpmn-worker`); `evaluation-worker.ts` owns
  * the behaviour, so a test can import it without starting a Worker.
  */
+import { Runtime } from "@temporalio/worker";
+
 import { runEvaluationWorkerCommand } from "./evaluation-worker.js";
+
+// PROBE: the SDK's own counts of its places for steps.
+if (process.env["INTAKE_METRICS_PORT"] !== undefined) Runtime.install({ telemetryOptions: { metrics: { prometheus: { bindAddress: `127.0.0.1:${process.env["INTAKE_METRICS_PORT"]}` } } } });
 
 try {
   await runEvaluationWorkerCommand(process.env, process.argv.slice(2));

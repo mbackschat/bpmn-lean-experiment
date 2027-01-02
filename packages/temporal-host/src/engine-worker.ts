@@ -14,6 +14,7 @@ import { rejectionType, workflowType, type ProgramVerdict } from "./host-contrac
 import { GateEvent, GivenBack, RebuildGate, type Attempt, type Leave, type Rebuild } from "./rebuild-gate.js";
 import { UnfitRelease, programVerdict } from "./run-verdict.js";
 import { DiscardableWorker } from "./sdk-worker.js";
+import { StepMinutes } from "./step-minutes.js";
 import { isServersNotFound } from "./status-detail.js";
 import type { OpenedWorker } from "./worker-group.js";
 
@@ -122,6 +123,7 @@ const judging = (workflow: Workflow, broke: () => void): Workflow => ({
 
 class JudgingWorker extends DiscardableWorker {
   readonly #stopping = new AbortController();
+  readonly #minutes = new StepMinutes(this.options.taskQueue, this.#stopping.signal);
   readonly #faults = this.#listening();
   readonly #gate = new RebuildGate(this.#stopping.signal, (event, rebuild, cause) => { this.#tell(event, rebuild, cause); });
 
@@ -133,10 +135,20 @@ class JudgingWorker extends DiscardableWorker {
   #listening(): StepFaults {
     const faults = new StepFaults((fault) => { this.logger.warn(faultLine(fault), { workflowId: fault.workflowId, runId: fault.runId }); }, () => performance.now());
     this.evictionsEmitter.on("eviction", ({ runId, evictJob }: Readonly<{ runId: string; evictJob: Readonly<{ reason?: EvictionReason | null }> }>) => {
+      this.#minutes.dropped(runId, evictJob.reason);
       // What fails as the Worker stops says nothing of the Workflow, and the next Worker repeats it.
       if (!this.#stopping.signal.aborted) faults.dropped(runId, evictJob.reason);
     });
     return faults;
+  }
+
+  /** PROBE: counts and times each activation (`step-minutes.ts`). */
+  protected override handleActivation(...given: Parameters<DiscardableWorker["handleActivation"]>): ReturnType<DiscardableWorker["handleActivation"]> {
+    const { runId, isReplaying, timestamp, jobs } = given[1].activation;
+    const isEviction = jobs.every((job) => job.removeFromCache != null);
+    if (!this.#minutes.isOn || isEviction) return super.handleActivation(...given);
+    const startedMs = timestamp == null || jobs.some((job) => job.queryWorkflow != null) ? null : Number(timestamp.seconds ?? 0) * 1_000 + (timestamp.nanos ?? 0) / 1e6;
+    return this.#minutes.turn(runId, isReplaying, startedMs, () => super.handleActivation(...given));
   }
 
   /**
@@ -149,6 +161,7 @@ class JudgingWorker extends DiscardableWorker {
   protected override async createWorkflow(activation: Activation, init: Init, codec: WorkflowCodecRunner) {
     const runId = activation.runId ?? "";
     this.#faults.builds(init.workflowId ?? "", runId);
+    this.#minutes.names(runId, init.workflowType ?? "unknown");
     try {
       const built = await this.#judged(activation, init, codec);
       return init.workflowType === workflowType ? { ...built, workflow: judging(built.workflow, () => { this.#faults.broke(runId); }) } : built;
@@ -184,8 +197,9 @@ class JudgingWorker extends DiscardableWorker {
     const workflowId = init.workflowId ?? "";
     const leave = await this.#gate.enter({ workflowId, runId, taskMs: Number(init.workflowTaskTimeout?.seconds ?? 0) * 1_000, attempt: () => attemptOf(client, workflowId, runId) });
     try {
+      const fromMs = performance.now();
       const built = await build();
-      return { ...built, workflow: leaving(built.workflow, leave) };
+      return { ...built, workflow: leaving(built.workflow, (answered) => { this.#minutes.rebuilt(runId, performance.now() - fromMs); leave(answered); }) };
     } catch (error) {
       leave(false);
       throw error;
@@ -193,6 +207,7 @@ class JudgingWorker extends DiscardableWorker {
   }
 
   #tell(event: GateEvent, { workflowId, runId, taskMs }: Rebuild, cause: unknown): void {
+    this.#minutes.passes(runId, event, event === GateEvent.Waits);
     if (event === GateEvent.OpenedOverIt) {
       this.logger.warn("An instance takes longer to be rebuilt from its history than its Workflow Task may last, and others are rebuilt beside it now", { workflowId, runId, taskMs });
     }

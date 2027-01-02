@@ -160,7 +160,7 @@ const scriptPolls = 2;
  * no more (hosted run 53016230607, 2026-12-31). The price is memory: with each Task the core holds one page of its Run's history
  * (1.27.0, `history_update.rs`), which is the whole one where that has few and large Events (`docs/ARCHITECTURE.md`, The memory of an engine Worker).
  */
-export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5, maxConcurrentWorkflowTaskExecutions: 100 } as const;
+export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5, maxConcurrentWorkflowTaskExecutions: Number(process.env["INTAKE_PLACES"] ?? 100) } as const;
 
 /** PROBE. Searches that wait for a place to ask from wait in a queue of searches alone, here or at Temporal. A room asks as soon as its Activity has a place. */
 export const intakePlaces = { searches: 200, rooms: questionPlaces } as const;

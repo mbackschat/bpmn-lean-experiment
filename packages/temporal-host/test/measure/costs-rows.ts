@@ -58,6 +58,12 @@ export function finishesOf(endedMs: readonly number[], fromMs: number, toMs: num
 export const whyNoCourse = ({ wantedPercent, usedBeforeTheStopPercent, machinePercent }: { readonly wantedPercent: number; readonly usedBeforeTheStopPercent: number; readonly machinePercent: number }): readonly string[] =>
   [...Math.abs(usedBeforeTheStopPercent - Math.min(100, wantedPercent)) > 10 ? [`the Worker was ${String(usedBeforeTheStopPercent)} % busy instead of ${String(wantedPercent)}`] : [], ...machinePercent > 85 ? [`the machine was ${String(machinePercent)} % busy`] : []];
 
+/**
+ * Whether a Worker with a limited share was full before the stop: it used at least 93 % of what the same Worker used in the first minute after it, when a hundred Messages
+ * waited for it. Even then one shows only 87 to 95 % of its share, so 90 % of the share says nothing (trial T: 0.97 and 0.95 above capacity, 0.79 to 0.85 at 80 and 85 %).
+ */
+export const wasFull = (beforePercent: number, afterPercent: number): boolean => beforePercent >= 0.93 * afterPercent;
+
 /** Open Messages at the return of a Worker that stood still, and each minute after it, as the first line of INTAKE-9 reads them. */
 export function falls(beforeTheStop: number, eachMinute: readonly number[]): boolean {
   return eachMinute.slice(1).every((open, before) => open < eachMinute[before]! || open <= beforeTheStop + 5);
