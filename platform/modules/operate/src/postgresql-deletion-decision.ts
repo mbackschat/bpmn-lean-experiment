@@ -145,7 +145,7 @@ export async function markOperateDeleted(session: Session, keys: readonly string
 
 /**
  * Keeps instances that cannot go yet from being picked again at once, so that they never stand before the others, and answers how often each was held
- * back by now. One with `asksAtEpochMs` is looked at again then, or after a day where that comes first.
+ * back by now. One with `asksAtEpochMs` is looked at again then, or after a day where that comes first. One that was cleared since is passed over.
  */
 export async function holdBack(
   session: Session, instances: readonly Readonly<{ key: string; obstacle: DeletionObstacle; asksAtEpochMs?: number | null }>[],
@@ -158,6 +158,7 @@ export async function holdBack(
         LEAST(COALESCE(given.asks_at, ${nowSql} + ${String(againAfterMs)} * power(2, LEAST(COALESCE(earlier.tries, 0), 20))::bigint), ${nowSql} + ${String(dayMs)})
       FROM unnest($1::bytea[], $2::text[], $3::bigint[]) AS given (process_instance_id, obstacle, asks_at)
       LEFT JOIN ${heldBack} AS earlier ON earlier.process_instance_id = given.process_instance_id
+      WHERE (SELECT true FROM ${processes} AS stored WHERE stored.process_instance_id = given.process_instance_id)
       ON CONFLICT (process_instance_id) DO UPDATE SET obstacle = excluded.obstacle, tries = excluded.tries, asks_at_epoch_ms = excluded.asks_at_epoch_ms
       RETURNING ${keyOf("held.process_instance_id")}, held.tries::integer AS tries
     `,

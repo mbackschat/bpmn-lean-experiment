@@ -41,7 +41,7 @@ export class InstanceDeletionFailedError extends Error {
 }
 
 /** The time of the turn was over between two statements, so the transaction was taken back. Only one that had the whole turn says something of its instances. */
-class TurnOverError extends Error {}
+class DeletionTurnOverError extends Error {}
 
 export type InstanceDeletionOptions = Readonly<{
   retention: Pick<EngineRetention, "read">;
@@ -61,6 +61,8 @@ type Beat = Readonly<{ hasMore: boolean; everyMs: number }>;
  */
 export class InstanceDeletion {
   readonly #suspects: Record<DeletionStep, string[]> = { clearing: [], deciding: [] };
+  /** What failed alone and is not set aside yet, as its attempt was over by then. It is set aside before anything else is tried, and not tried a second time. */
+  #failed: Readonly<{ key: string; error: unknown }> | null = null;
   readonly #options: Required<InstanceDeletionOptions>;
   #retention: Readonly<{ ms: number | null; askedAtMs: number }> | null = null;
 
@@ -93,7 +95,7 @@ export class InstanceDeletion {
     } catch (error: unknown) {
       // Another Worker has the turn, or this one is to stop.
       if (error instanceof RecoveryLeaseLostError || context.signal.aborted) return { kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply: async () => undefined };
-      if (error instanceof TurnOverError && !isFirst) return resting(0);
+      if (error instanceof DeletionTurnOverError && !isFirst) return resting(0);
       throw error;
     }
   }
@@ -132,21 +134,28 @@ export class InstanceDeletion {
   async #alone(context: Context, endsAtMs: number, step: DeletionStep, key: string, retentionMs: number | null, isFirst: boolean): Promise<void> {
     const { clear, decide } = this.#options.steps;
     const pick = { only: key, onPicked: () => undefined };
-    try {
-      await this.#owned(context, endsAtMs, async (session) => {
-        if (step === DeletionStep.Clearing) await clear(session, { ...pick, retentionMs });
-        else await decide(session, pick);
-      });
-    } catch (error: unknown) {
-      if (endsTheTurn(error) || (error instanceof TurnOverError && !isFirst)) throw error;
-      await this.#setAside(context, step, key, error);
+    if (this.#failed?.key !== key) {
+      this.#failed = null;
+      try {
+        await this.#owned(context, endsAtMs, async (session) => {
+          if (step === DeletionStep.Clearing) await clear(session, { ...pick, retentionMs });
+          else await decide(session, pick);
+        });
+        return;
+      } catch (error: unknown) {
+        if (endsTheTurn(error) || (error instanceof DeletionTurnOverError && !isFirst)) throw error;
+        this.#failed = { key, error };
+      }
     }
+    await this.#setAside(context, step, this.#failed);
+    this.#failed = null;
   }
 
   /** The transaction that failed is taken back whole, so a second one under the same lease says so of its instance. */
-  async #setAside(context: Context, step: DeletionStep, key: string, error: unknown): Promise<void> {
-    const tries = await this.#owned(context, null, async (session) => await holdBack(session, [{ key, obstacle: DeletionObstacle.Failed }]));
-    this.#options.reportFailure(new InstanceDeletionFailedError(key, step, tries.get(key) ?? 1, error));
+  async #setAside(context: Context, step: DeletionStep, { key, error }: Readonly<{ key: string; error: unknown }>): Promise<void> {
+    const tries = (await this.#owned(context, null, async (session) => await holdBack(session, [{ key, obstacle: DeletionObstacle.Failed }]))).get(key);
+    // Another Worker may have cleared it since.
+    if (tries !== undefined) this.#options.reportFailure(new InstanceDeletionFailedError(key, step, tries, error));
   }
 
   /** Runs a transaction that proves the lease first. No statement of it begins after `endsAtMs`, or one on a slow database could go on long after its attempt. */
@@ -155,7 +164,7 @@ export class InstanceDeletion {
     let written: Readonly<{ result: Result }> | undefined;
     const mutation = await context.applyWhileOwned(async (session) => {
       const query: Session["query"] = async (statement) => {
-        if (endsAtMs !== null && now() > endsAtMs) throw new TurnOverError("the time of the turn is over");
+        if (endsAtMs !== null && now() > endsAtMs) throw new DeletionTurnOverError("the time of the turn is over");
         return await session.query(statement);
       };
       written = { result: await run({ query }) };

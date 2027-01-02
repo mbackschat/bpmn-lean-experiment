@@ -16,16 +16,17 @@ const keys = (count: number, prefix = "i"): string[] => Array.from({ length: cou
 
 /**
  * Two stores of instances, those to clear and those to decide on, over a clock that only the statements and the pauses move. A transaction that
- * has an instance of `failing` fails, as `tookMs` says how long each takes.
+ * has an instance of `failing` fails, as `tookMs` says how long each takes. Nothing more is written once the attempt is over.
  */
 function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = new Set() }: Readonly<{
-  toClear?: string[]; toDecide?: string[]; tookMs?: (at: number) => number; failing?: Set<string>;
+  toClear?: string[]; toDecide?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>;
 }> = {}) {
   const began = 1_000_000;
   let nowMs = began;
   const [log, reported, rests]: [[what: string, atMs: number][], InstanceDeletionFailedError[], number[]] = [[], [], []];
   const tries = new Map<string, number>();
   let isOwned = true;
+  let attemptEndsAtMs = Infinity;
   const query = async ({ text, values }: PostgresqlQuery) => {
     if (/INSERT INTO bpmn_platform\.operate_history_deletion_held_back/u.test(text)) {
       const held = (values![0] as readonly Uint8Array[]).map((bytes) => Buffer.from(bytes).toString("hex"));
@@ -43,7 +44,7 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
     log.push([only === null ? what : `${what} ${Buffer.from(only, "hex").toString()}`, nowMs - began]);
     const picked = only === null ? list.slice(0, 50) : list.filter((key) => key === only);
     onPicked(picked);
-    nowMs += tookMs(nowMs - began);
+    nowMs += tookMs(nowMs - began, picked);
     await session.query({ text: "SELECT" });
     if (picked.some((key) => failing.has(key))) throw new Error("the row cannot be deleted");
     return { picked, done: () => { list.splice(0, list.length, ...list.filter((key) => !picked.includes(key))); } };
@@ -69,7 +70,7 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
   });
   const controller = new AbortController();
   const applyWhileOwned = async (apply: (session: never) => Promise<void>) => {
-    if (!isOwned) return LeaseMutationResult.LeaseLost;
+    if (!isOwned || nowMs >= attemptEndsAtMs) return LeaseMutationResult.LeaseLost;
     pending = [];
     await apply({ query } as never);
     for (const done of pending) done();
@@ -82,8 +83,9 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
     turn: async (laterMs = 0) => {
       nowMs += laterMs;
       const from = nowMs;
-      const outcome = await deletion.turn({ applyWhileOwned, deadlineEpochMs: nowMs + 10_000, signal: controller.signal } as never);
-      if (isOwned && outcome.kind === RecoveryHandlerOutcomeKind.Complete) await outcome.apply!({ query } as never);
+      attemptEndsAtMs = from + 10_000;
+      const outcome = await deletion.turn({ applyWhileOwned, deadlineEpochMs: attemptEndsAtMs, signal: controller.signal } as never);
+      if (isOwned && nowMs < attemptEndsAtMs && outcome.kind === RecoveryHandlerOutcomeKind.Complete) await outcome.apply!({ query } as never);
       return { outcome, tookMs: nowMs - from };
     },
   };
@@ -160,6 +162,19 @@ test("one that alone takes more than a whole turn is held back, and one that beg
   await late.turn();
   assert.deepEqual([late.reported.length, late.toClear], [1, []]);
 });
+
+for (const [step, list] of [["clears", "toClear"], ["decides", "toDecide"]] as const) {
+  test(`one that ${step} for longer than its attempt is held back at the beginning of the next turn, and holds up the others for two turns`, async () => {
+    const all = keys(120);
+    const p = platform({ [list]: [...all], tookMs: (_, picked) => picked.includes(all[0]!) ? 10_500 : 10 });
+    await p.turn();
+    await p.turn();
+    assert.deepEqual([p[list].length, p.reported.length], [120, 0], "the attempt was over before anything could be written");
+    await p.turn();
+    assert.deepEqual([p[list], p.reported.map(({ key, tries, cause }) => [key, tries, (cause as Error).constructor.name])], [[], [[all[0], 1, "DeletionTurnOverError"]]]);
+    assert.equal(p.log.filter(([what]) => what === `${step} i-0`).length, 1, "it is not tried a second time");
+  });
+}
 
 test("a turn whose lease is lost, or whose Worker stops, sets nobody aside and writes nothing more", async () => {
   const lost = platform({ toClear: keys(50), failing: new Set(keys(50)) });
