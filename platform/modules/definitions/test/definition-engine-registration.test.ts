@@ -641,3 +641,23 @@ test("a version the engine took is announced before it is recorded, on a deploym
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("the engine learns of which version the notices are asked, so that it can tell whether it holds that one otherwise", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-announced-notices-"));
+  const repository = new SqliteDefinitionRepository(join(directory, "definitions.sqlite"));
+  try {
+    const engine = new ScriptedEngine();
+    const asked: (number | undefined)[] = [];
+    context.mock.method(engine, "readDefinitionNotices", async (_request: DefinitionCompilationRequest, version?: number) => {
+      asked.push(version);
+      return { notices: [], userTasks: [], historyDays: { kind: "none" as const }, declared: ["A"], messageNames: [], ...version === undefined ? {} : { isRegisteredOtherwise: true as const } };
+    });
+    const service = new DefinitionDeploymentService(announcingRegistrations(engine, async () => {}), new MemoryArtifacts(), repository);
+    await service.deploy({ bytes: encoder.encode("A:1"), decisionFiles: [], sourceId: "A:1", semanticProfile: "profile", expectedSha256: undefined });
+    const told = await service.getNotices({ processId: "A", version: 1 });
+    assert.deepEqual([asked, told?.isRegisteredOtherwise], [[1], true]);
+  } finally {
+    repository.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
