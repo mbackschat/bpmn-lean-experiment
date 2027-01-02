@@ -15,6 +15,8 @@ import { X509Certificate, createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getCACertificates } from "node:tls";
 
+import { engineQueueRefusal } from "./handler-queue.js";
+
 /** A connection by TLS. An API key is therefore never sent in the clear. */
 export interface TemporalTls {
   /** The CAs that may have signed the server's certificate, in PEM form. Without it those that Node trusts, `NODE_EXTRA_CA_CERTS` included. */
@@ -58,6 +60,9 @@ const settingNames = {
 type Part = keyof typeof settingNames;
 const parts = Object.keys(settingNames) as readonly Part[];
 
+/** What the SDK takes for an address: without a port it takes 7233, and an IPv6 address stands in brackets. */
+const hostAndPort = /^(?:\[[0-9a-fA-F.:]+\]|[^:/\s[\]]+)(?::\d{1,5})?$/u;
+
 /** Whose settings: the Workers' or the platform's. */
 export type TemporalSettingsPrefix = "BPMN_TEMPORAL_" | "PLATFORM_TEMPORAL_";
 
@@ -67,7 +72,8 @@ export const temporalTlsSettings = (prefix: TemporalSettingsPrefix): readonly st
 
 /**
  * The settings of `environment` whose names begin with `prefix`, their files checked: `TLS`, which is `on` or `off` and may be
- * left out only as long as `ADDRESS` is, which must not be a URL, and with `on` the four files and the server's name, all optional.
+ * left out only as long as `ADDRESS` is, and with `on` the four files and the server's name, all optional. It also refuses an `ADDRESS` and
+ * a `TASK_QUEUE` that cannot work, which whoever reads the settings takes as they are: the SDK's own refusals come later and quote them.
  */
 export function readTemporalTls(environment: Readonly<Record<string, string | undefined>>, prefix: TemporalSettingsPrefix): TemporalTls | null {
   const name = (part: Part): string => `${prefix}${settingNames[part]}`;
@@ -75,10 +81,14 @@ export function readTemporalTls(environment: Readonly<Record<string, string | un
   const unknown = Object.keys(environment).sort().find((key) => environment[key] !== undefined && !known.includes(key) &&
     (key.startsWith(`${prefix}TLS`) || key.startsWith(`${prefix}API_KEY`)));
   if (unknown !== undefined) throw new TemporalSettingsError(`${unknown} is no setting; those of a secured connection are ${new Intl.ListFormat("en").format(known)}`);
-  if (environment[`${prefix}ADDRESS`]?.includes("/")) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port, without https:// and without a path`);
+  const address = environment[`${prefix}ADDRESS`];
+  if (address !== undefined && !hostAndPort.test(address)) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port, without https:// and without a path`);
+  const queue = environment[`${prefix}TASK_QUEUE`];
+  const queueRefusal = queue === undefined ? null : engineQueueRefusal(queue);
+  if (queueRefusal !== null) throw new TemporalSettingsError(`${prefix}TASK_QUEUE: ${queueRefusal}`);
   const mode = environment[`${prefix}TLS`];
   if (mode !== "on") {
-    if (mode !== "off" && (mode !== undefined || environment[`${prefix}ADDRESS`] !== undefined)) {
+    if (mode !== "off" && (mode !== undefined || address !== undefined)) {
       throw new TemporalSettingsError(`${prefix}TLS must be on or off${mode === undefined ? `, since ${prefix}ADDRESS names a server` : ""}`);
     }
     const idle = parts.find((part) => environment[name(part)] !== undefined);

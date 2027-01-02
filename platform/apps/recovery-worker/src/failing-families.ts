@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 
+import { RecoveryWorkerConfigurationError } from "./config.js";
 import type { RecoveryWorkerFamily } from "./family-loops.js";
 
 /**
@@ -14,11 +15,11 @@ export class FailingFamilies {
 
   constructor(path: string) {
     this.#path = path;
-    rmSync(path, { force: true });
+    asSetting(() => { rmSync(path, { force: true }); });
   }
 
   started(): void {
-    writeFileSync(this.#path, "");
+    asSetting(() => { writeFileSync(this.#path, ""); });
     this.#written = "";
   }
 
@@ -42,5 +43,15 @@ export class FailingFamilies {
         // Nothing more can be told in the file.
       }
     }
+  }
+}
+
+/** The system's own error quotes the path. */
+function asSetting(touch: () => void): void {
+  try {
+    touch();
+  } catch (error: unknown) {
+    const { code = "unknown" } = error as NodeJS.ErrnoException;
+    throw new RecoveryWorkerConfigurationError(`PLATFORM_RECOVERY_WORKER_HEALTH_FILE names a file that cannot be written (${code})`, { cause: error });
   }
 }

@@ -1,3 +1,4 @@
+import { TemporalSettingsError } from "@bpmn-lean/platform-engine-gateway";
 import { writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import type {
   RecoveryCause,
@@ -121,7 +122,8 @@ export class RecoveryWorkerRuntime {
 
 /** Tells the operator once why the worker ended: a wrong setting in its own words, which quote no value, anything else by class and place. */
 export function reportRecoveryWorkerFailure(error: unknown, writeLine: (line: string) => void = writeToStderr): void {
-  if (error instanceof RecoveryWorkerConfigurationError) {
+  // The files of the connection to Temporal are read once more when it is made, and may have changed.
+  if (error instanceof RecoveryWorkerConfigurationError || error instanceof TemporalSettingsError) {
     writeLine(`${error.message}\n`);
     return;
   }

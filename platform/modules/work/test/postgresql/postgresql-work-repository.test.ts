@@ -220,7 +220,7 @@ if (baseUrl === undefined) {
     assert.equal((await repository.claimTask(claimInput("claim", "actor", 0, "claim"))).kind, "claimed");
     const release = releaseInput("release", "actor", 1, "release");
     assert.equal((await repository.releaseTask(release)).kind, "released");
-    // Repeats of a claim wait for each other at the claim's row. Those of a release hold no row until they record it.
+    // Repeats of a claim that was taken wait for each other at the claim's row. Those of a release hold no row until they record it.
     const meeting = missingReadBarrier(runtime, "work_audit_outbox");
     assert.deepEqual(
       (await Promise.all([

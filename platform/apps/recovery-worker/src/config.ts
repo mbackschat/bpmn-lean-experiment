@@ -7,6 +7,7 @@ import {
   type EngineDeployment,
   type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
+import { mostPostgresqlConnections } from "@bpmn-lean/platform-postgresql-runtime";
 
 /** A setting the recovery Worker cannot start with. Its message is shown to the operator as it is, so it names the setting and never quotes its value. */
 export class RecoveryWorkerConfigurationError extends Error {
@@ -48,7 +49,7 @@ const defaults = Object.freeze({
 const limits = Object.freeze({
   safe: Number.MAX_SAFE_INTEGER,
   durationMs: 86_400_000,
-  connections: 1_000,
+  connections: mostPostgresqlConnections,
   candidateLimit: 1_000,
   batchSize: 1_000,
   concurrency: 1_000,

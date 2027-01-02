@@ -64,9 +64,19 @@ test("an address needs a word on TLS, and without either the server is this comp
 });
 
 test("an address is a host and a port, not a URL", () => {
-  for (const value of [`https://${secret}:7233`, `${secret}:7233/`]) {
+  for (const value of [`https://${secret}:7233`, `${secret}:7233/`, `${secret}:port`, `${secret}:7233:7233`, `${secret}:`, `::1:7233`, ""]) {
     for (const TLS of ["on", "off"]) assert.equal(told(() => read({ ADDRESS: value, TLS })), "BPMN_TEMPORAL_ADDRESS must be host:port, without https:// and without a path");
   }
+  for (const value of ["temporal", "temporal:7233", "10.0.0.1:7233", "[::1]:7233"]) assert.equal(read({ ADDRESS: value, TLS: "off" }), null, value);
+});
+
+test("a Task Queue that no Worker can serve is refused with its setting's name and without its value", () => {
+  for (const [value, rule] of [[`__temporal_${secret}`, /reserved by Temporal$/u], [secret.repeat(255), /at most 255 bytes$/u], [`["bpmn-lean-script","${secret}"]`, /that of its Scripts$/u]] as const) {
+    const sentence = told(() => read({ TASK_QUEUE: value }));
+    assert.match(sentence, /^BPMN_TEMPORAL_TASK_QUEUE: the engine's Task Queue must /u);
+    assert.match(sentence, rule);
+  }
+  assert.equal(read({ TASK_QUEUE: "bpmn-semantic" }), null);
 });
 
 test("a client certificate that has expired is refused by its date", (context) => {

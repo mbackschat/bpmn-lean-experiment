@@ -399,7 +399,7 @@ test("a Retry beside a cancellation without a final result says so, that nothing
   const response = await createRoutes({ calls: counters(), mutationResult: { kind: "cancelUnderway" } }).handle(actionRequest("retry-1", retry));
   assert.equal(response?.status, 409);
   await assertError(response, "cancelUnderway",
-    "A cancellation of this Process instance has no final result yet, so nothing was stored or sent. If it ends without having cancelled the instance, the action can be given again.");
+    "A cancellation of this Process instance has no final result yet, so nothing was stored or sent. Give the action again in a moment if the instance still runs.");
 });
 
 test("maps incomplete list and detail aggregates to only the canonical 503 error", async () => {
