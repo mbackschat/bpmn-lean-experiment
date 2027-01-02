@@ -337,7 +337,7 @@ async function course(context: TestContext, name: string, its: Course) {
 const ways = ["places", "left"] as const;
 for (const way of ways) {
   test(`need ${way}`, async (context) => { await course(context, `need-${way}`, { way, workers: 1, perSecond: 5, turnMs: 1, sendS: 60, endS: 60 }); });
-  for (const [perSecond, workers] of [[5, 1], [5, 2], [10, 2], [10, 4]] as const) {
+  for (const [perSecond, workers] of [[5, 1], [5, 2], [10, 2], [10, 3], [10, 4]] as const) {
     const all = Array.from({ length: workers }, (_, p) => p);
     const of = `${way} ${String(perSecond * 60)} on ${String(workers)}`;
     const cases: Readonly<Record<string, Partial<Course>>> = { whole: {}, "all stand": { stand: all, backS: 50 }, "one stands": { stand: [0], backS: 50 }, "one hangs": { stand: [0] }, "silent fails": { silent: "fails" }, "silent blocks": { silent: "blocks" } };
