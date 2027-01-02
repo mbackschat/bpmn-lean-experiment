@@ -142,6 +142,9 @@ export class IncidentMutationService {
       case "forbidden":
       case "conflict":
         return { kind: reservation.kind };
+      case "cancelUnderway":
+        this.#takeCancellationsFurther(reservation.cancellations);
+        return { kind: "cancelUnderway" };
       case "reserved":
       case "retained":
         return this.#requestedResult(reservation.action);
@@ -194,6 +197,19 @@ export class IncidentMutationService {
           case "indeterminate":
             return { kind: "result", result: indeterminateResult(action.binding) };
         }
+    }
+  }
+
+  /**
+   * Asks the engine again for cancellations that hold an action back. Without recovery Workers nobody else does before the server starts anew, and the page
+   * that sent one may be gone, so the action would be declined all that time. Its sender does not wait for it.
+   */
+  #takeCancellationsFurther(actionIds: readonly string[]): void {
+    switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
+      case IncidentMutationDeliveryMode.BackgroundRecovery:
+        return;
+      case IncidentMutationDeliveryMode.Immediate:
+        void Promise.all(actionIds.map(async (actionId) => await this.#advance(actionId).catch(this.#reportFailure))).then(async () => { await this.deliverEvents(); });
     }
   }
 

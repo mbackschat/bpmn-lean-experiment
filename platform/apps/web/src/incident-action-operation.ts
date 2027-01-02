@@ -204,6 +204,8 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
   switch (code) {
     case "conflict":
       return "The incident may have changed: check its current details before you choose an action again.";
+    case "cancelUnderway":
+      return "The Audit tab shows how the cancellation stands.";
     case "forbidden":
       return "Ask someone who may operate this incident.";
     case "incidentSnapshotUnavailable":

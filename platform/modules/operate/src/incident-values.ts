@@ -327,6 +327,21 @@ export function decodeStoredAction(
   return { binding, state: exactState, result };
 }
 
+/**
+ * Whether an action of `kind` is declined while a cancellation of its instance has no final result (owner's decision of 2 January 2027): who
+ * cancels wants the work to stop. A cancellation is never held back.
+ */
+export function waitsForCancel(kind: IncidentActionBinding["interaction"]["kind"]): boolean {
+  switch (kind) {
+    case "retryIncident":
+    case "releaseHeldStep":
+      return true;
+    case "cancelIncidentProcess":
+    case "cancelInstance":
+      return false;
+  }
+}
+
 /** The columns that name what an action is about, which are those of its audit. */
 export function subjectColumns(binding: IncidentActionBinding) {
   return incidentAuditSubjectColumns(auditSubject(binding));

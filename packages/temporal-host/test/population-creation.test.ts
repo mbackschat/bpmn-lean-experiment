@@ -82,6 +82,17 @@ test("a created population is served, and created again it stays as it is", asyn
   assert.equal(temporal.executions.get(ingressId)?.length, 2);
 });
 
+// A small Worker that came back did not finish a rebuild of the ingress within Temporal's own 10 s, and nothing was answered.
+test("the ingress has 30 seconds for each Workflow Task", async () => {
+  const started: { readonly workflowTaskTimeout?: string }[] = [];
+  const client = { workflow: {
+    start: async (_type: string, options: (typeof started)[number]) => { started.push(options); return { firstExecutionRunId: "run" }; },
+    getHandle: () => ({ signal: async () => {} }),
+  } } as unknown as Parameters<typeof createPopulation>[0];
+  await createPopulation(client, "q", "P", config);
+  assert.deepEqual(started.map(({ workflowTaskTimeout }) => workflowTaskTimeout), ["30s"]);
+});
+
 // The creation runs without a Worker, so the calls of others stand in the first Workflow Task beside the opening.
 test("an Update that waited in the ingress's first Workflow Task finds it open", async () => {
   const { temporal, population, calling } = hosted({ pick: (open) => Math.max(0, open.findIndex((move) => !move.timer && !move.label.startsWith("task Ingress"))) });

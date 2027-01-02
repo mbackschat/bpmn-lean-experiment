@@ -160,6 +160,7 @@ How many Workflows a Worker keeps, it says in its log at its start (with Compose
 | 15 GiB and more | 4,192 MiB | 2,339 |
 | 4 GiB and more, with `NODE_OPTIONS=--max-old-space-size=6144` | 6,240 MiB | 3,539 |
 
+- **Give each Worker at least one whole processor.** A Worker that starts has to rebuild what it serves from the history, first of all the one Workflow through which every start and every Message passes. With an eighth of a processor and about a hundred instances waiting, the first start after a restart was answered after 17 to 30 seconds and the first Message after 70 to 128 (measured 2027-01-02).
 - **More memory alone often changes nothing.** From 4 to under 15 GiB the figure is the same, and above that it does not grow any more. Set `NODE_OPTIONS=--max-old-space-size=<MiB>` in the Worker's environment as well: 1.7 MiB for each Workflow and 100 more. The processes of the Scripts keep their own limit.
 - **The container needs more than the heap.** A Worker that kept 3,263 Workflows, nearly all of them small instances, took 4.2 GiB. Add the 600 MB for Scripts and a reserve. Instances that hold much data take more.
 - **Several Workers** each keep their own number. How a Message fares with the instances spread over them is not measured.
