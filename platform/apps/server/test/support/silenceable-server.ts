@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as sendNodeRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
@@ -101,7 +102,8 @@ const ingressCalls: ReadonlySet<string | symbol> = new Set(["registerDeployment"
 /** What the engine is asked while it is silent waits until it answers again. */
 function silenceable() {
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
-  let silent: Readonly<{ asked: (name: string) => boolean; answered: Promise<void>; answer: () => void }> | null = null;
+  let silent: Readonly<{ asked: (name: string) => boolean; isTaken: boolean; answered: Promise<void>; answer: () => void }> | null = null;
+  let lateMs = 0;
   let unanswered = 0;
   let pageMs: number | null = null;
   let waitMs: number | undefined;
@@ -122,9 +124,12 @@ function silenceable() {
         }
         if (forgotten && name === "describe") return Promise.resolve(null);
         if (lost && ingressCalls.has(name)) return Reflect.apply(Reflect.get(absent, name) as typeof value, absent, given) as unknown;
-        if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
+        const apply = () => Reflect.apply(value, target, given) as unknown;
+        if (silent === null || !silent.asked(String(name))) return lateMs === 0 ? apply() : pause(lateMs).then(apply);
         unanswered += 1;
-        return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
+        if (!silent.isTaken) return silent.answered.then(apply);
+        const { answered } = silent;
+        return Promise.resolve(apply()).finally(async () => { await answered; });
       };
     },
   });
@@ -146,15 +151,17 @@ function silenceable() {
     pass: (ms: number) => { nowMs += ms; },
     now: () => nowMs,
     pagesRead: () => pages,
-    /** From now on nothing that `asked` names is answered, by default nothing at all. */
-    fallSilent: (asked: (name: string) => boolean = () => true) => {
+    /** From now on nothing that `asked` names is answered, by default nothing at all. With `isTaken` the engine does what it is asked all the same, and only its answer waits. */
+    fallSilent: (asked: (name: string) => boolean = () => true, isTaken = false) => {
       const { promise, resolve } = Promise.withResolvers<void>();
-      silent = { asked, answered: promise, answer: resolve };
+      silent = { asked, isTaken, answered: promise, answer: resolve };
     },
     answerAgain: () => {
       silent?.answer();
       silent = null;
     },
+    /** From now on every answer takes `ms` longer. */
+    answerLate: (ms: number) => { lateMs = ms; },
     unanswered: () => unanswered,
     /** From now on the engine has no Workflow of any instance, as after the retention period of ended ones. */
     forget: () => { forgotten = true; },

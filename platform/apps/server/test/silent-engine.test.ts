@@ -2,11 +2,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 
 import {
   claimedTasksPath, decodeWorkTaskSnapshot, definitionNoticesPath, definitionScheduleOccurrencesPath, definitionSchedulePath, definitionSchedulesPath, definitionTimerStartPath, definitionVersionStartPath, definitionVersionsPath, enginePopulationPath, executionPublicationExportPath,
   executionPublicationPath, failingInstancesPath, flowNodeMetricsPath, freedClaimPath, incidentActionPath, incidentDetailPath, incidentsPath, instanceSearchPath, instanceWaitingStepsPath, operatorAuditExportPath,
-  processInstancesPath, stoppedInstancesPath, timerStartsPath, unknownInstancesPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath,
+  messageStartPublicationPath, processInstancesPath, stoppedInstancesPath, timerStartsPath, unknownInstancesPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
 import { deploying, repositoryFile, withSilenceableServer } from "./support/silenceable-server.ts";
@@ -137,6 +138,74 @@ test("whoever plans a start or cancels one while the engine answers nothing is t
     engine.answerAgain();
     assert.deepEqual(await told(send("DELETE", path)), [200, "cancelled", undefined]);
     assert.deepEqual(failures.reports, []);
+  });
+});
+
+/** The presses that start something or change a timer or a planned start, each with its answer while the engine answers as usual. */
+async function presses({ send, deploy }: SilenceableServer) {
+  const hand = await deploy("review.bpmn", "cibseven-2.2.0", await readFile(repositoryFile("scenarios/user-task-assignment-form-metadata/process.bpmn")));
+  const message = await deploy("message.bpmn", "cibseven-2.2.0", await readFile(repositoryFile("scenarios/message-start-event/process.bpmn")));
+  const timer = await deploy("daily.bpmn", "cibseven-2.2.0", daily("one"));
+  const planned = await deploy("later.bpmn", "cibseven-2.2.0", daily("one", "<timeDuration>PT1H</timeDuration>").replace('process id="Daily"', 'process id="Later"'));
+  const dates = definitionScheduleOccurrencesPath(planned.processId, planned.version);
+  const { dueAt } = ((await send("GET", dates)).body as Readonly<{ occurrences: readonly Readonly<{ dueAt: string }>[] }>).occurrences[0]!;
+  const plan = definitionSchedulePath(planned.processId, planned.version, "plan");
+  const byHand = () => send("PUT", definitionVersionStartPath(hand.processId, hand.version, "hand"), JSON.stringify({ initialVariables: [] }));
+  const byMessage = () => send("PUT", messageStartPublicationPath("message"),
+    JSON.stringify({ definition: { processId: message.processId, version: message.version }, messageStart: message.startCapabilities.messageStarts[0] }));
+  return {
+    byHand, byMessage, cancel: () => send("DELETE", plan),
+    all: () => Promise.all([
+      byHand(), byMessage(), send("PUT", definitionTimerStartPath(timer.processId, timer.version), JSON.stringify({ state: "held", revision: 1 })),
+      send("PUT", plan, JSON.stringify({ dueAt })), send("GET", dates), send("GET", failingInstancesPath()),
+    ]),
+    /** Each instance of the two starts has one open task. */
+    instances: async () => decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.map(({ task }) => task.id.processInstanceId).sort(),
+  };
+}
+const startedBy = ({ body }: Answer) => (body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
+const isPending = ({ body }: Answer) => (body as Readonly<{ timerStart: Readonly<{ pending: boolean }> }>).timerStart.pending;
+const stateOf = ({ body }: Answer) => (body as Readonly<{ status: string }>).status;
+
+// A limit of 3 s stands for the 30 s of a server that nobody told, so a tenth of each time of an engine is waited here.
+for (const [when, disturb] of [
+  ["whose every answer is a second late", async ({ engine }: SilenceableServer) => { engine.answerLate(100); }],
+  ["that stops for 15 seconds while they wait", async ({ engine }: SilenceableServer) => {
+    engine.fallSilent();
+    void pause(1_500).then(engine.answerAgain);
+  }],
+] as const) {
+  test(`every press has its usual answer from an engine ${when}, and begins one instance`, { timeout: 40_000 }, async () => {
+    await withSilenceableServer(async (server) => {
+      const { all, cancel, instances } = await presses(server);
+      await server.restart(3_000);
+      await disturb(server);
+      const answers = await all();
+      assert.deepEqual(answers.map(({ status }) => status), [201, 201, 200, 201, 200, 200], JSON.stringify(answers.map(({ body }) => body)));
+      assert.deepEqual([isPending(answers[2]), stateOf(answers[3])], [false, "scheduled"]);
+      assert.equal(stateOf(await cancel()), "cancelled");
+      assert.deepEqual(await instances(), [startedBy(answers[0]), startedBy(answers[1])].sort());
+      assert.deepEqual(server.failures.reports, []);
+    });
+  });
+}
+
+test("a start that the engine took and whose answer got lost is told as undecided, and the same press again names the one instance there is", { timeout: 40_000 }, async () => {
+  await withSilenceableServer(async (server) => {
+    const { byHand, byMessage, instances } = await presses(server);
+    await server.restart(answerLimitMs);
+    server.engine.fallSilent((name) => name === "start" || name === "describe", true);
+    for (const answer of await Promise.all([byHand(), byMessage(), byHand(), byMessage()])) {
+      assert.deepEqual([answer.status, (answer.body as Readonly<{ error?: Readonly<{ code: string }> }>).error?.code], [503, "startUndecided"]);
+    }
+    server.engine.answerAgain();
+    const again = async (press: () => Promise<Answer>): Promise<Answer> => {
+      let answer = await press();
+      for (const deadline = Date.now() + 5_000; answer.status === 503 && Date.now() < deadline;) answer = await press();
+      return answer;
+    };
+    const ended = [await again(byHand), await again(byMessage)];
+    assert.deepEqual(await instances(), ended.map(startedBy).sort());
   });
 });
 
