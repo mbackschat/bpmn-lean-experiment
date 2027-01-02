@@ -11,10 +11,10 @@ gcc -shared -fPIC -O2 -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -o "$l
 echo 450 > /dev/shm/pace/flush
 docker run --detach --name trial --env POSTGRES_PASSWORD=postgres --env POSTGRES_INITDB_WALDIR=/log/wal --env LD_PRELOAD=/trial/flush.so \
   --volume "$library:/trial:ro" --volume /dev/shm/log:/log --volume /dev/shm/pace:/pace:ro "$image" \
-  -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track_planning=on -c track_activity_query_size=16384
+  -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track_planning=on -c track_activity_query_size=16384 -c max_connections=150
 address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' trial)"
 # The server of the preparation listens on no address, so the one that answers here is the real one.
 for _ in $(seq 1 90); do docker exec trial pg_isready -U postgres -h "$address" > /dev/null && break; sleep 1; done
 docker exec trial psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_stat_statements" -c "SELECT version()" -c "SHOW wal_sync_method" -c "SHOW fsync" -c "SHOW synchronous_commit"
-docker exec trial sh -c 'readlink -f "$PGDATA/pg_wal"; grep -c flush.so /proc/1/maps'
+docker exec --user postgres trial sh -c 'readlink -f "$PGDATA/pg_wal"; grep -c flush.so /proc/1/maps' || echo 'whether the stand-in is loaded is not known here; the trial measures it'
 printf 'postgresql://postgres:postgres@%s:5432/postgres' "$address" > "$1"

@@ -72,6 +72,7 @@ The near look at ends is that of the product and asks every 5 seconds. Its quest
 - What a flush itself costs in processor time is missing, since none is made.
 - Starts that the engine makes by itself, HTTP and the web page, the search, a backup beside it, an outage and servers that start are not in it.
 - Two servers with 340 people show that they carry them. Where one server ends is not looked for.
+- PostgreSQL may have 150 connections, not 100, because the programs of the trial take their own beside those of the product.
 - The statements without a flush are a wrapper of the trial around those of the product. None of the seven conditions is built.
 
 ## What keeps the large jobs from beginning
@@ -80,6 +81,6 @@ Only what would make their numbers worthless, in the small job: a part that was 
 
 ## What runs beside it
 
-The suites, the platform tests, the types and the test of the near look at a real Temporal wait for nothing and check out `0ff7953d3b88ab988dfcf7ea6f2d467e9966bd99`, which is the branch of the lists (`767fbe8a40`) joined with the bundle that goes before it (`97ea9c6ec9`: the shorter numbering of the actions and the cure of the deadlock between two recovery Workers among others). The measured programs are the same version. So PostgreSQL's tests of this branch run in the version that is to go live.
+The suites, the platform tests, the types and the test of the near look at a real Temporal wait for nothing and check out `018a945b749628fa256cd578ec62a62257d638d1`, which is the branch of the lists (`1d6e55d13b`) joined with the bundle that goes before it (`97ea9c6ec9`: the shorter numbering of the actions and the cure of the deadlock between two recovery Workers among others). The measured programs are the same version. So PostgreSQL's tests of this branch run in the version that is to go live.
 
 PostgreSQL is the image that the product ships, 18.7.

@@ -291,10 +291,10 @@ async function fill(): Promise<void> {
 // ---- The people
 
 const ordinaryGroups = Array.from({ length: 21 }, (_, index) => `group-${String(index)}`);
-/** One of twenty operates the server, so that enough looks go to what somebody has. */
+/** One of twenty operates the server, so that enough looks go to what somebody has, and with two servers as many at each. */
 const people: readonly Person[] = Array.from({ length: 340 }, (_, index) => ({
   id: `person-${String(index)}`,
-  groups: index % 20 === 19 ? [operations, "group-1"] : index < 12 ? ordinaryGroups.filter((_, group) => group !== index) : index < 17 ? ["group-rare"]
+  groups: index % 40 === 19 || index % 40 === 20 ? [operations, "group-1"] : index < 12 ? ordinaryGroups.filter((_, group) => group !== index) : index < 17 ? ["group-rare"]
     : index % 3 === 0 ? ["group-0", ordinaryGroups[1 + index % 20]!, ordinaryGroups[1 + (index + 7) % 20]!] : [1, 6, 13].map((more) => ordinaryGroups[1 + (index + more) % 20]!),
 }));
 
@@ -811,7 +811,7 @@ async function measure(one: Part): Promise<void> {
 
   const ofPeople = use.programs.filter(([program]) => program === "PostgreSQL for pages-people" || program === "the servers of the people").reduce((sum, [, share]) => sum + share, 0);
   const pageMs = mean(taken.filter(({ purpose }) => purpose === "page").map(({ ms }) => ms));
-  const own = { people: ofPeople, used: (use.share + use.steal) * use.processors, looksASecond: looks.length / took, costMs: 1_000 * ofPeople * took / Math.max(1, looks.length), pageMs };
+  const own = { people: ofPeople, used: (use.share + use.steal) * use.processors, looksASecond: looks.length / took, costMs: looks.length === 0 ? 0 : 1_000 * ofPeople * took / looks.length, pageMs };
   measured.set(name, own);
   if (looks.length === 0 && some.length > 0) unexpected.push(`${name}: nobody saw a page`);
   if (claimed.length === 0) unexpected.push(`${name}: nobody claimed a task`);
