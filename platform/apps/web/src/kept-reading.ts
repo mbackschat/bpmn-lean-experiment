@@ -32,7 +32,7 @@ export function useKeptReading<Answer extends object>(
   question: QueryKey, read: () => Promise<Answer>, isActive = true, rereadAfterMs: (shown: Answer) => number | null = () => null,
 ): KeptReading<Answer> {
   const client = useQueryClient();
-  const reading = useQuery({ queryKey: question, queryFn: async () => await answerOf(read), enabled: isActive, retry: false });
+  const reading = useQuery({ queryKey: question, queryFn: async () => await answerOf(read), enabled: isActive });
   const { data, dataUpdatedAt, error, isError, isFetching, refetch } = reading;
   const shown = data !== undefined && "answer" in data ? data.answer : null;
   const refusal = data !== undefined && "refusal" in data ? data.refusal : null;

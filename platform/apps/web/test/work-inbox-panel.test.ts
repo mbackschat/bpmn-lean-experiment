@@ -715,13 +715,6 @@ test("falls back to the collection heading when the selected task disappears", (
   );
 });
 
-test("surfaces a complete task snapshot failure without hidden query retries", () => {
-  assert.match(
-    workInboxSource,
-    /queryFn: \(\) => api\.listTasks\(find\),[\s\S]*retry: false,/u,
-  );
-});
-
 test("retains one immutable action and byte-equivalent request after transport failure", async () => {
   const detail = claimedBooleanDetail();
   let minted = 0;

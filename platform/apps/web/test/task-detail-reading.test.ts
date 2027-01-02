@@ -3,8 +3,9 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { PublicTaskDetail, PublicWorkTask } from "@bpmn-lean/platform-contracts";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { environmentManager, QueryObserver } from "@tanstack/react-query";
 
+import { createQueryClient } from "../src/query-client.ts";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery } from "../src/task-detail-reading.ts";
 import type { TaskDetailReading } from "../src/task-detail-reading.ts";
 
@@ -87,6 +88,21 @@ test("a reading answered just before the refusal never makes the details current
   }
 });
 
+// The library asks up to four times in a browser and once elsewhere, and each question may take the server 24 seconds to answer.
+test("whoever opens a task that cannot be read is told so after one question, in a browser too", async (context) => {
+  environmentManager.setIsServer(() => false);
+  context.after(() => { environmentManager.setIsServer(() => true); });
+  const client = createQueryClient();
+  let questions = 0;
+  const getTask = () => { questions += 1; return Promise.reject<PublicTaskDetail>(new Error("This task cannot be read at the moment.")); };
+  const observer = new QueryObserver(client, taskDetailQuery({ getTask }, workTask("A", 1)));
+  const leave = observer.subscribe(() => undefined);
+  context.after(() => { leave(); client.clear(); });
+  for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
+  const { status, fetchStatus, error } = observer.getCurrentResult();
+  assert.deepEqual([questions, status, fetchStatus, error?.message], [1, "error", "idle", "This task cannot be read at the moment."]);
+});
+
 test("a failed reading without a refusal leaves the details current", async (context) => {
   const task = openInbox(context).task("A", 1);
   task.answerWith("first");
@@ -119,7 +135,7 @@ test("a refusal outdates every kept reading of the task, whichever claim it was 
 /** The inbox's queries under their real library, with the server's answers in hand and the clock standing still. */
 function openInbox(context: TestContext) {
   context.mock.timers.enable({ apis: ["Date"], now: 8_388_001 });
-  const client = new QueryClient();
+  const client = createQueryClient();
   const leaving: (() => void)[] = [];
   context.after(() => { leaving.forEach((leave) => { leave(); }); client.clear(); });
   const task = (elementId: string, claimGeneration: number) => {
@@ -142,7 +158,7 @@ function openInbox(context: TestContext) {
       },
       /** Shows the task as its page does; the result leaves it again. */
       open: () => {
-        observer = new QueryObserver(client, { ...query, retry: false }) as unknown as QueryObserver;
+        observer = new QueryObserver(client, query) as unknown as QueryObserver;
         const leave = observer.subscribe(() => undefined);
         leaving.push(leave);
         return leave;
