@@ -79,14 +79,17 @@ export function shortened(text: string, length = 80): string {
  * loop's output collection that no repetition fills that list, at the loop and at each step that names it
  * (`output-collection.ts`). For a retry cycle that counts for nothing, at a Manual Task or where its Activity or loop is not
  * asynchronous, `detail` is the cycle's text; at a Sub-Process or Call Activity, whose work is that of the steps inside, the
- * code is one of its own (`build.ts`), and another where the cycle counts for its own job but not for that work. For a Process whose
- * days of history cannot be read (`history-time-to-live.ts`) `detail` is the value between quotation marks, since it can be empty.
+ * code is one of its own (`build.ts`), and another where the cycle counts for its own job but not for that work. For the Process
+ * that the version is named after, if its days of history cannot be read (`history-time-to-live.ts`), `detail` is the value between quotation
+ * marks, since it can be empty, and after its attribute's name where the profile does not read that name. A further notice has in
+ * `detail` what other Processes of the file say of their days, which count nowhere.
  * A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{
   code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored" | "reader.valueListIgnored"
     | "reader.outputCollectionIgnored" | "reader.ignoredCollectionNamed" | "reader.retryCycleIgnored"
-    | "reader.retryCycleNotAsynchronous" | "reader.retryCycleNotInside" | "reader.retryCycleOwnJobOnly" | "reader.historyDaysNotUnderstood";
+    | "reader.retryCycleNotAsynchronous" | "reader.retryCycleNotInside" | "reader.retryCycleOwnJobOnly" | "reader.historyDaysNotUnderstood"
+    | "reader.historyDaysNameNotRead" | "reader.historyDaysOfOtherProcess";
   element: string;
   detail: string;
 }>;
@@ -294,6 +297,8 @@ export type ReadContext = Readonly<{
   attribute: (element: ElementRecord, localName: string) => string | null;
   /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
   peekAttribute: (element: ElementRecord, localName: string) => string | null;
+  /** The first attribute of this local name in a namespace that the profile does not read, as it is written, also one that an overlay declares inert. */
+  unreadAttribute: (element: ElementRecord, localName: string) => Readonly<{ name: string; value: string }> | null;
   /**
    * The CIB attribute `localName` of an element inside an extension element, which the parser keeps generic, its
    * attributes as plain keys: resolved and aliased as `attribute` resolves one, and never retained, since the extension
@@ -394,7 +399,7 @@ function aliased<T>(element: ElementRecord, localName: string, camunda: Readonly
  */
 export function createExtensionTracker(definitions: ElementRecord, namespaces: ReadonlySet<string | undefined>): Pick<
   ReadContext,
-  "attribute" | "peekAttribute" | "genericAttribute" | "extensions"
+  "attribute" | "peekAttribute" | "unreadAttribute" | "genericAttribute" | "extensions"
 > & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const consumed = new Map<ElementRecord, Set<string>>();
   const peek = (element: ElementRecord, localName: string): string | null => {
@@ -417,6 +422,13 @@ export function createExtensionTracker(definitions: ElementRecord, namespaces: R
       return value;
     },
     peekAttribute: peek,
+    unreadAttribute: (element, localName) => {
+      const unread = Object.entries(asElement(element.$attrs) ?? {}).find(([name, value]) => {
+        const namespace = namespaceOf(element, definitions, prefixOf(name));
+        return localNameOf(name) === localName && typeof value === "string" && namespace !== undefined && !namespaces.has(namespace);
+      });
+      return unread === undefined ? null : { name: unread[0], value: String(unread[1]) };
+    },
     genericAttribute: (element, localName) => {
       const values = (namespace: string): ReadonlyArray<string> => !namespaces.has(namespace) ? [] : Object.entries(element)
         .filter(([qualifiedName, value]) => qualifiedName.includes(":") && localNameOf(qualifiedName) === localName &&

@@ -4104,21 +4104,22 @@ A version has one of four states:
 | State | When | Its ended instances |
 |---|---|---|
 | `days` | The value is a whole number of days from 0 on, in a form that the CIB profiles accept ([CIB-LIM-0081](#cib-lim-0081--cib-refuses-deploying-a-process-whose-historytimetolive-its-parse-rejects)) | May go after so many days; `0` means as soon as the instance has ended |
-| `none` | The Process has no such attribute | Stay. A default that an operator sets is for this state alone |
-| `notUnderstood` | The attribute is there, also empty, and is no such number; its text is kept | Stay for good. A repaired file is a new version, and its days are for the instances of that one |
-| `notRead` | Nobody has read the file of a version from before the days were stored, or the engine cannot read it as it is set up now | Stay until it is read |
+| `none` | The Process has no such attribute under any name | Stay. A default that an operator sets is for this state alone |
+| `notUnderstood` | The attribute is there, also empty, and is no such number, or stands under a name that the profile does not read; its text is kept | Stay for good. A repaired file is a new version, and its days are for the instances of that one |
+| `notRead` | Nobody has read the file of a version that was stored without its days, as all were before and as an old server beside a new one still does; or its file is missing or damaged, or the engine cannot read it as it is set up now | Stay until it is read |
 
 **Differences from CIB.** Each is a choice of Product 2:
 
 - A Process without the attribute is accepted, where CIB with `enforceHistoryTimeToLive` refuses it unless the engine has a `historyTimeToLive` of its own. The `P180D` that the CIB profiles declare as the engine's value is not used.
 - CIB writes the engine's value into the version as it is deployed, so a later change reaches new versions only. Product 2 stores that the model names none.
 - CIB can change the days of a stored version. Here the file alone counts.
-- A file with several executable Processes is one version, which stands for the first of them. The days of the others count nowhere, where CIB keeps them with a definition of each.
+- A file with several executable Processes is one version, which is named after the first of them that no other one in the file calls. The days of that Process count. Those of the others count nowhere, where CIB keeps them with a definition of each; one notice for the file, `reader.historyDaysOfOtherProcess`, names these Processes with what they say, whether it is understood or not.
+- An attribute `historyTimeToLive` in a namespace that the profile does not read, such as that of a product derived from Camunda, is none to CIB. It reaches a deployment only where an [overlay](../contracts/README.md) declares it inert, and it stays inert: no run reads it, the program is the same without it, and it refuses nothing. Product 2 takes it for `notUnderstood` with its text and says so in the notice `reader.historyDaysNameNotRead`. Otherwise an operator's default could delete what the model asks to keep. Where the Process has the attribute under a name that is read too, that one alone counts.
 - CIB logs a line for a value longer than the engine's. Product 2 says nothing.
 
 **Evidence:** Pinned `834a9874`, read and not run: `HistoryTimeToLiveParser.java:75-78` and `:104-131`, `util/ParseUtil.java:37-74`, `bpmn/parser/BpmnParse.java:635` and `:663-670`, `history/DefaultHistoryRemovalTimeProvider.java:34-50`, `cmd/UpdateProcessDefinitionHistoryTimeToLiveCmd.java:52-61`. Here `packages/bpmn-source/test/kernel-reader-deployment-facts.test.ts`, `packages/engine-api/test/definition-compilation.test.ts`, `platform/modules/definitions/test/history-days.test.ts` and `test/postgresql/postgresql-history-days.test.ts` beside it.
 
-**Boundary:** The attribute on an executable Process, in the Camunda namespace or, where CIB-EXT-0051 is selected, the Activiti one. An executable Process that is not the first of its file and has a value that is not understood is told by the notice alone. A decision's value is only checked (CIB-LIM-0081), since CIB reads it for evaluations outside a process instance, which Product 2 does not have. No claim about when an instance counts as ended, called instances, or the removal itself.
+**Boundary:** The attribute on an executable Process, in the Camunda namespace or, where CIB-EXT-0051 is selected, the Activiti one. Under another namespace it only keeps the instances, and no number in it is used. What another executable Process of the file says is told by the notice alone; under the CIB profiles a value that CIB refuses keeps the whole file out, whichever Process has it (CIB-LIM-0081). A decision's value is only checked (CIB-LIM-0081), since CIB reads it for evaluations outside a process instance, which Product 2 does not have. No claim about when an instance counts as ended, called instances, or the removal itself.
 
 ## Permitted operational-detail register
 

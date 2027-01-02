@@ -158,23 +158,42 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
 const stringAttribute = (element: ElementRecord, key: string): string | null =>
   typeof element[key] === "string" ? element[key] : null;
 
-/**
- * A notice, and the fact that the CIB profiles refuse, for each Process that CIB deploys whose `camunda:historyTimeToLive` its parse
- * refuses (`HistoryTimeToLiveParser.java:75-78,104-117`).
- */
-function historyDaysNotices(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): ReaderNotice[] {
-  return processes.flatMap((process) => {
-    const kept = processHistoryTimeToLive(ctx, process);
-    if (process.isExecutable !== true || kept.kind !== "notUnderstood") return [];
-    ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
-    return [{ code: "reader.historyDaysNotUnderstood" as const, element: requireId(process), detail: JSON.stringify(kept.text) }];
-  });
+/** What a Process says of its days of history, and as it is `written`, `null` where it says nothing. */
+type StatedHistoryDays = Readonly<{ days: HistoryTimeToLive; written: string | null; isNameRead: boolean }>;
+
+/** A text is told shortened, and without half a letter, which a character reference can leave and no store can keep. */
+function statedHistoryDays(ctx: ReadContext, process: ElementRecord): StatedHistoryDays {
+  const told = (text: string): string => shortened(text).toWellFormed();
+  const text = ctx.peekAttribute(process, "historyTimeToLive");
+  const unread = text === null ? ctx.unreadAttribute(process, "historyTimeToLive") : null;
+  // A model of another product may ask to keep its instances so. Taken for a model without days it could lose them to an operator's default.
+  if (unread !== null) return { days: { kind: "notUnderstood", text: told(unread.value) }, written: `${told(unread.name)}=${JSON.stringify(told(unread.value))}`, isNameRead: false };
+  const days = historyTimeToLive(text);
+  return { days: days.kind === "notUnderstood" ? { ...days, text: told(days.text) } : days, written: text === null ? null : JSON.stringify(told(text)), isNameRead: true };
 }
 
-/** With its text as the author is told it: shortened, and without half a letter, which a character reference can leave and no store can keep. */
-function processHistoryTimeToLive(ctx: ReadContext, process: ElementRecord): HistoryTimeToLive {
-  const kept = historyTimeToLive(ctx.peekAttribute(process, "historyTimeToLive"));
-  return kept.kind === "notUnderstood" ? { ...kept, text: shortened(kept.text).toWellFormed() } : kept;
+/** How many other Processes of a file the notice about their days names, so that a file with many says it in one line. */
+const namedOtherProcesses = 3;
+
+/**
+ * The notices about days of history, and the fact that the CIB profiles refuse for each Process that CIB deploys whose `camunda:historyTimeToLive`
+ * its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). One under another name is no such fact: CIB does not read it.
+ */
+function historyDaysNotices(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): ReaderNotice[] {
+  const stated = processes.filter((process) => process.isExecutable === true).map((process) => ({ process, ...statedHistoryDays(ctx, process) }));
+  for (const { process, days, isNameRead } of stated) {
+    if (isNameRead && days.kind === "notUnderstood") ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
+  }
+  const element = requireId(ctx.rootProcess);
+  const others = stated.flatMap(({ process, written }) => process === ctx.rootProcess || written === null ? [] : [`${shortened(requireId(process))} ${written}`]);
+  const more = others.length - namedOtherProcesses;
+  return [
+    ...stated.flatMap(({ process, days, written, isNameRead }): ReaderNotice[] => process !== ctx.rootProcess || days.kind !== "notUnderstood" || written === null ? []
+      : [{ code: isNameRead ? "reader.historyDaysNotUnderstood" : "reader.historyDaysNameNotRead", element, detail: written }]),
+    ...others.length === 0 ? [] : [{
+      code: "reader.historyDaysOfOtherProcess" as const, element, detail: new Intl.ListFormat("en").format([...others.slice(0, namedOtherProcesses), ...more > 0 ? [`${String(more)} more`] : []]),
+    }],
+  ];
 }
 
 /**
@@ -422,7 +441,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     };
     return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed), ...retryCycleNotices(ctx),
       ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options), ...daysNotices],
-      historyTimeToLive: processHistoryTimeToLive(ctx, ctx.rootProcess),
+      historyTimeToLive: statedHistoryDays(ctx, ctx.rootProcess).days,
       refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };

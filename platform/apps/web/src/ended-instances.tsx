@@ -30,7 +30,7 @@ function daysText(historyDays: VersionHistoryDays, isUnreadable: boolean): React
       return <>the model names no days for them. {nothingDeleted}</>;
     case "notUnderstood":
       return historyDays.text.trim() === "" ? "they stay for good, since the model gives an empty value, which is no number of days."
-        : <>they stay for good, since <code>{historyDays.text}</code> is no number of days.</>;
+        : <>they stay for good, since the model&apos;s value <code>{historyDays.text}</code> was not understood.</>;
     case "notRead":
       return isUnreadable ? "they stay for now, since this version's files cannot be read."
         : "they stay for now, since nobody has read yet how many days the model keeps them.";

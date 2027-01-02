@@ -391,9 +391,9 @@ export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
   );
 }
 
-export function NoticesOfVersion({ answer: { processId, notices, isRegisteredOtherwise } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
+export function NoticesOfVersion({ answer: { notices, isRegisteredOtherwise } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
   if (notices !== null) {
-    return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices processId={processId} notices={notices} /></>;
+    return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices notices={notices} /></>;
   }
   return <div className={styles.notices}><p>This version&apos;s files cannot be read, so nobody can tell what of the model the engine ignores. Either the engine is set up otherwise than when they were deployed, or a stored file is missing or damaged. Asking again does not change that. Deploy the files again: the answer says why, or you get a version whose files can be read.</p></div>;
 }
@@ -411,7 +411,7 @@ function EarlierReading({ hasNotices }: Readonly<{ hasNotices: boolean }>) {
 }
 
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
-function DeploymentNotices({ processId, notices: all }: Readonly<{ processId: string; notices: ReadonlyArray<DeploymentNotice> }>) {
+function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
   const allRead = !all.some(({ code }) => code === "platform.deploymentUnreadable");
   const lost = all.map((notice) => platformSentence(notice, allRead)).filter((sentence) => sentence !== null);
@@ -422,7 +422,7 @@ function DeploymentNotices({ processId, notices: all }: Readonly<{ processId: st
       {lost.map((sentence) => <p key={sentence}>{sentence}</p>)}
       <p id={heading}><strong>{notices.length} notice{notices.length === 1 ? "" : "s"} about this model</strong></p>
       <ul aria-labelledby={heading}>
-        {notices.map((notice, index) => <li key={`${notice.code}:${index}`}>{noticeSentence(notice, processId)}</li>)}
+        {notices.map((notice, index) => <li key={`${notice.code}:${index}`}>{noticeSentence(notice)}</li>)}
       </ul>
     </div>
   );
@@ -454,8 +454,8 @@ function platformSentence({ code, element, detail }: DeploymentNotice, allRead: 
   }
 }
 
-/** A code this page does not know still names what the engine reported, so a newer engine loses nothing here. The version stands for `processId`. */
-function noticeSentence({ code, element, detail }: DeploymentNotice, processId: string) {
+/** A code this page does not know still names what the engine reported, so a newer engine loses nothing here. */
+function noticeSentence({ code, element, detail }: DeploymentNotice) {
   switch (code) {
     case "reader.dataArrowIgnored":
       return <>Task <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the task and does not make it wait. If the task is in a loop, keep the arrow, because removing it can change when the loop ends.</>;
@@ -497,9 +497,11 @@ function noticeSentence({ code, element, detail }: DeploymentNotice, processId: 
     case "reader.retryCycleOwnJobOnly":
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> counts here only for entering or leaving the step, not for work inside it or in the called Process. In CIB Seven it also counts for a step inside that runs before the next wait and before the next asynchronous continuation, if the outer step has an asynchronous start. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore="true"</code>.</>;
     case "reader.historyDaysNotUnderstood":
-      return <>Process <code>{element}</code>: the value <code>{detail}</code> of <code>camunda:historyTimeToLive</code> was not understood. {element === processId
-        ? <>Instances of this version are never deleted. Write whole days, such as <code>P365D</code>, and deploy the file again. Instances that were started before stay with this version.</>
-        : <>It changes nothing for this version, which stands for <code>{processId}</code>. Correct it before the Process gets a file of its own.</>}</>;
+      return <>Process <code>{element}</code>: the value <code>{detail}</code> of <code>camunda:historyTimeToLive</code> was not understood. Instances of this version are never deleted. Write whole days, such as <code>P365D</code>, and deploy the file again. Instances that were started before stay with this version.</>;
+    case "reader.historyDaysNameNotRead":
+      return <>Process <code>{element}</code>: <code>{detail}</code> is not read, because its namespace is another than CIB Seven&apos;s. Instances of this version are never deleted. Write the days as <code>camunda:historyTimeToLive</code>, with the prefix for <code>http://camunda.org/schema/1.0/bpmn</code>, and deploy the file again. Instances that were started before stay with this version.</>;
+    case "reader.historyDaysOfOtherProcess":
+      return <>Only the days of Process <code>{element}</code> count for ended instances of this version, which is named after it. The file gives other Processes days too, and these count nowhere: <code>{detail}</code>. For a Process to have days of its own, deploy it in a file of its own.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
@@ -535,7 +537,7 @@ function DeploymentResult({ result, timerChoice }: Readonly<{ result: Definition
           <strong>Admitted and deployed</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
           {result.timerStart === null ? null : <DeployedTimer timer={result.timerStart} choice={timerChoice} />}
-          <DeploymentNotices processId={result.definition.processId} notices={result.notices} />
+          <DeploymentNotices notices={result.notices} />
           <EndedInstances reading={{ answer: result }} />
         </section>
       );

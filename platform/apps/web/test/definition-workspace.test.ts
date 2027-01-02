@@ -364,10 +364,20 @@ test("a deployment tells what its model says of ended instances, and how to repa
   const html = deployedWorkspace([unread], { kind: "notUnderstood", text: "P1Y" }).replaceAll("<!-- -->", "");
   assert.match(html, new RegExp(`<li>Process <code>${review.processId}</code>: the value <code>&quot;P1Y&quot;</code> of <code>camunda:historyTimeToLive</code> was not understood\\. Instances of this version are never deleted\\. ` +
     "Write whole days, such as <code>P365D</code>, and deploy the file again\\. Instances that were started before stay with this version\\.</li>", "u"));
-  assert.match(html, /Ended instances:<\/strong> they stay for good, since <code>P1Y<\/code> is no number of days\./u);
-  const other = deployedWorkspace([{ ...unread, element: "Archive" }], { kind: "days", days: 30 }).replaceAll("<!-- -->", "");
-  assert.match(other, /Process <code>Archive<\/code>: the value <code>&quot;P1Y&quot;<\/code> [^]*was not understood\. It changes nothing for this version, which stands for <code>[^<]+<\/code>\. Correct it before the Process gets a file of its own\./u);
+  assert.match(html, /Ended instances:<\/strong> they stay for good, since the model&#x27;s value <code>P1Y<\/code> was not understood\./u);
+});
+
+test("days under a name that is not read are told with the name that is, and those of other Processes with the one that counts", () => {
+  const other = deployedWorkspace([{ code: "reader.historyDaysOfOtherProcess", element: review.processId, detail: 'Archive "P3650D"' }], { kind: "none" }).replaceAll("<!-- -->", "");
+  assert.match(other, new RegExp(`<li>Only the days of Process <code>${review.processId}</code> count for ended instances of this version, which is named after it\\. ` +
+    "The file gives other Processes days too, and these count nowhere: <code>Archive &quot;P3650D&quot;</code>\\. For a Process to have days of its own, deploy it in a file of its own\\.</li>", "u"));
   assert.doesNotMatch(other, /never deleted|for good/u);
+  const named = deployedWorkspace([{ code: "reader.historyDaysNameNotRead", element: review.processId, detail: 'operaton:historyTimeToLive="P3650D"' }], { kind: "notUnderstood", text: "P3650D" })
+    .replaceAll("<!-- -->", "");
+  assert.match(named, new RegExp(`<li>Process <code>${review.processId}</code>: <code>operaton:historyTimeToLive=&quot;P3650D&quot;</code> is not read, because its namespace is another than CIB Seven&#x27;s\\. ` +
+    "Instances of this version are never deleted\\. Write the days as <code>camunda:historyTimeToLive</code>, with the prefix for <code>http://camunda\\.org/schema/1\\.0/bpmn</code>, and deploy the file again\\. " +
+    "Instances that were started before stay with this version\\.</li>", "u"));
+  assert.match(named, /they stay for good, since the model&#x27;s value <code>P3650D<\/code> was not understood\./u);
 });
 
 test("the page tells the four states of a version's days apart, 0 in words, and that nothing is deleted yet", () => {
@@ -380,7 +390,7 @@ test("the page tells the four states of a version's days apart, 0 in words, and 
     [shown({ kind: "days", days: 2_147_483_647 }), `Ended instances: the model keeps each for 2,147,483,647 days.${yet}`],
     [shown({ kind: "days", days: 0 }), `Ended instances: the model wants each deleted as soon as it has ended.${yet}`],
     [shown({ kind: "none" }), `Ended instances: the model names no days for them.${yet}`],
-    [shown({ kind: "notUnderstood", text: "P1Y" }), "Ended instances: they stay for good, since P1Y is no number of days."],
+    [shown({ kind: "notUnderstood", text: "P1Y" }), "Ended instances: they stay for good, since the model's value P1Y was not understood."],
     [shown({ kind: "notUnderstood", text: "" }), "Ended instances: they stay for good, since the model gives an empty value, which is no number of days."],
     [shown({ kind: "notUnderstood", text: " " }), "Ended instances: they stay for good, since the model gives an empty value, which is no number of days."],
     [shown({ kind: "notRead" }), "Ended instances: they stay for now, since nobody has read yet how many days the model keeps them."],
