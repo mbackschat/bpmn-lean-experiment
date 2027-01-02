@@ -599,4 +599,3 @@ jobs:
         run: |
           grep -aE 'error TS|ERR_' "$RUNNER_TEMP/build.log" | head -20 || true
           grep -aE '^(READING|BAR) |Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
-
