@@ -4,6 +4,7 @@ import { request as sendNodeRequest } from "node:http";
 import type { Server } from "node:http";
 import { connect } from "node:net";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   createPlatformHttpServer,
@@ -499,6 +500,30 @@ test("whatever a route read of a request before it answered, the next request on
     }
   });
   assert.equal(read.length, 8);
+});
+
+test("a request that closes its connection gets its answer at once, and the connection stays until the whole request was taken", { timeout: 10_000 }, async () => {
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: unexpectedInternalFailure,
+    routes: [async () => new Response("refused", { status: 403 })],
+  });
+  await withListeningServer(server, async (port) => {
+    // The gateway of a customer sends each request like this, HTTP/1.0 or not, unless it is told to keep its connections.
+    for (const begin of ["POST / HTTP/1.1\r\nhost: platform.test\r\nconnection: close", "POST / HTTP/1.0"]) {
+      const connection = connect(port, "127.0.0.1").setEncoding("latin1");
+      let [received, hasEnded] = ["", false];
+      connection.on("end", () => { hasEnded = true; });
+      connection.write(`${begin}\r\ncontent-length: 300000\r\n\r\n${"a".repeat(1_000)}`);
+      while (!received.includes("refused")) received += String((await once(connection, "data"))[0]);
+      // A server that closed would have done it with its answer.
+      await delay(100);
+      assert.equal(hasEnded, false, begin);
+      connection.end("a".repeat(299_000));
+      await once(connection, "close");
+      assert.equal(hasEnded, true);
+    }
+  });
 });
 
 test("a route that begins to read only after its request was answered finds a broken one and never a shorter one", { timeout: 10_000 }, async () => {

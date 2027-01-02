@@ -174,7 +174,7 @@ async function serveIncomingRequest(
     const url = requestUrl(publicOrigin, incoming.url ?? "/");
     if (url === null || incoming.method === "TRACE") {
       reportUnreadable(new DiagnosedFailure(url === null ? FailureDiagnosis.RequestAddressUnreadable : FailureDiagnosis.RequestMethodUnsupported));
-      await writeFetchResponse(incoming.method ?? "GET", unreadableResponse(url === null), outgoing);
+      await writeFetchResponse(incoming, unreadableResponse(url === null), outgoing);
       return;
     }
     body = isRead(incoming.method) ? null : requestBody(incoming);
@@ -182,7 +182,7 @@ async function serveIncomingRequest(
     const response = await answerWithin(answerLimitMs, incoming, answerOf(openRoutes, personal, request, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     body?.discard();
-    await writeFetchResponse(request.method, response, outgoing);
+    await writeFetchResponse(incoming, response, outgoing);
   } catch (error: unknown) {
     body?.discard();
     report(error);
@@ -199,7 +199,7 @@ async function serveIncomingRequest(
       isUnanswered(error) ? "The request got no answer in time. It may still take effect." : "Internal server error.",
     );
     try {
-      await writeFetchResponse(incoming.method ?? "GET", response, outgoing);
+      await writeFetchResponse(incoming, response, outgoing);
     } catch {
       if (!outgoing.destroyed) {
         outgoing.destroy();
@@ -389,7 +389,7 @@ async function dispatch(
 }
 
 async function writeFetchResponse(
-  requestMethod: string,
+  incoming: IncomingMessage,
   response: Response,
   outgoing: ServerResponse,
 ): Promise<void> {
@@ -412,20 +412,27 @@ async function writeFetchResponse(
   }
   outgoing.flushHeaders();
 
-  if (requestMethod === "HEAD") {
+  if (incoming.method === "HEAD") {
     await response.body?.cancel();
-    outgoing.end();
-    return;
+  } else if (response.body !== null) {
+    try {
+      await pipeline(Readable.fromWeb(response.body), outgoing, { end: false });
+    } catch (error: unknown) {
+      if (!isHangUp(error)) throw error;
+      return;
+    }
   }
-  if (response.body === null) {
-    outgoing.end();
-    return;
-  }
-  try {
-    await pipeline(Readable.fromWeb(response.body), outgoing);
-  } catch (error: unknown) {
-    if (!isHangUp(error)) throw error;
-  }
+  if (!outgoing.shouldKeepAlive) await wholeRequest(incoming);
+  outgoing.end();
+}
+
+/**
+ * Waits until the whole of `incoming` was taken, or its client is gone. Node closes a connection that is not kept as soon as the answer
+ * ends, and a client that still sends then, as nginx may with a large body, can lose the answer that it already has.
+ */
+async function wholeRequest(incoming: IncomingMessage): Promise<void> {
+  if (incoming.complete || incoming.destroyed) return;
+  await new Promise<void>((resolve) => { finished(incoming.resume(), { writable: false }, () => { resolve(); }); });
 }
 
 /** Whether the client hung up within the answer. A body that fails has an error of its own. */
