@@ -8,7 +8,7 @@ import type { HostConfig, HostSnapshot } from "../../src/host-contract.ts";
 import type { CommandOutcome, EntriesMessage, Found, HeldEntry, Look, PartArgs } from "../../src/intake.ts";
 import type { EffectResult, JsonValue } from "../../src/port.ts";
 import { queryClient } from "../fixtures/query-service.ts";
-import { TemporalStandIn, condition, defineSignal, inOrder, setHandler, type Scheduler } from "../temporal-stand-in.ts";
+import { TemporalStandIn, allHandlersFinished, condition, defineSignal, getExternalWorkflowHandle, inOrder, setHandler, type Scheduler } from "../temporal-stand-in.ts";
 import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, suffixesOf, waiter, type Kind } from "./throughput-model.ts";
 
 Object.assign(process.env, { INTAKE_MOST: "6", INTAKE_REST: "4", INTAKE_PER_SECOND: "1000" });
@@ -131,6 +131,28 @@ for (const [isCured, sharesAsks] of [[false, false], [true, false], [true, true]
     all.fine();
   });
 }
+
+test("a Workflow that waits for its handlers ends only after the Signal that one of them sends is stored", async () => {
+  const [ask, answer] = [defineSignal("ask"), defineSignal("answer")];
+  const temporal = new TemporalStandIn({ activities: {} as never, scheduler: inOrder, workflows: {
+    asked: async () => {
+      let isAsked = false;
+      setHandler(ask, async () => { isAsked = true; await getExternalWorkflowHandle("asking").signal(answer); });
+      await condition(() => isAsked);
+      await condition(allHandlersFinished);
+    },
+    asking: async () => {
+      let isAnswered = false;
+      setHandler(answer, () => { isAnswered = true; });
+      await getExternalWorkflowHandle("asked").signal(ask);
+      await condition(() => isAnswered);
+    },
+  } });
+  const started = ["asked", "asking"].map((name) => temporal.as("a client", async () => temporal.client().workflow.start(name, { workflowId: name, taskQueue: "q", args: [] })));
+  await temporal.settle(undefined, { patient: false, limit: 1_000 });
+  await Promise.all(started);
+  assert.deepEqual(["asked", "asking"].map((name) => temporal.run(name)?.status), ["COMPLETED", "COMPLETED"]);
+});
 
 test("a look goes only into a question that is sent after it began, and hears the answer to its own", async () => {
   const sent: { readonly names: readonly string[]; readonly answer: (told: null) => void }[] = [];

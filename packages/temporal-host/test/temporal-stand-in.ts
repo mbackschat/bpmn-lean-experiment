@@ -664,8 +664,14 @@ export class TemporalStandIn {
       run.finished.push(() => { recorded.heard = true; });
       const handler = run.handlers.get(name);
       if (handler === undefined) run.signals.push([name, given]);
-      else handler.run(...given);
+      else this.hear(run, handler.run, given);
     } });
+  }
+
+  /** The SDK's `signalWorkflow`: `allHandlersFinished` counts the handler of a Signal too, until all that it awaits is there. */
+  hear(run: Run, handler: Handler, args: readonly unknown[]): void {
+    run.running += 1;
+    void (async () => handler(...args))().catch((error: unknown) => { run.taskFailure = error; }).finally(() => { run.running -= 1; });
   }
 
   /** Ends the current Run of `workflowId` as an operator does, whatever it is at; one that closed is not found. */
@@ -1219,7 +1225,7 @@ export const setHandler = (definition: Definition, handler: Handler, options?: R
   if (definition.type === "signal") {
     const waiting = run.signals.filter(([name]) => name === definition.name);
     run.signals = run.signals.filter(([name]) => name !== definition.name);
-    for (const [, args] of waiting) handler(...args);
+    for (const [, args] of waiting) temporal.hear(run, handler, args);
   }
   if (definition.type !== "update") return;
   const waiting = run.buffered.filter(({ name }) => name === definition.name);
