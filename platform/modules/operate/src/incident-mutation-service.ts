@@ -406,16 +406,17 @@ export class IncidentMutationService {
     const { locator, hostingInstance: { processInstanceId }, interaction: { incidentId } } = binding;
     const look = () => this.#options.gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
     const answer = attempt === undefined ? await answerOrSilence(look) : await answerWithinAttempt(look, attempt);
-    if (answer === null || answer.status === "unavailable") throw new Error("the instance did not say whether a refused Cancel had cancelled it");
+    let observed: ReturnType<typeof snapshotObservationResult> | null;
     try {
-      const observed = snapshotObservationResult(answer, processInstanceId);
-      const { effectId } = incidentId;
-      return observed.status === "observed" && !observed.incidents.some(({ incident }) => incidentIdsEqual(incident.id, incidentId)) &&
-        !observed.unsupportedIncidents.some((entry) => entry.processInstanceId === effectId.processInstanceId && entry.elementId === effectId.elementId);
+      observed = answer === null ? null : snapshotObservationResult(answer, processInstanceId);
     } catch (error: unknown) {
       this.#reportFailure(error);
       return false;
     }
+    if (observed === null || observed.status === "unavailable") throw new Error("the instance did not say whether a refused Cancel had cancelled it");
+    const { effectId } = incidentId;
+    return observed.status === "observed" && !observed.incidents.some(({ incident }) => incidentIdsEqual(incident.id, incidentId)) &&
+      !observed.unsupportedIncidents.some((entry) => entry.processInstanceId === effectId.processInstanceId && entry.elementId === effectId.elementId);
   }
 
   async #submit(binding: BoundIncidentAction, sendBeforeEpochMs: number): Promise<IncidentActionResult> {

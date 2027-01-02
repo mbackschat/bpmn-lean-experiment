@@ -401,7 +401,7 @@ test("a refused Cancel whose instance did not answer stays open, and the next lo
     const look = async () => sent < 2 ? await first() : isSilent ? { status: "unavailable" } : { status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
     const mutations = service(processRepository, actionRepository, { ...gateway, observeIncidents: look } as unknown as typeof gateway);
     const send = async () => {
-      const answered = await mutations.submitAuthorized({ actorId: "operator" }, "cancel", published.interactions[1]);
+      const answered = await mutations.submitAuthorized({ actorId: "operator" }, "cancel", published.interactions[1]!);
       return answered.kind === "result" ? answered.result.state : answered.kind;
     };
     assert.deepEqual([await send(), await send()], ["indeterminate", "indeterminate"]);
