@@ -58,7 +58,7 @@ const earlier = `
   CREATE TABLE bpmn_platform.operate_step_totals (
     process_id, definition_version, source_sha256, element_id, open_count, completed_count, cancelled_count, PRIMARY KEY (process_id, definition_version, source_sha256, element_id)
   );
-  CREATE TABLE bpmn_platform.operate_business_keys (hosting_process_instance_id, process_instance_id, process_id, business_key, PRIMARY KEY (hosting_process_instance_id, process_instance_id));
+  CREATE TABLE bpmn_platform.operate_business_keys (hosting_process_instance_id BLOB REFERENCES operate_process_instances (process_instance_id), process_instance_id, process_id, business_key, PRIMARY KEY (hosting_process_instance_id, process_instance_id));
   CREATE TABLE bpmn_platform.operate_reading_wishes (process_instance_id PRIMARY KEY, asked_at_epoch_ms);
   CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at, attempt_count, lease_token, worker_id, failure_code, failure_evidence);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);

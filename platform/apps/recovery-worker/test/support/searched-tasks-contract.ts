@@ -29,7 +29,7 @@ async function release(p: OpenLists, actorId: string, id: string, generation: nu
   assert.equal((await p.work.releaseTask(ofTask(releaseInput(action, actorId, generation, action), id, 1))).kind, "released");
 }
 
-/** The business keys of instances that a test starts later, by the started instance and the one that has the key. */
+/** The business keys of instances that were started and not read yet, by the started instance and the one that has the key. */
 async function giveKeys(runtime: PostgresqlRuntime, keys: readonly (readonly [host: string, own: string, processId: string, key: string])[]): Promise<void> {
   for (const key of keys) {
     await runtime.query({
@@ -48,9 +48,6 @@ export const searchedTasksContract: Readonly<Record<string, (runtime: Postgresql
   "a search finds the same tasks as one in the whole list, page by page, by whatever a task, its instance and those that called it are known": async (runtime) => {
     const p = openLists(runtime);
     const [middle, inner] = [calledFrom("called", "Pay"), calledFrom(calledFrom("called", "Pay"), "Check")];
-    await giveKeys(runtime, [
-      ["a", "a", "Order", "ORD-2027-17"], ["b", "b", "Order", "ord-2027-18"], ["called", "called", "Shop", "Cart 4711"], ["called", middle, "Payment", "PAY-99"], ["called", inner, "Credit", "K-3"],
-    ]);
     p.engine.groups.set("a", ["reviewers", "clerks", null, "reviewers"]);
     p.engine.groups.set("b", ["clerks", "clerks"]);
     p.engine.groups.set("c", ["reviewers", "Ünïts", "reviewers"]);
@@ -59,6 +56,9 @@ export const searchedTasksContract: Readonly<Record<string, (runtime: Postgresql
     p.engine.steps.set("long", { elementId: `Step_${"x1".repeat(700)}_End` });
     const more = Array.from({ length: 5 }, (_, index) => `m-${String(index)}`);
     await p.start("a", "b", "c", "called", "long", "100%_sure", ...more);
+    await giveKeys(runtime, [
+      ["a", "a", "Order", "ORD-2027-17"], ["b", "b", "Order", "ord-2027-18"], ["called", "called", "Shop", "Cart 4711"], ["called", middle, "Payment", "PAY-99"], ["called", inner, "Credit", "K-3"],
+    ]);
     await p.turn();
     assert.deepEqual(p.reported, []);
     await claim(p, "ada", "c", 1);
@@ -100,9 +100,9 @@ export const searchedTasksContract: Readonly<Record<string, (runtime: Postgresql
 
   "nobody finds or is told of a task that they may not see, and who has claimed one is found by operators alone": async (runtime) => {
     const p = openLists(runtime);
-    await giveKeys(runtime, [["a", "a", "Order", "SECRET-1"]]);
     p.engine.groups.set("a", ["clerks"]);
     await p.start("a", "b");
+    await giveKeys(runtime, [["a", "a", "Order", "SECRET-1"]]);
     await p.turn();
     await claim(p, "carol", "b");
     const answer = async (person: typeof ada, which: WorkTaskList, find: string) => {

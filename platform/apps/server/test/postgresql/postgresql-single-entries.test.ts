@@ -11,13 +11,14 @@ import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store
 import { incidentActionPath, incidentDetailPath, incidentsPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { IncidentActionRequest, PublicIncidentSnapshot, PublicWorkTask, WorkClaimResult, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 import { PostgresqlDefinitionRepository } from "@bpmn-lean/platform-definitions";
+import { instanceCallersWithin } from "@bpmn-lean/platform-engine-gateway";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
-import { PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
+import { PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository, readPostgresqlBusinessKeys } from "@bpmn-lean/platform-operate";
 import { PostgresqlOpenTasks, PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 
 import { beginReading, emptyReadings, lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { noForms, noKeys } from "../../../../modules/work/test/support/stored-open-tasks.ts";
+import { noForms } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { createSharedReplica, engineAnswering, requestJson } from "./shared-server-test-support.ts";
 
@@ -264,8 +265,10 @@ if (baseUrl === undefined) {
     await lookAtList(runtime);
   }
 
+  /** As the recovery Worker reads them, which stores the business keys with the tasks: a search looks for them there. */
   async function readInstances(ids: readonly string[]): Promise<void> {
-    const [openIncidents, openTasks] = [new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 }), new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms, ...noKeys })];
+    const openIncidents = new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 });
+    const openTasks = new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms, readBusinessKeys: readPostgresqlBusinessKeys, callersWithin: instanceCallersWithin });
     for (const id of ids) {
       await (await beginReading(runtime, id, async () => {
         const [hosting, workRegistration] = [await openIncidents.registered(runtime, id), await openTasks.registered(runtime, id)];
