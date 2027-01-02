@@ -1,5 +1,7 @@
 import {
+  InstanceDeletedError,
   decodeCanonicalOperatorAuditExport,
+  deletedInstanceWords,
   isOperatorAuditWhole,
   decodePublicProcessInstanceIdentity,
   matchOperatorAuditExportPath,
@@ -27,6 +29,7 @@ import type {
 import { requireBodylessGet } from "./bodyless-get.js";
 
 type ConfirmedInstanceLookup = Readonly<{
+  /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. */
   getConfirmed(processInstanceId: string): Promise<unknown | null>;
 }>;
 
@@ -91,6 +94,7 @@ export class OperatorAuditExportHttpRoutes {
         throw new TypeError("confirmed operator audit identity does not match its key");
       }
     } catch (error: unknown) {
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("This Process instance", error));
       return this.#internalFailure(request, error);
     }
 

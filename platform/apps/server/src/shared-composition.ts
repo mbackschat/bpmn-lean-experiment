@@ -792,9 +792,9 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     registrations: {
       getConfirmed: async (processInstanceId) => {
         const record = await confirmed.get(processInstanceId);
-        return record?.state === ConfirmedProcessInstanceState.Confirmed
-          ? record.instance
-          : null;
+        if (record?.state === ConfirmedProcessInstanceState.Confirmed) return record.instance;
+        await dependencies.refuseDeleted(processInstanceId);
+        return null;
       },
     },
     exports: new OperatorAuditExportService({

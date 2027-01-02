@@ -150,6 +150,13 @@ test("accepts an export with gaps under the name that says so, and under no othe
   await assert.rejects(get(exportValue, incomplete), OperatorAuditProtocolError);
 });
 
+test("tells in the platform's own words that the instance was deleted", async () => {
+  const message = "This Process instance had ended, and its data was deleted on 2027-05-03 (UTC).";
+  const body = JSON.stringify({ error: { code: "instanceDeleted", message } });
+  const client = new OperatorAuditApiClient("https://platform.test", async () => new Response(body, { status: 410, headers: { "content-type": "application/json; charset=utf-8" } }));
+  await assert.rejects(client.get(instance), { name: "OperatorAuditApiError", status: 410, code: "instanceDeleted", message });
+});
+
 function attachment(bytes: Uint8Array, filename = "operator-audit-Instance__2F.json"): Response {
   return new Response(body(bytes), {
     status: 200,

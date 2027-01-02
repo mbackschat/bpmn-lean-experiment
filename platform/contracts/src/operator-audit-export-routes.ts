@@ -8,6 +8,7 @@ export const OperatorAuditApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.OperatorAuditUnavailable,
   PublicApiErrorCode.InternalFailure,

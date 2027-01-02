@@ -67,6 +67,7 @@ test("publishes only the selected route errors and unavailable message", () => {
     PublicApiErrorCode.InvalidRequest,
     PublicApiErrorCode.MethodNotAllowed,
     PublicApiErrorCode.NotFound,
+    PublicApiErrorCode.InstanceDeleted,
     PublicApiErrorCode.Forbidden,
     PublicApiErrorCode.OperatorAuditUnavailable,
     PublicApiErrorCode.InternalFailure,

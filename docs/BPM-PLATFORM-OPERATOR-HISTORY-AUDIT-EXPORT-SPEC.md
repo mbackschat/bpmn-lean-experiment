@@ -114,7 +114,7 @@ Crossing any ceiling yields the same fail-closed public unavailability as reconc
 
 `OperationsAuthorizationSurface.OperatorAudit` is one exact read/export surface. The configured Operations group permits it; every other actor receives HTTP 403. Authorization runs before confirmed-instance lookup, either reconciliation, snapshot, canonicalization, or response construction, so denial reveals no Process existence and causes zero audit work.
 
-The route accepts only an exact Product 2-confirmed `processInstanceId`. A missing registration returns 404 after successful authorization and before audit work. The export carries the registration's exact public identity. No search result, audit event, or caller-provided definition field may substitute for that identity.
+The route accepts only an exact Product 2-confirmed `processInstanceId`. A missing registration returns 404 after successful authorization and before audit work, and an instance whose data [was deleted](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances) 410. The export carries the registration's exact public identity. No search result, audit event, or caller-provided definition field may substitute for that identity.
 
 This deliberately widens cross-actor inspection only at the new exact Operations surface. `GET /api/v1/work-audit` remains self-only. `GET /api/v1/incident-audit` remains its existing Operations surface with its existing filters and bytes. Neither endpoint redirects to or shares the new export contract.
 
@@ -137,12 +137,13 @@ type OperatorAuditApiErrorCode =
   | "invalidRequest"
   | "methodNotAllowed"
   | "notFound"
+  | "instanceDeleted"
   | "forbidden"
   | "operatorAuditUnavailable"
   | "internalFailure";
 ```
 
-Malformed path or body is 400. Authorization denial is 403. Unknown confirmed identity is 404. Wrong method is 405 with `Allow: GET`. An actor-resolution exception, authorization-policy evaluation exception, or confirmed-registration read, decode, or integrity exception is 500 `internalFailure`. Either outbox-reconciliation exception, either audit snapshot or stored-audit-value exception, cross-stream integrity failure, ceiling breach, export decoding failure, or canonicalization failure is 503 `operatorAuditUnavailable` with canonical message `The complete operator audit is unavailable.` Any other unexpected route defect is 500. The public error catalog gains only `operatorAuditUnavailable`; existing codes and messages remain byte-identical.
+Malformed path or body is 400. Authorization denial is 403. Unknown confirmed identity is 404. An instance that ended and whose data was deleted is 410 `instanceDeleted` with the day and the days of its version. Wrong method is 405 with `Allow: GET`. An actor-resolution exception, authorization-policy evaluation exception, or confirmed-registration read, decode, or integrity exception is 500 `internalFailure`. Either outbox-reconciliation exception, either audit snapshot or stored-audit-value exception, cross-stream integrity failure, ceiling breach, export decoding failure, or canonicalization failure is 503 `operatorAuditUnavailable` with canonical message `The complete operator audit is unavailable.` Any other unexpected route defect is 500. The public error catalog gains only `operatorAuditUnavailable`; existing codes and messages remain byte-identical.
 
 ## Operator history interface
 
