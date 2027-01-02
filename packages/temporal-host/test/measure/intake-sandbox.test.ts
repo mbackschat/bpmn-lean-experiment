@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { payload, type Event } from "../fixtures/written-history.ts";
 
-const { replayHistory } = await import(new URL("../../dist/worker.js", import.meta.url).href) as typeof import("../../src/worker.ts");
+const { loadIntakeBundle, loadWorkflowBundle, replayHistory } = await import(new URL("../../dist/worker.js", import.meta.url).href) as typeof import("../../src/worker.ts");
 
 const signaled = (signalName: string, ...args: readonly unknown[]): Event =>
   ({ eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED", workflowExecutionSignaledEventAttributes: { signalName, input: { payloads: args.map(payload) } } });
@@ -58,4 +58,11 @@ test("the part, the key and the command begin as written, and another step is no
   await replayHistory(history("runIntakeCommand", keyed, [[], [starts("1")]], [[fires("1", "5")], [schedules("1", "askForTurn")]]), "intake-command:P:c");
   await replayHistory(history("runTrialFeeds", { part: "P", name: "n", listener: "L", first: 0, of: 2, perSecond: 1, beginsMs: 0, keeps: 1 }, [[], [starts("1")]], [[fires("1", "5")], [starts("2"), signals("P", "intakeEntries", {})]]), "f");
   await replayHistory(history("runTrialFills", { rounds: 10 }, [[signaled("trialNumber", 1), signaled("trialNumber", 1)], []], [[signaled("trialNumber", 1)], []]), "g");
+});
+
+test("the intake's own bundle holds no kernel, since the SDK loads a bundle's modules anew for each open Workflow", async () => {
+  const [own, engine] = [(await loadIntakeBundle()).code, (await loadWorkflowBundle()).code];
+  // Names of the kernel's port and of the process Workflow: the second bundle shows that the words still find them.
+  for (const word of ["messageReceivers", "runProcess(", "decodeProgram"]) { assert.ok(engine.includes(word), word); assert.ok(!own.includes(word), word); }
+  for (const type of ["runIntakeCommand", "runIntakeKey", "runIntakePart", "runIntakeRoom"]) assert.ok(own.includes(type), type);
 });

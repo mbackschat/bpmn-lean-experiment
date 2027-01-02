@@ -49,9 +49,16 @@ let bundle: Promise<WorkflowBundleWithSourceMap> | undefined;
  */
 export function loadWorkflowBundle(): Promise<WorkflowBundleWithSourceMap> {
   // Successful Webpack progress is noise; compilation errors stay visible.
-  bundle ??= bundleWorkflowCode({ workflowsPath, workflowInterceptorModules: [...workflowInterceptorModules], logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules })
-    .then(bindBuiltIns);
+  bundle ??= bundled(workflowsPath);
   return bundle;
+}
+const bundled = async (path: string): Promise<WorkflowBundleWithSourceMap> =>
+  bindBuiltIns(await bundleWorkflowCode({ workflowsPath: path, workflowInterceptorModules: [...workflowInterceptorModules], logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules }));
+let intakeBundle: Promise<WorkflowBundleWithSourceMap> | undefined;
+/** PROBE: the Workflows of the intake alone, without the kernel (`intake-bundle.ts`). */
+export function loadIntakeBundle(): Promise<WorkflowBundleWithSourceMap> {
+  intakeBundle ??= bundled(fileURLToPath(new URL("./intake-bundle.js", import.meta.url)));
+  return intakeBundle;
 }
 
 /** The Webpack configuration the SDK bundles with, as its bundler hook takes it (the host does not depend on Webpack). */
@@ -218,9 +225,10 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   const role = process.env["INTAKE_ROLE"] ?? "all";
   const quick = process.env["INTAKE_CURE"] === "1" && role !== "instances"
     ? new Client({ connection: await Connection.connect({ address: process.env["BPMN_TEMPORAL_ADDRESS"] ?? "", interceptors: [] }), ...(options.namespace === undefined ? {} : { namespace: options.namespace }) }) : undefined;
+  const ownBundle = role === "instances" ? workflowBundle : await loadIntakeBundle();
   const intake = [
     // With the gate of the instances: a Worker holds hundreds of parts, which all have to be rebuilt when it dies.
-    () => openEngineWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: { ...createIntakeActivities(quick), ...createRoomLocalActivities() }, ...workflowPolls }),
+    () => openEngineWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle: ownBundle, activities: { ...createIntakeActivities(quick), ...createRoomLocalActivities() }, ...workflowPolls }),
     // A search that waits costs no more than its place here; what it may ask at once `Places` says.
     ...quick === undefined ? [] : [() => openWorker({ ...shared, taskQueue: searchQueue(options.taskQueue), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: intakePlaces.searches, maxConcurrentActivityTaskPolls: 16 })],
     () => openWorker({ ...shared, taskQueue: roomQueue(intakeQueue(options.taskQueue)), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: intakePlaces.rooms, maxConcurrentActivityTaskPolls: 4 }),
