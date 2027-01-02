@@ -48,12 +48,12 @@ export function refusedNumbers({ from, to, refusal }: RefusedPart, atMost: numbe
   return Array.from({ length: to - from + 1 }, (_, index) => from + index);
 }
 
-/** Says yes `most` times. `goesOn` throws where nobody waits any more. */
-export function upToRefusals(most: number, goesOn: () => void): () => boolean {
+/** Says yes `most` times, and no more once `performance.now()` is past `untilMs`. `goesOn` throws where nobody waits any more. */
+export function upToRefusals(most: number, goesOn: () => void, untilMs = Infinity): () => boolean {
   let left = most;
   return () => {
     goesOn();
     left -= 1;
-    return left >= 0;
+    return left >= 0 && performance.now() < untilMs;
   };
 }

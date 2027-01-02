@@ -176,7 +176,9 @@ export function history(head: number) {
     }
     if (/AS stored\b/u.test(text)) {
       const [from, to, but, actor] = values as readonly [number, number, readonly number[], string];
-      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
+      const [, behind, place] = /ordinal ([<>]) \(SELECT \$(\d+)::bigint\)/u.exec(text) ?? [];
+      const begins = (ordinal: number) => behind === undefined || (behind === "<" ? ordinal < (values[Number(place) - 1] as number) : ordinal > (values[Number(place) - 1] as number));
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && begins(ordinal) && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
     asked = values[0] as readonly number[];
@@ -207,9 +209,11 @@ export function history(head: number) {
       await apply(session);
       return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, uncountedTables: JSON.parse(String(check!.result_uncounted_tables ?? "null")), indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
     },
-    look: async (query: Readonly<{ order?: "newestFirst"; afterOrdinal?: number }> = {}, signal?: AbortSignal) => {
+    look: async ({ afterOrdinal, ...query }: Readonly<{ order?: "newestFirst"; afterOrdinal?: number }> = {}, signal?: AbortSignal) => {
       statements = [];
-      return await service.search({ actorId: "actor", limit: 50, ...query }, signal);
+      // As the service writes it, which refuses any other.
+      const cursor = afterOrdinal === undefined ? {} : { cursor: `v1.${Buffer.from(`${query.order === undefined ? "" : `${query.order}:`}${afterOrdinal}`).toString("base64url")}` };
+      return await service.search({ actorId: "actor", limit: 50, ...query, ...cursor }, signal);
     },
     lookAtInstance: async (id: string) => await repository.snapshotHostingProcessInstance(id, { maxEvents: 50, maxStoredBytes: 100_000 }),
   };

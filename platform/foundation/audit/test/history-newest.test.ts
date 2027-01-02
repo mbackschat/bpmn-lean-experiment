@@ -226,7 +226,7 @@ test("a stretch of many hundred entries that one record lost among the older one
     seen.unreadableEntries.set(seen.records.second, Array.from({ length: 900 }, (_, index) => from + index));
     const { completeness, events } = await seen.look(order === "oldestFirst" ? {} : { order, afterOrdinal: 19_950 });
     assert.deepEqual([completeness.comparison, events.length], ["compared", 50], order);
-    assert.ok(seen.refusals() <= 4_000, `${String(seen.refusals())} refusals`);
+    assert.ok(seen.refusals() > 50 && seen.refusals() <= 4_000, `${String(seen.refusals())} refusals`);
   }
 });
 
@@ -241,4 +241,18 @@ test("where the database cannot read the last page of a record, a look is refuse
   // An entry that differs beside it is found by its number, which has to be read too.
   damage(seen.records.first, 19_900, "{}");
   assert.equal((await seen.look({ order: "newestFirst" })).completeness.damaged, ofPage.length + 1);
+});
+
+test("a look that finds out for ten seconds which entries are lost leaves the page to the other record", async (context) => {
+  for (const [refusalMs, comparison, mostSeconds] of [[1, "compared", 10], [20, "oneRecordUsable", 15]] as const) {
+    const seen = history(30_000);
+    seen.pages.readEntries = true;
+    seen.unreadableEntries.set(seen.records.second, Array.from({ length: 900 }, (_, index) => 19_001 + index));
+    const beginsMs = performance.now();
+    const clock = context.mock.method(performance, "now", () => beginsMs + seen.refusals() * refusalMs);
+    const { completeness, events } = await seen.look({ order: "newestFirst", afterOrdinal: 19_905 });
+    clock.mock.restore();
+    assert.deepEqual([completeness.comparison, events.length], [comparison, 50], `${String(refusalMs)} ms a refusal`);
+    assert.ok(seen.refusals() * refusalMs < mostSeconds * 1_000, `${String(seen.refusals() * refusalMs)} ms`);
+  }
 });
