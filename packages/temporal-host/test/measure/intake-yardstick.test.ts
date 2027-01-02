@@ -36,7 +36,7 @@ type Handler = (...args: unknown[]) => Promise<unknown>;
 type Silent = "fails" | "blocks";
 
 interface Course {
-  readonly way: "places" | "left";
+  readonly way: "places" | "left" | "listen";
   readonly workers: number;
   readonly perSecond: number;
   /** These stand still from second 30 to `backS`, without it for good. */
@@ -206,7 +206,7 @@ const connection = {
 
 async function course(context: TestContext, name: string, its: Course) {
   const { way, perSecond, workers, silent, backS, sendS = 240, endS = 300 } = its;
-  Object.assign(process.env, { INTAKE_BY: way === "left" ? "word" : "", INTAKE_LEAVES: way === "left" ? "1" : "" });
+  Object.assign(process.env, { INTAKE_BY: way === "left" ? "word" : way === "listen" ? "listen" : "", INTAKE_LEAVES: way === "places" ? "" : "1" });
   if (way === "places") Reflect.deleteProperty(process.env, "INTAKE_BY");
   const names = Array.from({ length: 20 }, (_, at) => `Payment ${String(at)}`);
   context.mock.method(console, "log", () => undefined);
@@ -351,9 +351,10 @@ async function course(context: TestContext, name: string, its: Course) {
   assert.equal(result.twice, 0);
 }
 
-const ways = ["places", "left"] as const;
+/** `listen` is B3 of INTAKE-9 with D 7: one question, then the question stored; the Message itself is never left before somebody accepts it. */
+const ways = ["places", "left", "listen"] as const;
 for (const way of ways) {
-  test(`need ${way}`, async (context) => { await course(context, `need-${way}`, { way, workers: 1, perSecond: 5, turnMs: 1, sendS: 60, endS: 60 }); });
+  test(`need ${way}`, async (context) => { await course(context, `need-${way}`, { way, workers: 1, perSecond: 5, turnMs: 1, scale: 0.1, sendS: 60, endS: 60 }); });
   for (const [perSecond, workers] of [[5, 1], [5, 2], [10, 2], [10, 3], [10, 4]] as const) {
     const all = Array.from({ length: workers }, (_, p) => p);
     const of = `${way} ${String(perSecond * 60)} on ${String(workers)}`;
@@ -363,7 +364,7 @@ for (const way of ways) {
   test(`${way} 300 on 1, three Messages in the line of a silent key`, async (context) => { await course(context, `line-${way}`, { way, workers: 1, perSecond: 5, silent: "fails", toSilent: 3, sendS: 60, endS: 2_400 }); });
   for (const each of [1, 10]) {
     const turns = Number(process.env[`TURNS_${String(each)}`] ?? 1);
-    test(`need ${way}, two rivals in each ${String(each)}`, async (context) => { await course(context, `need-rivals-${way}-${String(each)}`, { way, workers: 1, perSecond: 5, turnMs: 1, rivals: 2, each, sendS: 60, endS: 60 }); });
+    test(`need ${way}, two rivals in each ${String(each)}`, async (context) => { await course(context, `need-rivals-${way}-${String(each)}`, { way, workers: 1, perSecond: 5, turnMs: 1, scale: 0.1, rivals: 2, each, sendS: 60, endS: 60 }); });
     for (const use of [73, 90, 145]) test(`${way} at ${String(use)}, two rivals in each ${String(each)}`, async (context) => {
       await course(context, `rivals-${way}-${String(use)}-${String(each)}`, { way, workers: 1, perSecond: 5, rivals: 2, each, turnMs: use * 2 / turns, scale: use * 2 / turns, ...use < 100 ? { stand: [0], backS: 50 } : {} });
     });
