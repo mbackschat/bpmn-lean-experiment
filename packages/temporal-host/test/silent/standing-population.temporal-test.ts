@@ -28,6 +28,7 @@ import { flows, model, user } from "../fixtures/service-tasks.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../../src/population-address.ts");
+const { populationIngressWorkflowType } = await load("population-contract") as typeof import("../../src/population-contract.ts");
 const { workerParts } = await load("worker") as typeof import("../../src/worker.ts");
 const { openPopulationSignal, registerDeploymentUpdate } = await load("protocol") as typeof import("../../src/protocol.ts");
 const { silenceLimit } = await load("population-silent") as typeof import("../../src/population-silent.ts");
@@ -45,8 +46,14 @@ after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
 const program = await model(user("U"), flows(["Start", "U"], ["U", "End"]));
 
-/** The population `name` on `queue` with one deployment, and its ingress. */
+/**
+ * The population `name` on `queue` with one deployment, and its ingress. A Task of it has 10 s: in the 30 s that the engine gives
+ * (`ingressTaskTimeout`) the mark would come after more than two minutes.
+ */
 async function begun(queue: string, name: string) {
+  await environment.client.workflow.start(populationIngressWorkflowType, { taskQueue: queue, workflowId: populationIngressWorkflowId(name),
+    workflowIdReusePolicy: "REJECT_DUPLICATE", workflowTaskTimeout: "10s",
+    args: [{ population: name, config, rolloverEvents: null, continuationBytes: null, historyBytes: null, carried: null }] });
   const population = await createdPopulation(environment.client, queue, name, config);
   const deploy = (id: string) => population.registerDeployment({ deploymentRequestId: id, label: null, digest: id, program });
   assert.ok("deploymentId" in await deploy("first"));
@@ -86,7 +93,7 @@ test("a standing ingress is told apart from the instances, since when and why, a
   // A caller's Update counts alike: the server makes a normal Workflow Task of the first one that fails (`respondworkflowtaskfailed/api.go`).
   await ingress.signal(openPopulationSignal);
   await brokenDuring(queue, async () => {
-    // Its Tasks have the server's own 10 s, which each attempt after the first runs out.
+    // Each attempt after the first runs out its 10 s.
     const { chains, population } = await listed("the ingress in the list", () => processes.failing(queue), (told) => told.population.parts.length > 0, 90_000);
     context.diagnostic(`told ${String(Math.round((Date.now() - began) / 1_000))} s after its first failed Task was due`);
     assert.deepEqual([chains, population.more], [[], false]);
@@ -202,6 +209,8 @@ test("a population is known by its ingress's first Run over a Continue-as-New, a
     await population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" });
     await until("the next Run", async () => (await ingress.describe()).runId, (runId) => runId !== firstRunId);
   });
+  const { events } = await ingress.fetchHistory();
+  assert.equal(Number(events?.[0]?.workflowExecutionStartedEventAttributes?.workflowTaskTimeout?.seconds), 30, "the next Run keeps `ingressTaskTimeout`");
   const later = await seen();
   assert.equal(later.firstRunId, firstRunId);
   assert.ok(later.runStartedMs > first.runStartedMs, `${later.runStartedMs} is after ${first.runStartedMs}`);
