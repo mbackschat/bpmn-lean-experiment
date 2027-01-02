@@ -27,6 +27,10 @@ const { recoveryWorkerFamilies } = await import(new URL("../../../dist/family-lo
 const mayReadMore: Readonly<Record<string, string>> = {
   [withActivitiesSql]: "a Worker that reads instances with Activities counts them once in five seconds at most",
 };
+/** Each statement of which the Worker keeps no plan (`plannedAnew`), by a part of it, with the reason. Every other one may get the one plan for all values. */
+const keepsNoPlan: Readonly<Record<string, string>> = {
+  "WITH part AS MATERIALIZED (SELECT": "a count by one index of the action history is planned under settings that leave PostgreSQL no other way, and a plan kept from elsewhere would not have them",
+};
 /** More than the 5,000 that one statement of a whole look at the engine's list takes. */
 const [few, many] = [6_000, 24_000];
 /**
@@ -72,6 +76,9 @@ if (baseUrl === undefined) {
     const { Plan: plan } = explained as { Plan: Readonly<Record<string, number>> };
     return ["Shared Hit Blocks", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks"].reduce((pages, kind) => pages + plan[kind]!, 0);
   };
+
+  /** The statements that the Worker sent and of which it keeps no plan. */
+  const withoutPlan = new Set<string>();
 
   /** The turn goes by when an instance was read. It must not come to the one that is copied, or the next copies would be due soon after. */
   const moveSource = async (byMs: number): Promise<void> => {
@@ -120,6 +127,7 @@ if (baseUrl === undefined) {
         const kind = `${String(itemsGiven(query))} ${query.text}`;
         const times = (asked.get(kind) ?? 0) + 1;
         asked.set(kind, times);
+        if (query.plannedAnew === true) withoutPlan.add(query.text);
         // Explaining takes as long as the statement, and the turn would never rest if each of its readings took so much longer.
         if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) {
           const comparable = withItemsOf(query, earlier.get(query.text));
@@ -197,7 +205,11 @@ if (baseUrl === undefined) {
     }
     // One that goes through a table beside few instances, too, has not grown and still reads too much.
     const [own, general] = waysToPlan.map((way) => after[way]) as [PagesByStatement, PagesByStatement];
-    assert.ok(general.size > 100, "hardly any statement was asked with the one plan for all values");
+    assert.deepEqual([...own.keys()].filter((text) => !general.has(text) && !withoutPlan.has(text)).map(short), [], "each statement whose plan is kept was asked with the one plan for all values, too");
+    const withReason = Object.keys(keepsNoPlan);
+    assert.deepEqual([...withoutPlan].filter((text) => general.has(text) || !withReason.some((part) => text.includes(part))).map(short), [], "no plan is kept only where there is a reason");
+    assert.deepEqual(withReason.filter((part) => ![...withoutPlan].some((text) => text.includes(part))), [], "a reason belongs to a statement");
+    context.diagnostic(`${String(own.size)} statements, of ${String(withoutPlan.size)} of which no plan is kept`);
     assert.deepEqual([...general].flatMap(([text, pages]) => {
       const more = grownPages(own.get(text) ?? new Map(), pages);
       return more === null ? [] : [`${String(more.pages)} pages for ${String(more.items)} items with ${plannedFor.allValues}, and ${String(more.earlier?.[1])} with ${plannedFor.ownValues}: ${text}`];
