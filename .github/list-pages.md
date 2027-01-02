@@ -1,0 +1,48 @@
+# Whether the database can pick the page of open tasks at 450,000 open
+
+This branch is never merged. The bars below were written before the first run and are not changed afterwards. A bar that falls is a result and no fault of the trial.
+
+## The question
+
+Today every look at the list of open tasks and at the incidents reads all open instances, and the server sorts out who may see what. At 50,000 open instances beside a million ended ones a look took 2.4 to 5.9 s. The design lets the database pick one page by an index that begins with the group. Does that stay fast at 450,000 open tasks, with 200 people who look every 5 seconds, while work goes on, and while a backup holds on to what was deleted? And how much can one server give, and two?
+
+The pages are a sketch. The trial adds its columns, its indexes and its statements itself and stores through none of the product's writers. What is stored of an instance, the reading of whole lists that the pages are compared with, and the decision who may see a task are the product's.
+
+## The parts
+
+- **today**, 50,000 open beside 1,000,000 ended: what a look at each of the two lists consists of. The database alone, the counting of all registrations alone, the time of the newest listing alone, and the server's own work.
+- **people**, 450,000 open beside 1,000,000 ended: 200 people look every 5 seconds for 10 minutes, each at a first page of 500 with the count up to 1,000. Meanwhile 33 tasks a second are done, those at the front of a group, and as many come; 5 a second are claimed.
+- **backup**: the same for 10 minutes while another connection holds a snapshot open all the time, as a backup does.
+- **depth**: next pages down to the 100,000th task, the list of all claimed tasks, the count without an end, and the search for a word in the largest group: a common one, a rare one and one that nobody has.
+- **servers**, 450,000 open: as many looks as one server gives, then two and three, without a pause between them. Pages of 500, pages of 100, and pages of 500 where a server keeps what it has decoded.
+- **same**, 20,000 open and one instance with 437 tasks: for 40 people all pages in a row, compared with the list that the product gives them today.
+
+A third of all tasks belongs to one group and the rest to 29 others, one more group has ten tasks. Most people are in three groups, ten are in 20, five are in the small one alone, and two are operators. One task in a hundred is claimed.
+
+## The bars
+
+| | What is measured | Holds if |
+|---|---|---|
+| s1 | same: all pages of a person in a row, without the rule for more than 20 tasks of one instance | the same tasks in the same order as today, for all 40 |
+| s2 | same: with that rule | the same tasks as today, each once, and no page of 500 has more than 20 tasks of one instance where others of the same priority are left |
+| p1 | people: a first page with its count, from the question to the last row | 99 of 100 within 20 ms |
+| p2 | backup: the same, in its last 2 minutes | 99 of 100 within 20 ms |
+| p3 | people: what the second check, by the product's own decision, finds in the pages | no task that the person may not see |
+| d1 | depth: every next page down to the 100,000th | the slowest of each depth's 20 within 20 ms |
+| d2 | depth: the search in the largest group | each of the three words within 300 ms |
+| v1 | servers: pages of 500 | two servers give 1.7 times the looks of one |
+| v2 | servers: the thread of one server with 200 people who look every 5 s, calculated from the time that a look takes of it | at most half of it, in at least one of the three forms |
+
+## What reading and arithmetic expect
+
+These are expectations and no bars.
+
+- **today**: decoding 50,000 tasks took 1.85 s on the development computer, and deciding, sorting and answering took less than 0.05 s. The same for the incidents took 0.44 s. The rest of the 2.9 and 2.4 s should be the database's.
+- **p2** is the bar in danger. Tasks are done at the front of the list, and a deleted row costs every look for as long as a snapshot may still need it: 20,000 after 10 minutes, spread over 30 groups and most of them in the largest.
+- **v2**: 500 tasks cost a server about 20 ms, and 200 people ask 40 times a second. So the first form should need four fifths of the thread and fall, while 100 tasks need a fifth of that.
+
+## What the trial does not show
+
+- The writers: that a claim, a completion and a reading keep the new columns right, also when they meet. That is for tests.
+- The pages in the browser, business keys in the search, and the incidents by pages.
+- An update from an earlier release, which has to fill the columns while work goes on.
