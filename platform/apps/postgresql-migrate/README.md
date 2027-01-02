@@ -404,7 +404,7 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 ### A look at the action history that cannot be answered
 
-`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history [cannot be shown](#damaged-entries-of-the-action-history-are-marked) because nobody can tell which of its records is right, and in local mode while an event that cannot be read waits for its delivery. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history [cannot be shown](#damaged-entries-of-the-action-history-are-marked) because nobody can tell which of its records is right or because the database took too long to read it, and in local mode while an event that cannot be read waits for its delivery. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
 
 ### Damaged entries of the action history are marked
 
@@ -526,7 +526,7 @@ Then ask for those that are not finished, since a statement that was interrupted
 SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;
 ```
 
-Drop each of these seven that the answer names with `DROP INDEX CONCURRENTLY`, and run its statement again. Update once the answer is empty. If you miss one, the daily check names it on the page Incidents, as one that cannot be used.
+Drop each of these seven that the answer names with `DROP INDEX CONCURRENTLY`, and run its statement again. Update once the answer is empty. The update looks at all seven: if one is unfinished or has other columns, it ends with [the code `P0001`](#when-the-command-fails) and migration 0060 has changed nothing. The log of the PostgreSQL server names the index. Drop it, build it again and run the update again.
 
 A database from before migration 0052 lacks the column of the last two, so these two statements fail there. The update builds both, and if that takes too long, it ends at migration 0060 with all before it carried out. An update that ended there goes on the same way: run the statements, now with the platform stopped, and then the update again.
 

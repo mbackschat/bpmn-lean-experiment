@@ -7,7 +7,6 @@ import { createPostgresqlRuntimeWithPool } from "../dist/postgresql-runtime.js";
 test("rolls back a failed READ COMMITTED transaction and always releases its session", async () => {
   const events: string[] = [];
   const runtime = createPostgresqlRuntimeWithPool({
-    query: async () => ({ rows: [], rowCount: null }),
     connect: async () => ({
       query: async (text) => {
         events.push(text);
@@ -37,13 +36,15 @@ test("rolls back a failed READ COMMITTED transaction and always releases its ses
 
 test("rejects a database clock value that is not an exact safe integer", async () => {
   const runtime = createPostgresqlRuntimeWithPool({
-    query: async () => ({
-      rows: [{ epoch_ms: "123-invalid" }],
-      rowCount: 1,
+    connect: async () => ({
+      query: async () => ({
+        rows: [{ epoch_ms: "123-invalid" }],
+        rowCount: 1,
+      }),
+      release: () => undefined,
+      on: () => undefined,
+      off: () => undefined,
     }),
-    connect: async () => {
-      throw new Error("unused");
-    },
     end: async () => undefined,
   });
 
@@ -57,8 +58,10 @@ test("a connection that left a query without an answer is asked nothing more and
   const refused = Object.assign(new Error("duplicate key"), { code: "23505" });
   const timeout = new Error("Query read timeout");
   const broken = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  const ended = Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" });
   for (const [failure, asked, thrownAway] of [
     [refused, ["BEGIN", "SELECT", "ROLLBACK"], undefined], [timeout, ["BEGIN", "SELECT"], timeout], [broken, ["BEGIN", "SELECT"], broken],
+    [ended, ["BEGIN", "SELECT"], ended],
   ] as const) {
     const texts: string[] = [];
     const released: unknown[] = [];
@@ -71,10 +74,12 @@ test("a connection that left a query without an answer is asked nothing more and
       release: (error?: Error) => { released.push(error); },
     });
     const runtime = createPostgresqlRuntimeWithPool({
-      query: async () => ({ rows: [], rowCount: null }), connect: async () => client, end: async () => undefined,
+      connect: async () => client, end: async () => undefined,
     });
     await assert.rejects(runtime.transaction(async (session) => { await session.query({ text: "SELECT work" }); }), (error) => error === failure);
     assert.deepEqual([texts, released], [asked, [thrownAway]], failure.message);
+    await assert.rejects(runtime.query({ text: "SELECT work" }), (error) => error === failure);
+    assert.deepEqual([texts.slice(asked.length), released], [["SELECT"], [thrownAway, thrownAway]], `${failure.message}, by itself`);
   }
 });
 
@@ -90,7 +95,7 @@ test("a connection that is cut while a transaction does other work fails the tra
     release: () => { client.released += 1; },
   });
   const runtime = createPostgresqlRuntimeWithPool({
-    query: async () => ({ rows: [], rowCount: null }), connect: async () => client, end: async () => undefined,
+    connect: async () => client, end: async () => undefined,
   });
   await assert.rejects(runtime.transaction(async (session) => {
     await session.query({ text: "SELECT work" });

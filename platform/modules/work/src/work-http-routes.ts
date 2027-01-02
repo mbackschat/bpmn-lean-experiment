@@ -1,5 +1,4 @@
 import {
-  ActionHistoryUnusableMessage,
   AuditDeliveryStandsStillMessage,
   CallerIdentifierTooLongError,
   FindTextError,
@@ -17,7 +16,7 @@ import {
   decodeWorkFreeRequest,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
-  isHistoryUnusable,
+  historyRefusalMessage,
   isUnreadableAuditEvent,
   matchClaimedTasksPath,
   matchFreedClaimPath,
@@ -165,9 +164,10 @@ export class WorkHttpRoutes {
       if (error instanceof WorkAuditForbiddenError) return forbidden("The requested Work audit actor is forbidden.");
       if (error instanceof ClaimsForbiddenError) return forbidden("Only operators see which tasks others have claimed, and may free one.");
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
-      if (isHistoryUnusable(error)) {
+      const historyRefusal = historyRefusalMessage(error);
+      if (historyRefusal !== null) {
         this.#report(request, error);
-        return operatorNeeded(ActionHistoryUnusableMessage);
+        return operatorNeeded(historyRefusal);
       }
       // Who delivers tells of the event, so it is no internal failure of this request.
       if (isUnreadableAuditEvent(error)) return operatorNeeded(AuditDeliveryStandsStillMessage);

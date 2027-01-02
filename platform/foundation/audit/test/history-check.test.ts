@@ -126,6 +126,14 @@ test("where the database cannot read an entry, the check narrows it down, names 
   assert.ok(lost.refusals() <= 1_003, `${String(lost.refusals())} statements to narrow it down`);
 });
 
+test("where the database cannot read the last page of a record, the check names the entries of that page alone", async () => {
+  for (const record of ["first", "second"] as const) {
+    const seen = history(20_000);
+    seen.unreadableEntries.set(seen.records[record], Array.from({ length: 15 }, (_, index) => 19_986 + index));
+    assert.equal((await seen.check()).damaged, 15, record);
+  }
+});
+
 test("several lost pages of each record in one portion hide none of the entries beside them", async () => {
   for (const pages of [3, 5]) {
     const seen = history(1_000);

@@ -2,6 +2,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 import { DiagnosedFailure, FailureDiagnosis, HistoryComparison, HistoryMarkKind } from "@bpmn-lean/platform-contracts";
 import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
+import { tookTooLong } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { historyDisagrees } from "./audit-contracts.js";
@@ -11,7 +12,7 @@ import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, Hi
 import { differingOrdinals } from "./postgresql-audit-differences.js";
 import { PostgresqlAuditRecord } from "./postgresql-audit-record.js";
 import type { RecordReading } from "./postgresql-audit-record.js";
-import { decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
+import { boundSql, decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { readKnownDamage } from "./postgresql-history-damage.js";
 import type { HistoryName } from "./postgresql-history-damage.js";
 import { incompleteIndexes } from "./postgresql-history-indexes.js";
@@ -97,6 +98,14 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
   /** `signal` ends the wait for the delivery and the search, and no statement. */
   async read(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event>> {
     try {
+      return await this.#comparedOrAlone(selection, signal);
+    } catch (error: unknown) {
+      throw tookTooLong(error) ? this.#stream.unavailable(new DiagnosedFailure(FailureDiagnosis.ActionHistoryTooLong, { cause: error })) : error;
+    }
+  }
+
+  async #comparedOrAlone(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event>> {
+    try {
       return await this.#compared(selection, signal);
     } catch (error: unknown) {
       const alone = isUnreadableRecord(error) || standsAtOdds(error) ? await this.#alone(selection, signal) : null;
@@ -117,10 +126,12 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     // Among the newest too, since the check judges each entry, and what both records hold alike and damaged does not differ.
     const known = await readKnownDamage(this.#database, this.#stream.history, copied);
     const goesOn = () => { this.#requireGoingOn(signal); };
-    const { shown, refused } = await this.#shown(selection, copied, goesOn);
+    const narrowsUntilMs = performance.now() + narrowingLimitMs;
+    const mayNarrow = () => upToRefusals(narrowingRefusals, goesOn, narrowsUntilMs);
+    const { shown, refused } = await this.#shown(selection, copied, mayNarrow);
     const [pageFrom, pageTo] = stretchOf(selection, shown, copied);
     const asked = inOrder([...[...known.damaged, ...known.missing].filter((ordinal) => ordinal >= newestFrom || (ordinal >= pageFrom && ordinal <= pageTo)), ...differing, ...shown, ...refused]);
-    const judged = await this.#entries(selection, asked, goesOn);
+    const judged = await this.#entries(selection, asked, mayNarrow);
     const isAsked = new Set(asked);
     const [otherDamaged, otherMissing] = [known.damaged, known.missing].map((ordinals) => ordinals.filter((ordinal) => !isAsked.has(ordinal))) as [number[], number[]];
     const { damaged, missing } = damageOf([...judged.map(({ entry }) => entry), ...waiting.notWhole]);
@@ -181,22 +192,22 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
    * is found in the other. All other filters know the columns of the sink alone. `refused` are entries of the page that the database cannot
    * read, of which only the other record may tell whether they belong there.
    */
-  async #shown(selection: HistorySelection, through: number, goesOn: () => void): Promise<PageNumbers> {
+  async #shown(selection: HistorySelection, through: number, mayNarrow: NewNarrowing): Promise<PageNumbers> {
     const { filters, order, afterOrdinal, limit } = selection;
     if (filters.length === 0) {
       const [from, step] = order === "newestFirst" ? [Math.min(through, (afterOrdinal ?? through + 1) - 1), -1] as const : [(afterOrdinal ?? 0) + 1, 1] as const;
       return { shown: Array.from({ length: limit }, (_, index) => from + index * step).filter((ordinal) => ordinal >= 1 && ordinal <= through), refused: [] };
     }
     const { source, sink } = this.#stream;
-    const bySink = await this.#selected(sink, (parameter) => selectsByFiltersSql(filters, parameter), selection, through, goesOn);
-    const bySource = await this.#selected(source, (parameter) => selectsFirstRecordSql(filters, parameter), selection, through, goesOn);
+    const bySink = await this.#selected(sink, (parameter) => selectsByFiltersSql(filters, parameter), selection, through, mayNarrow);
+    const bySource = await this.#selected(source, (parameter) => selectsFirstRecordSql(filters, parameter), selection, through, mayNarrow);
     return { shown: [...bySink.shown, ...bySource.shown], refused: [...bySink.refused, ...bySource.refused] };
   }
 
   /** The first entries of a page that `table` selects by what `selects` gives; none where that is null. */
   async #selected(
     table: string, selects: (parameter: ReturnType<typeof numberedParameters>) => string | null, { order, afterOrdinal, limit }: HistorySelection, through: number,
-    goesOn: () => void,
+    mayNarrow: NewNarrowing,
   ): Promise<PageNumbers> {
     const isDescending = order === "newestFirst";
     const [shown, refused]: [number[], number[]] = [[], []];
@@ -207,14 +218,14 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
       if (selected === null) return [];
       // The order names the table, because the text of an ordinal goes by the same name.
       const { rows } = await this.#database.query<PostgresqlRow>({
-        text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ordinal >= $1::bigint AND ordinal <= $2::bigint
+        text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ordinal >= ${boundSql("$1")} AND ordinal <= ${boundSql("$2")}
           GROUP BY page.ordinal ORDER BY page.ordinal ${isDescending ? "DESC" : "ASC"} LIMIT ${parameter(limit, "limit")}::bigint`,
         values,
       });
       return rows.map((row) => requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#stream.name}`));
     };
     const [first, last] = isDescending ? [1, Math.min(through, (afterOrdinal ?? through + 1) - 1)] : [(afterOrdinal ?? 0) + 1, through];
-    for await (const part of readableParts(first, last, { mayNarrow: upToRefusals(narrowingRefusals, goesOn), isDescending }, read)) {
+    for await (const part of readableParts(first, last, { mayNarrow: mayNarrow(), isDescending }, read)) {
       if (part.isRead) shown.push(...part.found);
       else refused.push(...refusedNumbers(part, 1));
       if (shown.length >= limit) break;
@@ -259,7 +270,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
 
   /** What both records say together of `ordinals`. What the database cannot read counts as a damaged copy, so that the other record shows it. */
   async #entries(
-    { filters }: HistorySelection, ordinals: readonly number[], goesOn: () => void,
+    { filters }: HistorySelection, ordinals: readonly number[], mayNarrow: NewNarrowing,
   ): Promise<readonly Readonly<{ entry: HistoryEntry<Event>; isSelectedByColumns: boolean }>[]> {
     const { source, sink, columnsSql, decodeRow } = this.#stream;
     const copiesOf = async <Read extends PostgresqlRow & Readonly<{ ordinal: unknown }>>(text: string, selected: readonly unknown[]): Promise<ReadonlyMap<number, Read | null>> => {
@@ -267,7 +278,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
       const refused: number[] = [];
       const read = async (from: number, to: number) => (await this.#database.query<Read>({ text, values: [ordinals.slice(from, to + 1), ...selected] })).rows;
       // Of more refusals than that the rest counts as refused too, which marks a whole entry rather than that nobody sees anything.
-      for await (const part of readableParts(0, ordinals.length - 1, { mayNarrow: upToRefusals(narrowingRefusals, goesOn) }, read)) {
+      for await (const part of readableParts(0, ordinals.length - 1, { mayNarrow: mayNarrow() }, read)) {
         if (part.isRead) rows.push(...part.found);
         else refused.push(...ordinals.slice(part.from, part.to + 1));
       }
@@ -313,6 +324,15 @@ export function sourceCopy<Event, Row extends PostgresqlRow>(stream: PostgresqlA
  * table about 60. So a page of one person can take some 12,000 statements at worst, and one of an instance, selected in both records, 16,000.
  */
 const narrowingRefusals = 2_000;
+
+/**
+ * How long a look goes on doing so. They are asked one after the other, so a database that is further away than the next machine would keep it past
+ * the 30 seconds after which the server answers in its place, and what the other record shows alone would never be seen.
+ */
+const narrowingLimitMs = 10_000;
+
+/** Counts the refusals of one part of a look anew, all up to the same moment. */
+type NewNarrowing = () => () => boolean;
 
 /** The numbers of the entries that a page shows, and those of which the database refuses to say whether it does. */
 type PageNumbers = Readonly<{ shown: readonly number[]; refused: readonly number[] }>;

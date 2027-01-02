@@ -7,7 +7,7 @@ import { ActionHistoryCheck, PostgresqlAuditRepository, PostgresqlIncidentAuditR
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { incidentItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
-import { createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+import { createOwnDatabase, filledBeforeIndexed, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** Operators act far less often than people do their tasks. */
@@ -19,7 +19,7 @@ const page = { order: "newestFirst", limit: 51 } as const;
 /** The newest ten thousand entries in both records, and a little for the page, what is known to be damaged and the heads. */
 const mostRowsRead = 25_000;
 const limits = { maxEvents: 1_000, maxStoredBytes: 10_000_000 };
-const wait = { limitMs: 200, intervalMs: 50 };
+const wait = { limitMs: 40, intervalMs: 10 };
 /** The one who did everything for a while, from the first to the last of these entries of the longer stream. */
 const [busyPerson, busyFrom, busyTo] = ["person-busy", 50_001, 100_000];
 /** The person and the instance of the event behind the last one of each stream. */
@@ -133,10 +133,12 @@ if (baseUrl === undefined) {
         process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal)
       SELECT instance, 'process'::bytea, 1, repeat('0', 64), '{}', 'locator'::bytea, 'closed', ordinal FROM (${stored}) AS stored`, [1, instances, ""]);
     for (const stream of Object.values(streams)) {
-      for (let first = 1; first <= stream.events; first += portion) {
-        await storeSource(stream, first, first + portion - 1);
-        await deliver(stream, first, first + portion - 1);
-      }
+      await filledBeforeIndexed(database.runtime, [stream.source, stream.sink], async () => {
+        for (let first = 1; first <= stream.events; first += portion) {
+          await storeSource(stream, first, first + portion - 1);
+          await deliver(stream, first, first + portion - 1);
+        }
+      });
       for (const table of [stream.source, stream.sink]) await run(`VACUUM (ANALYZE) ${table}`);
     }
   });

@@ -5,7 +5,7 @@ import { auditPageSql, selectsByHosting, unjudgedSql } from "./audit-filter.js";
 import type { AuditFilter } from "./audit-filter.js";
 import { copyOfRow, maximumDifferingEntries, mergedEntries, namesItsProcess, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryEntry, HistorySelection, HostedEvent } from "./history-entry.js";
-import { decodeAuditInteger, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
+import { boundSql, decodeAuditInteger, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
 
 export type AuditRecordSource<Event> = Readonly<{
@@ -91,7 +91,7 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
   }
 
   async #decoded(selection: HistorySelection, from: number, to: number): Promise<RecordReading<Event>> {
-    const rows = await this.#rows({ text: "ordinal BETWEEN $1::bigint AND $2::bigint", values: [from, to] });
+    const rows = await this.#rows({ text: `ordinal BETWEEN ${boundSql("$1")} AND ${boundSql("$2")}`, values: [from, to] });
     return readingOf(Array.from({ length: to - from + 1 }, (_, index) => this.#judged(from + index, rows.get(from + index), selection)), selection);
   }
 
@@ -133,9 +133,9 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
     const values: unknown[] = [from, to, but];
     const parameter = numberedParameters(values);
     const tells = filters.reduce((sql, { eventText }) => `${sql} AND strpos(stored.event_json, ${parameter(eventText, null)}) > 0`, "");
-    const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);
+    const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, (value, column) => boundSql(parameter(value, column)));
     // The order names the table, because the text of an ordinal goes by the same name.
-    return await this.#rows({ text: `ordinal >= $1::bigint AND ordinal <= $2::bigint AND ordinal <> ALL ($3::bigint[])${tells} AND ${begins} ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`, values });
+    return await this.#rows({ text: `ordinal >= ${boundSql("$1")} AND ordinal <= ${boundSql("$2")} AND ordinal <> ALL ($3::bigint[])${tells} AND ${begins} ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`, values });
   }
 
   async #rows({ text, values }: Readonly<{ text: string; values: readonly unknown[] }>): Promise<ReadonlyMap<number, PostgresqlRow | null>> {

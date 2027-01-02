@@ -2,6 +2,7 @@ export {
   createPostgresqlRuntime,
   InvalidPostgresqlRuntimeOptionsError,
   sqlStateOf,
+  tookTooLong,
 } from "./postgresql-runtime.js";
 export { platformSchemaEpoch } from "./schema-epoch.js";
 export type {

@@ -6,7 +6,7 @@ import { copyOfRow, judgedEntry, maximumDifferingEntries, namesItsProcess, reada
 import { workStream } from "./postgresql-audit-repository.js";
 import { readHeads, sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditStream, PostgresqlAuditTables, SourceRow } from "./postgresql-audit-stream.js";
-import { decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-values.js";
+import { boundSql, decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { countedFurther, noIndexCounted } from "./postgresql-history-indexes.js";
 import type { FoundByCounting, IndexCounting } from "./postgresql-history-indexes.js";
 import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, KnownDamage, nowSql, unmarkedSql } from "./postgresql-history-damage.js";
@@ -142,7 +142,7 @@ export class ActionHistoryCheck {
       const mayNarrow = () => isWithinLimit() && Date.now() < narrowsUntilMs;
       const rows: Read[] = [];
       for await (const part of readableParts(first, last, { mayNarrow }, async (from, to) => (await this.database.query<Read>({
-        text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN $1::bigint AND $2::bigint`, values: [from, to],
+        text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN ${boundSql("$1")} AND ${boundSql("$2")}`, values: [from, to],
       })).rows)) {
         if (part.isRead) rows.push(...part.found);
         else for (let ordinal = part.from; ordinal <= part.to; ordinal += 1) refused.add(ordinal);

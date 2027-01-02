@@ -7,7 +7,7 @@ import type { HistoryReading } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { workItem } from "../support/audit-repository-contract.ts";
-import { createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+import { createOwnDatabase, filledBeforeIndexed, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** More than a look compares, so that the older ones are read only where a page or the daily check leads to them. */
@@ -39,14 +39,16 @@ if (baseUrl === undefined) {
       const stored = `(SELECT ordinal, 'person-' || ordinal % ${String(people)} AS person, 'instance-' || ordinal % ${String(instances)} AS instance FROM generate_series($1::bigint, $2::bigint) AS ordinal) AS stored`;
       const bytes = (text: string) => `convert_to(${text}, 'UTF8')`;
       for (const table of [source, sink]) await ask(`ALTER TABLE ${table} SET (autovacuum_enabled = false)`);
-      for (let first = 1; first <= entries; first += 5_000) {
-        const values = [first, Math.min(entries, first + 4_999), json];
-        await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
-          SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("'action-' || ordinal")}, 'claimed', ${event}, true, ${bytes("instance")} FROM ${stored}`, values);
-        await ask(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
-          SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("person")}, ${bytes("instance")}, ${bytes("instance")}, 'Activity_CheckInvoice'::bytea, 1, 'claim', ${bytes("'action-' || ordinal")}, 'claimed', ${event}
-          FROM ${stored}`, values);
-      }
+      await filledBeforeIndexed(runtime, [source, sink], async () => {
+        for (let first = 1; first <= entries; first += 5_000) {
+          const values = [first, Math.min(entries, first + 4_999), json];
+          await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+            SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("'action-' || ordinal")}, 'claimed', ${event}, true, ${bytes("instance")} FROM ${stored}`, values);
+          await ask(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
+            SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("person")}, ${bytes("instance")}, ${bytes("instance")}, 'Activity_CheckInvoice'::bytea, 1, 'claim', ${bytes("'action-' || ordinal")}, 'claimed', ${event}
+            FROM ${stored}`, values);
+        }
+      });
       for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = $1`, [entries]);
       await ask("CREATE EXTENSION pg_buffercache");
     } catch (error: unknown) {
@@ -104,10 +106,13 @@ if (baseUrl === undefined) {
       const down = (from: number, step: number, count: number) => Array.from({ length: count }, (_, index) => from - index * step);
       const inNewest = [...isLost].filter((ordinal) => ordinal > entries - 10_000).length;
 
+      const began = performance.now();
       const newest = await repository.search({ actorId: "person-0", order: "newestFirst", limit: 50 });
+      context.diagnostic(`a page beside the lost last page took ${String(statements)} statements and ${(performance.now() - began).toFixed(0)} ms`);
       assert.deepEqual(places(newest), expected(down(entries, people, 50)));
       assert.ok(newest.entries.some(({ kind }) => kind === "oneRecord"));
       assert.deepEqual([newest.completeness.comparison, newest.completeness.damaged, newest.completeness.missing], ["compared", inNewest, 0]);
+      // Each lost page is halved away once in the comparison, once in the selection and once where the entries are read.
       assert.ok(statements < 400, `${String(statements)} statements`);
       const ofInstance = await repository.snapshotHostingProcessInstance(`instance-${String(older % instances)}`, { maxEvents: 100, maxStoredBytes: 1_000_000 });
       assert.deepEqual([ofInstance.events.length, ofInstance.marks.filter(({ kind }) => kind === "unreadable")], [entries / instances - 1, [{ kind: "unreadable", position: 2, count: 1 }]]);
