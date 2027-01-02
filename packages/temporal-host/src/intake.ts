@@ -111,6 +111,7 @@ export const partNumber = (name: string): number => shardOf(`message ${name}`, p
 export const partId = (population: string, name: string): string => `intake-part:${population}:${String(partNumber(name))}`;
 export const childIds = (id: string, bit: number): readonly [string, string] => [`${id}.${String(bit)}-0`, `${id}.${String(bit)}-1`];
 export const keyWorkflowId = (population: string, key: string): string => `intake-key:${population}:${key}`;
+export const roomWorkflowId = (population: string, instance: string): string => `intake-room:${population}:${instance}`;
 export const commandWorkflowId = (population: string, commandId: string): string => `intake-command:${population}:${commandId}`;
 
 const noKey = "no key";
@@ -160,8 +161,6 @@ export interface CommandArgs {
   readonly turn: string | null;
   /** The Task Queue of the searches where they follow the rules for a busy part, absent where they go as in the first trial. */
   readonly search?: string;
-  /** Who asks, and until when somebody could still answer (rules 11 and 32); the command's Workflow sets both. */
-  readonly who?: { readonly id: string; readonly untilMs: number };
 }
 
 /** What the command did to find its receivers, for the measurement. */
@@ -176,17 +175,45 @@ export interface CommandOutcome { readonly kind: string; readonly code: string |
 export type Found =
   | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
   | { readonly kind: "none" | "several"; readonly effort: Effort }
-  /** `silent` did not answer, and `inMs` is the command's turn to come back (rule 32); without them it chooses its own pause. */
-  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string; readonly inMs?: number }
+  /** `silent` did not answer, so the command waits in its room (rule 32); without it a part did not, and the command comes back by itself. */
+  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string }
   | { readonly kind: "refused"; readonly code: string; readonly effort: Effort };
 
-export interface KeyArgs { readonly waiting: readonly string[] }
+export interface KeyArgs {
+  readonly waiting: readonly string[];
+  /** The instance at which the delivery of the one that has the turn hangs (rule 11). */
+  readonly stuck?: string;
+}
+
+/** What a question to an instance that had not answered brings: an answer or its end, silence, its turn to be rebuilt still to come, or that no Worker runs that could answer. */
+export const Asked = { Back: "back", Silent: "silent", Waits: "waits", Away: "away" } as const;
+export type Asked = (typeof Asked)[keyof typeof Asked];
+/** A command that waits for an instance, and how long it has waited in other rooms. */
+export interface RoomMessage { readonly command: string; readonly waitedMs: number }
+/** `over` ends the command's wait; `waitedMs` is all that it waited by the count of the rooms. */
+export interface RoomWord { readonly kind: "back" | "over"; readonly waitedMs: number }
+export interface RoomArgs {
+  readonly instance: string;
+  /** Each command with the count at which it would have begun to wait here. */
+  readonly waiting: readonly (readonly [command: string, sinceMs: number])[];
+  /** The time in which the instance was silent and somebody could ask it, and the time in which it only waited to be rebuilt. */
+  readonly silentMs: number;
+  readonly waitsMs: number;
+  /** The last question that counts, `null` before the first and after a time without a Worker. */
+  readonly askedMs: number | null;
+  readonly pauseMs: number;
+}
 
 export const entriesSignal = defineSignal<[EntriesMessage]>("intakeEntries");
 export const looksSignal = defineSignal<[count: number]>("intakeLooks");
 export const storedSignal = defineSignal<[ids: readonly PutId[]]>("intakeStored");
 export const wantSignal = defineSignal<[command: string]>("intakeWant");
 export const turnSignal = defineSignal<[]>("intakeTurn");
+/** To a command that waits for its turn: the one before it hangs at this instance. */
+export const noTurnSignal = defineSignal<[silent: string]>("intakeNoTurn");
+export const stuckSignal = defineSignal<[command: string, silent: string]>("intakeStuck");
+export const enterSignal = defineSignal<[RoomMessage]>("intakeEnter");
+export const roomSignal = defineSignal<[RoomWord]>("intakeRoom");
 export const doneSignal = defineSignal<[command: string]>("intakeDone");
 export const deliverSignal = defineSignal<[DeliverMessage]>("intakeDeliver");
 export const answerSignal = defineSignal<[DeliveryAnswer]>("intakeAnswer");
@@ -210,7 +237,10 @@ export interface IntakeActivities {
   /** Opens the key's Workflow and asks it for the turn in one request (rule 13). */
   readonly askForTurn: (population: string, key: string, command: string) => Promise<void>;
   readonly findReceivers: (args: CommandArgs) => Promise<Found>;
-  /** Those of `workflowIds` whose chain Temporal calls ended (rules 2 and 19). */
+  /** Opens the room of a silent instance and has the command wait there, in one request (rule 32). */
+  readonly enterRoom: (population: string, instance: string, message: RoomMessage) => Promise<void>;
+  readonly askSilent: (instance: string) => Promise<Asked>;
+  /** Those of `workflowIds` whose chain Temporal calls ended for good (rules 2 and 19). */
   readonly endedOf: (workflowIds: readonly string[]) => Promise<readonly string[]>;
 }
 /** Runs in the Worker that holds the instance: where each entry goes, as far as this process knows the way (rule 20). */

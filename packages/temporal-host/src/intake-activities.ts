@@ -1,14 +1,17 @@
 /** PROBE, never merged: the Activities of the scalable intake (version 5), and what a Worker process remembers of the way to the parts. */
 import { Context } from "@temporalio/activity";
-import { QueryRejectedError, WorkflowClient, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
+import { closedForGood } from "./closed-chain.js";
 import {
-  askQuery, asksQuery, bitOf, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, sidesOf, wantSignal, wayQuery,
+  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, roomWorkflowId, sidesOf, wantSignal, wayQuery,
   type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
-import type { runIntakeKey, runIntakePart } from "./intake-workflows.js";
+import type { runIntakeKey, runIntakePart, runIntakeRoom } from "./intake-workflows.js";
 import type { Wire } from "./port.js";
 import { populationPort } from "./population-port.js";
+import { wasGivenBack } from "./rebuild-gate.js";
+import { runHistoryBackwards } from "./run-history.js";
 
 const setting = (name: string, otherwise: number): number => Number(process.env[name] ?? otherwise);
 /** Rule 19, lowered by a trial that has to see a division. */
@@ -35,7 +38,8 @@ function openChains(client: Client): WorkflowClient {
   openOnly.set(client, made);
   return made;
 }
-const isGone = (error: unknown): boolean => error instanceof WorkflowNotFoundError || error instanceof QueryRejectedError;
+/** A Run that continued as new or that was paused is rejected too and has not ended: whoever asked it asks again (`closed-chain.ts`, `closedForGood`). */
+const isGone = (error: unknown): boolean => error instanceof WorkflowNotFoundError || (error instanceof QueryRejectedError && closedForGood[error.status]);
 
 /** At most `places` at a time. */
 async function each<T, R>(items: readonly T[], places: number, work: (item: T) => Promise<R>): Promise<R[]> {
@@ -57,6 +61,7 @@ class Later extends Error {
   constructor(silent?: string) { super("later"); this.silent = silent; }
 }
 const spreadOver = (ms: number): number => ms * (1 + Math.random());
+/** The library waits 1, 2, 4, 8 and 10 s behind such a refusal (`retry.rs`, SDK 1.27.0), far longer than a Workflow takes to change its Run. */
 const isRefused = (error: unknown): boolean => [error, (error as Error | undefined)?.cause].some((each) => (each as { readonly code?: unknown } | undefined)?.code === 8);
 /** The answer to `waiting`, or `Later` once `untilMs` has passed. */
 async function orLater<T>(untilMs: number, waiting: Promise<T>): Promise<T> {
@@ -113,6 +118,30 @@ const places = new Places();
 
 type Counts = { refused: number; unanswered: number };
 type Shared = { readonly children: Children } | { readonly entries: readonly HeldEntry[] } | null;
+/** A request that the server refuses while its Workflow changes the Run is made again at once; the library's own pauses are switched off in `client`. */
+async function soonAgain<T>(work: () => Promise<T>): Promise<T> {
+  for (let [pauseMs, endMs] = [50, Date.now() + searchMs]; ; pauseMs = Math.min(500, pauseMs * 2)) {
+    try { return await work(); } catch (error) { if (!isRefused(error) || Date.now() + pauseMs >= endMs) throw error; }
+    await sleep(pauseMs);
+  }
+}
+
+/** So recently a Worker must have asked for the Tasks of a queue to count as there; one that waits asks again within a minute. */
+const polledMs = 90_000;
+/** What the server shows of an instance that did not answer: whether anybody serves it, and whether its own step fails or it only waits for its turn. */
+async function whySilent(client: Client, instance: string): Promise<Asked> {
+  const { namespace } = client.options;
+  const { taskQueue, runId, raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe();
+  const { pollers } = await client.workflowService.describeTaskQueue({ namespace, taskQueue: { name: taskQueue, kind: 1 }, taskQueueType: 1 });
+  if (!(pollers ?? []).some(({ lastAccessTime: at }) => Number(at?.seconds ?? 0) * 1_000 > Date.now() - polledMs)) return Asked.Away;
+  if (task == null) return Asked.Waits;
+  let read = 0;
+  for await (const event of runHistoryBackwards(client, instance, runId, { left: null, leave: () => undefined })) {
+    if (event.workflowTaskCompletedEventAttributes != null || (read += 1) > 40) break;
+    if (event.workflowTaskTimedOutEventAttributes != null || (event.workflowTaskFailedEventAttributes != null && !wasGivenBack(event.workflowTaskFailedEventAttributes.failure))) return Asked.Silent;
+  }
+  return Asked.Waits;
+}
 type LooksAnswer = { readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[] } | null;
 interface Heard<One> extends Readonly<Counts> { readonly answer: One; readonly together: number }
 interface Waiting<Item, One> { readonly look: Item; readonly heard: (told: Heard<One>) => void; readonly fail: (error: unknown) => void }
@@ -169,51 +198,12 @@ type Asks = Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>;
 /** The questions to one instance, kept only while one is under way. */
 const asksTo = new Map<string, Asks>();
 /** An instance that answered nothing for `quietMs`, and when one question may try it again. It never counts as "no". */
-interface Silence { readonly pauseMs: number; readonly againMs: number; readonly sinceMs: number }
+interface Silence { readonly pauseMs: number; readonly againMs: number }
 const silences = new Map<string, Silence>();
 const silenceAfter = (earlier: Silence | undefined): Silence => {
   const pauseMs = earlier === undefined ? 1_000 : Math.min(30_000, 2 * earlier.pauseMs);
-  return { pauseMs, againMs: Date.now() + pauseMs, sinceMs: earlier?.sinceMs ?? Date.now() };
+  return { pauseMs, againMs: Date.now() + pauseMs };
 };
-
-/** So many commands of one instance come back by the instance's own pauses. */
-const nearOnes = 10;
-/** Who comes back behind them does so one after the other, this far apart, for all silent instances of this process together. */
-const apartMs = 200;
-/** All but the one that asks stay away as long as the instance has been silent, within these bounds: few of them cost little, and who was silent briefly is soon asked. */
-const awayMs = { least: 1_000, most: 60_000 } as const;
-/**
- * When the commands that met a silent instance come back (rule 32). The first of its near ones asks it after its own pause, and the others come when such a
- * question is over, each at a time of its own. All others share the free fifths of a second of the whole process, since what the rule protects is this Worker's processor.
- */
-export class Returns {
-  readonly #near = new Map<string, Map<string, number>>();
-  /** The fifths of a second that somebody has. */
-  readonly #taken = new Set<number>();
-  /** The time, or `untilMs` where no place is free before. The instance has been silent since `sinceMs` and may be asked again at `againMs`. */
-  place(to: string, id: string, { againMs, sinceMs }: Pick<Silence, "againMs" | "sinceMs">, untilMs: number): number {
-    const now = Date.now();
-    const near = this.#near.get(to) ?? new Map<string, number>();
-    this.#near.set(to, near);
-    // One that did not come back here in its time has ended or is at another Worker.
-    for (const [each, atMs] of near) if (atMs < now - 2 * quietMs) near.delete(each);
-    const away = Math.min(awayMs.most, Math.max(awayMs.least, now - sinceMs));
-    if (near.has(id) || near.size < nearOnes) {
-      const at = near.has(id) ? [...near.keys()].indexOf(id) : near.size;
-      const atMs = Math.min(untilMs, at === 0 ? Math.max(againMs, now + 1_000) : Math.max(Math.max(againMs, now) + quietMs + 500, now + away * (0.5 + at / (2 * nearOnes))));
-      near.set(id, atMs);
-      return atMs;
-    }
-    for (const taken of this.#taken) if (taken * apartMs < now) this.#taken.delete(taken);
-    let free = Math.ceil((now + away) / apartMs);
-    while (this.#taken.has(free)) free += 1;
-    if (free * apartMs >= untilMs) return untilMs;
-    this.#taken.add(free);
-    return free * apartMs;
-  }
-  answered(to: string): void { this.#near.delete(to); }
-}
-const returns = new Returns();
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
 async function asked<T>(client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>): Promise<T | null> {
@@ -281,7 +271,6 @@ class Search {
       try {
         const answer = await asked(this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks));
         silences.delete(instance);
-        returns.answered(instance);
         return answer;
       } catch (error) {
         // What was refused meanwhile the server's own counter tells.
@@ -318,11 +307,18 @@ class Search {
     }
   }
 
+  /** `null` where nobody ever opened the part; one that was closed is opened again by the watch, so until then nobody knows what it held (rule 17). */
+  async #part(id: string, look: Look): Promise<Shared> {
+    const answer = this.#isCured ? await this.#together(id, look) : await this.ask(() => openChains(this.#client).getHandle(id).query(lookQuery, look));
+    if (answer !== null || await this.#client.workflow.getHandle(id).describe().then(() => false, (error: unknown) => { if (error instanceof WorkflowNotFoundError) return true; throw error; })) return answer;
+    throw new Later();
+  }
+
   async look(id: string, look: Look): Promise<readonly HeldEntry[]> {
     let children = signposts.get(id);
     if (children === undefined) {
       this.add({ parts: 1 });
-      const answer = this.#isCured ? await this.#together(id, look) : await this.ask(() => openChains(this.#client).getHandle(id).query(lookQuery, look));
+      const answer = await this.#part(id, look);
       if (answer === null) return [];
       if ("entries" in answer) {
         if (look.key !== undefined) await this.#counted(id);
@@ -435,17 +431,17 @@ async function found(search: Search, population: string, command: Wire, look: Lo
   return { kind: "one", instance, delivery: populationPort.messageDelivery(command, target, channel), effort: search.effort };
 }
 
-/** `spreads` has those who met a silent instance come back by rule 32. `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
-export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1", ofParts: PartLimits = limits, spreads = process.env["INTAKE_SPREAD"] === "1"): IntakeActivities {
-  const client = (): Client => Context.current().client;
+/** `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
+export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1", ofParts: PartLimits = limits, why = whySilent): IntakeActivities {
+  const client = (): Client => quick ?? Context.current().client;
   return {
     openPart: async (id, bit, message) => {
       try {
-        await client().workflow.signalWithStart("runIntakePart", {
+        await soonAgain(() => client().workflow.signalWithStart("runIntakePart", {
           workflowId: id, taskQueue: Context.current().info.taskQueue, signal: entriesSignal, signalArgs: [message],
           args: [{ limits: ofParts, bit, entries: [], children: null, nextId: 0, cleared: 0 }] satisfies Parameters<typeof runIntakePart>,
           workflowIdReusePolicy: "REJECT_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
-        });
+        }));
         return true;
       } catch (error) {
         if (error instanceof WorkflowExecutionAlreadyStartedError) return false;
@@ -453,26 +449,42 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       }
     },
     askForTurn: async (population, key, command) => {
-      await client().workflow.signalWithStart("runIntakeKey", {
+      await soonAgain(() => client().workflow.signalWithStart("runIntakeKey", {
         workflowId: keyWorkflowId(population, key), taskQueue: Context.current().info.taskQueue, signal: wantSignal, signalArgs: [command],
         args: [{ waiting: [] }] satisfies Parameters<typeof runIntakeKey>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
-      });
+      }));
     },
-    findReceivers: async ({ population, command, look, search: queue, who }) => {
-      const search = new Search(queue === undefined ? client() : quick ?? client(), queue !== undefined, sharesAsks);
+    enterRoom: async (population, instance, message) => {
+      await soonAgain(() => client().workflow.signalWithStart("runIntakeRoom", {
+        workflowId: roomWorkflowId(population, instance), taskQueue: Context.current().info.taskQueue, signal: enterSignal, signalArgs: [message],
+        args: [{ instance, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
+      }));
+    },
+    askSilent: async (instance) => {
+      const untilMs = Date.now() + quietMs;
+      try {
+        await asked(client(), instance, () => untilMs, { refused: 0, unanswered: 0 }, (chains) => chains.getHandle(instance).query(asksQuery, []));
+      } catch (error) {
+        // Without an answer in its time. Whatever else says that the instance runs no step is silence as well.
+        if (!(error instanceof Later)) return error instanceof QueryNotRegisteredError ? Asked.Back : Asked.Silent;
+        return await why(client(), instance);
+      }
+      silences.delete(instance);
+      return Asked.Back;
+    },
+    findReceivers: async ({ population, command, look, search: queue }) => {
+      const search = new Search(client(), queue !== undefined, sharesAsks);
       try {
         return await found(search, population, command, look);
       } catch (error) {
         if (!(error instanceof Later)) throw error;
         search.add({ givenUp: 1 });
-        const { silent } = error;
-        if (!spreads || silent === undefined || who === undefined) return { kind: "later", effort: search.effort, ...silent === undefined ? {} : { silent } };
-        return { kind: "later", effort: search.effort, silent, inMs: Math.max(0, returns.place(silent, who.id, silences.get(silent) ?? { againMs: 0, sinceMs: Date.now() }, who.untilMs) - Date.now()) };
+        return { kind: "later", effort: search.effort, ...error.silent === undefined ? {} : { silent: error.silent } };
       }
     },
     endedOf: async (workflowIds) => (await each(workflowIds, 16, async (workflowId) => {
       try {
-        return (await client().workflow.getHandle(workflowId).describe()).status.name === "RUNNING" ? [] : [workflowId];
+        return closedForGood[(await client().workflow.getHandle(workflowId).describe()).status.code] === true ? [workflowId] : [];
       } catch (error) {
         if (error instanceof WorkflowNotFoundError) return [workflowId];
         throw error;

@@ -16,7 +16,7 @@ import { programOf } from "./fixtures/programs.ts";
 import type { Validating } from "./fixtures/verdict-workflows.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../dist/${name}.js`, import.meta.url).href);
-const { EngineWorker, StepFaults, leaving } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
+const { EngineWorker, StepFaults, leaving, passesGate } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
 const { GivenBack } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
 const { UnfitRelease } = await load("run-verdict") as typeof import("../src/run-verdict.ts");
 const { rejectionType } = await load("host-contract") as typeof import("../src/host-contract.ts");
@@ -190,4 +190,9 @@ test("a Workflow that a Worker gave back is named once it fails by itself, and t
   attempt("B", EvictionReason.LANG_FAIL);
   steps.dropped("a Run that was never built", EvictionReason.LANG_FAIL);
   assert.deepEqual(lines, [[1, "A", "this release cannot continue it"], [11, "A", "this release cannot continue it"], [12, "A", "the step failed"], [12, "B", "the step failed"]]);
+});
+
+test("the intake's Workflows pass the gate of the rebuilds as the instances do, and the others do not", () => {
+  const types = ["runProcess", "runIntakePart", "runIntakeKey", "runIntakeCommand", "runIntakeRoom", "runTrialReceiver", undefined];
+  assert.deepEqual(types.map(passesGate), [true, true, true, true, true, false, false]);
 });

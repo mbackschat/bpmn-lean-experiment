@@ -216,7 +216,8 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   const quick = process.env["INTAKE_CURE"] === "1" && role !== "instances"
     ? new Client({ connection: await Connection.connect({ address: process.env["BPMN_TEMPORAL_ADDRESS"] ?? "", interceptors: [] }), ...(options.namespace === undefined ? {} : { namespace: options.namespace }) }) : undefined;
   const intake = [
-    () => openWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: createIntakeActivities(), ...workflowPolls }),
+    // With the gate of the instances: a Worker holds hundreds of parts, which all have to be rebuilt when it dies.
+    () => openEngineWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: createIntakeActivities(quick), ...workflowPolls }),
     // A search that waits costs no more than its place here; what it may ask at once `Places` says.
     ...quick === undefined ? [] : [() => openWorker({ ...shared, taskQueue: searchQueue(options.taskQueue), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: 200, maxConcurrentActivityTaskPolls: 16 })],
   ];

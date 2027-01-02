@@ -47,6 +47,7 @@ test("the part, the key and the command begin as written, and another step is no
   await replayHistory(history("runIntakeKey", { waiting: [] }, [[signaled("intakeWant", "C")], [signals("C", "intakeTurn")]]), "intake-key:P:k");
   await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", key: "k", vars: [] }, turn: "k" }, [[], [schedules("1", "askForTurn")]]), "intake-command:P:c");
   await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", vars: [] }, turn: null }, [[], [schedules("1", "findReceivers")]]), "intake-command:P:d");
+  await replayHistory(history("runIntakeRoom", { instance: "I", waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }, [[signaled("intakeEnter", { command: "C", waitedMs: 0 })], [schedules("1", "askSilent")]]), "intake-room:P:I");
   await replayHistory(history("runTrialSender", { to: "T", count: 2, awaits: false }, [[], [signals("T", "trialNumber", 0), signals("T", "trialNumber", 1)]]), "s");
   await replayHistory(history("runTrialReceiver", null, [[signaled("trialNumber", 1)], []]), "t");
   await replayHistory(history("runTrialUntrue", { rounds: 10 }, [[], []]), "u");

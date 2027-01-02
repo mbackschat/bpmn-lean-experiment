@@ -4,9 +4,9 @@ import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandl
 import { transportRetry } from "./activity-retry.js";
 import { canonicalBytes } from "./capacity.js";
 import {
-  answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, partBytes, standingQuery,
-  storedSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId,
-  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId,
+  Asked, answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, enterSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, noTurnSignal, partBytes, roomSignal, standingQuery,
+  storedSignal, stuckSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyRunEvents, keyWorkflowId,
+  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId, type RoomArgs, type RoomWord,
 } from "./intake.js";
 
 const together = (one: Effort, other: Effort): Effort =>
@@ -16,8 +16,14 @@ const activities = proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m"
 
 /** After so long without a word from another Workflow one asks Temporal whether it is still there (rule 2). */
 export const wordMs = 60_000;
-/** Rule 11. */
-const commandMs = 600_000;
+/** Rule 11: so long somebody must have been able to ask and heard nothing. */
+const silenceMs = 600_000;
+/** Two questions further apart leave a time in which nobody asked (`population-silent.ts`, `silenceGapMs`). */
+const silenceGapMs = 180_000;
+/** So long a command waits for an instance that only waits to be rebuilt (`population-silent.ts`, `awaitedLimitMs`). */
+const waitsMs = 1_800_000;
+/** What passed between two tries that count, 0 where nobody tried in between. */
+export const counted = (fromMs: number | null, toMs: number): number => fromMs === null || toMs < fromMs || toMs - fromMs > silenceGapMs ? 0 : toMs - fromMs;
 
 /** What became of a Signal. Only `Gone` says that the receiver's chain has ended; `Later` was not stored, so it has had no effect and is said again. */
 export const Told = { Stored: "stored", Gone: "gone", Later: "later" } as const;
@@ -347,25 +353,86 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
 /** Gives the turn to one command after the other and holds nothing else (rules 12 and 13). */
 export async function runIntakeKey(args: KeyArgs): Promise<void> {
   const waiting: string[] = [...args.waiting];
+  let stuck = args.stuck;
   /** The first one asked again, so the word that it has the turn may be lost. */
   let renewed = false;
   const isLong = (): boolean => workflowInfo().continueAsNewSuggested || workflowInfo().historyLength >= keyRunEvents;
   /** Whether it was so as the last Signal came. */
   let mustEnd = false;
   setHandler(wantSignal, (command) => { mustEnd = isLong(); if (!waiting.includes(command)) waiting.push(command); else if (waiting[0] === command) renewed = true; });
-  setHandler(doneSignal, (command) => { const at = waiting.indexOf(command); if (at >= 0) waiting.splice(at, 1); });
+  setHandler(doneSignal, (command) => { const at = waiting.indexOf(command); if (at === 0) stuck = undefined; if (at >= 0) waiting.splice(at, 1); });
+  setHandler(stuckSignal, (command, silent) => { if (waiting[0] === command) stuck = silent; });
   while (waiting.length > 0) {
     const [first] = waiting;
     if (first === undefined) break;
     renewed = false;
-    if (await told(first, turnSignal) === Told.Gone) { if (waiting[0] === first) waiting.shift(); continue; }
+    if (stuck === undefined && await told(first, turnSignal) === Told.Gone) { if (waiting[0] === first) waiting.shift(); continue; }
     for (;;) {
-      if (await condition(() => waiting[0] !== first || renewed || mustEnd, wordMs)) break;
-      if ((await activities.endedOf([first])).length > 0) { if (waiting[0] === first) waiting.shift(); break; }
+      const isOver = await condition(() => waiting[0] !== first || renewed || mustEnd || (stuck !== undefined && waiting.length > 1), wordMs);
+      // Whoever waits behind a delivery that hangs hears so: their own clocks know nothing of it. One that has gone meanwhile misses nothing.
+      if (stuck !== undefined && waiting[0] === first) for (const behind of waiting.splice(1)) await told(behind, noTurnSignal, stuck);
+      if (isOver) break;
+      if ((await activities.endedOf([first])).length > 0) { if (waiting[0] === first) { waiting.shift(); stuck = undefined; } break; }
       if (isLong()) break;
     }
     // Also in the middle of a turn, which an instance that is silent may hold for hours: the next Run gives it to the same command again.
-    if (isLong() && waiting.length > 0) await continueAsNew<typeof runIntakeKey>({ waiting });
+    if (isLong() && waiting.length > 0) await continueAsNew<typeof runIntakeKey>({ waiting, ...stuck === undefined ? {} : { stuck } });
+  }
+}
+
+/** The pauses between two questions of a room: the first ones short, for an instance that was away for a moment; the last with nobody in it. */
+const roomPause = { first: 1_000, longest: 30_000, idle: 300_000 } as const;
+/** So many commands hear at once that the instance is back, and as many each second after that, for the sake of the Workers. */
+const backASecond = 10;
+/** An empty room is kept so long: whoever comes meanwhile need not wait the ten minutes again (`population-silent.ts`, `silenceKeptMs`). */
+const roomKeptMs = 3_600_000;
+
+/**
+ * The room of one instance that does not answer (rule 32). It alone asks the instance, for all commands of all Workers, and they wait here without a
+ * step of their own until it says that the instance is back or that the wait is over. Time in which nobody could ask does not count (rule 11).
+ */
+export async function runIntakeRoom(args: RoomArgs): Promise<void> {
+  const { instance } = args;
+  const waiting = new Map(args.waiting);
+  let { silentMs, waitsMs: queuedMs, askedMs, pauseMs } = args;
+  let emptyMs = Date.now();
+  setHandler(enterSignal, ({ command, waitedMs }) => { if (!waiting.has(command)) waiting.set(command, silentMs - waitedMs); });
+  const say = async (kind: RoomWord["kind"], commands: readonly string[]): Promise<void> => {
+    await Promise.all(commands.map(async (command) => {
+      const waitedMs = silentMs - (waiting.get(command) ?? silentMs);
+      waiting.delete(command);
+      await toldAtLast(Date.now() + wordMs, command, roomSignal, { kind, waitedMs });
+    }));
+  };
+  const isOver = (): boolean => silentMs >= silenceMs || queuedMs >= waitsMs;
+  const line = keyRunEvents + Math.floor(canonicalBytes(args.waiting) / 1_200);
+  for (;;) {
+    const what = await activities.askSilent(instance);
+    const now = Date.now();
+    if (what === Asked.Back) {
+      while (waiting.size > 0) { await say("back", [...waiting.keys()].slice(0, backASecond)); if (waiting.size > 0) await sleep(1_000); }
+      // Temporal refuses this end if somebody has just come, who then hears the same.
+      return;
+    }
+    if (what === Asked.Silent) silentMs += counted(askedMs, now);
+    if (what === Asked.Waits) queuedMs += counted(askedMs, now);
+    askedMs = what === Asked.Away ? null : now;
+    const nextMs = now + (waiting.size === 0 && isOver() ? roomPause.idle : pauseMs);
+    pauseMs = Math.min(roomPause.longest, 2 * pauseMs);
+    for (;;) {
+      const over = [...waiting].filter(([, sinceMs]) => isOver() || silentMs - sinceMs >= silenceMs).map(([command]) => command);
+      if (over.length > 0 && what !== Asked.Away) {
+        // After a long pause one asks again before anybody is refused.
+        if (Date.now() - now > 2 * roomPause.longest) break;
+        await say("over", over.slice(0, underWayAtOnce));
+        emptyMs = Date.now();
+        continue;
+      }
+      if (waiting.size > 0) emptyMs = Date.now();
+      if (Date.now() >= nextMs || !await condition(() => isOver() && what !== Asked.Away && waiting.size > 0, nextMs - Date.now())) break;
+    }
+    if (waiting.size === 0 && Date.now() - emptyMs >= roomKeptMs) return;
+    if (workflowInfo().historyLength >= line) await continueAsNew<typeof runIntakeRoom>({ instance, waiting: [...waiting], silentMs, waitsMs: queuedMs, askedMs, pauseMs });
   }
 }
 
@@ -375,7 +442,12 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
   const { workflowId } = workflowInfo();
   const beganMs = Date.now();
   let hasTurn = turn === null;
+  /** The instance at which the command before this one hangs. */
+  let hangs: string | null = null;
+  let word: RoomWord | null = null;
   let answer: DeliveryAnswer | null = null;
+  setHandler(noTurnSignal, (silent) => { if (!hasTurn) hangs = silent; });
+  setHandler(roomSignal, (told) => { word = told; });
   setHandler(turnSignal, () => { hasTurn = true; });
   setHandler(answerSignal, (told) => { answer ??= told; });
   let [turnMs, findMs, deliverMs] = [0, 0, 0];
@@ -385,21 +457,41 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
     return { kind, code, ...silent === undefined ? {} : { silent }, effort, turnMs, findMs, deliverMs };
   };
 
+  const isHanging = (): string | null => hangs;
   while (!hasTurn) {
-    if (Date.now() - beganMs >= commandMs) return end("refused", "no-turn", noEffort);
     await activities.askForTurn(population, turn ?? "", workflowId);
-    await condition(() => hasTurn, wordMs);
+    await condition(() => hasTurn || hangs !== null, 3 * wordMs);
+    const silent = isHanging();
+    if (!hasTurn && silent !== null) return end("refused", "no-turn", noEffort, silent);
   }
   turnMs = Date.now() - beganMs;
   const search = args.search === undefined ? activities : proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry, taskQueue: args.search });
-  const asks: CommandArgs = { ...args, who: { id: workflowId, untilMs: beganMs + commandMs } };
-  let found: Found = await search.findReceivers(asks);
+  /** What all rooms together counted for this command, and how long no part answered it. */
+  let [waitedMs, unheardMs, triedMs] = [0, 0, null as number | null];
+  /** Waits in the room of `silent` without a step of its own, and whether that is over without an answer. */
+  const waitsInVain = async (silent: string): Promise<boolean> => {
+    const heard = (): RoomWord | null => word;
+    for (word = null; heard() === null;) {
+      await activities.enterRoom(population, silent, { command: workflowId, waitedMs });
+      // Only where somebody ended the room from outside does it come to a second time.
+      await condition(() => heard() !== null || answer !== null, 11 * wordMs);
+      if (answer !== null) return false;
+    }
+    waitedMs = heard()?.waitedMs ?? waitedMs;
+    return heard()?.kind === "over";
+  };
+  let found: Found = await search.findReceivers(args);
   for (let pauseMs = 1_000; found.kind === "later"; pauseMs = Math.min(30_000, pauseMs * 2)) {
-    // Whoever gave up at the ten minutes has looked once more by then, so that no answer that is there is missed.
-    const leftMs = beganMs + commandMs - Date.now();
-    if (leftMs <= 0) return end("refused", "no-answer", found.effort, found.silent);
-    await sleep(Math.min(leftMs, found.inMs ?? pauseMs * (0.5 + Math.random() / 2)));
-    const again = await search.findReceivers(asks);
+    if (found.silent !== undefined) {
+      if (await waitsInVain(found.silent)) return end("refused", "no-answer", found.effort, found.silent);
+      triedMs = null;
+    } else {
+      unheardMs += counted(triedMs, Date.now());
+      triedMs = Date.now();
+      if (unheardMs >= silenceMs) return end("refused", "no-part", found.effort);
+      await sleep(pauseMs * (0.5 + Math.random() / 2));
+    }
+    const again = await search.findReceivers(args);
     found = { ...again, effort: together(found.effort, again.effort) };
   }
   findMs = Date.now() - beganMs - turnMs;
@@ -408,12 +500,14 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
 
   const { instance, delivery, effort } = found;
   const heard = (): DeliveryAnswer | null => answer;
-  const isStored = await toldAtLast(beganMs + commandMs, instance, deliverSignal, { command: workflowId, deliveryId: workflowId, delivery });
+  const isStored = await toldAtLast(Date.now() + silenceMs, instance, deliverSignal, { command: workflowId, deliveryId: workflowId, delivery });
   if (isStored === null) return end("refused", "no-room", effort);
   if (!isStored) return end("failed", "instance-ended", effort);
   while (!await condition(() => heard() !== null, wordMs)) {
     // Its answer would have been stored before it ended by itself (rule 1).
     if ((await activities.endedOf([instance])).length > 0 && heard() === null) return end("unknown", "may-have-been-delivered", effort);
+    // Those behind it learn that its turn hangs (rule 11). It keeps the turn until it knows.
+    if (turn !== null && await waitsInVain(instance)) await toldAtLast(null, keyWorkflowId(population, turn), stuckSignal, workflowId, instance);
   }
   deliverMs = Date.now() - beganMs - turnMs - findMs;
   return end(heard()?.kind ?? "", heard()?.code ?? null, effort);

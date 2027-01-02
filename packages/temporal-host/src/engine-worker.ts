@@ -180,7 +180,7 @@ class JudgingWorker extends DiscardableWorker {
     const { client } = this;
     const { runId } = activation;
     // A replay Worker has no server and rebuilds one Run after the other. A Workflow of another type has little to rebuild.
-    if (client === undefined || runId == null || init.workflowType !== workflowType || activation.isReplaying !== true) return build();
+    if (client === undefined || runId == null || !passesGate(init.workflowType) || activation.isReplaying !== true) return build();
     const workflowId = init.workflowId ?? "";
     const leave = await this.#gate.enter({ workflowId, runId, taskMs: Number(init.workflowTaskTimeout?.seconds ?? 0) * 1_000, attempt: () => attemptOf(client, workflowId, runId) });
     try {
@@ -239,6 +239,10 @@ export const leaving = (workflow: Workflow, leave: Leave): Workflow => ({
     await workflow.dispose();
   },
 });
+
+/** What is rebuilt one at a time: the instances, and the Workflows of the intake, of which one Worker holds hundreds. */
+const gated: ReadonlySet<string> = new Set([workflowType, "runIntakePart", "runIntakeKey", "runIntakeCommand", "runIntakeRoom"]);
+export const passesGate = (type: string | null | undefined): boolean => gated.has(type ?? "");
 
 /** `JudgingWorker`, whose declaration would name a type that the SDK keeps to itself. */
 export const EngineWorker: typeof DiscardableWorker = JudgingWorker;
