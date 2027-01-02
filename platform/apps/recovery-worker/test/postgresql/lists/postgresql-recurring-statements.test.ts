@@ -62,8 +62,14 @@ if (baseUrl === undefined) {
     return ["Shared Hit Blocks", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks"].reduce((pages, kind) => pages + plan[kind]!, 0);
   };
 
+  /** The turn goes by when an instance was read. It must not come to the one that is copied, or the next copies would be due soon after. */
+  const moveSource = async (byMs: number): Promise<void> => {
+    await runtime.query({ text: `UPDATE ${p}.instance_readings SET read_at_epoch_ms = read_at_epoch_ms + ${String(byMs)} WHERE process_instance_id = 'open-0'` });
+  };
+
   /** Runs the Worker until each family has asked twice, and returns the most pages that each of its statements read. */
   const pagesRead = async (action: number, open: number): Promise<ReadonlyMap<string, number>> => {
+    await moveSource(3_600_000);
     await runtime.transaction(async (session) => {
       for (const text of [
         "SET LOCAL session_replication_role = replica",
@@ -119,6 +125,7 @@ if (baseUrl === undefined) {
       await pause(50);
     }
     await worker.close();
+    await moveSource(-3_600_000);
     return most;
   };
 
