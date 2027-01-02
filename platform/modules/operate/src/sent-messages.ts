@@ -55,7 +55,7 @@ export class SentMessageService {
 }
 
 export class SentMessageRecovery extends SentCommandRecovery<MessageReceivers, FinalMessageResult> {
-  constructor(options: Readonly<{ repository: SentMessageRepository; sender: MessageSender }> & Pick<SentMessageServiceOptions, "retention">) {
+  constructor(options: Readonly<{ repository: SentMessageRepository; sender: Pick<MessageSender, "settled"> }> & Pick<SentMessageServiceOptions, "retention">) {
     super(options, mayHaveReached);
   }
 }

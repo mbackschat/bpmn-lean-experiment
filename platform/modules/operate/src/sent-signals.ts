@@ -54,7 +54,7 @@ function signalOf({ commandId, sentAt, name, result }: SentSignal): SentSignal {
 }
 
 export class SentSignalRecovery extends SentCommandRecovery<null, FinalSignalResult> {
-  constructor(options: Readonly<{ repository: SentSignalRepository; sender: SignalSender }> & Pick<SentSignalServiceOptions, "retention">) {
+  constructor(options: Readonly<{ repository: SentSignalRepository; sender: Pick<SignalSender, "settled"> }> & Pick<SentSignalServiceOptions, "retention">) {
     super(options, mayHaveReached);
   }
 }
