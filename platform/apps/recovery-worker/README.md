@@ -1,6 +1,6 @@
 # PostgreSQL recovery worker
 
-This application is the thin shared-mode composition root for the nineteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
+This application is the thin shared-mode composition root for the twenty bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
 
 The ordinary package loop is database-free:
 
@@ -79,6 +79,19 @@ The family `definitions.history-days` reads the file of each version that was st
 Some of these files rest for a day before they are tried again, so after an update or a repaired file it can take a day until the page of the version tells its days. Until then its ended instances stay. A file that the engine cannot read as it is set up now rests without a line in the log, and its version's page says so. One that is missing or damaged has one line since the Worker's start, and [deploying it again](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#repairing-a-stored-file) repairs it. Where the reader itself fails, the pauses of this family grow up to a day and not to the five minutes of the others, since nobody waits for it.
 
 The family `operate.history-deletion` deletes nothing. It gives [a time to ended instances that have none](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), a thousand in each item, and then counts about every ten minutes how many ended instances are past their days, for the page Incidents. After the update to migration 0064 every instance that ended before it needs a time, which changes its row once. No number is shown before all have one, which took 5 minutes for a million (hosted runner with 4 processors, 2027-01-02).
+
+The family `operate.instance-deletion` [deletes ended instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). Nobody can turn that on in this release, so it has nothing to do. Its one item is a turn of up to nine seconds, and whichever Worker has the item decides and clears alone. In each second it first clears up to 50 instances that were decided on at least an hour before, and then decides on up to 50 more. After a turn that found nothing it rests for a minute.
+
+One line in the log with the `family` `operate.instance-deletion` names an instance that could not be deleted:
+
+| Member | Says |
+|---|---|
+| `processInstanceId` | which one; `itemKeySha256` where its name cannot be read |
+| `step` | `deciding`: everybody still sees it. `clearing`: nobody sees it any more, and its data is still there or went in part |
+| `tries` | how often it failed since it was due |
+| `error` | in `cause` the answer of the database, with its code |
+
+It is tried again after 10 minutes, then after twice as long each time, and at least once a day, with a line each time. All others go on. Where a whole turn fails, as with a damaged table of the registrations, the log has the ordinary line of a family instead.
 
 ### What the Worker writes
 

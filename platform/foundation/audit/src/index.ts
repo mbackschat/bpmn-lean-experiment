@@ -25,6 +25,7 @@ export { PostgresqlAuditRepository } from "./postgresql-audit-repository.js";
 export type { AuditDeliveryWait } from "./postgresql-audit-stream.js";
 export { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "./postgresql-history-check.js";
 export type { ActionHistoryCheckResult } from "./postgresql-history-check.js";
+export { historyRows, marksTable } from "./postgresql-history-deletion.js";
 export { historyFailure, markedEvents } from "./history-entry.js";
 export type { HistoryDamageReport, HistoryEntry, HistoryReading } from "./history-entry.js";
 export {

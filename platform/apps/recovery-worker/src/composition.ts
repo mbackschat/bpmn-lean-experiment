@@ -107,6 +107,7 @@ import {
 import type {
   RecoveryWorkerConfig,
 } from "./config.js";
+import { InstanceDeletion } from "./deletion-turn.js";
 import {
   createRecoveryLoops,
   handleActionHistoryCheck,
@@ -356,6 +357,7 @@ function createDomainRecoveryBindings(
     new SentSignalRecovery({ repository: new PostgresqlSentSignalRepository(database), sender: engine.signals, retention }),
   ];
   const historyDeletion = new PostgresqlHistoryDeletionStep(database);
+  const instanceDeletion = new InstanceDeletion({ retention, reportFailure: (error) => { reportFailure(RecoveryWorkerFamily.OperateInstanceDeletion, error); } });
   const instanceLook = new InstanceLookService({
     repository: new PostgresqlInstanceLookRepository(database),
     ...listRequests.look,
@@ -580,6 +582,15 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
       ),
       handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: (await historyDeletion.step()).apply, cause: null }),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateInstanceDeletion,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.InstanceDeletion,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await instanceDeletion.turn(context),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,

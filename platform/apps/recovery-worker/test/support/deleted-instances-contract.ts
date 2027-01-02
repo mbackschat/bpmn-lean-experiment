@@ -20,24 +20,26 @@ export async function endAll(p: ReturnType<typeof openLists>, ...ids: readonly s
   await p.look();
 }
 
-/** Marks the instance in both lists as the decision does. */
-async function mark(runtime: PostgresqlRuntime, id: string): Promise<void> {
-  for (const table of registrations) await runtime.query({ text: `UPDATE bpmn_platform.${table} SET observation = 'deleted' WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
+/** Marks the instance in both lists as the decision does. `decidedAt` is what the store notes besides in the list of instances. */
+async function mark(runtime: PostgresqlRuntime, id: string, decidedAt: string): Promise<void> {
+  for (const [index, table] of registrations.entries()) {
+    await runtime.query({ text: `UPDATE bpmn_platform.${table} SET observation = 'deleted'${index === 0 ? decidedAt : ""} WHERE process_instance_id = $1`, values: [Buffer.from(id)] });
+  }
   for (const table of controls) await runtime.query({ text: `UPDATE bpmn_platform.${table} SET settled_losses = settled_losses + 1` });
 }
 
 const marks = async (runtime: PostgresqlRuntime, id: string) => await Promise.all(registrations.map(async (table) =>
   (await runtime.query({ text: `SELECT observation FROM bpmn_platform.${table} WHERE process_instance_id = $1`, values: [Buffer.from(id)] })).rows[0]?.observation));
 
-export const deletedInstancesContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
-  "a deleted instance is in no list and is not asked for again, and a lost record beside it is still told": async (runtime) => {
+export const deletedInstancesContract: Readonly<Record<string, (runtime: PostgresqlRuntime, decidedAt?: string) => Promise<void>>> = {
+  "a deleted instance is in no list and is not asked for again, and a lost record beside it is still told": async (runtime, decidedAt = "") => {
     const p = openLists(runtime);
     await p.start("gone", "runs");
     await p.turn();
     await endAll(p, "gone");
     assert.deepEqual([(await p.operate.getRegistration("gone"))?.observation, (await p.work.getProcessRegistration("gone"))?.observation], ["closed", "closed"]);
     assert.equal((await p.pages.page("gone", { afterRevision: 0 })).kind, "available");
-    await mark(runtime, "gone");
+    await mark(runtime, "gone", decidedAt);
     for (const list of p.lists()) assert.deepEqual([(await list.read()).told.toSorted(), (await list.read()).lost], [["runs"], 0], list.name);
     assert.deepEqual([await p.operate.getRegistration("gone"), await p.work.getProcessRegistration("gone")], [null, null]);
     assert.equal((await p.pages.page("gone", { afterRevision: 0 })).kind, "notFound");
@@ -51,13 +53,13 @@ export const deletedInstancesContract: Readonly<Record<string, (runtime: Postgre
     for (const list of p.lists()) assert.equal((await list.read()).lost, 1, list.name);
   },
 
-  "whatever still writes an instance that was deleted meanwhile neither fails nor brings it back": async (runtime) => {
+  "whatever still writes an instance that was deleted meanwhile neither fails nor brings it back": async (runtime, decidedAt = "") => {
     const p = openLists(runtime);
     await p.start("gone");
     const [late] = await p.due();
     const answered = await p.prepare(late!);
     await endAll(p, "gone");
-    await mark(runtime, "gone");
+    await mark(runtime, "gone", decidedAt);
     await p.start("gone");
     await p.operate.takeUp(processPublication("gone"), true, false);
     await p.operate.recordObservation("gone", "active");

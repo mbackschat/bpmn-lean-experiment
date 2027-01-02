@@ -18,7 +18,7 @@ if (baseUrl === undefined) {
   before(async () => { await database.createMigrated(); });
   after(async () => { await database.drop(); });
   beforeEach(async () => { await runtime.query({ text: emptyTables }); });
-  for (const [name, exercise] of Object.entries(deletedInstancesContract)) test(name, async () => { await exercise(runtime); });
+  for (const [name, exercise] of Object.entries(deletedInstancesContract)) test(name, async () => { await exercise(runtime, ", deleted_at_epoch_ms = 1"); });
 
   test("a deleted instance counts neither among the stopped ones nor among the lost histories, and nobody can release it", async () => {
     const p = openLists(runtime);
@@ -38,7 +38,7 @@ if (baseUrl === undefined) {
       return [withGap.count, withGap.first.length, recovery.givenUp.count, recovery.givenUp.first.length, stopped.count, stopped.named.length, [...readings.keys()].toSorted()];
     };
     assert.deepEqual(await numbers(), [2, 2, 2, 2, 2, 2, ["gone", "kept"]]);
-    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted' WHERE process_instance_id = 'gone'::bytea" });
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted', deleted_at_epoch_ms = 1 WHERE process_instance_id = 'gone'::bytea" });
     assert.deepEqual(await numbers(), [1, 1, 1, 1, 1, 1, ["kept"]]);
     assert.deepEqual((await p.operate.search({ limit: 10 })).map(({ instance }) => instance.processInstanceId), ["kept"]);
     assert.deepEqual(await p.operate.search({ limit: 10, processInstanceId: "gone" }), []);

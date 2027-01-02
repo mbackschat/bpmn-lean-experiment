@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 
-import { createPostgresqlRuntimeWithPool } from "../dist/postgresql-runtime.js";
+import { createPostgresqlRuntimeWithPool, isConnectionLost } from "../dist/postgresql-runtime.js";
 
 test("rolls back a failed READ COMMITTED transaction and always releases its session", async () => {
   const events: string[] = [];
@@ -54,16 +54,16 @@ test("rejects a database clock value that is not an exact safe integer", async (
   );
 });
 
-test("a connection that left a query without an answer is asked nothing more and thrown away, and one whose query was refused is kept", async () => {
+test("a connection that left a query without an answer is asked nothing more and thrown away, which a statement that took too long does not tell as lost, and one whose query was refused is kept", async () => {
   const refused = Object.assign(new Error("duplicate key"), { code: "23505" });
   const timeout = new Error("Query read timeout");
   const broken = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
   const readOnly = Object.assign(new Error("cannot execute INSERT in a read-only transaction"), { code: "25006" });
   const ended = Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" });
-  for (const [failure, asked, thrownAway] of [
-    [refused, ["BEGIN", "SELECT", "ROLLBACK"], undefined], [timeout, ["BEGIN", "SELECT"], timeout], [broken, ["BEGIN", "SELECT"], broken],
-    [ended, ["BEGIN", "SELECT"], ended],
-    [readOnly, ["BEGIN", "SELECT"], readOnly],
+  for (const [failure, asked, thrownAway, isLost] of [
+    [refused, ["BEGIN", "SELECT", "ROLLBACK"], undefined, false], [timeout, ["BEGIN", "SELECT"], timeout, false], [broken, ["BEGIN", "SELECT"], broken, true],
+    [ended, ["BEGIN", "SELECT"], ended, true],
+    [readOnly, ["BEGIN", "SELECT"], readOnly, true],
   ] as const) {
     const texts: string[] = [];
     const released: unknown[] = [];
@@ -80,6 +80,7 @@ test("a connection that left a query without an answer is asked nothing more and
     });
     await assert.rejects(runtime.transaction(async (session) => { await session.query({ text: "SELECT work" }); }), (error) => error === failure);
     assert.deepEqual([texts, released], [asked, [thrownAway]], failure.message);
+    assert.equal(isConnectionLost(failure), isLost, failure.message);
     await assert.rejects(runtime.query({ text: "SELECT work" }), (error) => error === failure);
     assert.deepEqual([texts.slice(asked.length), released], [["SELECT"], [thrownAway, thrownAway]], `${failure.message}, by itself`);
   }
@@ -106,7 +107,16 @@ test("a connection that is cut while a transaction does other work fails the tra
     client.emit("error", cut);
     client.emit("error", new Error("Connection terminated unexpectedly"));
     await session.query({ text: "SELECT more" });
-  }), (error: unknown) => error === cut);
+  }), (error: unknown) => error === cut && isConnectionLost(error));
   assert.equal(client.released, 1);
   assert.equal(client.listenerCount("error"), 0, "the pool listens to it again");
+});
+
+test("a database that nobody reaches tells a lost connection, also by all the addresses that were tried", async () => {
+  const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+  for (const failure of [refused, new AggregateError([refused])]) {
+    const runtime = createPostgresqlRuntimeWithPool({ connect: async () => { throw failure; }, end: async () => undefined });
+    await assert.rejects(runtime.transaction(async () => undefined), (error) => error === failure && isConnectionLost(error));
+  }
+  assert.equal(isConnectionLost(new Error("something else")), false);
 });

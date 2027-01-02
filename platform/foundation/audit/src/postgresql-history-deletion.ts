@@ -1,0 +1,59 @@
+import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { workStream } from "./postgresql-audit-repository.js";
+import type { PostgresqlAuditTables } from "./postgresql-audit-stream.js";
+import { damageTable, nowSql } from "./postgresql-history-damage.js";
+import { incidentStream } from "./postgresql-incident-audit-repository.js";
+
+/** Which entries were deleted with their instances: a row for each thousand numbers of a history, with a bit for each, the first at the left. */
+export const marksTable = "bpmn_platform.action_history_marks";
+
+/**
+ * Removes the entries of ended instances from both records of a history, the earliest of each instance first, and leaves the mark of each in the same
+ * statement, so that no number is ever without its entry and its mark. `share` is how many rows and bytes may go of each instance, and the first
+ * entry goes whatever its size is. `keys` have the bytes of the identities in hexadecimal.
+ */
+function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
+  const entriesOf = (table: string) => `(
+    SELECT entry.ordinal, pg_column_size(entry.event_json)::bigint AS size FROM ${table} AS entry
+    WHERE entry.hosting_process_instance_id = given.process_instance_id ORDER BY entry.hosting_process_instance_id, entry.ordinal LIMIT $2::bigint + 1
+  )`;
+  const text = `
+    WITH found AS MATERIALIZED (
+      SELECT given.process_instance_id, own.ordinal, own.size,
+        row_number() OVER own_entries <= $2::bigint AND sum(own.size) OVER own_entries - own.size < $3::bigint AS goes
+      FROM unnest($1::bytea[]) AS given (process_instance_id) CROSS JOIN LATERAL (
+        SELECT both.ordinal, sum(both.size)::bigint AS size FROM (${entriesOf(source)} UNION ALL ${entriesOf(sink)}) AS both GROUP BY both.ordinal
+      ) AS own
+      WINDOW own_entries AS (PARTITION BY given.process_instance_id ORDER BY own.ordinal)
+    ), gone_from_source AS (
+      DELETE FROM ${source} WHERE ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes)) RETURNING 1
+    ), gone_from_sink AS (
+      DELETE FROM ${sink} WHERE ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes)) RETURNING 1
+    ), no_longer_damaged AS (
+      DELETE FROM ${damageTable} WHERE history = '${history}' AND ordinal = ANY (ARRAY(SELECT ordinal FROM found WHERE goes))
+    ), marked AS (
+      INSERT INTO ${marksTable} AS stored (history, thousand, deleted, last_deleted_at_epoch_ms)
+      SELECT '${history}', (ordinal - 1) / 1000, bit_or(set_bit(repeat('0', 1000)::bit(1000), ((ordinal - 1) % 1000)::integer, 1)), ${nowSql}
+      FROM found WHERE goes GROUP BY (ordinal - 1) / 1000
+      ON CONFLICT (history, thousand) DO UPDATE SET deleted = stored.deleted | excluded.deleted, last_deleted_at_epoch_ms = excluded.last_deleted_at_epoch_ms
+    )
+    SELECT encode(process_instance_id, 'hex') AS key, COALESCE(sum(size) FILTER (WHERE goes), 0)::text AS bytes, bool_or(NOT goes) AS is_more,
+      ((SELECT count(*) FROM gone_from_source) + (SELECT count(*) FROM gone_from_sink))::integer AS gone
+    FROM found GROUP BY process_instance_id
+  `;
+  return {
+    tables: [source, sink].map((name) => name.slice("bpmn_platform.".length)),
+    clear: async (session: Pick<PostgresqlSession, "query">, keys: readonly string[], share: Readonly<{ rows: number; bytes: number }>) => {
+      // Each entry is a row in both records.
+      const { rows } = await session.query({ text, values: [keys.map((key) => Buffer.from(key, "hex")), Math.max(1, Math.floor(share.rows / 2)), share.bytes] });
+      return {
+        rows: Number(rows[0]?.gone ?? 0), bytes: rows.reduce((all, row) => all + Number(row.bytes), 0),
+        unfinished: new Set(rows.filter((row) => row.is_more === true).map(({ key }) => key as string)),
+      };
+    },
+  };
+}
+
+/** The entries of ended instances in both histories. Those about operators' actions refer to the actions, which go after them. */
+export const historyRows = [deletedEntriesOf(workStream), deletedEntriesOf(incidentStream)] as const;

@@ -2,23 +2,32 @@
 import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
 import { noteDeletions } from "@bpmn-lean/platform-definitions";
 import {
-  askHeldBackAgain, holdBack, markOperateDeleted, operateObstacles, pickDueInstances, readDeletionInForce, settleOperateRecords,
+  holdBack, markOperateDeleted, operateObstacles, pickDueInstances, readDeletionInForce, settleOperateRecords,
 } from "@bpmn-lean/platform-operate";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { markWorkDeleted, settleWorkRecords, workObstacles } from "@bpmn-lean/platform-work";
 
 /** How many instances one transaction takes, which holds their rows until it ends. */
-const decidedAtOnce = 50;
+export const decidedAtOnce = 50;
+
+export type PickOfInstances = Readonly<{
+  /** The one instance to look at, `null` for all. */
+  only: string | null;
+  /** Told the instances before anything of them is written, so that it is known of which a transaction was taken back. */
+  onPicked: (keys: readonly string[]) => void;
+}>;
 
 /**
  * Decides on up to 50 instances whose days are over, in the transaction of `session`: nothing of them is deleted, or all three records say so. One
  * that cannot go is held back with the reason and looked at again later. Both numbers are 0 while the deletion is off.
  */
-export async function decideDeletions(session: Pick<PostgresqlSession, "query">): Promise<Readonly<{ deleted: number; heldBack: number }>> {
+export async function decideDeletions(
+  session: Pick<PostgresqlSession, "query">, { only, onPicked }: PickOfInstances = { only: null, onPicked: () => undefined },
+): Promise<Readonly<{ deleted: number; heldBack: number }>> {
   const inForce = await readDeletionInForce(session);
   if (inForce === null) return { deleted: 0, heldBack: 0 };
-  await askHeldBackAgain(session, decidedAtOnce);
-  const due = await pickDueInstances(session, inForce.defaultDays, decidedAtOnce);
+  const due = await pickDueInstances(session, inForce.defaultDays, decidedAtOnce, only);
+  onPicked(due.map(({ key }) => key));
   if (due.length === 0) return { deleted: 0, heldBack: 0 };
   const obstacles = new Map<string, DeletionObstacle>();
   const inOperate = await operateObstacles(session, due.map(({ key }) => key));

@@ -179,6 +179,9 @@ const metricsReadSql = `
       FROM bpmn_platform.operate_process_instances AS exact
       WHERE exact.population_ordinal <= (SELECT population_head FROM population_control) AND ${exactVersion}
     ) AS exact_population_count,
+    (
+      SELECT gone.deleted::text FROM bpmn_platform.operate_deleted_instances AS gone WHERE gone.process_id = $1 AND gone.definition_version = $2
+    ) AS deleted_count,
     CASE WHEN COALESCE(p.place, 1) = 1 THEN (
       SELECT jsonb_build_object(
         'instances', total.instances::text,
@@ -242,8 +245,8 @@ function decodeMetricsRead(
   const open = first.registration_ordinal === null ? [] : rows;
   if (open.length > maximumOpenStoredInstances) return { kind: PostgresqlProjectionReadKind.Unavailable, why: tooManyForMetrics(maximumOpenStoredInstances) };
   const totals = decodeTotals(first);
-  // The totals go on counting an instance whose record is lost, also beside itself once it is registered again.
-  const withoutRecord = totals.instances + open.length - nonnegative(first.exact_population_count);
+  // The totals go on counting a deleted instance, and one whose record is lost, also beside itself once it is registered again.
+  const withoutRecord = totals.instances + open.length - nonnegative(first.exact_population_count) - (first.deleted_count === null ? 0 : nonnegative(first.deleted_count));
   if (withoutRecord < 0 || withoutRecord > everLost) {
     throw new TypeError("metrics totals and the instances beside them are not the population");
   }
@@ -443,6 +446,7 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   registration_count: unknown;
   last_answer_at_epoch_ms: unknown;
   exact_population_count: unknown;
+  deleted_count: unknown;
   population_totals: unknown;
   step_totals: unknown;
   registration_ordinal: unknown;

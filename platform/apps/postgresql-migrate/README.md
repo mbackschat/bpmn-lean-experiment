@@ -600,6 +600,12 @@ Migration 0065 prepares the lists and the starts for [instances that were delete
 
 Migration 0066 adds an index of the leases of items of which an attempt settled nothing. After an outage of the engine the recovery Workers find those at once, however many others were listed meanwhile. It holds up the recovery Workers while it builds the index, and no start and no step.
 
+Migration 0067 prepares the clearing of the data of [deleted instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). No version can delete one yet.
+
+- **It holds up every start, every step and every action while it looks at all instances,** like migration 0064, and while it builds two indexes of the actions and completions of tasks.
+- It notes for each answered Message which instance the answer names, so each such row is written once anew.
+- PostgreSQL cleans these tables up once 1 % of their rows changed and no longer only after 20 %, so its cleaning runs more often and takes less each time.
+
 ## Tests
 
 The ordinary package loop is database-free:

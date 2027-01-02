@@ -1,7 +1,7 @@
 /** When the data of an ended instance was deleted, and for how many days after its end its version keeps one. */
 export type InstanceDeletion = Readonly<{ deletedAtEpochMs: number; days: number }>;
 
-/** Why an ended instance whose days are over cannot be deleted yet. */
+/** Why an ended instance whose days are over cannot be deleted yet, or the data of a deleted one not yet be cleared. */
 export const DeletionObstacle = Object.freeze({
   /** The records of the instance do not all say that it ended, or another transaction is writing one of them. */
   StateUncertain: "stateUncertain",
@@ -10,6 +10,10 @@ export const DeletionObstacle = Object.freeze({
   ActionUndecided: "actionUndecided",
   /** An operator released the instance, and the engine has not said since, 30 days later or more, that it does not run. */
   EngineNotAsked: "engineNotAsked",
+  /** The database refused to decide on the instance or to clear it, or took too long. */
+  Failed: "failed",
+  /** A Message that reached the instance stays for as long as Temporal can still be sent the same one. Everything else of the instance is gone. */
+  MessageKept: "messageKept",
 } as const);
 
 export type DeletionObstacle = typeof DeletionObstacle[keyof typeof DeletionObstacle];

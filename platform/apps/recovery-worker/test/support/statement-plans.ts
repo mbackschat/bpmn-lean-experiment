@@ -71,10 +71,11 @@ export async function copyInstance(runtime: PostgresqlRuntime, source: `${string
         };
         return [String(name), name === "population_ordinal" ? `population_ordinal + number + ${String(behind)}` : own[String(type)] ?? String(name)] as const;
       });
-      assert.ok(columns.length > 0, table);
+      const named = rows.map(({ name }) => String(name)).find((name) => /^(?:hosting_|named_)?process_instance_id$/u.test(name));
+      assert.ok(named !== undefined, `${table} names no instance`);
       await session.query({
         text: `INSERT INTO bpmn_platform.${table} (${columns.map(([name]) => name)})
-          SELECT ${columns.map(([, value]) => value)} FROM bpmn_platform.${table}, generate_series($1::bigint, $2::bigint) AS number WHERE process_instance_id = '${source}'::bytea`,
+          SELECT ${columns.map(([, value]) => value)} FROM bpmn_platform.${table}, generate_series($1::bigint, $2::bigint) AS number WHERE ${named} = '${source}'::bytea`,
         values: [first, last],
       });
     }

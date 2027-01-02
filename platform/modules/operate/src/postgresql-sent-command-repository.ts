@@ -1,4 +1,4 @@
-import type { FinalMessageResult, FinalSignalResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
+import type { FinalMessageResult, FinalSignalResult, MessageInstance, MessageReceivers } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
@@ -22,7 +22,10 @@ export const sentCommandsDueSql = `
 
 /** The shared store's sent commands of one kind, in the time of the database. Sending one costs two statements on one row, whatever else is stored. */
 class PostgresqlSentCommandRepository<Receivers extends SentReceivers, Final extends FinalSendResult> implements SentCommandRepository<Receivers, Final> {
-  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query">, private readonly stored: StoredKind<Receivers, Final>) {}
+  /** `instanceNamedBy` answers the instance with which a command goes once that is deleted, by its answer. */
+  constructor(
+    private readonly runtime: Pick<PostgresqlRuntime, "query">, private readonly stored: StoredKind<Receivers, Final>, private readonly instanceNamedBy: (result: Final) => MessageInstance | null,
+  ) {}
 
   async take(command: SentCommandToStore<Receivers>): Promise<StoredSentCommand<Receivers, Final>> {
     const { commandId, actorId, contentSha256, engineSha256, name, receivers, businessKey, processInstanceId, valueNames } = command;
@@ -65,12 +68,14 @@ class PostgresqlSentCommandRepository<Receivers extends SentReceivers, Final ext
   }
 
   async answer(commandId: string, contentSha256: string, result: Final): Promise<Final | null> {
+    // The engine does not always tell in time which instance hosts the one that it names.
+    const named = this.instanceNamedBy(result)?.hostingProcessInstanceId ?? null;
     const { rowCount } = await this.runtime.query({
       text: `
-        UPDATE ${table} SET result_json = $3, answered_at_epoch_ms = ${nowSql}
+        UPDATE ${table} SET result_json = $3, answered_at_epoch_ms = ${nowSql}, named_process_instance_id = $4
         WHERE kind = '${this.stored.kind}' AND command_id = $1 AND content_sha256 = $2 AND answered_at_epoch_ms IS NULL
       `,
-      values: [encodePostgresqlByteText(commandId), contentSha256, JSON.stringify(result)],
+      values: [encodePostgresqlByteText(commandId), contentSha256, JSON.stringify(result), named === null ? null : encodePostgresqlByteText(named)],
     });
     if (rowCount === 1) return result;
     const { rows: [row] } = await this.runtime.query({
@@ -107,13 +112,13 @@ class PostgresqlSentCommandRepository<Receivers extends SentReceivers, Final ext
 
 export class PostgresqlSentMessageRepository extends PostgresqlSentCommandRepository<MessageReceivers, FinalMessageResult> {
   constructor(runtime: Pick<PostgresqlRuntime, "query">) {
-    super(runtime, storedMessages);
+    super(runtime, storedMessages, (result) => "instance" in result ? result.instance : null);
   }
 }
 
 export class PostgresqlSentSignalRepository extends PostgresqlSentCommandRepository<null, FinalSignalResult> {
   constructor(runtime: Pick<PostgresqlRuntime, "query">) {
-    super(runtime, storedSignals);
+    super(runtime, storedSignals, () => null);
   }
 }
 

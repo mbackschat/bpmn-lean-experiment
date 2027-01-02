@@ -62,6 +62,21 @@ if (baseUrl === undefined) {
     assert.deepEqual(await listed(), []);
   });
 
+  test("an answer that names an instance is stored with the one that hosts it, with which the Message goes later", async () => {
+    const answers = {
+      delivered: { kind: "delivered", instance: { processInstanceId: "part", hostingProcessInstanceId: "whole" } },
+      untold: { kind: "delivered", instance: { processInstanceId: "part", hostingProcessInstanceId: null } },
+      unsure: { kind: "mayHaveBeenDelivered", instance: null },
+      nobody: { kind: "noReceiver" },
+    } as const;
+    for (const [id, answer] of Object.entries(answers)) {
+      await store.repository.take(message(id));
+      await store.repository.answer(id, "ab".repeat(32), answer);
+    }
+    const named = await ask(`SELECT convert_from(command_id, 'UTF8') AS id, convert_from(named_process_instance_id, 'UTF8') AS named FROM ${table} ORDER BY command_id`);
+    assert.deepEqual(named, [{ id: "delivered", named: "whole" }, { id: "nobody", named: null }, { id: "unsure", named: null }, { id: "untold", named: null }]);
+  });
+
   test("neither a Message nor the recovery goes through the others, however many there are", async () => {
     // The Signals were sent after all seeded Messages, so a list that went by the time alone would pass them one by one.
     const [answered, open, signals] = [100_000, 10_000, 50_000];

@@ -50,6 +50,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateInstanceSearch,
     RecoveryWorkerFamily.OperateSentMessages,
     RecoveryWorkerFamily.OperateHistoryDeletion,
+    RecoveryWorkerFamily.OperateInstanceDeletion,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.InstancesLook,
@@ -61,14 +62,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 19);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 20);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 19 family bindings/u,
+    /exactly 20 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 19 family bindings/u,
+    /exactly 20 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),

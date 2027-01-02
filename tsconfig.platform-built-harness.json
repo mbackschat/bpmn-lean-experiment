@@ -8,6 +8,7 @@
     "platform/apps/recovery-worker/test/composition.test.ts",
     "platform/apps/recovery-worker/test/config.test.ts",
     "platform/apps/recovery-worker/test/deletion-decision.test.ts",
+    "platform/apps/recovery-worker/test/deletion-turn.test.ts",
     "platform/apps/recovery-worker/test/family-loops.test.ts",
     "platform/apps/recovery-worker/test/readiness.test.ts",
     "platform/apps/recovery-worker/test/run-summary.test.ts",

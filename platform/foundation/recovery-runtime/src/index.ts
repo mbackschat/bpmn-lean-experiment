@@ -1,5 +1,6 @@
 export * from "./failure-report.js";
 export * from "./instance-look.js";
+export * from "./instance-rows.js";
 export { joinByKeySql } from "./join-by-key.js";
 export * from "./later-actions.js";
 export * from "./lease-fenced-database.js";

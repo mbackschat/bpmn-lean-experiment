@@ -5,6 +5,7 @@ import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime
 
 import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
 import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js";
+import { instanceDeletionDueSql } from "./postgresql-deletion-clearing.js";
 import { historyDeletionDueSql } from "./postgresql-history-deletion.js";
 import { sentCommandsDueSql } from "./postgresql-sent-command-repository.js";
 import { historyBacklogSql } from "./postgresql-instance-history-state.js";
@@ -28,6 +29,7 @@ const enginePopulationKey = new TextEncoder().encode("population");
 const instanceSearchKey = new TextEncoder().encode("search");
 const sentMessagesKey = new TextEncoder().encode("messages");
 const historyDeletionKey = new TextEncoder().encode("deletion");
+const instanceDeletionKey = new TextEncoder().encode("instances");
 
 /**
  * The actions that are not decided. None waits for the action history, which can stand still for days at an event that cannot be read: a
@@ -47,6 +49,7 @@ export enum OperatePostgresqlRecoveryFamily {
   InstanceSearch = "operate.instance-search",
   SentMessages = "operate.sent-messages",
   HistoryDeletion = "operate.history-deletion",
+  InstanceDeletion = "operate.instance-deletion",
 }
 
 /**
@@ -54,7 +57,7 @@ export enum OperatePostgresqlRecoveryFamily {
  *
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
- * exact `stream` singleton at cardinality zero or one, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, the sent Messages without an answer `messages` where the turn of one has come, and the ended instances `deletion` where one has no time of its end or they are to be counted. The step statistics list the instances whose steps are not counted up to their head, which are
+ * exact `stream` singleton at cardinality zero or one, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, the sent Messages without an answer `messages` where the turn of one has come, and the ended instances `deletion` where one has no time of its end or they are to be counted, and `instances` where some of them may be decided on, cleared or brought back. The step statistics list the instances whose steps are not counted up to their head, which are
  * those stored before the statistics were and those of which a migration deleted the count, and look for them in turn among the running ones, at 200 in each call. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
@@ -91,6 +94,8 @@ export class PostgresqlOperateRecoveryCandidateSource {
         return await this.#pager.singleton(this.runtime, sentMessagesKey, sentCommandsDueSql);
       case OperatePostgresqlRecoveryFamily.HistoryDeletion:
         return await this.#pager.singleton(this.runtime, historyDeletionKey, historyDeletionDueSql);
+      case OperatePostgresqlRecoveryFamily.InstanceDeletion:
+        return await this.#pager.singleton(this.runtime, instanceDeletionKey, instanceDeletionDueSql);
       default:
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }

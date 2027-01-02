@@ -215,6 +215,11 @@ export {
   askHeldBackAgain, holdBack, markOperateDeleted, operateObstacles, pickDueInstances, readDeletionInForce, settleOperateRecords,
 } from "./postgresql-deletion-decision.js";
 export type { DueInstance } from "./postgresql-deletion-decision.js";
+export {
+  bringOperateBack, instancesWithMessages, longestDeletionRestMs, noteClearingBegan, operateRegistrationTables, operateRows, pickInstancesToClear, removeOperateRegistrations,
+  restFromDeletion, sentMessageRows,
+} from "./postgresql-deletion-clearing.js";
+export type { InstanceToClear, PickedToClear } from "./postgresql-deletion-clearing.js";
 export { InstanceWaitingStepsHttpRoutes } from "./instance-waiting-steps-http-routes.js";
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { StoppedInstancesHttpRoutes, type StoppedInstancesReading } from "./stopped-instances-http-routes.js";

@@ -2,20 +2,17 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
-import { PostgresqlHistoryDeletionRepository, PostgresqlHistoryDeletionStep } from "@bpmn-lean/platform-operate";
+import { askHeldBackAgain, PostgresqlHistoryDeletionRepository, PostgresqlHistoryDeletionStep } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { endAll } from "../support/deleted-instances-contract.ts";
-import { emptyTables, openLists } from "../support/open-lists.ts";
+import { databaseNow as now, dayMs as day, deletionStore, letItBeTurnedOn } from "../support/deletion-store.ts";
 import { copyInstance, explain, planSettings, rowsSeen } from "../support/statement-plans.ts";
 import type { PlanNode } from "../support/statement-plans.ts";
 
 const { decideDeletions } = await import(new URL("../../dist/deletion-decision.js", import.meta.url).href) as typeof import("../../src/deletion-decision.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
-const day = 86_400_000;
-const now = "floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
 const nothing = { deleted: 0, heldBack: 0 };
 const releaseId = "0d9f6b54-6f0e-4a5b-9a53-000000000001";
 
@@ -24,71 +21,19 @@ if (baseUrl === undefined) {
 } else {
   const database = migratedDatabase(baseUrl, "deletion-decision");
   const { runtime } = database;
-  const ask = async (text: string, ...values: unknown[]) => (await runtime.query({ text, values })).rows;
-  /** Stores rows without those that they refer to. */
-  const unchecked = async (text: string, ...values: unknown[]) => {
-    await runtime.transaction(async (session) => {
-      await session.query({ text: "SET LOCAL session_replication_role = replica" });
-      await session.query({ text, values });
-    });
-  };
-  const empty = async () => {
-    await ask(emptyTables);
-    for (const table of ["definition_history_days", "operate_history_deletion_changes", "confirmed_process_instances", "operate_instance_releases"]) await unchecked(`DELETE FROM bpmn_platform.${table}`);
-  };
+  const { ask, unchecked, empty, set, keep, endedFor, ended, states, again } = deletionStore(runtime);
   before(async () => {
     await database.createMigrated();
-    // What the first release that can delete takes away.
-    await ask("ALTER TABLE bpmn_platform.operate_history_deletion_changes DROP CONSTRAINT operate_history_deletion_changes_not_yet_check");
+    await ask(letItBeTurnedOn);
   });
   after(async () => { await database.drop(); });
   beforeEach(empty);
 
-  const decide = async () => await runtime.transaction(decideDeletions);
-  /** Turns the deletion on since `hours`, or off. */
-  const set = async (isOn: boolean, defaultDays: number | null = null, hours = 1) => {
-    await ask(`
-      INSERT INTO bpmn_platform.operate_history_deletion_changes (revision, actor_id, changed_at_epoch_ms, is_on, default_days, deletes_from_epoch_ms)
-      SELECT COALESCE(max(revision), 0) + 1, 'anna'::bytea, 1, $1::boolean, $2::integer, CASE WHEN $1::boolean THEN ${now} - $3::bigint END FROM bpmn_platform.operate_history_deletion_changes
-    `, isOn, defaultDays, hours * 3_600_000);
-  };
-  /** What the one version of these instances says of its days. */
-  const keep = async (kind: string, days: number | null) => {
-    await unchecked("DELETE FROM bpmn_platform.definition_history_days");
-    await unchecked(`
-      INSERT INTO bpmn_platform.definition_history_days (process_id, version, kind, days, stated, read_again_at_epoch_ms)
-      SELECT DISTINCT process_id, definition_version, $1::text, $2::integer, CASE WHEN $1::text = 'notUnderstood' THEN 'a year'::bytea END, CASE WHEN $1::text = 'notRead' THEN 0::bigint END
-      FROM bpmn_platform.operate_process_instances
-    `, kind, days);
-  };
-  const endedFor = async (days: number, ...ids: readonly string[]) => {
-    await ask(`UPDATE bpmn_platform.operate_process_instances SET ended_at_epoch_ms = ${now} - $2::bigint WHERE process_instance_id = ANY($1::bytea[])`, ids.map((id) => Buffer.from(id)), days * day);
-  };
-  /** Instances that began, ended `days` ago and were read whole, with the confirmed rows of their starts. */
-  const ended = async (days: number, ...ids: readonly string[]) => {
-    const p = openLists(runtime);
-    await p.start(...ids);
-    await p.turn();
-    await endAll(p, ...ids);
-    for (const id of ids) {
-      await ask("INSERT INTO bpmn_platform.confirmed_process_instances (process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending) VALUES ($1, '{}', $1, 'confirmed', false, false)", Buffer.from(id));
-    }
-    await ask("DELETE FROM bpmn_platform.instance_readings");
-    await endedFor(days, ...ids);
-    return p;
-  };
-  /** What the three records and the reason say of each. */
-  const states = async (...ids: readonly string[]) => await Promise.all(ids.map(async (id) => {
-    const [row] = await ask(`
-      SELECT operate.observation AS operate, work.observation AS work, start.state, held.obstacle
-      FROM bpmn_platform.operate_process_instances AS operate LEFT JOIN bpmn_platform.work_processes AS work USING (process_instance_id)
-      LEFT JOIN bpmn_platform.confirmed_process_instances AS start USING (process_instance_id) LEFT JOIN bpmn_platform.operate_history_deletion_held_back AS held USING (process_instance_id)
-      WHERE process_instance_id = $1
-    `, Buffer.from(id));
-    return `${String(row?.operate)} ${String(row?.work)} ${String(row?.state)}${row?.obstacle == null ? "" : ` ${String(row.obstacle)}`}`;
-  }));
+  const decide = async () => await runtime.transaction(async (session) => {
+    await askHeldBackAgain(session, 500);
+    return await decideDeletions(session);
+  });
   const [stays, gone] = ["closed closed confirmed", "deleted deleted deleted"];
-  const again = async () => { await ask("UPDATE bpmn_platform.operate_history_deletion_held_back SET asks_at_epoch_ms = 0 WHERE asks_at_epoch_ms IS NOT NULL"); };
   const held = async (waitMs: number) => (await ask(`SELECT tries::integer AS tries, asks_at_epoch_ms > ${now} + $1::bigint AS waits FROM bpmn_platform.operate_history_deletion_held_back`, waitMs))[0];
 
   test("an instance whose days are over is marked in all three records with the days that applied, and nothing counts as lost", async () => {
@@ -261,7 +206,7 @@ if (baseUrl === undefined) {
     await endedFor(0, "young-0");
     await copyInstance(runtime, "due-0", 1, 60, 10, [...both, "confirmed_process_instances"]);
     await copyInstance(runtime, "young-0", 1, 10_000, 100, both);
-    await ask("UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted' WHERE process_instance_id = 'gone-0'::bytea");
+    await ask("UPDATE bpmn_platform.operate_process_instances SET observation = 'deleted', deleted_at_epoch_ms = 1 WHERE process_instance_id = 'gone-0'::bytea");
     await copyInstance(runtime, "gone-0", 1, 10_000, 20_000, both);
     for (const table of both) await ask(`VACUUM (ANALYZE) bpmn_platform.${table}`);
     const sent: PostgresqlQuery[] = [];

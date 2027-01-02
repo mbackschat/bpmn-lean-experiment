@@ -74,6 +74,9 @@ const questionsAtOnce = 5;
 /** How much sooner than Temporal forgets an answer the platform counts it as forgotten: the clocks differ, and a sending takes its time. */
 const forgottenSoonerMs = 3_600_000;
 
+/** How much later than Temporal forgets an answer the platform counts it as gone for good, so that nobody can send the same command once more. */
+export const forgottenAnswerLaterMs = 3_600_000;
+
 /** No Temporal Namespace forgets an answer sooner, so for a younger command nobody has to be asked for how long it does. */
 const neverForgottenWithinMs = 3_600_000;
 

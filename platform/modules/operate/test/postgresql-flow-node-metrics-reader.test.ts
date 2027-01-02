@@ -19,7 +19,7 @@ type Row = Readonly<Record<string, unknown>>;
 
 /** The one row of a finished instance, as the metrics statement gives it. */
 const finished: Row = {
-  now_epoch_ms: "1000", last_answer_at_epoch_ms: "1000", population_head: "1", registration_count: "1", lost_records: "0", exact_population_count: "1", population_totals: null, step_totals: [],
+  now_epoch_ms: "1000", last_answer_at_epoch_ms: "1000", population_head: "1", registration_count: "1", lost_records: "0", exact_population_count: "1", deleted_count: null, population_totals: null, step_totals: [],
   contribution_json: '{"headRevision":3,"final":true,"stopped":null,"steps":[["StartEvent_1",0,1,0],["Task_1",0,0,1]]}',
   registration_ordinal: "1", population_ordinal: "1", registered_at_epoch_ms: "100",
   process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: "1",
@@ -234,6 +234,8 @@ test("the metrics go on where records of instances are lost, and say by how many
   assert.deepEqual(await read({ ...totals, lost_records: "0", registration_count: "18", exact_population_count: "8" }), [8, undefined], "and these none");
   assert.equal(await read({ ...totals, registration_count: "18", exact_population_count: "5" }), "unavailable", "the totals count more than were ever lost");
   assert.equal(await read({ ...totals, registration_count: "18", exact_population_count: "9" }), "unavailable", "the totals count too few");
+  assert.deepEqual(await read({ ...totals, lost_records: "0", registration_count: "15", exact_population_count: "5", deleted_count: "3" }), [8, undefined], "three were deleted, and the totals go on counting them");
+  assert.equal(await read({ ...totals, registration_count: "15", exact_population_count: "6", deleted_count: "3" }), "unavailable", "more were deleted than the totals count");
   assert.equal(await read({ registration_count: "2" }), "unavailable", "more are registered than were ever counted");
 });
 

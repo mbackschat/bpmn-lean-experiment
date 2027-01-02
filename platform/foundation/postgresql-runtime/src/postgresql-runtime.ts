@@ -149,13 +149,19 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   async withDedicatedSession<Result>(
     run: (session: PostgresqlSession) => Promise<Result>,
   ): Promise<Result> {
-    const client = await this.#pool.connect();
+    const client = await this.#pool.connect().catch((error: unknown) => {
+      noteLost(error);
+      throw error;
+    });
     // PostgreSQL may cut the connection while its holder computes and no query is under way. The driver then emits the error
     // on the client, to which the pool does not listen while it is checked out, and an error nobody listens to ends the
     // process. Its first word is the cause, as that the transaction was idle for too long; later queries only say that it is gone.
     // A query without an answer, as after the driver's own time limit, counts as a cut too: the next one would wait behind it.
     let cut: Error | null = null;
-    const onCut = (error: Error): void => { cut ??= error; };
+    const onCut = (error: Error): void => {
+      cut ??= error;
+      noteLost(error);
+    };
     client.on("error", onCut);
     try {
       return await run({
@@ -166,7 +172,10 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
           try {
             return await executeQuery<Row>(client, query);
           } catch (error: unknown) {
-            if (!isConnectionKept(error)) cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
+            if (!isConnectionKept(error)) {
+              cut ??= error instanceof Error ? error : new Error("PostgreSQL query failed", { cause: error });
+              if (!tookTooLong(error)) noteLost(error);
+            }
             throw error;
           }
         },
@@ -203,6 +212,20 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
 /** Whether `error` tells that a statement took longer than its limit: PostgreSQL ended it, or the driver waited no longer, whichever came first. */
 export function tookTooLong(error: unknown): boolean {
   return sqlStateOf(error) === "57014" || (error instanceof Error && error.message === "Query read timeout");
+}
+
+const lostWith = new WeakSet<Error>();
+
+function noteLost(error: unknown): void {
+  if (error instanceof Error) lostWith.add(error);
+}
+
+/**
+ * Whether `error` tells that there was no connection to PostgreSQL, or none any more, so that it says nothing of the statement. A statement that took
+ * too long is none of these, although its connection is thrown away.
+ */
+export function isConnectionLost(error: unknown): boolean {
+  return error instanceof Error && (lostWith.has(error) || (error instanceof AggregateError && error.errors.some(isConnectionLost)));
 }
 
 /** The code with which PostgreSQL answered, `null` for an error of the driver or the network. Each such code has a digit, which no name of a system error with five letters has. */

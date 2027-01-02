@@ -1,5 +1,5 @@
 import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { releasedAskedForMs } from "./instance-release.js";
 import { dayMs, deletableSql, endedVersionSql, lastChangeSql, nowSql } from "./postgresql-history-deletion.js";
@@ -16,11 +16,16 @@ const keyOf = (column: string): string => `encode(${column}, 'hex') AS key`;
 /** When an instance that could not go is looked at again at first. Each further time it waits twice as long, and at most a day. */
 const againAfterMs = 600_000;
 
+export const deletionInForceSql = `SELECT default_days FROM (${lastChangeSql}) AS last WHERE last.is_on AND last.deletes_from_epoch_ms <= ${nowSql}`;
+/** Those whose time has come, by the row `held`. None waits for more than a day, so a later time is from before the clock was put back. */
+const asksNowSql = `(held.asks_at_epoch_ms <= ${nowSql} OR held.asks_at_epoch_ms > ${nowSql} + ${String(dayMs)})`;
+export const heldBackDueSql = `SELECT 1 FROM ${heldBack} AS held WHERE ${asksNowSql}`;
+
 export const keyBytes = (keys: readonly string[]): readonly Buffer[] => keys.map((key) => Buffer.from(key, "hex"));
 
 /** The default days while the deletion is on and its 24 hours are over, `null` while nothing may be deleted. */
 export async function readDeletionInForce(session: Session): Promise<Readonly<{ defaultDays: number | null }> | null> {
-  const { rows: [row] } = await session.query({ text: `SELECT default_days FROM (${lastChangeSql}) AS last WHERE last.is_on AND last.deletes_from_epoch_ms <= ${nowSql}` });
+  const { rows: [row] } = await session.query({ text: deletionInForceSql });
   return row === undefined ? null : { defaultDays: row.default_days === null ? null : Number(row.default_days) };
 }
 
@@ -29,7 +34,7 @@ export async function askHeldBackAgain(session: Session, limit: number): Promise
   await session.query({
     text: `
       WITH asked AS MATERIALIZED (
-        SELECT process_instance_id FROM ${heldBack} WHERE asks_at_epoch_ms <= ${nowSql} ORDER BY asks_at_epoch_ms LIMIT $1
+        SELECT held.process_instance_id FROM ${heldBack} AS held WHERE ${asksNowSql} ORDER BY held.asks_at_epoch_ms LIMIT $1
       ), freed AS (
         UPDATE ${processes} AS process SET deletion_held = false FROM asked WHERE process.process_instance_id = asked.process_instance_id
       )
@@ -45,26 +50,47 @@ export async function askHeldBackAgain(session: Session, limit: number): Promise
  * `operateObstacles` in a later statement, which sees everything that was stored before the lock was there.
  *
  * The record of the days is joined inward, so that a version without one keeps its instances whatever the default is.
+ *
+ * `only` is the one instance to look at, where there is one.
  */
-export async function pickDueInstances(session: Session, defaultDays: number | null, limit: number): Promise<readonly DueInstance[]> {
+export async function pickDueInstances(session: Session, defaultDays: number | null, limit: number, only: string | null = null): Promise<readonly DueInstance[]> {
+  const daysOf = (version: string) => `
+    SELECT ${version}, CASE kept.kind WHEN 'days' THEN kept.days WHEN 'none' THEN $1::integer END AS days`;
+  const isDueSql = `${deletableSql("process")} AND process.ended_at_epoch_ms <= ${nowSql} - version.days::bigint * ${String(dayMs)}`;
+  if (only !== null) {
+    const { rows } = await session.query({
+      text: `
+        SELECT ${keyOf("process.process_instance_id")}, version.days
+        FROM ${processes} AS process CROSS JOIN LATERAL (
+          ${daysOf("kept.version")} FROM bpmn_platform.version_history_days AS kept WHERE kept.process_id = process.process_id AND kept.version = process.definition_version
+        ) AS version
+        WHERE process.process_instance_id = $2 AND ${isDueSql} FOR UPDATE OF process SKIP LOCKED
+      `,
+      values: [defaultDays, Buffer.from(only, "hex")],
+    });
+    return dueInstances(rows);
+  }
   const { rows } = await session.query({
     text: `
       WITH RECURSIVE ${endedVersionSql}, version AS MATERIALIZED (
-        SELECT one.process_id, one.definition_version, CASE kept.kind WHEN 'days' THEN kept.days WHEN 'none' THEN $1::integer END AS days
-        FROM ended_version AS one
+        ${daysOf("one.process_id, one.definition_version")} FROM ended_version AS one
         JOIN bpmn_platform.version_history_days AS kept ON kept.process_id = one.process_id AND kept.version = one.definition_version
       )
       SELECT ${keyOf("due.process_instance_id")}, version.days
       FROM version CROSS JOIN LATERAL (
         SELECT process.process_instance_id FROM ${processes} AS process
         WHERE process.process_id = version.process_id AND process.definition_version = version.definition_version
-          AND ${deletableSql("process")} AND process.ended_at_epoch_ms <= ${nowSql} - version.days::bigint * ${String(dayMs)}
+          AND ${isDueSql}
         ORDER BY process.ended_at_epoch_ms LIMIT $2 FOR UPDATE SKIP LOCKED
       ) AS due
       LIMIT $2
     `,
     values: [defaultDays, limit],
   });
+  return dueInstances(rows);
+}
+
+function dueInstances(rows: readonly PostgresqlRow[]): readonly DueInstance[] {
   return rows.map(({ key, days }) => ({ key: key as string, days: Number(days) }));
 }
 
@@ -77,19 +103,21 @@ const uncopiedSql = (outbox: string, instance: string): string => `(
 /**
  * What keeps each picked instance from going, `null` where nothing in this module does, and whether an operator released it. A released one may still
  * run, and it goes only after the engine has answered, 30 days or more after the release, that it does not.
+ *
+ * Of one that is `decided` on, only an action is asked for that came while the decision was made: it may have no answer yet, or an entry that is not copied.
  */
-export async function operateObstacles(session: Session, keys: readonly string[]): Promise<ReadonlyMap<string, Readonly<{ obstacle: DeletionObstacle | null; isReleased: boolean }>>> {
+export async function operateObstacles(session: Session, keys: readonly string[], decided = false): Promise<ReadonlyMap<string, Readonly<{ obstacle: DeletionObstacle | null; isReleased: boolean }>>> {
   const { rows } = await session.query({
     text: `
       SELECT ${keyOf("process.process_instance_id")}, released.process_instance_id IS NOT NULL AS is_released, CASE
-        WHEN process.observation <> 'closed' OR NOT process.counted THEN '${DeletionObstacle.StateUncertain}'
-        WHEN EXISTS (SELECT 1 FROM bpmn_platform.instance_readings AS reading WHERE reading.process_instance_id = process.process_instance_id) THEN '${DeletionObstacle.HistoryBeingRead}'
+        WHEN process.observation <> '${decided ? "deleted" : "closed"}' OR NOT process.counted THEN '${DeletionObstacle.StateUncertain}'
+        WHEN ${String(!decided)} AND EXISTS (SELECT 1 FROM bpmn_platform.instance_readings AS reading WHERE reading.process_instance_id = process.process_instance_id) THEN '${DeletionObstacle.HistoryBeingRead}'
         WHEN EXISTS (
           SELECT 1 FROM bpmn_platform.operate_incident_actions AS action
           WHERE action.hosting_process_instance_id = process.process_instance_id AND action.state IN ('reserved', 'submitting', 'indeterminate')
         ) THEN '${DeletionObstacle.ActionUndecided}'
         WHEN ${uncopiedSql("bpmn_platform.operate_incident_action_audit_outbox", "process.process_instance_id")} THEN '${DeletionObstacle.EntryNotCopied}'
-        WHEN released.process_instance_id IS NOT NULL AND NOT EXISTS (
+        WHEN ${String(!decided)} AND released.process_instance_id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM bpmn_platform.operate_released_instance_watch AS watch
           JOIN bpmn_platform.operate_instance_releases AS release ON release.release_id = released.release_id
           WHERE watch.process_instance_id = released.process_instance_id AND watch.running_since_epoch_ms IS NULL
@@ -110,7 +138,7 @@ export async function markOperateDeleted(session: Session, keys: readonly string
   const values = [keyBytes(keys)];
   await session.query({
     text: `
-      UPDATE ${processes} SET observation = 'deleted', history_read_at_epoch_ms = NULL, unknown_to_engine_since_epoch_ms = NULL
+      UPDATE ${processes} SET observation = 'deleted', deleted_at_epoch_ms = ${nowSql}, history_read_at_epoch_ms = NULL, unknown_to_engine_since_epoch_ms = NULL
       WHERE process_instance_id = ANY($1::bytea[])
     `,
     values,
@@ -118,23 +146,31 @@ export async function markOperateDeleted(session: Session, keys: readonly string
   await session.query({ text: `DELETE FROM ${heldBack} WHERE process_instance_id = ANY($1::bytea[])`, values });
 }
 
-/** Keeps instances that cannot go yet from being picked again at once, so that they never stand before the others. */
-export async function holdBack(session: Session, instances: readonly Readonly<{ key: string; obstacle: DeletionObstacle }>[]): Promise<void> {
+/**
+ * Keeps instances that cannot go yet from being picked again at once, so that they never stand before the others, and answers how often each was held
+ * back by now. One with `asksAtEpochMs` is looked at again then, or after a day where that comes first.
+ */
+export async function holdBack(
+  session: Session, instances: readonly Readonly<{ key: string; obstacle: DeletionObstacle; asksAtEpochMs?: number | null }>[],
+): Promise<ReadonlyMap<string, number>> {
   const keys = keyBytes(instances.map(({ key }) => key));
-  await session.query({
+  const { rows } = await session.query({
     text: `
       INSERT INTO ${heldBack} AS held (process_instance_id, obstacle, tries, asks_at_epoch_ms)
-      SELECT given.process_instance_id, given.obstacle, 1, ${nowSql} + ${String(againAfterMs)}
-      FROM unnest($1::bytea[], $2::text[]) AS given (process_instance_id, obstacle)
-      ON CONFLICT (process_instance_id) DO UPDATE SET obstacle = excluded.obstacle, tries = held.tries + 1,
-        asks_at_epoch_ms = ${nowSql} + LEAST(${String(againAfterMs)} * power(2, LEAST(held.tries, 20))::bigint, ${String(dayMs)})
+      SELECT given.process_instance_id, given.obstacle, COALESCE(earlier.tries, 0) + 1,
+        LEAST(COALESCE(given.asks_at, ${nowSql} + ${String(againAfterMs)} * power(2, LEAST(COALESCE(earlier.tries, 0), 20))::bigint), ${nowSql} + ${String(dayMs)})
+      FROM unnest($1::bytea[], $2::text[], $3::bigint[]) AS given (process_instance_id, obstacle, asks_at)
+      LEFT JOIN ${heldBack} AS earlier ON earlier.process_instance_id = given.process_instance_id
+      ON CONFLICT (process_instance_id) DO UPDATE SET obstacle = excluded.obstacle, tries = excluded.tries, asks_at_epoch_ms = excluded.asks_at_epoch_ms
+      RETURNING ${keyOf("held.process_instance_id")}, held.tries::integer AS tries
     `,
-    values: [keys, instances.map(({ obstacle }) => obstacle)],
+    values: [keys, instances.map(({ obstacle }) => obstacle), instances.map(({ asksAtEpochMs = null }) => asksAtEpochMs)],
   });
   await session.query({ text: `UPDATE ${processes} SET deletion_held = true WHERE process_instance_id = ANY($1::bytea[])`, values: [keys] });
+  return new Map(rows.map(({ key, tries }) => [key as string, Number(tries)]));
 }
 
-/** Counts deleted registrations as settled, so that none is told as lost. Every start waits for this row, so it is written last. */
+/** Counts `deleted` registrations as settled, so that none is told as lost, or as many as no longer where it is negative. Every start waits for this row, so it is written last. */
 export async function settleOperateRecords(session: Session, deleted: number): Promise<void> {
   await session.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET settled_losses = settled_losses + $1 WHERE singleton = true", values: [deleted] });
 }

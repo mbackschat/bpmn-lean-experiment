@@ -1,6 +1,7 @@
 export {
   createPostgresqlRuntime,
   InvalidPostgresqlRuntimeOptionsError,
+  isConnectionLost,
   sqlStateOf,
   tookTooLong,
 } from "./postgresql-runtime.js";

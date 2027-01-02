@@ -989,7 +989,7 @@ Nothing deletes an instance yet. What is there is what has to be known and decid
 
 **What a deleted instance will look like is settled too,** so that no reader has to learn it on the day on which the first one goes. Its start leaves a note: that the instance existed, on which day its data was deleted and how many days its version keeps an ended one. From the decision on, its registrations say `deleted` in both lists, and every reader passes over them as if they were gone: the lists, the search, the history, the numbers of this page and the recovery, which neither asks the engine for it nor reads its history again. A late writer leaves them as they are. They do not count as [lost records](BPM-PLATFORM-HUMAN-WORK-SPEC.md). Whoever asks for the instance or for an entry or a task of it gets 410 `instanceDeleted` with the day in UTC and the days, and so does whoever repeats a start, a claim, a completion or an operator's action, since the first one is deleted too. The engine is not asked, although it may still know the instance. A list and a page of the action history are not answered by 410, since they ask for no single instance.
 
-**What has to be true before one goes** is settled as well, and the step that decides it exists, but nothing calls it yet. It takes up to 50 instances in one transaction, which marks the note and both registrations or nothing. It looks only while the setting is on and its 24 hours are over, and only at versions whose days somebody has read. An instance past its days stays as long as one of these holds:
+**What has to be true before one goes** is settled as well. The recovery Worker's step that decides it takes up to 50 instances in one transaction, which marks the note and both registrations or nothing. It looks only while the setting is on and its 24 hours are over, and only at versions whose days somebody has read. An instance past its days stays as long as one of these holds:
 
 | Why it stays | What it waits for |
 |---|---|
@@ -997,9 +997,19 @@ Nothing deletes an instance yet. What is there is what has to be known and decid
 | `historyBeingRead` | the last reading of it is over |
 | `actionUndecided` | an operator's action on it or a completion of its task has an answer. A completion that was never sent because its claim was gone does not count, and neither does one of a released instance |
 | `entryNotCopied` | every entry of the action history about it is in both records |
+| `messageKept` | Temporal has forgotten the last Message whose answer names it. Until then the platform keeps that Message, so that nobody can send it a second time |
+| `failed` | nothing that the platform knows: the database refused to decide on it or to clear it, mostly since something that is stored of it is damaged. The log names it each time |
 | `engineNotAsked` | an operator [released](#releasing-them) it, and the engine has answered, 30 days or more after that, that it does not run |
 
-Such an instance is looked at again after 10 minutes, then after twice as long each time, and at least once a day. It does not stand before the others meanwhile, and the number of those that would go leaves it out.
+Such an instance is looked at again after 10 minutes, then after twice as long each time, and at least once a day, or where a Message keeps it, when that may go. It does not stand before the others meanwhile, and the number of those that would go leaves it out.
+
+**Its data is cleared an hour after the decision,** so that an export that began before can end. Whoever turns the setting off within that hour, or whose version keeps its instances longer by then, gets the instance back whole. Once its data began to go it stays deleted and goes on, or waits while the setting is off.
+
+- **What goes:** everything that Product 2 stores of the instance: its registrations, its history and steps, its tasks with who claimed and completed them, the operators' actions on it, the entries of the action history about it in both records, its business key and the Messages whose answers name it. The note of its start stays, without what it was started with and by whom.
+- **What stays:** the sums of the step metrics, which go on counting it; for each number of a deleted entry a mark that says so; planned starts, which belong to their version; and a Message that reached nobody, or of which the engine did not tell in time which instance took it.
+- **At most 50 instances in a second,** 5,000 rows and 16 MB in one transaction, and after each one a pause at least as long as it took, so that this never takes more than half of the time. One recovery Worker does it at a time; more Workers make it no faster. An instance with more rows goes in parts and holds up no other.
+- **One that fails holds up no other.** The instances of a failed transaction are tried one by one, and the one that fails alone waits as `failed`.
+- **While the clearing is more than ten minutes behind, nothing more is decided,** so that whoever turns the setting off still gets back what was not begun.
 
 ```ts
 type HistoryDeletionWish = Readonly<{ isOn: boolean; defaultDays: number | null }>;
