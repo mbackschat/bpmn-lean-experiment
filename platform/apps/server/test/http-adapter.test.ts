@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { request as sendNodeRequest } from "node:http";
 import type { Server } from "node:http";
 import { connect } from "node:net";
+import type { Socket } from "node:net";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -502,29 +503,58 @@ test("whatever a route read of a request before it answered, the next request on
   assert.equal(read.length, 8);
 });
 
-test("a request that closes its connection gets its answer at once, and the connection stays until the whole request was taken", { timeout: 10_000 }, async () => {
-  const server = createPlatformHttpServer({
-    publicOrigin: "http://public.example",
-    reportInternalFailure: unexpectedInternalFailure,
-    routes: [async () => new Response("refused", { status: 403 })],
-  });
-  await withListeningServer(server, async (port) => {
-    // The gateway of a customer sends each request like this, HTTP/1.0 or not, unless it is told to keep its connections.
-    for (const begin of ["POST / HTTP/1.1\r\nhost: platform.test\r\nconnection: close", "POST / HTTP/1.0"]) {
+/** The whole answer in `received`, by the length that its head tells; `null` while some of it is missing. */
+function wholeAnswer(received: string): string | null {
+  const [head = "", body] = received.split("\r\n\r\n", 2);
+  const length = /^content-length: (\d+)$/imu.exec(head)?.[1];
+  return body !== undefined && length !== undefined && body.length === Number(length) ? body : null;
+}
+
+for (const begin of ["POST / HTTP/1.1\r\nhost: platform.test\r\nconnection: close", "POST / HTTP/1.0"]) {
+  /** A change of 8 MB whose sender stops as soon as it has the head of an answer, as nginx does; `use` has its connection once the whole answer came. */
+  const refusedEarly = async (use: (sender: Readonly<{ connection: Socket; hasEnded: () => boolean; server: Server }>) => Promise<void>): Promise<void> => {
+    const server = createPlatformHttpServer({
+      publicOrigin: "http://public.example",
+      reportInternalFailure: unexpectedInternalFailure,
+      routes: [async () => Response.json({ error: "refused" }, { status: 403 })],
+    });
+    await withListeningServer(server, async (port) => {
       const connection = connect(port, "127.0.0.1").setEncoding("latin1");
       let [received, hasEnded] = ["", false];
-      connection.on("end", () => { hasEnded = true; });
-      connection.write(`${begin}\r\ncontent-length: 300000\r\n\r\n${"a".repeat(1_000)}`);
-      while (!received.includes("refused")) received += String((await once(connection, "data"))[0]);
+      connection.on("end", () => { hasEnded = true; }).on("data", (part) => { received += String(part); });
+      try {
+        connection.write(`${begin}\r\ncontent-length: 8000000\r\n\r\n${"a".repeat(1_000)}`);
+        for (const endsAt = Date.now() + 1_000; wholeAnswer(received) === null; await delay(5)) assert.ok(Date.now() < endsAt, `no end within a second: ${JSON.stringify(received)}`);
+        assert.equal(wholeAnswer(received), '{"error":"refused"}');
+        await use({ connection, hasEnded: () => hasEnded, server });
+      } finally {
+        connection.destroy();
+      }
+    });
+  };
+  const kind = begin.startsWith("POST / HTTP/1.0") ? "of HTTP/1.0" : "that closes its connection";
+
+  test(`a large change ${kind} has the end of its refusal within a second, and its connection until the whole of it was taken`, { timeout: 10_000 }, async () => {
+    await refusedEarly(async ({ connection, hasEnded }) => {
       // A server that closed would have done it with its answer.
       await delay(100);
-      assert.equal(hasEnded, false, begin);
-      connection.end("a".repeat(299_000));
+      assert.equal(hasEnded(), false);
+      connection.end("a".repeat(7_999_000));
       await once(connection, "close");
-      assert.equal(hasEnded, true);
-    }
+      assert.equal(hasEnded(), true);
+    });
   });
-});
+
+  test(`a server that stops does not wait for the rest of a refused change ${kind}`, { timeout: 10_000 }, async () => {
+    await refusedEarly(async ({ server }) => {
+      const stopped = new Promise<string>((resolve) => { server.once("close", () => { resolve("stopped"); }); });
+      server.close();
+      assert.equal(await Promise.race([stopped, delay(1_000, "still waiting")]), "stopped");
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+    });
+  });
+}
 
 test("a route that begins to read only after its request was answered finds a broken one and never a shorter one", { timeout: 10_000 }, async () => {
   const late = Promise.withResolvers<unknown>();

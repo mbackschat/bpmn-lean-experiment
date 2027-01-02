@@ -85,7 +85,11 @@ export async function startSignInGateway({ server, secret, people, mistake = {} 
       if (outgoing.headersSent) outgoing.destroy();
       else outgoing.writeHead(502).end();
     });
-    outgoing.once("close", () => { asked.destroy(); });
+    outgoing.once("close", () => {
+      asked.destroy();
+      // The platform can answer before it has the whole request, and the visitor's next one stands behind the rest.
+      incoming.unpipe(asked).resume();
+    });
     incoming.pipe(asked);
   };
   const gateway = createServer(pass);
