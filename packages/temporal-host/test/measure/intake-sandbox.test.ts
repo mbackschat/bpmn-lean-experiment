@@ -26,7 +26,7 @@ function history(type: string, args: unknown, ...tasks: readonly (readonly [caus
   return { events: events.map((event, index) => ({ ...event, eventId: String(index + 1), eventTime: new Date(Date.UTC(2027, 0, 1, 12, 0, index)).toISOString() })) };
 }
 const limits = { most: 700, rest: 500, perSecond: 10 };
-const entry = { instance: "I", revision: 1, wait: "W 1 ", name: "n", key: null, vars: [] };
+const entry = { instance: "I", life: 1, revision: 1, wait: "W 1 ", name: "n", key: null, vars: [] };
 
 test("the part, the key and the command begin as written, and another step is noticed", async () => {
   const part = (...commands: readonly Event[]) => history("runIntakePart", { limits, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 },

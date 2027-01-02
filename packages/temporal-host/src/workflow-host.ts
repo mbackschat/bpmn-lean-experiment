@@ -121,7 +121,7 @@ import {
 } from "./host-machine.js";
 import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
-import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, inPieces, storedSignal, type AskAnswer, type EntriesMessage, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
+import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, inPieces, storedSignal, type AskAnswer, type EntriesMessage, type PutId, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
 import { toldAtLast, wordMs } from "./intake-workflows.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -393,7 +393,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * and its `revision` is the chain's own when it was sent, which only commits move.
    */
   type Stored = { readonly text: string; readonly entry: WaitEntryView; readonly revision: number };
-  const stored = new Map<string, Stored>(carried === null ? [] : carried.registeredAddresses as unknown as (readonly [string, Stored])[]);
+  // SDK 1.27.0 calls `startTime` the chain's, but gives the Run's (sdk-core `protos/mod.rs`, `start_time` of `InitializeWorkflow`), so the chain carries its own.
+  const lived = (carried?.registeredAddresses ?? null) as unknown as { readonly life: number; readonly stored: (readonly [string, Stored])[] } | null;
+  const life = lived?.life ?? Date.now();
+  const stored = new Map<string, Stored>(lived?.stored ?? []);
   /** What a population start is answered: what the chain holds, or why this Run's committed nothing. */
   let startOutcome: ReachOutcome | null = held.startOutcome;
   const ended = (): boolean => instance === null || hasEnded(instance.view);
@@ -490,7 +493,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (over()) return { kind: "ended" };
     const scan = populationPort.messageReceivers(program, instance.state, publication);
     if (scan.kind === "refused") return { kind: "refused", code: "criteria-refused" };
-    return { kind: "waits", revision: log.cursor.revision, waits: [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []),
+    return { kind: "waits", life, revision: log.cursor.revision, waits: [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []),
       accepts: scan.receivers.map(([target, channel]) => [populationPort.waitOf(target), target, channel] as const) };
   };
   setHandler(askQuery, asked);
@@ -691,7 +694,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // revision or a later one stands. The main loop's own registration then decides.
   setHandler(registrationRefusedSignal, () => undefined);
   /** PROBE: the entries whose part said that it holds them, by the number each was sent under. */
-  const acknowledged = new Set<number>();
+  const acknowledged = new Set<PutId>();
   setHandler(storedSignal, (ids) => { for (const id of ids) acknowledged.add(id); });
   // PROBE: a Message of a command Workflow (rules 1, 15 and 16); the ledger answers a repeated one, refusals too.
   setHandler(deliverSignal, async ({ command, deliveryId, delivery }) => {
@@ -858,7 +861,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const { revision } = log.cursor;
       const due = [...entriesDue()].filter(([id, { text }]) => stored.get(id)?.text !== text);
       // Only a commit makes an entry due and moves the revision, so no late word for another entry, of an earlier Run either, bears this number.
-      const puts = due.map(([, { entry }], at) => ({ id: revision * 100_000 + at, entry: { ...entry, instance: chain, revision } }));
+      const puts = due.map(([, { entry }], at) => ({ id: `${life.toString(36)} ${String(revision)} ${String(at)}`, entry: { ...entry, instance: chain, life, revision } }));
       do await sendEntries(scope.population, puts, []);
       while (!await condition(() => puts.every(({ id }) => acknowledged.has(id)), wordMs));
       for (const { id } of puts) acknowledged.delete(id);
@@ -884,7 +887,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (scope === null) return;
     while (removalOwed()) {
       const gone = [...stored].filter(([id]) => !entriesDue().has(id));
-      await sendEntries(scope.population, [], gone.map(([, { entry: { wait, name, key } }]) => ({ wait, name, key, instance: chain, revision: log.cursor.revision })));
+      await sendEntries(scope.population, [], gone.map(([, { entry: { wait, name, key } }]) => ({ wait, name, key, instance: chain, life, revision: log.cursor.revision })));
       for (const [id] of gone) stored.delete(id);
     }
   };
@@ -1075,7 +1078,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
     if (populationOwed() || removalOwed()) throw new TypeError("a Run cannot continue as new before the parts hold its waits");
     const state = port.encodeState(current.state);
-    const registeredAddresses = [...stored] as unknown as JsonValue;
+    const registeredAddresses = { life, stored: [...stored] } as unknown as JsonValue;
     const carried = carriedHolds(holds, line, current.view);
     return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor, holds: carried,
       ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, carried, halt, inputs) };

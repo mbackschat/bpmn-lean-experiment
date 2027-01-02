@@ -3,8 +3,8 @@ import { Context } from "@temporalio/activity";
 import { QueryRejectedError, WorkflowClient, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
 import {
-  askQuery, asksQuery, bitOf, entriesSignal, entryKey, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, sidesOf, wantSignal, wayQuery,
-  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type PartLimits, type Removal,
+  askQuery, asksQuery, bitOf, entriesSignal, entryKey, isLater, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, sidesOf, wantSignal, wayQuery,
+  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
 import type { runIntakeKey, runIntakePart } from "./intake-workflows.js";
 import type { Wire } from "./port.js";
@@ -50,7 +50,11 @@ async function each<T, R>(items: readonly T[], places: number, work: (item: T) =
 const quietMs = 5_000;
 /** An Activity has a minute; a search that hears answers all the time ends before it. */
 const searchMs = 50_000;
-class Later extends Error {}
+class Later extends Error {
+  /** The instance that did not answer. */
+  readonly silent: string | undefined;
+  constructor(silent?: string) { super("later"); this.silent = silent; }
+}
 const spreadOver = (ms: number): number => ms * (1 + Math.random());
 const isRefused = (error: unknown): boolean => [error, (error as Error | undefined)?.cause].some((each) => (each as { readonly code?: unknown } | undefined)?.code === 8);
 /** The answer to `waiting`, or `Later` once `untilMs` has passed. */
@@ -164,12 +168,51 @@ type Asks = Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>;
 /** The questions to one instance, kept only while one is under way. */
 const asksTo = new Map<string, Asks>();
 /** An instance that answered nothing for `quietMs`, and when one question may try it again. It never counts as "no". */
-interface Silence { readonly pauseMs: number; readonly againMs: number }
+interface Silence { readonly pauseMs: number; readonly againMs: number; readonly sinceMs: number }
 const silences = new Map<string, Silence>();
 const silenceAfter = (earlier: Silence | undefined): Silence => {
   const pauseMs = earlier === undefined ? 1_000 : Math.min(30_000, 2 * earlier.pauseMs);
-  return { pauseMs, againMs: Date.now() + pauseMs };
+  return { pauseMs, againMs: Date.now() + pauseMs, sinceMs: earlier?.sinceMs ?? Date.now() };
 };
+
+/** So many commands of one instance come back by the instance's own pauses. */
+const nearOnes = 10;
+/** Who comes back behind them does so one after the other, this far apart, for all silent instances of this process together. */
+const apartMs = 200;
+/** All but the one that asks stay away as long as the instance has been silent, within these bounds: few of them cost little, and who was silent briefly is soon asked. */
+const awayMs = { least: 1_000, most: 60_000 } as const;
+/**
+ * When the commands that met a silent instance come back (rule 32). The first of its near ones asks it after its own pause, and the others come when such a
+ * question is over, each at a time of its own. All others share the free fifths of a second of the whole process, since what the rule protects is this Worker's processor.
+ */
+export class Returns {
+  readonly #near = new Map<string, Map<string, number>>();
+  /** The fifths of a second that somebody has. */
+  readonly #taken = new Set<number>();
+  /** The time, or `untilMs` where no place is free before. The instance has been silent since `sinceMs` and may be asked again at `againMs`. */
+  place(to: string, id: string, { againMs, sinceMs }: Pick<Silence, "againMs" | "sinceMs">, untilMs: number): number {
+    const now = Date.now();
+    const near = this.#near.get(to) ?? new Map<string, number>();
+    this.#near.set(to, near);
+    // One that did not come back here in its time has ended or is at another Worker.
+    for (const [each, atMs] of near) if (atMs < now - 2 * quietMs) near.delete(each);
+    const away = Math.min(awayMs.most, Math.max(awayMs.least, now - sinceMs));
+    if (near.has(id) || near.size < nearOnes) {
+      const at = near.has(id) ? [...near.keys()].indexOf(id) : near.size;
+      const atMs = Math.min(untilMs, at === 0 ? Math.max(againMs, now + 1_000) : Math.max(Math.max(againMs, now) + quietMs + 500, now + away * (0.5 + at / (2 * nearOnes))));
+      near.set(id, atMs);
+      return atMs;
+    }
+    for (const taken of this.#taken) if (taken * apartMs < now) this.#taken.delete(taken);
+    let free = Math.ceil((now + away) / apartMs);
+    while (this.#taken.has(free)) free += 1;
+    if (free * apartMs >= untilMs) return untilMs;
+    this.#taken.add(free);
+    return free * apartMs;
+  }
+  answered(to: string): void { this.#near.delete(to); }
+}
+const returns = new Returns();
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
 async function asked<T>(client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>): Promise<T | null> {
@@ -232,22 +275,24 @@ class Search {
     const line = asksTo.get(instance) ?? new Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>(async (asks, counts) => {
       const silence = silences.get(instance);
       // Those that waited behind the question that found it silent.
-      if (silence !== undefined && Date.now() < silence.againMs) throw new Later();
+      if (silence !== undefined && Date.now() < silence.againMs) throw new Later(instance);
       const untilMs = Date.now() + quietMs;
       try {
         const answer = await asked(this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks));
         silences.delete(instance);
+        returns.answered(instance);
         return answer;
       } catch (error) {
         // What was refused meanwhile the server's own counter tells.
-        if (error instanceof Later) silences.set(instance, silenceAfter(silence));
-        throw error;
+        if (!(error instanceof Later)) throw error;
+        silences.set(instance, silenceAfter(silence));
+        throw new Later(instance);
       }
     }, (answer, at) => answer === null ? null : answer[at] ?? { kind: "again" });
     const silence = silences.get(instance);
     if (silence !== undefined && (Date.now() < silence.againMs || line.isAsking)) {
       this.add({ metSilent: 1 });
-      throw new Later();
+      throw new Later(instance);
     }
     asksTo.set(instance, line);
     try {
@@ -294,17 +339,17 @@ class Search {
     if (count === looksTold) await this.#client.workflow.getHandle(id).signal(looksSignal, looksTold).catch(() => undefined);
   }
 
-  /** Rule 21: has each of `stale` removed where it stands, as of the revision at which its instance did not know it any more. Nobody waits for it. */
-  async remove(root: string, stale: ReadonlyMap<string, readonly [HeldEntry, number]>): Promise<void> {
+  /** Rule 21: has each of `stale` removed where it stands, as of the moment at which its instance did not know it any more. Nobody waits for it. */
+  async remove(root: string, stale: ReadonlyMap<string, readonly [HeldEntry, Moment]>): Promise<void> {
     const removals = new Map<string, Removal[]>();
-    for (const [named, [{ vars: _, ...entry }, revision]] of stale) {
-      const told = `${root} ${named} ${String(revision)}`;
+    for (const [named, [{ vars: _, ...entry }, { life, revision }]] of stale) {
+      const told = `${root} ${named} ${String(life)} ${String(revision)}`;
       if (Date.now() - (removedAt.get(told) ?? -Infinity) < wayMs) continue;
       if (removedAt.size > 10_000) removedAt.clear();
       removedAt.set(told, Date.now());
       let id = root;
       for (let children = signposts.get(id); children !== undefined; children = signposts.get(id)) id = children.ids[bitOf(entry, children.bit)];
-      removals.set(id, [...removals.get(id) ?? [], { ...entry, revision }]);
+      removals.set(id, [...removals.get(id) ?? [], { ...entry, life, revision }]);
     }
     await Promise.all([...removals].map(([id, its]) => this.#client.workflow.getHandle(id).signal(entriesSignal, { from: "", puts: [], removals: its }).catch(() => undefined)));
   }
@@ -332,19 +377,26 @@ async function found(search: Search, population: string, command: Wire, look: Lo
   const publication = populationPort.publication(command);
   const root = partId(population, look.name);
   const asked = new Map<string, AskAnswer>();
-  /** Entries whose wait is gone, each with the revision from which on it is. */
-  const stale = new Map<string, readonly [HeldEntry, number]>();
+  /** Entries whose wait is gone, each with the moment from which on it is. */
+  const stale = new Map<string, readonly [HeldEntry, Moment]>();
+  /** What an ended instance had told as it was asked: a later entry is of another one under its name. */
+  const endedAt = new Map<string, HeldEntry>();
   /** Whether the answer under way knows this entry in its present form, or that its wait is gone. */
   const isKnown = (entry: HeldEntry): boolean => {
     const answer = asked.get(entry.instance);
     if (answer === undefined) return false;
-    if (answer.kind === "ended") stale.set(entryKey(entry), [entry, entry.revision + 1]);
+    if (answer.kind === "ended") {
+      const last = endedAt.get(entry.instance);
+      if (last !== undefined && entry.life > last.life) return false;
+      stale.set(entryKey(entry), [entry, { life: entry.life, revision: entry.revision + 1 }]);
+    }
     if (answer.kind !== "waits") return true;
     const own = answer.waits.find(([named]) => named === entry.wait);
-    if (own !== undefined) return own[1] >= entry.revision;
+    if (own !== undefined && entry.life === answer.life) return own[1] >= entry.revision;
     // A wait that opened again would have a later entry.
-    if (answer.revision < entry.revision) return false;
-    stale.set(entryKey(entry), [entry, answer.revision]);
+    if (isLater(entry, answer)) return false;
+    // Of an earlier life, though the instance of today has a wait of the same name: its own entry replaces this one.
+    if (own === undefined || entry.life < answer.life) stale.set(entryKey(entry), [entry, own === undefined ? { life: answer.life, revision: answer.revision } : { life: entry.life, revision: entry.revision + 1 }]);
     return true;
   };
   // Rule 8.
@@ -356,7 +408,10 @@ async function found(search: Search, population: string, command: Wire, look: Lo
     const ask = [...new Set(entries.filter((entry) => !isKnown(entry)).map(({ instance }) => instance))];
     if (ask.length === 0) break;
     const answers = await each(ask, 16, async (instance) => [instance, await search.question(instance, look.name, publication)] as const);
-    for (const [instance, answer] of answers) asked.set(instance, answer);
+    for (const [instance, answer] of answers) {
+      asked.set(instance, answer);
+      if (answer.kind === "ended") endedAt.set(instance, entries.filter((entry) => entry.instance === instance).reduce((last, entry) => isLater(entry, last) ? entry : last));
+    }
     const refused = answers.flatMap(([, answer]) => answer.kind === "refused" ? [answer.code] : [])[0];
     if (refused !== undefined) return { kind: "refused", code: refused, effort: search.effort };
     // A wait that accepts and that the look did not show came after it, or its entry changed since: then look again.
@@ -379,8 +434,8 @@ async function found(search: Search, population: string, command: Wire, look: Lo
   return { kind: "one", instance, delivery: populationPort.messageDelivery(command, target, channel), effort: search.effort };
 }
 
-/** `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
-export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1", ofParts: PartLimits = limits): IntakeActivities {
+/** `spreads` has those who met a silent instance come back by rule 32. `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
+export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1", ofParts: PartLimits = limits, spreads = process.env["INTAKE_SPREAD"] === "1"): IntakeActivities {
   const client = (): Client => Context.current().client;
   return {
     openPart: async (id, bit, message) => {
@@ -402,14 +457,16 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
         args: [{ waiting: [] }] satisfies Parameters<typeof runIntakeKey>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
       });
     },
-    findReceivers: async ({ population, command, look, search: queue }) => {
+    findReceivers: async ({ population, command, look, search: queue, who }) => {
       const search = new Search(queue === undefined ? client() : quick ?? client(), queue !== undefined, sharesAsks);
       try {
         return await found(search, population, command, look);
       } catch (error) {
         if (!(error instanceof Later)) throw error;
         search.add({ givenUp: 1 });
-        return { kind: "later", effort: search.effort };
+        const { silent } = error;
+        if (!spreads || silent === undefined || who === undefined) return { kind: "later", effort: search.effort, ...silent === undefined ? {} : { silent } };
+        return { kind: "later", effort: search.effort, silent, inMs: Math.max(0, returns.place(silent, who.id, silences.get(silent) ?? { againMs: 0, sinceMs: Date.now() }, who.untilMs) - Date.now()) };
       }
     },
     endedOf: async (workflowIds) => (await each(workflowIds, 16, async (workflowId) => {

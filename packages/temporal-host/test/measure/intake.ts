@@ -164,7 +164,7 @@ async function counting(): Promise<void> {
 const partArgs: PartArgs = { limits: { most: 1_000_000, rest: 1_000_000, perSecond: 1_000_000 }, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 };
 const openPart = (world: World, id: string, message: EntriesMessage) => world.client.workflow.signalWithStart("runIntakePart", { workflowId: id, taskQueue: intakeQueue(world.name),
   signal: entriesSignal, signalArgs: [message], args: [partArgs], workflowIdReusePolicy: "REJECT_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING" });
-const entry = (instance: string, revision: number, name = called) => ({ instance, revision, wait: "Waits 1 ", name, key: `key-${instance}`, vars: [] });
+const entry = (instance: string, revision: number, name = called) => ({ instance, life: 1, revision, wait: "Waits 1 ", name, key: `key-${instance}`, vars: [] });
 
 /** Rule 17: one request signals an open part, opens a new one and refuses the name of a closed one. */
 async function closedName(world: World): Promise<void> {

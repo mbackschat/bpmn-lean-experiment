@@ -4,9 +4,9 @@ import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandl
 import { transportRetry } from "./activity-retry.js";
 import { canonicalBytes } from "./capacity.js";
 import {
-  answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, inPieces, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, partBytes, standingQuery,
+  answerSignal, bitOf, childAfter, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, inPieces, isLater, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, partBytes, standingQuery,
   storedSignal, turnSignal, wantSignal, wayQuery, wordsHandedOn, keyWorkflowId,
-  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs,
+  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs, type PutId,
 } from "./intake.js";
 
 const together = (one: Effort, other: Effort): Effort =>
@@ -100,7 +100,7 @@ function lines<Item>(send: (to: string, items: readonly Item[]) => Promise<Left<
     add: (to, items) => {
       // An instance that heard nothing for a minute sends the same numbers again; one that is owed already is not owed twice.
       const held = waiting.get(to) ?? [];
-      const fresh = items.filter((item) => typeof item !== "number" || !held.includes(item));
+      const fresh = items.filter((item) => typeof item === "object" || !held.includes(item));
       if (held.length + fresh.length > 0) waiting.set(to, [...held, ...fresh]);
       go();
     },
@@ -150,8 +150,8 @@ class Entries {
   delete(key: string): void { const held = this.#held.get(key); if (held !== undefined) { this.#held.delete(key); this.bytes -= canonicalBytes(held) + 1; } }
   /** Only what is later replaces or removes an entry (rule 18). */
   take({ puts, removals }: EntriesMessage): void {
-    for (const { entry } of puts) if ((this.get(entryKey(entry))?.revision ?? -1) < entry.revision) this.set(entry);
-    for (const removal of removals) if ((this.get(entryKey(removal))?.revision ?? Infinity) < removal.revision) this.delete(entryKey(removal));
+    for (const { entry } of puts) { const held = this.get(entryKey(entry)); if (held === undefined || isLater(entry, held)) this.set(entry); }
+    for (const removal of removals) { const held = this.get(entryKey(removal)); if (held !== undefined && isLater(removal, held)) this.delete(entryKey(removal)); }
   }
 }
 
@@ -161,7 +161,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   const entries = new Entries(args.entries);
   let { children, nextId, cleared } = args;
   /** A division: what the children have not confirmed, each number with the entry it is for, and which of them are open. */
-  interface Dividing { children: NonNullable<PartArgs["children"]>; readonly owed: Map<number, string>; readonly opened: Set<string>; readonly closed: Set<string> }
+  interface Dividing { children: NonNullable<PartArgs["children"]>; readonly owed: Map<PutId, string>; readonly opened: Set<string>; readonly closed: Set<string> }
   let dividing = ((was): Dividing | null => was === undefined ? null : { children: was.children, owed: new Map(was.owed), opened: new Set(was.opened), closed: new Set() })(args.dividing);
 
   /** The rate of entries and of looks with a key, over a minute (rule 19), and of whom the last entries were: a busy part may hold few. */
@@ -188,7 +188,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   /** Rule 3: a Run that must end says nothing more, whatever is under way. One that holds too much for the next one divides before. */
   const holds = (): boolean => limits.carries === true && mustEnd && entries.bytes <= partBytes.held;
   let braked: Promise<unknown> = Promise.resolve();
-  const acks = lines<number>(async (to, ids) => {
+  const acks = lines<PutId>(async (to, ids) => {
     if (limits.brakeMs !== undefined && limits.brakeMs > 0) await (braked = braked.then(() => sleep(limits.brakeMs ?? 0)));
     return await told(to, storedSignal, ids) === Told.Later ? { rest: ids, pauses: true } : { rest: [], pauses: false };
   }, holds);
@@ -285,7 +285,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
       const instances = [...new Set(asked.map(({ instance }) => instance))];
       for (let at = 0; at < instances.length; at += 200) {
         const ended = new Set(await activities.endedOf(instances.slice(at, at + 200)));
-        for (const entry of asked) if (ended.has(entry.instance) && entries.get(entryKey(entry))?.revision === entry.revision) entries.delete(entryKey(entry));
+        for (const entry of asked) if (ended.has(entry.instance) && entries.get(entryKey(entry)) === entry) entries.delete(entryKey(entry));
       }
       cleared += 1;
       if (entries.size > limits.rest || entries.bytes > partBytes.rest || isBusy) {
@@ -370,10 +370,10 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
   setHandler(turnSignal, () => { hasTurn = true; });
   setHandler(answerSignal, (told) => { answer ??= told; });
   let [turnMs, findMs, deliverMs] = [0, 0, 0];
-  const end = async (kind: string, code: string | null, effort: Effort): Promise<CommandOutcome> => {
+  const end = async (kind: string, code: string | null, effort: Effort, silent?: string): Promise<CommandOutcome> => {
     if (turn !== null) await toldAtLast(null, keyWorkflowId(population, turn), doneSignal, workflowId);
     await condition(allHandlersFinished);
-    return { kind, code, effort, turnMs, findMs, deliverMs };
+    return { kind, code, ...silent === undefined ? {} : { silent }, effort, turnMs, findMs, deliverMs };
   };
 
   while (!hasTurn) {
@@ -383,11 +383,14 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
   }
   turnMs = Date.now() - beganMs;
   const search = args.search === undefined ? activities : proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry, taskQueue: args.search });
-  let found: Found = await search.findReceivers(args);
+  const asks: CommandArgs = { ...args, who: { id: workflowId, untilMs: beganMs + commandMs } };
+  let found: Found = await search.findReceivers(asks);
   for (let pauseMs = 1_000; found.kind === "later"; pauseMs = Math.min(30_000, pauseMs * 2)) {
-    if (Date.now() - beganMs >= commandMs) return end("refused", "no-answer", found.effort);
-    await sleep(pauseMs * (0.5 + Math.random() / 2));
-    const again = await search.findReceivers(args);
+    // Whoever gave up at the ten minutes has looked once more by then, so that no answer that is there is missed.
+    const leftMs = beganMs + commandMs - Date.now();
+    if (leftMs <= 0) return end("refused", "no-answer", found.effort, found.silent);
+    await sleep(Math.min(leftMs, found.inMs ?? pauseMs * (0.5 + Math.random() / 2)));
+    const again = await search.findReceivers(asks);
     found = { ...again, effort: together(found.effort, again.effort) };
   }
   findMs = Date.now() - beganMs - turnMs;

@@ -99,7 +99,7 @@ class Entries {
   }
 
   #entry(at: number): HeldEntry {
-    return { instance: `order-${String(at).padStart(6, "0")}`, revision: 1, wait: "Paid 1 ", name: this.#name, key: `key-${String(at)}`, vars: [["customer", at], ["orderId", at + 1], ["positions", at + 2]] };
+    return { instance: `order-${String(at).padStart(6, "0")}`, life: 1, revision: 1, wait: "Paid 1 ", name: this.#name, key: `key-${String(at)}`, vars: [["customer", at], ["orderId", at + 1], ["positions", at + 2]] };
   }
   async #signal(at: number, isPut: boolean): Promise<void> {
     const { vars: _vars, ...gone } = this.#entry(at);

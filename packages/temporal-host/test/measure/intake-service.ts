@@ -374,7 +374,7 @@ export async function silentOne(world: World, isOver: () => boolean): Promise<vo
   void (async () => {
     while (!isOver()) await world.client.withDeadline(Date.now() + 65_000, () => world.client.workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue, kind: 1 }, identity: "a Worker that hangs" })).catch(() => sleep(1_000));
   })();
-  await world.client.workflow.getHandle(partId(world.name, paid)).signal(entriesSignal, { from: id, removals: [], puts: [{ id: 1, entry: { instance: id, revision: 1, wait: "Waits 1 ", name: paid, key: "key-silent", vars: null } }] });
+  await world.client.workflow.getHandle(partId(world.name, paid)).signal(entriesSignal, { from: id, removals: [], puts: [{ id: 1, entry: { instance: id, life: 1, revision: 1, wait: "Waits 1 ", name: paid, key: "key-silent", vars: null } }] });
 }
 
 /** Section 6. */

@@ -13,21 +13,24 @@ export const partsOfPopulation = 1_024;
 
 const hash32 = (text: string): number => shardOf(text, 2 ** 32);
 
+/** When something was true of an instance: `life` is when its first Run began, so that one begun again under an old name has a later one. */
+export interface Moment { readonly life: number; readonly revision: number }
+export const isLater = (one: Moment, other: Moment): boolean => one.life > other.life || (one.life === other.life && one.revision > other.revision);
+
 /** One open wait as its instance tells it. */
 export type WaitEntry = WaitEntryView;
 
 /** An entry as a part holds it. `revision` is the number of the instance's commit that last changed it. */
-export interface HeldEntry extends WaitEntry {
-  readonly instance: string;
-  readonly revision: number;
-}
+export interface HeldEntry extends WaitEntry, Moment { readonly instance: string }
+/** A number of a part's own, or an instance's, which names its life too, so that no word for an earlier one counts for it. */
+export type PutId = number | string;
 /** It carries the entry's key, by which a signpost knows the child that holds the entry. */
 export type Removal = Omit<HeldEntry, "vars">;
 
 /** `from` hears the `id` of each put once the part that holds it has stored it (rule 20); a signpost passes both on unchanged. */
 export interface EntriesMessage {
   readonly from: string;
-  readonly puts: readonly { readonly id: number; readonly entry: HeldEntry }[];
+  readonly puts: readonly { readonly id: PutId; readonly entry: HeldEntry }[];
   readonly removals: readonly Removal[];
 }
 
@@ -47,7 +50,7 @@ export interface PartLimits {
 /** What a Run still has to send as it ends, in the order of each line. */
 export interface Owed {
   /** Words that an entry is stored, those included that were under way: each says the same however often it comes. */
-  readonly words: readonly (readonly [to: string, ids: readonly number[]])[];
+  readonly words: readonly (readonly [to: string, ids: readonly PutId[]])[];
   /** What a signpost or a dividing part does not know to be passed on, that under way included: an entry that comes again behind its removal costs one question (rule 21). */
   readonly passes: readonly (readonly [to: string, messages: readonly EntriesMessage[]])[];
 }
@@ -68,7 +71,7 @@ export interface PartArgs {
   readonly counted?: { readonly since: number; readonly count: number };
   readonly owed?: Owed;
   /** A division under way as the Run before ended: the next one goes on with it. */
-  readonly dividing?: { readonly children: Children; readonly opened: readonly string[]; readonly owed: readonly (readonly [id: number, entry: string])[] };
+  readonly dividing?: { readonly children: Children; readonly opened: readonly string[]; readonly owed: readonly (readonly [id: PutId, entry: string])[] };
 }
 
 /** Rules 3, 19 and 30, in bytes: Temporal ends a Workflow that sends a Signal or begins a Run with more than 2 MiB. */
@@ -139,8 +142,8 @@ export type AskAnswer =
   | { readonly kind: "again" }
   | { readonly kind: "ended" }
   | { readonly kind: "refused"; readonly code: string }
-  /** `revision` is that of the instance as it answered: an entry of this or an earlier one that `waits` does not name is gone for good (rule 8). */
-  | { readonly kind: "waits"; readonly revision: number; readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly accepts: readonly (readonly [wait: string, target: Wire, channel: Wire])[] };
+  /** The moment is that of the answer: an entry of this or an earlier one that `waits` does not name is gone for good (rule 8). */
+  | { readonly kind: "waits" } & Moment & { readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly accepts: readonly (readonly [wait: string, target: Wire, channel: Wire])[] };
 
 export interface CommandArgs {
   readonly population: string;
@@ -151,6 +154,8 @@ export interface CommandArgs {
   readonly turn: string | null;
   /** The Task Queue of the searches where they follow the rules for a busy part, absent where they go as in the first trial. */
   readonly search?: string;
+  /** Who asks, and until when somebody could still answer (rules 11 and 32); the command's Workflow sets both. */
+  readonly who?: { readonly id: string; readonly untilMs: number };
 }
 
 /** What the command did to find its receivers, for the measurement. */
@@ -160,18 +165,20 @@ export interface Effort { readonly looks: number; readonly parts: number; readon
   /** The commands that went in one question to an instance, and how often one met an instance that counts as silent and did not ask. */
   readonly beside: number; readonly metSilent: number }
 export const noEffort: Effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0, refused: 0, givenUp: 0, together: 0, beside: 0, metSilent: 0 };
-export interface CommandOutcome { readonly kind: string; readonly code: string | null; readonly effort: Effort; readonly turnMs: number; readonly findMs: number; readonly deliverMs: number }
+export interface CommandOutcome { readonly kind: string; readonly code: string | null; /** The instance that did not answer. */ readonly silent?: string; readonly effort: Effort; readonly turnMs: number; readonly findMs: number; readonly deliverMs: number }
 
 export type Found =
   | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
-  | { readonly kind: "none" | "several" | "later"; readonly effort: Effort }
+  | { readonly kind: "none" | "several"; readonly effort: Effort }
+  /** `silent` did not answer, and `inMs` is the command's turn to come back (rule 32); without them it chooses its own pause. */
+  | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string; readonly inMs?: number }
   | { readonly kind: "refused"; readonly code: string; readonly effort: Effort };
 
 export interface KeyArgs { readonly waiting: readonly string[] }
 
 export const entriesSignal = defineSignal<[EntriesMessage]>("intakeEntries");
 export const looksSignal = defineSignal<[count: number]>("intakeLooks");
-export const storedSignal = defineSignal<[ids: readonly number[]]>("intakeStored");
+export const storedSignal = defineSignal<[ids: readonly PutId[]]>("intakeStored");
 export const wantSignal = defineSignal<[command: string]>("intakeWant");
 export const turnSignal = defineSignal<[]>("intakeTurn");
 export const doneSignal = defineSignal<[command: string]>("intakeDone");

@@ -610,7 +610,7 @@ function waiting(instances: Readonly<Record<string, { silentUntilMs: number }>>)
   });
   const activities = createIntakeActivities(client, true, undefined, true);
   const temporal = new TemporalStandIn({ workflows: { runIntakeCommand: workflows.runIntakeCommand as never }, now: beganMs, scheduler: inOrder,
-    activities: { ...activities, findReceivers: async (args: CommandArgs) => { searches.push({ atMs: Date.now() - beganMs, command: String((args.command as unknown as { readonly commandId: string }).commandId) }); return activities.findReceivers(args); } } as never });
+    activities: { ...activities, findReceivers: async (args: CommandArgs) => { searches.push({ atMs: Date.now() - beganMs, command: args.who?.id ?? "" }); return activities.findReceivers(args); } } as never });
   const told = new Map<string, { readonly fromMs: number; toMs: number | null; outcome: CommandOutcome | null }>();
   return {
     searches, questions, told, temporal,
@@ -628,7 +628,7 @@ function waiting(instances: Readonly<Record<string, { silentUntilMs: number }>>)
     /** Lets everything happen up to `ms`. */
     until: async (ms: number): Promise<void> => {
       void temporal.as("a clock", async () => { await new Promise((resolve) => { setTimeout(resolve, Math.max(1, ms - (temporal.now - beganMs))); }); });
-      await temporal.settle(() => temporal.now - beganMs >= ms, { patient: true, limit: 400_000 });
+      await temporal.settle(() => temporal.now - beganMs >= ms, { patient: true, limit: 4_000_000 });
     },
   };
 }
@@ -649,7 +649,8 @@ test("rule 32: 150 Messages a minute at one silent instance come back five a sec
   for (let at = 0; at < 2_250; at += 1) { await all.until(at * 400); all.send(`asks-${String(at)}`, "silent"); if (at % 25 === 0) all.send(`healthy-${String(at)}`, "healthy"); }
   await all.until(21 * 60_000);
   const of = (prefix: string) => [...all.told].filter(([id]) => id.startsWith(prefix)).map(([, told]) => told);
-  const healthy = of("healthy-").map(({ fromMs, toMs }) => (toMs ?? Infinity) - fromMs);
+  // The stand-in's client looks once a second for an outcome, so the command's own word counts.
+  const healthy = of("healthy-").map(({ outcome }) => outcome?.findMs ?? Infinity);
   assert.ok(Math.max(...healthy) < 1_000, `a Message to the healthy one took ${String(Math.max(...healthy))} ms`);
   const back = again(all.searches).filter(({ command }) => command.startsWith("asks-"));
   const asks = of("asks-");
@@ -660,26 +661,40 @@ test("rule 32: 150 Messages a minute at one silent instance come back five a sec
   const answered = asks.filter(({ outcome }) => outcome?.kind === "noMatch");
   const lastMs = Math.max(...answered.map(({ toMs }) => toMs ?? Infinity)) - silentUntilMs;
   console.log("rule 32, one silent:", JSON.stringify({ rate, open, refused: refused.length, answered: answered.length, decidedWithinS: lastMs / 1_000, questions: all.questions.filter(({ to }) => to === "silent").length }));
-  assert.ok(rate <= 5 + 1 + 2.6, `${String(rate)} came back in a second`);
+  assert.ok(rate > 4 && rate <= 5 + 1 + 2.6, `${String(rate)} came back in a second`);
   assert.ok(open <= 1_510, `${String(open)} open`);
   assert.equal(refused.length + answered.length, 2_250);
   for (const { outcome, fromMs, toMs } of refused) { assert.deepEqual([outcome?.code, outcome?.silent], ["no-answer", "silent"]); assert.ok((toMs ?? Infinity) - fromMs < 610_000); }
   assert.ok(lastMs <= 335_000, `the last one was decided ${String(lastMs / 1_000)} s after the instance answered again`);
 });
 
+test("rule 32: 150 commands at an instance that has long been silent cost little: each comes back once a minute, not as often as there is room", async () => {
+  const all = waiting({ silent: { silentUntilMs: 9 * 60_000 } });
+  for (let at = 0; at < 150; at += 1) all.send(`few-${String(at)}`, "silent");
+  await all.until(11 * 60_000);
+  const back = again(all.searches).filter(({ atMs, command }) => command.startsWith("few-") && atMs >= 3 * 60_000 && atMs < 8 * 60_000).length / 300;
+  const lastMs = Math.max(...[...all.told.values()].map(({ toMs }) => toMs ?? Infinity));
+  console.log("rule 32, 150 commands:", JSON.stringify({ backASecond: back, decidedWithinS: lastMs / 1_000 - 540 }));
+  // 140 once a minute, and the ten near ones by the instance's own pauses of half a minute.
+  assert.ok(back <= 140 / 60 + 10 / 30 + 0.3, `${String(back)} came back a second`);
+  assert.ok(lastMs <= 9 * 60_000 + 70_000, `the last was decided ${String(lastMs / 1_000 - 540)} s after the answer`);
+});
+
 test("rule 32: ten silent instances with 150 Messages each share the five a second, and one that is silent only briefly does not stand behind them", async () => {
   const names = Array.from({ length: 10 }, (_, at) => `silent${String(at)}`);
-  const all = waiting({ ...Object.fromEntries(names.map((name) => [name, { silentUntilMs: 400_000 }])), brief: { silentUntilMs: 127_000 }, healthy: { silentUntilMs: 0 } });
+  const all = waiting({ ...Object.fromEntries(names.map((name) => [name, { silentUntilMs: 240_000 }])), brief: { silentUntilMs: 127_000 }, healthy: { silentUntilMs: 0 } });
   for (const name of names) for (let at = 0; at < 150; at += 1) all.send(`${name}-${String(at)}`, name);
   await all.until(120_000);
   for (let at = 0; at < 8; at += 1) all.send(`brief-${String(at)}`, "brief");
   for (let at = 0; at < 40; at += 1) { await all.until(121_000 + at * 1_000); all.send(`healthy-${String(at)}`, "healthy"); }
-  await all.until(400_000 + 340_000);
+  await all.until(240_000 + 320_000);
   const took = (prefix: string): number => Math.max(...[...all.told].filter(([id]) => id.startsWith(prefix)).map(([, { fromMs, toMs }]) => (toMs ?? Infinity) - fromMs));
-  const rate = mostASecond(again(all.searches), 30_000, 400_000);
-  console.log("rule 32, ten silent:", JSON.stringify({ rate, briefS: took("brief-") / 1_000, healthyMs: took("healthy-"), lastS: (Math.max(...[...all.told].map(([, { toMs }]) => toMs ?? Infinity)) - 400_000) / 1_000 }));
-  assert.ok(rate <= 5 + 10 * 0.5, `${String(rate)} came back in a second, not ten times five`);
-  assert.ok(took("healthy-") < 1_000);
+  const healthy = Math.max(...[...all.told].filter(([id]) => id.startsWith("healthy-")).map(([, { outcome }]) => outcome?.findMs ?? Infinity));
+  const rate = mostASecond(again(all.searches).filter(({ command }) => command.startsWith("silent")), 30_000, 240_000);
+  console.log("rule 32, ten silent:", JSON.stringify({ rate, briefS: took("brief-") / 1_000, healthyMs: healthy, lastS: (Math.max(...[...all.told].map(([, { toMs }]) => toMs ?? Infinity)) - 240_000) / 1_000 }));
+  // After half a minute of silence nine near ones of each come back within 15 s, and one asks: 0.6 and 0.1 a second.
+  assert.ok(rate > 4 && rate <= 5 + 10 * 0.7, `${String(rate)} came back in a second, not ten times five`);
+  assert.ok(healthy < 1_000, `a Message to the healthy one took ${String(healthy)} ms`);
   assert.ok(took("brief-") <= 25_000, `${String(took("brief-"))} ms for an instance that was silent for seven seconds`);
   assert.ok([...all.told.values()].every(({ outcome }) => outcome?.kind === "noMatch"), "each is decided, none refused");
 });
