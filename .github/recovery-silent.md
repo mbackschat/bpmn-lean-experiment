@@ -11,6 +11,7 @@ The trial runs the loop, the lists, the leases and the settings of the product. 
 ## The parts
 
 - **together**, 100,000 open, two Workers: 300 fall silent at the same moment. Once with 600 always due, which shows how many are read, and once with 33 steps a second, which shows how long each waits.
+- **full**, 100,000 open: the same moment with 900 always due, two Workers. With the 300 silent ones that is more than the 1,000 that a page of the news has, and the silent ones come first in it. Then 5,000 due and an engine that answers nobody for 3 minutes, one Worker.
 - **row**, 100,000 open, one Worker: 300 are silent and nothing else is due for 3 seconds, so that the Worker takes one of them after the other and has no answer to go by. Only then come 15 steps a second. After that the engine answers nobody for a minute, and then again.
 - **slow**, 450,000 open, four Workers, 20 silent, 50 steps a second for 20 minutes: in the second 5 minutes the engine answers after 1 s.
 - **ordinary**, 450,000 open, four Workers, 20 silent, 67 steps a second for 12 minutes.
@@ -27,6 +28,8 @@ Where a part says RED IS WANTED HERE the cure is taken out by the product's own 
 | c2 | together, 600 always due, the 150 s from the moment on | the others are read at least 6/7 as often as with none silent |
 | c4 | together, 33 steps a second | of the others, 95 % wait at most 1 s longer than 95 % did with none silent, and the longest at most 2 s longer than the longest did |
 | r | row, 15 steps a second, from the first step on | the same as c4 |
+| f1 | full, 900 always due, the 150 s from the moment on | the others are read at least 6/7 as often as with none silent |
+| f2 | full, the engine answers nobody for 3 minutes, in each of them | one Worker asks for the list of the news at most 16 times |
 | c2, c4, r without the cure | the same with no more questions than places | the bar is missed |
 | n1 | row, the engine answers nobody for a minute | one Worker has at most 24 questions under way |
 | n2 | row, the 4 minutes after that | of the steps told in the last third 95 % are read within 10 s |
@@ -53,6 +56,14 @@ These are expectations and no bars.
 - o1: 39 s on the simulated clock with answers after 100 ms.
 - a1 may fall again. In the last slice of the first trial 99 of 100 took under 21.3 ms while `SELECT 1` took 3.0 ms, so the list itself and not the computer was the slower one, and half of its looks took 5.1 ms in place of 3.5 ms.
 - t1 speaks of one Worker. Whatever another Worker reads while a look is under way, this one cannot know. The reading with two Workers has no bar and shows what that costs: about one question in three by arithmetic while a look takes 300 ms, and one in fifty at the 4 ms of an ordinary one.
+
+## Added on 2 January 2027, after run 53242552960 and before the next one
+
+- **Why c2 fell.** 38.2 a second were read against 95.2, by a fault of the product that a fault of the trial brought to light. Two Workers each had a full page in which only silent instances were left, and a full page was used up before the next one was asked for. Simulated, it was 7 a second against 66. A page whose rest gets no answer is now given up for the next one.
+- **The fault of the trial.** With 600 always due it took away all 300 silent ones from the number of those due, also before they were told of and while they waited for their next turn. So 1,200 were due and not 900. It now counts the others alone. The bar of c2 stays as it was, and f1 has the full page on purpose. Run 53242552960 is what f1 reads without the cure: 38.2 against 95.2.
+- **f1 is expected to hold:** simulated, 68 a second beside 300 silent ones, against 66 without.
+- **f2 is expected to hold:** simulated, the list is asked for 14 times in the first minute and 11 or 12 times in each that follows.
+- Everything else is measured again, since the cure changes the claims of all parts.
 
 ## What the trial does not show
 
