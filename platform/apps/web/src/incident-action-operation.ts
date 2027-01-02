@@ -106,6 +106,23 @@ export function unknownIncidentOutcomeText(kind: IncidentAuditActionKind): strin
   return `The engine's answer was lost and is no longer held, so the action may have taken effect. Look at ${subject}.`;
 }
 
+/** What the platform does about an action that it recorded and whose outcome is open. Of one instance it sends only some Retries and Releases at once. */
+export function openIncidentActionText(kind: IncidentActionRequest["kind"]): string {
+  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start.";
+  switch (kind) {
+    case "retryIncident":
+    case "releaseHeldStep":
+      return `${sent} Other Retries and permissions for this Process instance may go first. Cancel Process on the page of the instance does not wait for it.`;
+    case "cancelIncidentProcess":
+    case "cancelInstance":
+      return sent;
+  }
+}
+
+export function openIncidentActionMessage(kind: IncidentActionRequest["kind"]): string {
+  return `${incidentActionLabel(kind)} outcome is indeterminate. ${openIncidentActionText(kind)} Submit the exact action again to ask how it stands.`;
+}
+
 export function unknownIncidentActionMessage(
   result: Readonly<{ actionId: string; interaction: IncidentActionRequest }>,
 ): string {

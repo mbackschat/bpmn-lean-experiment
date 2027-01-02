@@ -1,7 +1,7 @@
 import { HeldStepReason, HeldStepReceived, isSameHold, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { IncidentActionResult, PublicHeldStep, PublicHeldStepId, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
 
-import { unknownIncidentOutcomeText } from "./incident-action-operation.ts";
+import { openIncidentActionText, unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import type { IncidentActionOperation, IncidentActionRefusal } from "./incident-action-operation.ts";
 import { scriptEndText, tooMuchForScriptText } from "./script-end-texts.ts";
 
@@ -54,9 +54,9 @@ export async function* releaseNotices(
   yield releaseNotice(release, held, release.state === "indeterminate" ? null : await readList());
 }
 
-function uncertainRelease(step: string, reason: string | null): HeldStepReleaseNotice {
+function uncertainRelease(step: string, more: string | null): HeldStepReleaseNotice {
   return {
-    message: `It is not known yet whether one more attempt of step ${step} is allowed.${reason === null ? "" : ` ${reason}`} Submit it again: the same permission is never given twice.`,
+    message: `It is not known yet whether one more attempt of step ${step} is allowed.${more === null ? "" : ` ${more}`} Submit it again: the same permission is never given twice.`,
     tone: "status",
     resubmit: true,
   };
@@ -72,7 +72,7 @@ function releaseNotice(
   const told = (message: string, tone: HeldStepReleaseNotice["tone"]): HeldStepReleaseNotice => ({ message, tone, resubmit: false });
   switch (release.state) {
     case "indeterminate":
-      return uncertainRelease(step, null);
+      return uncertainRelease(step, openIncidentActionText("releaseHeldStep"));
     case "committed":
       return told(`One more attempt of step ${step} is allowed. If the engine cannot use that one either, the step is held again.`, "success");
     case "outcomeUnknown":

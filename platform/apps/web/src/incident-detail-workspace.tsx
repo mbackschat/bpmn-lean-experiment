@@ -17,6 +17,7 @@ import {
   IncidentActionView,
   endedIncidentActionNotices,
   incidentActionLabel,
+  openIncidentActionMessage,
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
@@ -130,7 +131,7 @@ export function IncidentDetailWorkspace({
         return;
       case "indeterminate":
         setActionNotice({
-          message: `${incidentActionLabel(result.interaction.kind)} outcome is indeterminate. Submit the exact action again.`,
+          message: openIncidentActionMessage(result.interaction.kind),
           retryable: true,
           checking: false,
           view: IncidentActionView.Indeterminate,

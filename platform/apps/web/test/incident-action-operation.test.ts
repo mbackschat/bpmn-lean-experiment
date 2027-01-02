@@ -17,6 +17,7 @@ import {
   auditedIncidentOutcomeLabel,
   endedIncidentActionNotices,
   incidentActionView,
+  openIncidentActionMessage,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
   rootProcessOverMessage,
@@ -319,3 +320,10 @@ function answering(...script: readonly Answer[]) {
   );
   return { operation, sent };
 }
+
+test("whoever waits for an undecided action learns that the platform sends it, what may go first, and that a cancellation does not wait for it", () => {
+  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start.";
+  const beside = "Other Retries and permissions for this Process instance may go first. Cancel Process on the page of the instance does not wait for it.";
+  assert.equal(openIncidentActionMessage("retryIncident"), `Retry outcome is indeterminate. ${sent} ${beside} Submit the exact action again to ask how it stands.`);
+  assert.equal(openIncidentActionMessage("cancelIncidentProcess"), `Cancel Process outcome is indeterminate. ${sent} Submit the exact action again to ask how it stands.`);
+});
