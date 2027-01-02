@@ -625,8 +625,6 @@ Migration 0067 stores beside each open task who may see it, who holds it, where 
 - **Until the recovery Workers have read an instance anew, its tasks are missing in the lists,** and each list says how many instances were not read yet. With very many open instances that takes long, so plan the update for a time at which nobody works. A task itself, its claim and its completion stay reachable by its address.
 - **Stop every server and recovery Worker of the version before, as always.** A server that goes on running would claim and free tasks without writing beside them who holds them, until the next reading of the instance. A recovery Worker that goes on running can store no open task any more.
 
-Migration 0068 adds one column, in which the recovery Workers keep up to when they asked Temporal what has ended. It changes no stored row and holds up nobody.
-
 ### A Retry beside a cancellation
 
 While [a cancellation of an instance has no final result](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#a-cancellation-comes-first), Product 2 takes no new Retry and no new permission for one more attempt of that instance any more. No migration belongs to it.

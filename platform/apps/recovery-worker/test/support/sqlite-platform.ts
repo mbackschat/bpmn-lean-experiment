@@ -115,8 +115,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
 
   // Of the columns beside the tasks the names and their conditions. SQLite adds none that must have a value.
   const pages = await readFile(new URL(files.find((name) => name.startsWith("0067_"))!, migrations), "utf8");
-  const ends = await readFile(new URL(files.find((name) => name.startsWith("0068_"))!, migrations), "utf8");
-  for (const text of [pages, ends]) database.exec(inSqlite(/^ALTER TABLE bpmn_platform\.instance_look ADD COLUMN .*;$/mu.exec(text)![0]));
+  for (const [column] of pages.matchAll(/^ALTER TABLE bpmn_platform\.instance_look ADD COLUMN .*;$/gmu)) database.exec(inSqlite(column));
   for (const [, column, generated, condition] of pages.matchAll(/^  ADD COLUMN ([a-z_]+) [^\n]*?(?:GENERATED ALWAYS AS \((.*)\) STORED|(CHECK \(.*\)))?[,;]$/gmu)) {
     // SQLite joins bytes to a text, so the long names are for a function here.
     const as = generated?.replace(/^CASE WHEN octet_length\((\w+)\) <= 232 THEN \1 ELSE substr\(\1, 1, 200\) \|\| sha256\(\1\) END$/u, "bounded($1)");
