@@ -46,3 +46,32 @@ These are expectations and no bars.
 - The writers: that a claim, a completion and a reading keep the new columns right, also when they meet. That is for tests.
 - The pages in the browser, business keys in the search, and the incidents by pages.
 - An update from an earlier release, which has to fill the columns while work goes on.
+
+## The second form, added on 2 January 2027 before its first run
+
+The small job of the first form (hosted run 53245216309) took 46 ms of a server's thread for a look at 500 tasks, so one server could not serve 200 people and the large jobs did not begin. The second form has pages of 100, and the server decodes no task at a look:
+
+- **The reading stores the public text of each task** beside it, with the number of the form in which it was written and a checksum over the text, the task's identity, its group and the person whom the model names. A look checks both, decides by the group, the person and the claim who may see the task, adds the claim and joins the texts. A text of another form, or one that is damaged, is not used.
+- **The statement takes the groups as a list** and reads at most one page from each, so it is the same text for nobody's groups and for three hundred.
+
+What that changes in the parts, told openly:
+
+- **people** and **backup**: the 200 people look at pages of 100 in the second form, all at one server, as it is meant to carry them. In the first form they would need four servers, for which the computer has no room. So p1 and p2, which speak of pages of 500, are measured beside a lighter load than they were written for. They stay as they are.
+- **servers**: the three forms as before, then pages of 100 and of 500 in the second form.
+- **same**: also somebody without a group, somebody without a group whom the model of some tasks names, and somebody in 300 groups, of which 270 have no task.
+
+| | What is measured | Holds if |
+|---|---|---|
+| s3 | same: all pages of 100 in the second form, each read as the browser reads it, without the rule for more than 20 tasks of one instance | the same tasks in the same order and with the same content as today, for everybody |
+| x1 | same: a text that was changed, a group that was changed, and a text of another form | each of the three is recognized and not used, and no other one |
+| p1a | people: a first page of 100 with its count in the second form | 99 of 100 within 20 ms |
+| p2a | backup: the same, in its last 2 minutes | 99 of 100 within 20 ms |
+| d1a | depth: every next page of 100 in the second form down to the 100,000th | the slowest of each depth's 20 within 20 ms |
+| v1a | servers: pages of 100 in the second form | two servers give 1.7 times the looks of one |
+| v2a | servers: the thread of one server with 200 people who look every 5 s at pages of 100 in the second form | at most half of it |
+
+p3 is measured with the second form, as that is what the people look at then.
+
+**v1 and v1a are in danger, and for a reason that says little of the design.** The database, its servers and the trial share four processors, which are two cores. In the small job the same look took 46 ms of a processor with one server and 59 ms with two, so the computer was full and not the database. Where they fall, the line of each form tells by the time for one look whether that was so again.
+
+The second form does not show what the writers pay for the longer rows, nor business keys: these belong into the stored text, and today each look asks for them by a statement of its own, which the first form left out as well.
