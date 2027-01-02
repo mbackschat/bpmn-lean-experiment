@@ -52,6 +52,7 @@ function broadcastText(result: Broadcast): SendResultText {
   const reached = started === 0 ? wentOn : delivered === 0 ? began : `${wentOn}, and ${began}`;
   const facts = [
     ...isReached ? [`${reached}. Counted with them are those whom they reached with Signals of their own.`] : [],
+    ...started > 0 ? ["The lists show what began about half a minute later."] : [],
     ...noLongerWaiting > 0 ? [`${number(noLongerWaiting)} more went on or ended before it came there.`] : [],
   ];
   const left = leftOut(result);

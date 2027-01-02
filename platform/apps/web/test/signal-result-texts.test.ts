@@ -34,7 +34,8 @@ test("the numbers of a Signal are told one by one, each with its own word for on
   const text = (over: Partial<Broadcast>) => signalResultText(broadcast(over)).text;
   assert.match(text({ delivered: 1_000, started: 1 }), /^1,000 waiting steps went on with it, and 1 process began\./u);
   assert.match(text({ delivered: 1 }), /^1 waiting step went on with it\./u);
-  assert.match(text({ started: 2 }), /^2 processes began\./u);
+  assert.match(text({ started: 2 }), /^2 processes began\..*The lists show what began about half a minute later\./u);
+  assert.doesNotMatch(text({ delivered: 2 }), /half a minute/u);
   assert.match(text({ delivered: 1 }), /whom they reached with Signals of their own/u);
   assert.match(text({ delivered: 1, noLongerWaiting: 1 }), /1 more went on or ended before it came there\./u);
 });
