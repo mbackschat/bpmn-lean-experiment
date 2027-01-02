@@ -13,7 +13,7 @@ const { EngineWorker } = await load("engine-worker") as typeof import("../src/en
 const { DiscardableWorker } = await load("sdk-worker") as typeof import("../src/sdk-worker.ts");
 const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { scriptProcessLimits } = await load("script-processes") as typeof import("../src/script-processes.ts");
-const { handlerQueue, scriptQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { handlerQueue, intakeQueue, scriptQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 
 const handler: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
@@ -53,15 +53,15 @@ test("the Activities that wait for a fan-out leave a place that turns over, and 
   assert.ok(waitingPlaces + populationCapacity.commandsWaiting <= serverPlaces);
 });
 
-test("the Worker that runs the Workflows polls every partition of the engine's queue twice and its own instances no less than without a setting", async (context) => {
+test("each Worker that runs Workflows polls every partition of the engine's queue twice and its own instances no less than without a setting", async (context) => {
   const opened: WorkerOptions[] = [];
   const idle = { run: async () => undefined, shutdown: () => undefined, getState: () => "INITIALIZED", discard: async () => undefined, onFailed: () => undefined };
   const create = async (options: WorkerOptions) => { opened.push(options); return idle; };
   for (const type of [EngineWorker, DiscardableWorker]) context.mock.method(type, "create", create as never);
   await createHostWorker({ connection: {} as NativeConnection, taskQueue: "q", effects: [ship], scriptTimeoutMs: 1_000 });
-  assert.equal(opened.length, 4, "the engine's Worker, that of the waiting Activities, that of the Scripts and the handler's");
-  const [runs, ...others] = opened.filter(({ workflowBundle }) => workflowBundle !== undefined);
-  assert.ok(runs !== undefined && others.length === 0);
+  assert.equal(opened.length, 5);
+  assert.deepEqual(new Map(opened.map(({ taskQueue, workflowBundle }) => [taskQueue, workflowBundle !== undefined])),
+    new Map([["q", true], [waitingQueue("q"), false], [intakeQueue("q"), true], [scriptQueue("q"), false], [handlerQueue("q", ship), false]]));
   // The defaults and the split of the SDK's core 1.27.0 (`worker/mod.rs`, `resolve_effective_behavior`; `pollers/sticky.rs`, `sticky_poller_behavior`).
   const [unsetPolls, unsetRatio] = [5, 0.2];
   const split = (polls = unsetPolls, ratio = unsetRatio) => {
@@ -69,10 +69,12 @@ test("the Worker that runs the Workflows polls every partition of the engine's q
     return { polls, common, own: Math.max(1, polls - common) };
   };
   const partitions = 4;
-  const { polls, common, own } = split(runs.maxConcurrentWorkflowTaskPolls, runs.nonStickyToStickyPollRatio);
-  assert.ok(common >= 2 * partitions, `${String(common)} polls on the common queue`);
-  assert.ok(own >= split().own, `${String(own)} polls for the instances the Worker holds`);
-  assert.ok(polls + 40 <= runs.maxConcurrentWorkflowTaskExecutions!, "forty instances may wait to be rebuilt beside every poll, and others still get their places");
+  for (const runs of opened.filter(({ workflowBundle }) => workflowBundle !== undefined)) {
+    const { polls, common, own } = split(runs.maxConcurrentWorkflowTaskPolls, runs.nonStickyToStickyPollRatio);
+    assert.ok(common >= 2 * partitions, `${String(common)} polls on the common queue of ${runs.taskQueue}`);
+    assert.ok(own >= split().own, `${String(own)} polls for what the Worker of ${runs.taskQueue} holds`);
+    assert.ok(polls + 40 <= runs.maxConcurrentWorkflowTaskExecutions!, "forty instances may wait to be rebuilt beside every poll, and others still get their places");
+  }
 });
 
 test("a list no process can serve is refused before a Worker exists", () => {
