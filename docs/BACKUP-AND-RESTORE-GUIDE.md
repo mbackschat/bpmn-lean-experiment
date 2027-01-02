@@ -644,6 +644,8 @@ Product 2 goes on meanwhile.
 )
 ```
 
+While `pg_dump` runs, PostgreSQL cannot use the space of rows again that are deleted or changed meanwhile, so the database grows. In this release that is little. Once ended instances can be [deleted](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), do not let the first large number of them go during a backup that takes hours, and watch the disk.
+
 `pg_restore` reads the backup once from end to end here, and says so if it is cut or damaged. Then take the backup of Temporal, [with these commands](#temporal-in-postgresql) if it keeps its state in PostgreSQL too.
 
 ### Seeing that nobody is connected

@@ -84,7 +84,7 @@ The family `operate.instance-deletion` [deletes ended instances](../../../docs/B
 
 What to know before changing the setting or the days of a version:
 
-- **An instance of whose data nothing went yet comes back whole:** at once when the deletion is turned off, and at the end of its hour when its version keeps its instances longer by then. At most 50 come back in a second, so after an hour in which 50 a second were decided on it takes up to an hour until all are seen again.
+- **An instance of whose data nothing went yet comes back whole:** soon after the deletion is turned off, and at the end of its hour when its version keeps its instances longer by then. One that waits by then, as one that failed, comes back when it is tried again, a day later at most. At most 50 come back in a second, so after an hour in which 50 a second were decided on it takes up to an hour until all are seen again.
 - **An instance whose data began to go stays deleted,** also when the days become longer. While the deletion is off the rest of its data waits.
 - **The note of the start stays for good.** It is the one thing that stops a repeated start under the same ID from running a second time. Nothing removes it in this release. A million notes take about 0.7 GB with their index (calculated for a process with one start event and an ID of 53 characters).
 
@@ -95,7 +95,7 @@ One line in the log with the `family` `operate.instance-deletion` names an insta
 | `processInstanceId` | which one; `itemKeySha256` where its name cannot be read |
 | `step` | `deciding`: everybody still sees it. `clearing`: nobody sees it any more, and its data is still there or went in part |
 | `tries` | how often it failed since it was due |
-| `error` | in `cause` the answer of the database, with its code |
+| `error` | in `cause` the answer of the database, with its code, or the `name` `DeletionTurnOverError` where the time of a whole turn was over: then something holds up the statements about this instance, such as a lock or a damaged index |
 
 It is tried again after 10 minutes, then after twice as long each time, and at least once a day, with a line each time. All others go on. Where a whole turn fails, as with a damaged table of the registrations, the log has the ordinary line of a family instead.
 
