@@ -72,6 +72,7 @@ export * from "./incident-routes.js";
 export * from "./incidents.js";
 export type { LaterActionMark } from "./later-action-mark.js";
 export * from "./internal-failure-report.js";
+export * from "./persons-time.js";
 export * from "./message-start-publication-decoders.js";
 export * from "./message-start-publication-routes.js";
 export * from "./message-start-publications.js";

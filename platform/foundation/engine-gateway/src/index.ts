@@ -37,8 +37,10 @@ import {
   type EngineStartReadiness,
   type TemporalTls,
 } from "@bpmn-lean/engine-api";
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import type {
   ExactPublicSourceIdentity,
+  InPersonsTime,
   PublicMessageName,
   TimerStartSchedule,
   VariableBinding as PlatformVariableBinding,
@@ -67,6 +69,7 @@ import {
 } from "./gateway-context.js";
 import { describedRefusal, refusedStart, type RefusedStart } from "./refused-start.js";
 import { registeredDefinition } from "./registered-definition.js";
+import { askedForPerson } from "./asked-for-a-person.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
 import {
   RegisteredVersions, recordedVersion, type NumberedDefinition, type RecordedDefinitionVersion, type RegisteredDefinitionVersion, type RegisteredDefinitionVersions,
@@ -505,6 +508,8 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   profileRelations: ProfileRelations;
   /** What the deployment's Workers serve; a definition needing more is refused before it starts. */
   servedRequirements: EngineServedRequirements;
+  /** Ends the questions about instances that a person waits for. Absent where nobody waits, as in a recovery Worker. */
+  inPersonsTime?: InPersonsTime;
   /** Told why the engine host failed a read that the engine answers as unavailable. */
   reportFailure: (error: unknown) => void;
   /** Told each refused completion of a task (`BpmnProcessWorkGateway`). */
@@ -549,7 +554,9 @@ export class BpmnEngineGatewayRuntime {
     });
     if (this.#runtime.host.taskQueue !== options.temporalTaskQueue) throw new TypeError("engineHostRuntime must serve temporalTaskQueue");
     const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };
+    // What begins an instance keeps the whole time of its request, at the end of which it has an answer of its own, and the same request again is safe.
     const context = gatewayContext(options, host, options.profileRelations);
+    const asked = askedForPerson(host, options.inPersonsTime ?? withoutPerson);
     this.gateway = new BpmnEngineGateway({ ...options, host });
     this.scheduleHost = new BpmnDefinitionScheduleGateway(context);
     this.timerStarts = new BpmnTimerStartGateway(host);
@@ -558,11 +565,11 @@ export class BpmnEngineGatewayRuntime {
     this.messageStartHost = new BpmnDefinitionMessageStartGateway(context);
     this.correlatedMessageHost = new BpmnDefinitionCorrelatedMessageGateway(context);
     this.userTasks = new BpmnDefinitionUserTaskGateway(context);
-    this.processWork = new BpmnProcessWorkGateway(host, options.reportRefusedCompletion);
-    this.processOperations = new BpmnProcessOperationsGateway(host);
-    this.processExecution = new BpmnProcessExecutionPublicationGateway(host);
-    this.processFlowNodeOccurrences = new BpmnProcessFlowNodeOccurrenceGateway(host);
-    this.processReading = new BpmnProcessReadingGateway(host);
+    this.processWork = new BpmnProcessWorkGateway(asked, options.reportRefusedCompletion);
+    this.processOperations = new BpmnProcessOperationsGateway(asked);
+    this.processExecution = new BpmnProcessExecutionPublicationGateway(asked);
+    this.processFlowNodeOccurrences = new BpmnProcessFlowNodeOccurrenceGateway(asked);
+    this.processReading = new BpmnProcessReadingGateway(asked);
   }
 
   /** The engine population this runtime serves, named by its Task Queue; it scopes every process-instance address. */

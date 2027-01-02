@@ -294,7 +294,7 @@ function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRe
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:
-      return "Completion was not accepted because the current state of this task cannot be read now. Nothing was sent; try again in a moment.";
+      return `Completion was not accepted because this task cannot be read at the moment. Nothing was sent${completesWithoutEntries(request) ? "" : ", and what you entered is still on this page"}. Once it can be read again, complete it again.`;
     default:
       return "Completion was not accepted by the Work API.";
   }

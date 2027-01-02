@@ -103,7 +103,7 @@ for (const code of WorkApiErrorCodes) {
     if (view.kind === "notAccepted") {
       assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "payloadTooLarge");
       assert.equal(view.message.includes("shorten your longest texts"), code === "payloadTooLarge");
-      assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
+      assert.equal(view.message.includes("Once it can be read again, complete it again."), code === "workSnapshotUnavailable");
     }
   });
 
@@ -125,6 +125,21 @@ for (const code of WorkApiErrorCodes) {
     });
   }
 }
+
+test("whoever completes a task that cannot be read is told that their entries stay, and the same press then completes it", async () => {
+  const { settle, sent } = answering(errorAnswer(503, "workSnapshotUnavailable"), completion(200, "committed"));
+  const { operation, view } = await settle(begin());
+  assert.equal(operation, null, "nothing of the first press is left that had to be resolved first");
+  assert.deepEqual(view, { kind: "notAccepted", submitAgain: true,
+    message: "Completion was not accepted because this task cannot be read at the moment. Nothing was sent, and what you entered is still on this page. Once it can be read again, complete it again." });
+  assert.equal((await settle(begin())).closeDetail, true);
+  assert.deepEqual(sent, [sent[0], sent[0]]);
+
+  const empty = createRetainedCompletionOperation({ ...detail, form: null }, { kind: "none" }, () => "completion-1");
+  const unread = resolveCompletionError(empty, new WorkApiError(503, "workSnapshotUnavailable", "private")).view;
+  assert.ok(unread.kind === "notAccepted");
+  assert.match(unread.message, /Nothing was sent\. Once it can be read again, complete it again\.$/u);
+});
 
 test("entries of a form that no request can carry are told by how many characters they are too long", async () => {
   const { settle } = answering(errorAnswer(413, "payloadTooLarge"));

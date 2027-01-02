@@ -17,7 +17,7 @@ import {
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { InstanceDeletedError, currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
-import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
+import type { InPersonsTime, InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
   ConfirmedProcessInstancePublicationService,
@@ -156,6 +156,7 @@ import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
 import { createSentCommandRoutes } from "./sent-commands.js";
+import { RequestTime } from "./request-time.js";
 import { createGatewaySignIn, createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
@@ -191,6 +192,7 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   createEngineRuntime?: (
     config: ValidatedPlatformServerConfig,
     reportServiceFailure: ServiceFailureReporter,
+    inPersonsTime: InPersonsTime,
   ) => BpmnEngineGatewayRuntime;
   checkReadiness?: (
     options: SharedPlatformServerReadinessOptions,
@@ -234,9 +236,10 @@ export async function createSharedPlatformServer(
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
   const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
+  const requestTime = new RequestTime();
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
-    engine = (overrides.createEngineRuntime ?? createEngineGatewayRuntime)(config, reportServiceFailure);
+    engine = (overrides.createEngineRuntime ?? createEngineGatewayRuntime)(config, reportServiceFailure, requestTime.inPersonsTime);
     await (overrides.checkReadiness ?? checkSharedPlatformServerReadiness)({
       runtime: database,
       engineRuntime: engine,
@@ -250,6 +253,7 @@ export async function createSharedPlatformServer(
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
       reportServiceFailure,
       overrides.answerLimitMs ?? defaultAnswerLimitMs,
+      requestTime,
       overrides.writeEngineLine ?? writeToStderr,
     );
   } catch (error: unknown) {
@@ -266,6 +270,7 @@ function composeSharedPlatformServer(
   reportInternalFailure: InternalFailureReporter,
   reportServiceFailure: ServiceFailureReporter,
   answerLimitMs: number,
+  requestTime: RequestTime,
   writeEngineLine: (line: string) => void,
 ): PlatformServerRuntime {
   const artifacts = new PostgresqlExactArtifactStore(database);
@@ -470,6 +475,7 @@ function composeSharedPlatformServer(
     }),
   });
   const workMutations = new WorkMutationService({
+    inPersonsTime: requestTime.inPersonsTime,
     work: exactWork,
     details: workDetails,
     actors,
@@ -543,6 +549,7 @@ function composeSharedPlatformServer(
     reportInternalFailure,
     reportUnreadable: (error) => reportServiceFailure(ServiceFailureFamily.UnreadableRequest, error),
     answerLimitMs,
+    requestTime,
     unanswered: unansweredDefinitionRequest,
     webBuild: web?.webBuild ?? null,
   });
@@ -849,8 +856,10 @@ function createDatabaseRuntime(
 function createEngineGatewayRuntime(
   config: ValidatedPlatformServerConfig,
   reportServiceFailure: ServiceFailureReporter,
+  inPersonsTime: InPersonsTime,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
+    inPersonsTime,
     maxSourceBytes: config.maxSourceBytes,
     temporalAddress: config.temporalAddress,
     temporalTls: config.temporalTls,
