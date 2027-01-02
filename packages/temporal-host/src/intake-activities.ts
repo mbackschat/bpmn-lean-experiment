@@ -4,8 +4,8 @@ import { QueryNotRegisteredError, QueryRejectedError, WorkflowClient, WorkflowEx
 
 import { closedForGood } from "./closed-chain.js";
 import {
-  Asked, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, renewSignal, roomWorkflowId, sidesOf, wayQuery,
-  type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type RoomLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
+  Asked, AsksBy, askQuery, asksQuery, bitOf, enterSignal, entriesSignal, entryKey, isLater, lookQuery, looksQuery, looksSignal, noEffort, partId, patience, renewSignal, roomWorkflowId, sidesOf, wayQuery,
+  type AskAnswer, type Children, type CommandArgs, type Effort, type Found, type Target, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type RoomLocalActivities, type Look, type LookAnswer, type Moment, type PartLimits, type Removal,
 } from "./intake.js";
 import { roomQueue } from "./handler-queue.js";
 import { askForTurn } from "./intake-client.js";
@@ -160,6 +160,13 @@ export class Places {
 interface Kind { readonly quick: Places; readonly patient: Places }
 const twoOf = (): Kind => ({ quick: new Places(), patient: new Places(questionPlaces, 4, false) });
 const [partPlaces, askPlaces, roomPlaces] = [twoOf(), twoOf(), (({ room }) => ({ quick: room, patient: room }))({ room: new Places(questionPlaces, 4, false) })];
+/** Where nobody waits for a place, and where whoever waits longer than `soonMs` leaves a word instead. */
+const [free, several] = [new Places(Infinity, Infinity, false), new Places(questionPlaces, 4, false)];
+const soonMs = 1_000;
+/** So long the server keeps a question that no Worker took; who listens as long loses no answer, so no Worker works for nobody. */
+const keptMs = 10_000;
+/** A Task that nobody did for so long: nobody leaves one word more at its instance. */
+const troubledMs = 5_000;
 /** Who gave way lately, and until when it is asked from the patient places. A command carries its own along, since its next search may run in another process. */
 const slowOnes = new Map<string, number>();
 const slowMs = 60_000;
@@ -203,6 +210,16 @@ async function soonAgain<T>(work: () => Promise<T>): Promise<T> {
 const polledMs = 90_000;
 /** `temporal.api.enums.v1`: TIMEOUT_TYPE_SCHEDULE_TO_START. */
 const scheduleToStart = 2;
+/** Since when a Workflow Task of `instance` waits to be done, `null` where none does: the server knows it without a Worker. */
+async function owedSince(client: Client, instance: string): Promise<number | null> {
+  const { raw: { pendingWorkflowTask: task } } = await client.workflow.getHandle(instance).describe();
+  const at = task?.originalScheduledTime ?? task?.scheduledTime;
+  return at == null ? null : Number(at.seconds ?? 0) * 1_000 + Math.floor((at.nanos ?? 0) / 1e6);
+}
+async function targetOf(client: Client, instance: string): Promise<Target> {
+  const sinceMs = await owedSince(client, instance).catch((error: unknown) => { if (error instanceof WorkflowNotFoundError) return null; throw error; });
+  return { instance, isTroubled: sinceMs !== null && Date.now() - sinceMs >= troubledMs };
+}
 /** What the server shows of an instance that did not answer: whether anybody serves it, and whether its own step fails or it only waits for its turn. */
 export async function whySilent(client: Client, instance: string): Promise<Asked> {
   const { namespace } = client.options;
@@ -326,7 +343,26 @@ class Search {
   /** Whether the commands of this process share their questions to an instance. */
   readonly #sharesAsks: boolean;
   readonly #endMs = Date.now() + searchMs;
-  constructor(client: Client, isCured: boolean, sharesAsks: boolean) { [this.#client, this.#isCured, this.#sharesAsks] = [client, isCured, isCured && sharesAsks]; }
+  readonly #places: Kind;
+  constructor(client: Client, isCured: boolean, sharesAsks: boolean, asks: AsksBy = AsksBy.Places) {
+    [this.#client, this.#isCured, this.#sharesAsks, this.#places] = [client, isCured, isCured && sharesAsks, asks === AsksBy.Places ? askPlaces : { quick: free, patient: free }];
+  }
+  target(instance: string): Promise<Target> { return targetOf(this.#client, instance); }
+  /** One question, never repeated; `null` where no answer came, whatever the reason, so that a word has to ask. */
+  async once(instance: string, name: string, publication: Wire, asks: AsksBy): Promise<AskAnswer | null> {
+    this.add({ questions: 1 });
+    const [places, wholeMs] = asks === AsksBy.Word ? [several, keptMs] : [free, quietMs];
+    try {
+      const chains = openChains(this.#client);
+      const answers = await places.with(instance, Date.now() + soonMs, (left) => chains.withAbortSignal(left, () => chains.withDeadline(Date.now() + wholeMs, () => chains.getHandle(instance).query(asksQuery, [[name, publication]]))));
+      const [answer] = answers;
+      return answer === undefined || answer.kind === "again" ? null : answer;
+    } catch (error) {
+      if (isGone(error)) return { kind: "ended" };
+      this.add({ unanswered: 1 });
+      return null;
+    }
+  }
   /** The question before its own and then its own, each with its wait for a place. */
   readonly #until = (): number => Math.min(this.#endMs, Date.now() + 2 * (placeMs + quietMs) + 500);
   add(more: Partial<Effort>): void {
@@ -365,7 +401,7 @@ class Search {
       // Those that waited behind the question that found it silent.
       if (silence !== undefined && Date.now() < silence) throw new Later(instance);
       try {
-        const answer = await asked(askPlaces, this.#client, instance, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks), sent);
+        const answer = await asked(this.#places, this.#client, instance, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks), sent);
         silences.delete(instance);
         return answer;
       } catch (error) {
@@ -478,10 +514,10 @@ class Search {
 const mostLooksMore = (parts: number): number => parts > 50 ? 1 : 5;
 
 /** Rules 7 to 9 up to the delivery. */
-async function found(search: Search, population: string, command: Wire, look: Look): Promise<Found> {
+async function found(search: Search, population: string, command: Wire, look: Look, asks: AsksBy, heard: NonNullable<CommandArgs["heard"]>): Promise<Found> {
   const publication = populationPort.publication(command);
   const root = partId(population, look.name);
-  const asked = new Map<string, AskAnswer>();
+  const asked = new Map<string, AskAnswer>(heard);
   /** Entries whose wait is gone, each with the moment from which on it is. */
   const stale = new Map<string, readonly [HeldEntry, Moment]>();
   /** What an ended instance had told as it was asked: a later entry is of another one under its name. */
@@ -527,7 +563,17 @@ async function found(search: Search, population: string, command: Wire, look: Lo
       looksMore += 1;
       continue;
     }
-    const answers = await each(ask, 16, async (instance) => [instance, await search.question(instance, look.name, publication)] as const);
+    const unknownYet = entries.filter(({ instance }) => instance === ask[0]);
+    const [lone] = unknownYet;
+    if (asks === AsksBy.Word && ask.length === 1 && lone !== undefined && lone.vars !== null && isOneMoment && ![...asked.values()].some((answer) => answer.kind === "waits" && answer.accepts.length > 0)) {
+      if (stale.size > 0) await search.remove(root, stale);
+      return { kind: "only", target: await search.target(lone.instance), waits: unknownYet.map(({ wait, revision }) => [wait, revision]), heard: [...asked], effort: search.effort };
+    }
+    const byWord = asks === AsksBy.Word || asks === AsksBy.Question;
+    const all = await each(ask, 16, async (instance) => [instance, byWord ? await search.once(instance, look.name, publication, asks) : await search.question(instance, look.name, publication)] as const);
+    const answers = all.flatMap(([instance, answer]) => answer === null ? [] : [[instance, answer] as const]);
+    const left = all.flatMap(([instance, answer]) => answer === null ? [instance] : []);
+    if (left.length > 0) return { kind: "leave", targets: await each(left, 16, (instance) => search.target(instance)), heard: [...asked, ...answers], effort: search.effort };
     for (const [instance, answer] of answers) {
       asked.set(instance, answer);
       if (answer.kind === "waits") {
@@ -586,7 +632,7 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
     enterRoom: async (population, instance, message) => {
       await soonAgain(() => client().workflow.signalWithStart("runIntakeRoom", {
         workflowId: roomWorkflowId(population, instance), taskQueue: Context.current().info.taskQueue, signal: enterSignal, signalArgs: [message],
-        args: [{ instance, asksOn: roomQueue(Context.current().info.taskQueue), patience: ofRooms, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
+        args: [{ instance, ...message.asks === undefined ? {} : { asks: message.asks }, asksOn: roomQueue(Context.current().info.taskQueue), patience: ofRooms, waiting: [], silentMs: 0, waitsMs: 0, askedMs: null, pauseMs: 1_000 }] satisfies Parameters<typeof runIntakeRoom>, workflowIdReusePolicy: "ALLOW_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING",
       }));
     },
     askSilent: async (instance, isShort) => {
@@ -604,12 +650,16 @@ export function createIntakeActivities(quick?: Client, sharesAsks = process.env[
       // This question evaluates nothing, so it ends no silence for the others: `back` does.
       return says(Asked.Back);
     },
-    findReceivers: async ({ population, command, look, search: queue, back, slow }) => {
+    seeSilent: async (instance) => {
+      try { return await owedSince(client(), instance) === null ? Asked.Back : await why(client(), instance); } catch (error) { if (error instanceof WorkflowNotFoundError) return Asked.Back; throw error; }
+    },
+    hasMoved: async (instance, sinceMs) => { const owedMs = await owedSince(client(), instance); return owedMs === null || owedMs > sinceMs; },
+    findReceivers: async ({ population, command, look, search: queue, back, slow, asks = AsksBy.Places, heard = [] }) => {
       if (back !== undefined) silences.delete(back);
       for (const to of slow ?? []) gaveWay(to);
-      const search = new Search(client(), queue !== undefined, sharesAsks);
+      const search = new Search(client(), queue !== undefined, sharesAsks, asks);
       try {
-        return await found(search, population, command, look);
+        return await found(search, population, command, look, asks, heard);
       } catch (error) {
         if (!(error instanceof Later)) throw error;
         search.add({ givenUp: 1 });

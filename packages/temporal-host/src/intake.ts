@@ -155,7 +155,26 @@ export type AskAnswer =
   /** The moment is that of the answer: an entry of this or an earlier one that `waits` does not name is gone for good (rule 8). */
   | { readonly kind: "waits" } & Moment & { readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly accepts: readonly (readonly [wait: string, target: Wire, channel: Wire])[] };
 
+/**
+ * How a command learns what an instance says. `places` is the design of version 8: a question with a time limit in one of few places, which gives way and comes
+ * again. `summons`: one question, and then one stored word of the room that the instance answers as soon as it can, after which the command asks anew. `question`:
+ * one question, and then the same one as a stored word. `word`: the Message itself as a stored word where one entry alone may match, else as `question`, whose
+ * question is listened to for as long as the server keeps it.
+ */
+export const AsksBy = { Places: "places", Summons: "summons", Question: "question", Word: "word" } as const;
+export type AsksBy = (typeof AsksBy)[keyof typeof AsksBy];
+/** What a command leaves at an instance: a question, or with `take` the Message itself, which changes something only if its waits for the name are still those and if it is taken before `untilMs`. */
+export interface WordMessage { readonly from: string; readonly id: string; readonly name: string; readonly publication: Wire; readonly take?: { readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly untilMs: number } }
+/** `late` came after its time and `taken` was the only one to change something. */
+export type WordAnswer = AskAnswer | { readonly kind: "late" } | { readonly kind: "taken"; readonly answer: DeliveryAnswer };
+type Heard = readonly (readonly [instance: string, answer: AskAnswer])[];
+/** An instance at which a word is to be left. `isTroubled`: Temporal shows a Task of it that nobody has done for five seconds, so one more word would help nobody. */
+export interface Target { readonly instance: string; readonly isTroubled: boolean }
+
 export interface CommandArgs {
+  readonly asks?: AsksBy;
+  /** What instances answered to stored words. */
+  readonly heard?: Heard;
   readonly population: string;
   /** The Message as the kernel's port reads it. */
   readonly command: Wire;
@@ -193,6 +212,10 @@ export interface CommandOutcome { readonly kind: string; readonly code: string |
 export type Found =
   | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
   | { readonly kind: "none" | "several"; readonly effort: Effort }
+  /** One entry alone may match, and every part said so of one moment: the Message itself may go. */
+  | { readonly kind: "only"; readonly target: Target; readonly waits: readonly (readonly [wait: string, revision: number])[]; readonly heard: Heard; readonly effort: Effort }
+  /** These did not answer a question, so it is left there. */
+  | { readonly kind: "leave"; readonly targets: readonly Target[]; readonly heard: Heard; readonly effort: Effort }
   /** `silent` did not answer, so the command waits in its room (rule 32); without it a part did not, and the command comes back by itself. */
   | { readonly kind: "later"; readonly effort: Effort; readonly silent?: string; /** It got no place to ask, which says nothing of whom it wanted to ask. */ readonly unasked?: true; /** It had to give its place up. */ readonly slow?: string }
   | { readonly kind: "refused"; readonly code: string; readonly effort: Effort };
@@ -209,11 +232,14 @@ export const Asked = { Back: "back", Silent: "silent", Waits: "waits", Away: "aw
   Unasked: "unasked" } as const;
 export type Asked = (typeof Asked)[keyof typeof Asked];
 /** A command that waits for an instance, and how long it has waited in other rooms. One that `delivers` waits for its answer and asks no question of its own. */
-export interface RoomMessage { readonly command: string; readonly waitedMs: number; readonly delivers?: true }
+export interface RoomMessage { readonly command: string; readonly waitedMs: number; readonly delivers?: true; readonly asks?: AsksBy }
 /** `over` ends the command's wait, `full` that the room takes no more for now; `waitedMs` is all that it waited by the count of the rooms. Of the one that is `first` the room wants to hear that its question was answered. */
 export interface RoomWord { readonly kind: "back" | "over" | "full"; readonly waitedMs: number; readonly first?: true }
 export interface RoomArgs {
   readonly instance: string;
+  readonly asks?: AsksBy;
+  /** Its one stored word stands at the instance and was not answered yet. */
+  readonly isSummoned?: boolean;
   readonly patience?: Patience;
   /** Each command with the count at which it would have begun to wait here, and whether it waits for the answer to its delivery. */
   readonly waiting: readonly (readonly [command: string, sinceMs: number, delivers: boolean])[];
@@ -248,6 +274,11 @@ export const doneSignal = defineSignal<[command: string]>("intakeDone");
 export const renewSignal = defineSignal<[Moment]>("intakeRenew");
 export const deliverSignal = defineSignal<[DeliverMessage]>("intakeDeliver");
 export const answerSignal = defineSignal<[DeliveryAnswer]>("intakeAnswer");
+export const wordSignal = defineSignal<[WordMessage]>("intakeWord");
+export const wordAnswerSignal = defineSignal<[id: string, answer: WordAnswer]>("intakeWordAnswer");
+/** From a room to its instance: say when you can answer; and that answer. */
+export const summonSignal = defineSignal<[room: string]>("intakeSummon");
+export const canAnswerSignal = defineSignal<[]>("intakeCanAnswer");
 export const lookQuery = defineQuery<LookAnswer, [Look]>("intakeLook");
 /** Several looks in one question, each with an answer of its own. */
 export const looksQuery = defineQuery<{ readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[]; readonly puts: number }, [looks: readonly Look[]]>("intakeLookTogether");
@@ -272,6 +303,10 @@ export interface IntakeActivities {
   readonly enterRoom: (population: string, instance: string, message: RoomMessage) => Promise<void>;
   /** One question of a room, a short one where `isShort`; `askedForMs` is the time in which the instance could answer, and the rest the question waited for its place. */
   readonly askSilent: (instance: string, isShort: boolean) => Promise<{ readonly what: Asked; readonly askedForMs: number }>;
+  /** What Temporal itself shows of an instance with a stored word: no question and no place, so it says it also of a thousand at once. */
+  readonly seeSilent: (instance: string) => Promise<Asked>;
+  /** Whether the instance did a Workflow Task since `sinceMs`. If not, it has read nothing that was stored since. */
+  readonly hasMoved: (instance: string, sinceMs: number) => Promise<boolean>;
   /** Those of `workflowIds` whose chain Temporal calls ended for good (rules 2 and 19). */
   readonly endedOf: (workflowIds: readonly string[]) => Promise<readonly string[]>;
 }
