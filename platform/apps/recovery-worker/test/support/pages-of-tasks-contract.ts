@@ -249,6 +249,24 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     assert.deepEqual((await activations(otto, WorkTaskList.Claimed)).toSorted(), [["a", 1], ["given", 1]]);
   },
 
+  "no look waits for what takes long to count: until it is counted the list says so of the lost records, and tells all instances as old where the looks stand still": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("a", "b", "c");
+    await p.turn();
+    await p.look();
+    await p.pass(2 * maxAgeMs);
+    // One is read again meanwhile, and Temporal's list stands still.
+    p.engine.isListed = false;
+    await p.store(await p.prepare(Buffer.from("b")));
+    await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = $1", values: [Buffer.from("c")] });
+    const { list } = tasksFor(runtime, maxAgeMs, ada);
+    const first = (await list.read(WorkTaskList.Inbox)).value;
+    assert.deepEqual([first.lostRecordsNotCounted, first.lostRecords, first.aged?.processInstances, first.aged?.ofProcessInstances], [true, undefined, 2, 2]);
+    await list.settled();
+    const second = (await list.read(WorkTaskList.Inbox)).value;
+    assert.deepEqual([second.lostRecordsNotCounted, second.lostRecords, second.aged?.processInstances, second.aged?.ofProcessInstances], [undefined, 1, 1, 2]);
+  },
+
   "more than a thousand instances without a reading are only told to be more than that, and a hundred are named": async (runtime) => {
     const p = openLists(runtime);
     await p.start("read");

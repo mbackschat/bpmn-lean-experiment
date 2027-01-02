@@ -35,7 +35,8 @@ export type WorkTaskPage = ProjectionRead<WorkTaskSnapshot> & Pick<OpenTaskPage,
 
 type WholeList = Readonly<{
   facts: ListFacts;
-  lostRecords: number;
+  /** `null` until they are counted. */
+  lostRecords: number | null;
   notices: readonly PublicUnsupportedTask[];
   hasMoreNotices: boolean;
   unread: ReadonlyMap<string, PublicUnreadInstance>;
@@ -66,8 +67,9 @@ export class PostgresqlWorkTaskList {
     const { runtime, maxAgeMs, sharedForMs } = options;
     this.#options = options;
     this.#pages = new PostgresqlOpenTaskPages({ ...options, report: (key, failure) => { this.#reportOfPage(key, failure); } });
-    this.#facts = new PostgresqlListFacts({ ...tables, runtime, maxAgeMs });
-    this.#lost = new LostRecords({ runtime, registrations: tables.registrations, control: "bpmn_platform.work_snapshot_control" });
+    const reportFailure = (cause: unknown) => { options.reportUnread(new DiagnosedFailure(FailureDiagnosis.ListNumberUncounted, { cause })); };
+    this.#facts = new PostgresqlListFacts({ ...tables, runtime, maxAgeMs, reportFailure });
+    this.#lost = new LostRecords({ runtime, reportFailure, registrations: tables.registrations, control: "bpmn_platform.work_snapshot_control" });
     this.#shared = sharedForMs === undefined ? null : new SharedReading(async () => await this.#readWhole(), sharedForMs);
   }
 
@@ -91,7 +93,7 @@ export class PostgresqlWorkTaskList {
     return {
       value: {
         tasks: page.tasks,
-        ...(lostRecords === 0 ? {} : { lostRecords }),
+        ...(lostRecords === null ? { lostRecordsNotCounted: true } : lostRecords === 0 ? {} : { lostRecords }),
         ...(facts.aged === null ? {} : { aged: facts.aged }),
         ...(facts.everyInstanceAskedSinceEpochMs === null ? {} : { everyInstanceAskedSinceEpochMs: facts.everyInstanceAskedSinceEpochMs }),
         ...(notices === null ? {} : { unsupportedTasks: notices }),
@@ -102,6 +104,11 @@ export class PostgresqlWorkTaskList {
     };
   }
 
+  /** Waits for what is being counted beside the looks. */
+  async settled(): Promise<void> {
+    await Promise.all([this.#facts.settled(), this.#lost.settled()]);
+  }
+
   async #readWhole(): Promise<WholeList> {
     try {
       const facts = await this.#facts.read();
@@ -110,10 +117,10 @@ export class PostgresqlWorkTaskList {
         this.#hasToldNothingRead = true;
         throw new WorkSnapshotUnavailableError();
       }
-      const [lostRecords, { rows }] = [await this.#lost.read(), await this.#options.runtime.query({ text: noticesSql })];
+      const [lostRecords, { rows }] = [this.#lost.look(), await this.#options.runtime.query({ text: noticesSql })];
       const damaged = new Map<string, DiagnosedFailure>();
       // Reported again when more are lost.
-      if (lostRecords > 0) damaged.set(`lost ${String(lostRecords)}`, new DiagnosedFailure(FailureDiagnosis.RecordsLost));
+      if (lostRecords !== null && lostRecords > 0) damaged.set(`lost ${String(lostRecords)}`, new DiagnosedFailure(FailureDiagnosis.RecordsLost));
       const unread = new Map<string, PublicUnreadInstance>();
       const unnamedSinceEpochMs = new Map<string, number>();
       for (const { cause, sinceEpochMs, registration } of facts.failed) {

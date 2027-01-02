@@ -2,6 +2,7 @@ import { UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, PublicAgedReadings } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { HeldReading } from "./held-reading.js";
 import { joinByKeySql } from "./join-by-key.js";
 import { anyKeySql, committedSinceReadSql, decodeLaterActions, endsInstance, laterActionsValueSql, onlyCompletesTasks } from "./later-actions.js";
 import { isReadSql, latestTimeSql, nowSql } from "./reading-clock.js";
@@ -32,7 +33,7 @@ export type ActedOn = Readonly<{
   causes: readonly Readonly<{ cause: typeof UnreadCause.NotReadYet | typeof UnreadCause.TaskCompleted; processInstances: number; sinceEpochMs: number }>[];
 }>;
 
-/** While the looks at the engine's list stand still every open instance is old, and only reading through all of them tells how old. So often that is done. */
+/** While the looks at the engine's list stand still every open instance is old, and only reading through all of them tells how old. So often that is done, and no look waits for it. */
 const wholeEveryMs = 30_000;
 
 /**
@@ -43,10 +44,24 @@ const wholeEveryMs = 30_000;
  * only the instances can be too old of which the list has shown another step since.
  */
 export class PostgresqlListFacts {
-  #whole: Readonly<{ value: WholeAge; untilMs: number }> | null = null;
-  #open: Readonly<{ value: number; untilMs: number }> | null = null;
+  readonly #whole: HeldReading<WholeAge>;
+  /** How many instances are open, which only a list with old ones says. */
+  readonly #open: HeldReading<number>;
 
-  constructor(private readonly options: ListTables & Readonly<{ runtime: Pick<PostgresqlRuntime, "query">; maxAgeMs: number }>) {}
+  constructor(private readonly options: ListTables & Readonly<{ runtime: Pick<PostgresqlRuntime, "query">; maxAgeMs: number; reportFailure: (error: unknown) => void }>) {
+    const { runtime, maxAgeMs, registrations, reportFailure } = options;
+    this.#whole = new HeldReading({
+      read: async () => {
+        const { rows: [row] } = await runtime.query({ text: wholeSql(options), values: [maxAgeMs] });
+        return { aged: Number(row!.aged), oldestEpochMs: timeOrNull(row!.oldest_epoch_ms), lastListedEpochMs: timeOrNull(row!.last_listed_at_epoch_ms) };
+      },
+      heldForMs: wholeEveryMs, reportFailure,
+    });
+    this.#open = new HeldReading({
+      read: async () => Number((await runtime.query({ text: `SELECT count(*) AS open_instances FROM ${registrations} AS process WHERE ${isOpen}` })).rows[0]!.open_instances),
+      heldForMs: wholeEveryMs, reportFailure,
+    });
+  }
 
   /** `null` before a recovery Worker has read anything, when there is nothing to tell of any instance. */
   async read(): Promise<ListFacts | null> {
@@ -64,7 +79,8 @@ export class PostgresqlListFacts {
     let age: Readonly<{ aged: number; oldestEpochMs: number | null }> = { aged: 0, oldestEpochMs: null };
     if (firstReadEpochMs !== null && atRestUntilEpochMs !== null) {
       if (isOld(atRestUntilEpochMs)) {
-        const whole = await this.#readWhole();
+        // Until all ages are read for the first time all instances are told as old, as they are but for those that were read one by one meanwhile.
+        const whole = this.#whole.look() ?? { aged: await this.#open.need(), oldestEpochMs: atRestUntilEpochMs, lastListedEpochMs: null };
         [age, lastListedEpochMs] = [whole, whole.lastListedEpochMs];
       } else {
         const { rows: [behind] } = await runtime.query({ text: behindSql(this.options), values: [maxAgeMs] });
@@ -77,7 +93,7 @@ export class PostgresqlListFacts {
     return {
       nowEpochMs, askedAtMs, observedAfterEpochMs: earliest(lastReadingEpochMs, age.oldestEpochMs) ?? lastReadingEpochMs,
       aged: age.aged === 0 || age.oldestEpochMs === null ? null : {
-        processInstances: age.aged, ofProcessInstances: Math.max(age.aged, await this.#countOpen()), oldestEpochMs: age.oldestEpochMs,
+        processInstances: age.aged, ofProcessInstances: Math.max(age.aged, await this.#open.need()), oldestEpochMs: age.oldestEpochMs,
         nothingReadSinceEpochMs: isOld(lastReadingEpochMs) ? lastReadingEpochMs : null,
       },
       everyInstanceAskedSinceEpochMs: firstReadEpochMs,
@@ -101,23 +117,9 @@ export class PostgresqlListFacts {
     return { ended, causes: [...since].map(([cause, times]) => ({ cause, processInstances: times.length, sinceEpochMs: times.reduce((first, epochMs) => Math.min(first, epochMs)) })) };
   }
 
-  async #readWhole(): Promise<WholeAge> {
-    if (this.#whole === null || performance.now() >= this.#whole.untilMs) {
-      const { rows: [row] } = await this.options.runtime.query({ text: wholeSql(this.options), values: [this.options.maxAgeMs] });
-      this.#whole = {
-        value: { aged: Number(row!.aged), oldestEpochMs: timeOrNull(row!.oldest_epoch_ms), lastListedEpochMs: timeOrNull(row!.last_listed_at_epoch_ms) }, untilMs: performance.now() + wholeEveryMs,
-      };
-    }
-    return this.#whole.value;
-  }
-
-  /** How many instances are open, which only a list with old ones says. */
-  async #countOpen(): Promise<number> {
-    if (this.#open === null || performance.now() >= this.#open.untilMs) {
-      const { rows: [row] } = await this.options.runtime.query({ text: `SELECT count(*) AS open_instances FROM ${this.options.registrations} AS process WHERE ${isOpen}` });
-      this.#open = { value: Number(row!.open_instances), untilMs: performance.now() + wholeEveryMs };
-    }
-    return this.#open.value;
+  /** Waits for what is being read beside the looks. */
+  async settled(): Promise<void> {
+    await Promise.all([this.#whole.settled(), this.#open.settled()]);
   }
 }
 

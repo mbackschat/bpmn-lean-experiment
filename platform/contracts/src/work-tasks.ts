@@ -119,7 +119,8 @@ export type PublicWorkTask = DeepReadonly<{
  * `unrecordedInstances` is present exactly when the platform found instances in the engine that it has not taken up, whose
  * tasks are missing here too; the instance search tells the operations group more of them. `lostRecords` counts the instances
  * whose own record the platform has lost, ended ones included; it is present exactly when there are any that nobody has dealt
- * with, whose tasks may be missing here without a name. `aged` is present exactly when an instance was read longer ago than the permitted age,
+ * with, whose tasks may be missing here without a name. `lostRecordsNotCounted` stands in its place while the server still counts them, for some
+ * seconds after its start. `aged` is present exactly when an instance was read longer ago than the permitted age,
  * `everyInstanceAskedSinceEpochMs` as in `PublicIncidentSnapshot`, and
  * `omittedTasks` exactly when the reader may see so many more tasks than are shown. The tasks come in the order in which they
  * are to be worked on: the ones the reader has claimed, then by priority, then those of the instance registered first. In the answer to
@@ -135,6 +136,7 @@ export type WorkTaskSnapshot = DeepReadonly<{
   unread?: PublicUnreadInstances;
   unrecordedInstances?: true;
   lostRecords?: number;
+  lostRecordsNotCounted?: true;
   aged?: PublicAgedReadings;
   everyInstanceAskedSinceEpochMs?: number;
   omittedTasks?: number;

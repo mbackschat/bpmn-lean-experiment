@@ -21,25 +21,24 @@ function counting(meanwhile: (statement: number, store: Readonly<{ remove: (ordi
     const [from, through] = values as readonly [number, number];
     return { rows: [{ registered: String([...registered].filter((ordinal) => ordinal > from && ordinal <= through).length) }], rowCount: 1 };
   };
-  const lost = new LostRecords({ runtime: { query } as never, registrations: "registrations", control: "control", countedAtOnce: 10, now: () => now });
+  const lost = new LostRecords({ runtime: { query } as never, registrations: "registrations", control: "control", countedAtOnce: 10, now: () => now, reportFailure: assert.ifError });
   return { lost, store, pass: (ms: number) => { now += ms; }, statements: () => statements };
 }
 
-test("the lost records are counted in parts, for everybody at once and again after ten minutes, and none that was deleted on purpose", async () => {
+test("the lost records are counted in parts, beside everybody who looks and again after ten minutes, and none that was deleted on purpose", async () => {
   const { lost, store, pass, statements } = counting();
-  assert.deepEqual(await Promise.all([lost.read(), lost.read()]), [0, 0]);
-  assert.equal(statements(), 4, "the head and three parts");
+  assert.deepEqual([lost.look(), lost.look()], [null, null], "nobody waits for the first count");
+  await lost.settled();
+  assert.deepEqual([lost.look(), statements()], [0, 4], "the head and three parts, once");
   store.remove(3, false);
   store.remove(25, false);
   store.remove(14, true);
   pass(599_999);
-  assert.equal(await lost.read(), 0);
-  assert.equal(statements(), 4);
+  assert.deepEqual([lost.look(), statements()], [0, 4]);
   pass(1);
-  assert.equal(await lost.read(), 0, "nobody waits for a later count");
-  await new Promise(setImmediate);
-  assert.equal(await lost.read(), 2);
-  assert.equal(statements(), 9);
+  assert.equal(lost.look(), 0, "nor for a later one");
+  await lost.settled();
+  assert.deepEqual([lost.look(), statements()], [2, 9]);
 });
 
 test("whatever is deleted on purpose while the records are counted, none is told as lost for it", async () => {
@@ -50,25 +49,9 @@ test("whatever is deleted on purpose while the records are counted, none is told
         if (number === 1) store.remove(7, false);
         if (number === statement) store.remove(ordinal, true);
       });
-      const told = await lost.read();
-      assert.ok(told <= 1, `${String(ordinal)} before statement ${String(statement)}`);
+      lost.look();
+      await lost.settled();
+      assert.ok(lost.look()! <= 1, `${String(ordinal)} before statement ${String(statement)}`);
     }
   }
-});
-
-test("a count that fails is made again by the next look, and the last one stands until then", async () => {
-  let fails = true;
-  const { lost, store, pass } = counting(() => { if (fails) throw new Error("the database is away"); });
-  await assert.rejects(lost.read(), /away/u);
-  fails = false;
-  assert.equal(await lost.read(), 0);
-  store.remove(3, false);
-  pass(600_000);
-  fails = true;
-  assert.equal(await lost.read(), 0);
-  await new Promise(setImmediate);
-  fails = false;
-  assert.equal(await lost.read(), 0);
-  await new Promise(setImmediate);
-  assert.equal(await lost.read(), 1);
 });

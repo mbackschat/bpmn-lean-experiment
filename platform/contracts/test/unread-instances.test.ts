@@ -101,6 +101,8 @@ test("both lists say how many records are lost, or nothing of it", () => {
     for (const lostRecords of [0, -1, undefined, null, "1"]) assert.throws(() => decode({ lostRecords }), TypeError);
   }
   const [tasks, incidents] = lists;
+  assert.deepEqual(tasks!({ lostRecordsNotCounted: true }), { tasks: [], lostRecordsNotCounted: true });
+  for (const invalid of [{ lostRecordsNotCounted: false }, { lostRecordsNotCounted: true, lostRecords: 2 }]) assert.throws(() => tasks!(invalid), TypeError);
   assert.deepEqual(incidents!({ lostTaskRecords: 2 }), { incidents: [], lostTaskRecords: 2 }, "the incidents say it of the tasks too");
   for (const lostTaskRecords of [0, -1, undefined, null, "1"]) assert.throws(() => incidents!({ lostTaskRecords }), TypeError);
   assert.throws(() => tasks!({ lostTaskRecords: 2 }), TypeError);

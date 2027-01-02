@@ -26,8 +26,10 @@ const answerOf = async <Answer>(ask: () => Promise<Answer>): Promise<Answer | nu
   }
 };
 
-/** Every page of a list, the first one first. */
+/** Every page of a list, the first one first, as it is once everything is counted that no look waits for. */
 export async function allPages(list: PostgresqlWorkTaskList, which: WorkTaskList): Promise<readonly [WorkTaskPage, ...WorkTaskPage[]]> {
+  await list.read(which);
+  await list.settled();
   const first = await list.read(which);
   assert.deepEqual(decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(first.value))), JSON.parse(JSON.stringify(first.value)), "what the web page reads");
   const pages: [WorkTaskPage, ...WorkTaskPage[]] = [first];

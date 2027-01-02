@@ -90,12 +90,15 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
   const hasUnread = Object.hasOwn(value, "unread");
   const lostRecords = Object.hasOwn(value, "lostRecords");
+  const notCounted = Object.hasOwn(value, "lostRecordsNotCounted");
   const lacksUnrecorded = Object.hasOwn(value, "unrecordedInstances");
   const lacksKeys = Object.hasOwn(value, "unsearchedBusinessKeys");
   requireExactKeys(value, "Work task snapshot", [
     ...(hasAged ? ["aged"] : []),
     ...(tellsAsked ? ["everyInstanceAskedSinceEpochMs"] : []),
     ...(lostRecords ? ["lostRecords"] : []),
+    // Either there is a number or there is none yet.
+    ...(notCounted && !lostRecords ? ["lostRecordsNotCounted"] : []),
     ...(omits ? ["omittedTasks"] : []),
     "tasks",
     ...(hasUnread ? ["unread"] : []),
@@ -103,7 +106,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     ...(lacksKeys ? ["unsearchedBusinessKeys"] : []),
     ...(hasUnsupported ? ["unsupportedTasks"] : []),
   ]);
-  for (const [mark, isPresent] of [["unrecordedInstances", lacksUnrecorded], ["unsearchedBusinessKeys", lacksKeys]] as const) {
+  for (const [mark, isPresent] of [["lostRecordsNotCounted", notCounted], ["unrecordedInstances", lacksUnrecorded], ["unsearchedBusinessKeys", lacksKeys]] as const) {
     if (isPresent && readOwn(value, mark) !== true) throw new UndecodableValueError(`Work task snapshot.${mark} must be true where it is present`);
   }
   const tasksValue = readOwn(value, "tasks");
@@ -130,6 +133,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "Work task snapshot.unread") }
       : {}),
+    ...(notCounted ? { lostRecordsNotCounted: true } : {}),
     ...(lacksUnrecorded ? { unrecordedInstances: true } : {}),
     ...(lacksKeys ? { unsearchedBusinessKeys: true } : {}),
   };

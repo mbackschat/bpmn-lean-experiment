@@ -137,6 +137,7 @@
     "platform/foundation/postgresql-runtime/test/platform-postgresql-suite-runner.test.ts",
     "platform/foundation/postgresql-runtime/test/shared-reading.test.ts",
     "platform/foundation/postgresql-runtime/test/support/*.ts",
+    "platform/foundation/recovery-runtime/test/held-reading.test.ts",
     "platform/foundation/recovery-runtime/test/instance-look.test.ts",
     "platform/foundation/recovery-runtime/test/instance-readings.test.ts",
     "platform/foundation/recovery-runtime/test/later-actions.test.ts",
