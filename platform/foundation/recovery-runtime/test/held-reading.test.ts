@@ -48,3 +48,21 @@ test("a reading that fails is told once, keeps the last value and is begun again
   await reading.settled();
   assert.deepEqual([reading.look(), begun.length, failures.length], [7, 5, 2], "told again after one came through");
 });
+
+test("a reading that fails is begun again only after a pause of three times what it took, but at once for who cannot do without", async () => {
+  const { reading, begun, pass } = held();
+  assert.equal(reading.look(), null);
+  pass(5_000);
+  begun[0]!.reject(new Error("the time of the statement is over"));
+  await reading.settled();
+  pass(14_999);
+  assert.deepEqual([reading.look(), begun.length], [null, 1]);
+  const needed = reading.need();
+  assert.equal(begun.length, 2);
+  begun[1]!.reject(new Error("again, and at once"));
+  await assert.rejects(needed, /again/u);
+  assert.deepEqual([reading.look(), begun.length], [null, 3], "one that took no time costs nothing to repeat");
+  begun[2]!.resolve(7);
+  await reading.settled();
+  assert.equal(reading.look(), 7);
+});

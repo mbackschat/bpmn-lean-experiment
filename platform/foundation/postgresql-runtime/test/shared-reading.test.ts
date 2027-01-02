@@ -118,6 +118,34 @@ test("nobody waits for a reading that only replaces another, but whoever looks a
   assert.deepEqual(await last, { value: 6, isEarlier: false });
 });
 
+test("a failed reading is repeated only after a pause of three times what it took: until then the earlier one serves, or the failure is told at once", async () => {
+  const { begun, clock, shared, end } = readings(1_000, 10_000);
+  const first = shared.look();
+  end(1);
+  await first;
+  clock.ms = 1_000;
+  await shared.look();
+  clock.ms = 6_000;
+  begun[1]!.reject(new Error("the time of the statement is over"));
+  await new Promise(setImmediate);
+  clock.ms = 10_999;
+  assert.deepEqual([await shared.look(), begun.length], [earlier(1), 2]);
+  clock.ms = 11_000;
+  await assert.rejects(shared.look(), /the time of the statement is over/u);
+  assert.equal(begun.length, 2, "nobody waits for what would fail again");
+  const renewed = shared.renew();
+  assert.equal(begun.length, 3, "who needs a newer one still gets one of its own time");
+  begun[2]!.reject(new Error("away"));
+  await assert.rejects(renewed, /away/u);
+  // That one failed at once, so the next look may find the store there again.
+  const next = shared.look();
+  end(4);
+  assert.deepEqual(await next, { value: 4, isEarlier: false });
+  clock.ms = 21_000;
+  assert.deepEqual(await shared.look(), earlier(4));
+  assert.equal(begun.length, 5);
+});
+
 test("refuses to share for no time", () => {
   for (const time of [0, -1, 0.5, Number.NaN]) assert.throws(() => new SharedReading(async () => 1, time), TypeError);
 });
