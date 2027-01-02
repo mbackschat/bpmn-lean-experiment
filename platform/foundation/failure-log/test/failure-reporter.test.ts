@@ -166,3 +166,7 @@ test("a sink or a clock that fails never reaches the caller", () => {
   assert.doesNotThrow(() => { createFailureReporter("event", { writeLine: broken })("a", new Error("cause")); });
   assert.doesNotThrow(() => { createFailureReporter("event", { writeLine: () => undefined, now: broken })("a", new Error("cause")); });
 });
+
+test("a damaged file's line says that its repair brings a new version into use", () => {
+  assert.match(FailureDiagnosis.DefinitionFileDamaged, /deploy the same files again, which repairs them.*makes a new version, which is in use at once and ends the timer of the one before.*"Repairing a stored file"/u);
+});

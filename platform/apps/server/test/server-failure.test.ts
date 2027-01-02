@@ -88,7 +88,7 @@ test("a foreign error behind the deployment reader is not told as a setting", as
 for (const [name, settings, sentence] of [
   ["blank PostgreSQL address", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: " \t", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_POSTGRESQL_RUNTIME_URL must not be blank"],
   ["blank engine address", { PLATFORM_TEMPORAL_ADDRESS: " " }, "PLATFORM_TEMPORAL_ADDRESS must not be blank"],
-  ["engine address as a URL", { PLATFORM_TEMPORAL_ADDRESS: "https://temporal.internal:7233", PLATFORM_TEMPORAL_TLS: "on" }, "PLATFORM_TEMPORAL_ADDRESS must be host:port, without https:// and without a path"],
+  ["engine address as a URL", { PLATFORM_TEMPORAL_ADDRESS: "https://temporal.internal:7233", PLATFORM_TEMPORAL_TLS: "on" }, "PLATFORM_TEMPORAL_ADDRESS must be host:port with a port from 1 to 65535, without https://, a path or a name before an @"],
   ["engine address without a word on TLS", { PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" }, "PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server"],
   ["sign-in by a gateway in local mode", { PLATFORM_IDENTITY: "gateway", PLATFORM_GATEWAY_SECRET_FILE: `/nowhere/${marker}` }, "PLATFORM_IDENTITY gateway is available only in shared storage mode"],
   ["shared server that does not say who people are", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_IDENTITY is required in shared storage mode: with gateway people work under their own names, with singleUser everybody who reaches the server acts as the same person"],

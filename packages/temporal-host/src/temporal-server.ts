@@ -88,7 +88,7 @@ export function readTemporalTls(environment: Readonly<Record<string, string | un
     (key.startsWith(`${prefix}TLS`) || key.startsWith(`${prefix}API_KEY`)));
   if (unknown !== undefined) throw new TemporalSettingsError(`${unknown} is no setting; those of a secured connection are ${new Intl.ListFormat("en").format(known)}`);
   const address = environment[`${prefix}ADDRESS`];
-  if (address !== undefined && !isHostAndPort(address)) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port, without https:// and without a path`);
+  if (address !== undefined && !isHostAndPort(address)) throw new TemporalSettingsError(`${prefix}ADDRESS must be host:port with a port from 1 to 65535, without https://, a path or a name before an @`);
   const queue = environment[`${prefix}TASK_QUEUE`];
   const queueRefusal = queue === undefined ? null : engineQueueRefusal(queue);
   if (queueRefusal !== null) throw new TemporalSettingsError(`${prefix}TASK_QUEUE: ${queueRefusal}`);
