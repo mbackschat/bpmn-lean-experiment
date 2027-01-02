@@ -39,7 +39,7 @@ export class PostgresqlOpenTasks {
 
   /** The stored registration of the instance, `null` where there is none, or what is wrong with it. A database that fails throws. */
   async registered(session: Pick<PostgresqlSession, "query">, processInstanceId: string): Promise<WorkProcessRegistration | Readonly<{ damage: unknown }> | null> {
-    const { rows: [row] } = await session.query({ text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1", values: [id(processInstanceId)] });
+    const { rows: [row] } = await session.query({ text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 AND observation <> 'deleted'", values: [id(processInstanceId)] });
     if (row === undefined) return null;
     try {
       return decodePostgresqlRegistration(row);
@@ -121,10 +121,11 @@ export class PostgresqlOpenTasks {
 async function lockForReading(session: PostgresqlSession, registration: WorkProcessRegistration, prepared: PreparedTasks, actionHead: number): Promise<PostgresqlRow | null> {
   const { processInstanceId } = registration.instance;
   const { rows: [row] } = await session.query({
-    text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 FOR UPDATE",
+    text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 AND observation <> 'deleted' FOR UPDATE",
     values: [id(processInstanceId)],
   });
-  if (row === undefined) throw new WorkRepositoryIntegrityError(`unknown Work registration ${processInstanceId}`);
+  // It was deleted since, or its record is lost. The next attempt finds it without one.
+  if (row === undefined) return null;
   if (!sameJson(decodePostgresqlRegistration(row), registration)) return null;
   return prepared.kind === "open" &&
     await wasFinishedSince(session, actionHead, prepared.tasks.map(({ task }) => ({ hostingProcessInstanceId: processInstanceId, taskId: task.id }))) ? null : row;

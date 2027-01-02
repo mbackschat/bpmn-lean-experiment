@@ -26,6 +26,7 @@ export const ExecutionPublicationApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
   PublicApiErrorCode.MethodNotAllowed,
   PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InstanceDeleted,
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.ExecutionPublicationUnavailable,
   PublicApiErrorCode.InternalFailure,

@@ -214,7 +214,7 @@ const endReadSql = `
       WHERE c.process_instance_id = p.process_instance_id
     ) AS contribution_json
   FROM ${publicationsSql}
-  WHERE p.process_instance_id = $1
+  WHERE p.process_instance_id = $1 AND p.observation <> 'deleted'
 `;
 
 function decodeOccurrenceEnd(row: PostgresqlRow): StoredOccurrenceEnd {
@@ -332,7 +332,7 @@ export async function readPostgresqlOccurrenceSnapshot(
           WHERE n.hosting_process_instance_id = p.process_instance_id
         ), '[]'::jsonb) AS occurrence_rows
       FROM ${publicationsSql}
-      WHERE p.process_instance_id = $1
+      WHERE p.process_instance_id = $1 AND p.observation <> 'deleted'
     `,
     values: [encodePostgresqlText(processInstanceId)],
   });

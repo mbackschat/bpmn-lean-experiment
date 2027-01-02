@@ -4,6 +4,7 @@ import {
   FindTextError,
   IncidentMutationBodyByteLimit,
   IncidentSnapshotUnavailableMessage,
+  InstanceDeletedError,
   InvalidAuditCursorError,
   PublicApiErrorCode,
   decodeIncidentActionRequest,
@@ -11,6 +12,7 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  deletedInstanceWords,
   historyRefusalMessage,
   isUnreadableAuditEvent,
   matchIncidentActionPath,
@@ -142,6 +144,7 @@ export class IncidentHttpRoutes {
         return errorResponse(error.status, error.code, error.message);
       }
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("The Process instance", error));
       if (error instanceof IncidentSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
         return snapshotUnavailable(route.kind === RouteKind.Detail || route.kind === RouteKind.Action

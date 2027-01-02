@@ -340,7 +340,8 @@ export type WorkApiErrorCode =
   | typeof PublicApiErrorCode.FormValueIncompatible
   | typeof PublicApiErrorCode.WorkSnapshotUnavailable
   | typeof PublicApiErrorCode.OperatorNeeded
-  | typeof PublicApiErrorCode.CompletionUnderway;
+  | typeof PublicApiErrorCode.CompletionUnderway
+  | typeof PublicApiErrorCode.InstanceDeleted;
 
 /** Exact route-owned error set accepted by Work clients. */
 export const WorkApiErrorCodes = [
@@ -357,6 +358,7 @@ export const WorkApiErrorCodes = [
   PublicApiErrorCode.WorkSnapshotUnavailable,
   PublicApiErrorCode.OperatorNeeded,
   PublicApiErrorCode.CompletionUnderway,
+  PublicApiErrorCode.InstanceDeleted,
 ] as const satisfies readonly WorkApiErrorCode[];
 
 export type WorkApiErrorResponse =

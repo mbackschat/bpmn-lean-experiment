@@ -51,7 +51,7 @@ const selectedRegistrationColumns = `
   source_sha256,
   public_identity_json,
   process_locator,
-  observation,
+  CASE observation WHEN 'deleted' THEN 'closed' ELSE observation END AS observation,
   population_ordinal
 `;
 
@@ -205,7 +205,7 @@ export class PostgresqlProcessInstanceRepository
       }
       if (!ended) return;
       await session.query({
-        text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = $1",
+        text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = $1 AND observation <> 'deleted'",
         values: [processInstanceId],
       });
     });
@@ -221,7 +221,7 @@ export class PostgresqlProcessInstanceRepository
       text: `
         SELECT ${selectedRegistrationColumns}
         FROM bpmn_platform.operate_process_instances
-        WHERE process_instance_id = $1
+        WHERE process_instance_id = $1 AND observation <> 'deleted'
       `,
       values: [processInstanceId],
     })).rows[0];
@@ -242,7 +242,7 @@ export class PostgresqlProcessInstanceRepository
       text: `
         UPDATE bpmn_platform.operate_process_instances
         SET observation = CASE
-          WHEN observation = 'closed' THEN observation
+          WHEN observation IN ('closed', 'deleted') THEN observation
           ELSE $1
         END
         WHERE process_instance_id = $2
@@ -280,6 +280,7 @@ export class PostgresqlProcessInstanceRepository
           ) AS released_at
         FROM bpmn_platform.operate_process_instances
         WHERE ($1::bytea IS NULL OR process_instance_id = $1)
+          AND observation <> 'deleted'
           AND ($2::bytea IS NULL OR process_id = $2)
           AND ($3::bigint IS NULL OR definition_version = $3)
           AND ($4::text IS NULL OR source_sha256 = $4)

@@ -23,9 +23,36 @@ ALTER TABLE bpmn_platform.confirmed_process_instances
     (state = 'deleted') = (deleted_at_epoch_ms IS NOT NULL) AND (state = 'deleted') = (deleted_after_days IS NOT NULL)
   );
 
--- The notes, for the modules that do not own the starts.
-CREATE VIEW bpmn_platform.deleted_instances (process_instance_id, deleted_at_epoch_ms, deleted_after_days) AS
-  SELECT process_instance_id, deleted_at_epoch_ms, deleted_after_days FROM bpmn_platform.confirmed_process_instances WHERE state = 'deleted';
+-- From the decision on no reader of the other two modules finds a registration, as if it were gone, which it is once its data is cleared.
+ALTER TABLE bpmn_platform.operate_process_instances
+  DROP CONSTRAINT operate_process_instances_observation_check,
+  ADD CONSTRAINT operate_process_instances_observation_check CHECK (observation IN ('active', 'closed', 'indeterminate', 'deleted'));
+
+ALTER TABLE bpmn_platform.work_processes
+  DROP CONSTRAINT work_processes_observation_check,
+  ADD CONSTRAINT work_processes_observation_check CHECK (observation IN ('active', 'closed', 'indeterminate', 'deleted'));
+
+-- The decision counts a deleted registration as settled, while its row is still there. So the row does not count beside it, or it would hide a loss.
+CREATE OR REPLACE VIEW bpmn_platform.lost_instance_records (work_records, operate_records) AS
+  SELECT
+    (
+      SELECT GREATEST(
+        control.population_head - control.settled_losses
+          - (SELECT count(*) FROM bpmn_platform.work_processes)
+          + (SELECT count(*) FROM bpmn_platform.work_processes WHERE observation = 'deleted'),
+        0
+      )
+      FROM bpmn_platform.work_snapshot_control AS control WHERE control.singleton = true
+    ),
+    (
+      SELECT GREATEST(
+        control.population_head - control.settled_losses
+          - (SELECT count(*) FROM bpmn_platform.operate_process_instances)
+          + (SELECT count(*) FROM bpmn_platform.operate_process_instances WHERE observation = 'deleted'),
+        0
+      )
+      FROM bpmn_platform.operate_incident_snapshot_control AS control WHERE control.singleton = true
+    );
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;

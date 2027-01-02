@@ -56,6 +56,8 @@ export type IncidentMutationServiceOptions = Readonly<{
   reportFailure: FailureReport;
   /** Whether an operator released the instance, which the engine did not know: it is asked for no more, and nobody learns what became of the action. */
   isReleased?(processInstanceId: string): Promise<boolean>;
+  /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. Nothing is stored for it then, not even that somebody asked again. */
+  refuseDeleted?(processInstanceId: string): Promise<void>;
 }>;
 
 /** The part of a recovery attempt that bounds how long the engine is asked. */
@@ -114,6 +116,7 @@ export class IncidentMutationService {
       if (!sameJson(retained.binding.interaction, interaction)) {
         return { kind: "conflict" };
       }
+      await this.#options.refuseDeleted?.(retained.binding.hostingInstance.processInstanceId);
       return this.#requestedResult(retained);
     }
 
@@ -151,7 +154,10 @@ export class IncidentMutationService {
    */
   async #instanceSubject(interaction: CancelInstanceInteraction) {
     const registration = await this.#options.aggregation.registration(interaction.processInstanceId);
-    if (registration === null) return unknownInstance;
+    if (registration === null) {
+      await this.#options.refuseDeleted?.(interaction.processInstanceId);
+      return unknownInstance;
+    }
     if (registration.observation === "closed") return null;
     return { hostingInstance: registration.instance, locator: registration.locator, interaction };
   }

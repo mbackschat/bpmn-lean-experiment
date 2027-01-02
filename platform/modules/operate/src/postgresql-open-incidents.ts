@@ -35,7 +35,7 @@ export class PostgresqlOpenIncidents {
   /** The stored registration of the instance, `null` where there is none, or what is wrong with it. A database that fails throws. */
   async registered(session: Pick<PostgresqlSession, "query">, processInstanceId: string): Promise<OperateProcessRegistration | Readonly<{ damage: unknown }> | null> {
     const { rows: [row] } = await session.query({
-      text: "SELECT * FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1", values: [encodePostgresqlByteText(processInstanceId)],
+      text: "SELECT * FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1 AND observation <> 'deleted'", values: [encodePostgresqlByteText(processInstanceId)],
     });
     if (row === undefined) return null;
     try {
@@ -112,10 +112,11 @@ export class PostgresqlOpenIncidents {
 async function lockForReading(session: PostgresqlSession, registration: OperateProcessRegistration, prepared: PreparedIncidents, actionHead: number): Promise<PostgresqlRow | null> {
   const { processInstanceId } = registration.instance;
   const { rows: [row] } = await session.query({
-    text: "SELECT * FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1 FOR UPDATE",
+    text: "SELECT * FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1 AND observation <> 'deleted' FOR UPDATE",
     values: [encodePostgresqlByteText(processInstanceId)],
   });
-  if (row === undefined) throw new OperateIncidentIntegrityError("the registration of a read instance is gone");
+  // It was deleted since, or its record is lost. The next attempt finds it without one.
+  if (row === undefined) return null;
   if (!sameJson(decodePostgresqlOperateRegistration(row), registration)) return null;
   return prepared.kind === "observed" &&
     await wasIncidentFinishedSince(session, actionHead, prepared.incidents.map(({ incident: { id } }) => ({ hostingProcessInstanceId: processInstanceId, incidentId: id }))) ? null : row;

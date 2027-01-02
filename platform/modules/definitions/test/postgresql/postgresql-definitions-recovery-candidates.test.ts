@@ -307,7 +307,7 @@ if (baseUrl === undefined) {
     for (const id of ids.slice(0, 3)) assert.deepEqual([(await confirmed.get(id))?.state, (await confirmed.get(id))?.deletion], ["deleted", deletion]);
     const again = async (id: string) => await confirmed.confirm(confirmedPublication(id, stored));
     for (const id of ids.slice(0, 3)) assert.deepEqual([(await again(id)).inserted, (await again(id)).record.state], [false, "deleted"]);
-    const { rows } = await runtime.query({ text: "SELECT process_instance_id, deleted_at_epoch_ms::text, deleted_after_days FROM bpmn_platform.deleted_instances ORDER BY process_instance_id" });
+    const { rows } = await runtime.query({ text: "SELECT process_instance_id, deleted_at_epoch_ms::text, deleted_after_days FROM bpmn_platform.confirmed_process_instances WHERE state = 'deleted' ORDER BY process_instance_id" });
     assert.deepEqual(rows.map((row) => [Buffer.from(row.process_instance_id as Uint8Array).toString(), row.deleted_at_epoch_ms, row.deleted_after_days]),
       ["direct", "planned", "published"].map((id) => [id, String(deletion.deletedAtEpochMs), 90]));
   });

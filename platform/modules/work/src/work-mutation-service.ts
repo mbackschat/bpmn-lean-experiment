@@ -94,6 +94,7 @@ export class WorkMutationService {
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
       if (retained.binding.actorId !== actorId) return { kind: "notFound" };
+      await this.options.refuseDeleted?.(retained.binding.task.hostingProcessInstanceId);
       return this.#claim(actorId, taskReferenceForRetained(retained, taskId), request);
     }
     const visible = await this.options.work.findVisibleTask(structuredClone(taskId));
@@ -109,6 +110,7 @@ export class WorkMutationService {
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
       if (retained.binding.actorId !== actorId) return { kind: "notFound" };
+      await this.options.refuseDeleted?.(retained.binding.task.hostingProcessInstanceId);
       return this.#release(actorId, taskReferenceForRetained(retained, taskId), request);
     }
     const visible = await this.options.work.findVisibleTask(structuredClone(taskId));
@@ -127,6 +129,7 @@ export class WorkMutationService {
     const retained = await this.options.repository.getClaimReleaseAction(actionId);
     if (retained !== null) {
       if (retained.binding.actorId !== actorId) return { kind: "notFound" };
+      await this.options.refuseDeleted?.(retained.binding.task.hostingProcessInstanceId);
       return this.#release(actorId, taskReferenceForRetained(retained, taskId), request, { heldBy });
     }
     const task = await this.options.work.findTask(structuredClone(taskId));

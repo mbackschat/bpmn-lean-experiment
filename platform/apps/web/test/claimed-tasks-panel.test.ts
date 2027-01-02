@@ -238,6 +238,7 @@ test("a refusal says that this try changed nothing, as an earlier one may have f
     "This try changed nothing, as anna no longer holds Check invoice as this page showed it. You may have freed it already, or the task was done, given back or claimed again.");
   assert.equal(notFreedText(held, new WorkApiError(409, "completionUnderway", "A completion is on its way.")), "A completion is on its way.");
   assert.equal(notFreedText(held, new WorkApiError(403, "forbidden", "Only operators may.")), "Only operators may.");
+  assert.equal(notFreedText(held, new WorkApiError(410, "instanceDeleted", "Its data was deleted.")), "Its data was deleted.");
   assert.match(notFreedText(held, new TypeError("fetch failed")), /^It is not known whether Check invoice was freed: fetch failed\. Look at the list/u);
 });
 

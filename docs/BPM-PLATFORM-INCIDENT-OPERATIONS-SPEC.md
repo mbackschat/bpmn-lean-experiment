@@ -987,6 +987,8 @@ Two cases have no remedy, and in both the step metrics of the version go on coun
 
 Nothing deletes an instance yet. What is there is what has to be known and decided before: when an instance ended, [the days of its version](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names), a setting that is off, and what would go by it. `GET /api/v1/history-deletion` tells it to the operations group, and the page Incidents shows it behind everything that asks for somebody. It is no incident.
 
+**What a deleted instance will look like is settled too,** so that no reader has to learn it on the day on which the first one goes. Its start leaves a note: that the instance existed, on which day its data was deleted and how many days its version keeps an ended one. From the decision on, its registrations say `deleted` in both lists, and every reader passes over them as if they were gone: the lists, the search, the history, the numbers of this page and the recovery, which neither asks the engine for it nor reads its history again. A late writer leaves them as they are. They do not count as [lost records](BPM-PLATFORM-HUMAN-WORK-SPEC.md). Whoever asks for the instance or for an entry or a task of it gets 410 `instanceDeleted` with the day in UTC and the days, and so does whoever repeats a start, a claim, a completion or an operator's action, since the first one is deleted too. The engine is not asked, although it may still know the instance. A list and a page of the action history are not answered by 410, since they ask for no single instance.
+
 ```ts
 type HistoryDeletionWish = Readonly<{ isOn: boolean; defaultDays: number | null }>;
 
@@ -1223,7 +1225,7 @@ The public routes are:
 - `GET /api/v1/stopped-instances` for the [instances that stopped without an end](#an-instance-that-stopped-without-an-end), the ones noticed last first and with `?cursor=` the ones before them, with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A look at the audit is 503 `operatorNeeded` in local mode while an event that cannot be read waits for its delivery, and in both modes where nobody can tell [which record is right](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness), which does not pass by itself. Single damaged entries, and in shared mode those that are not delivered two seconds after the look began, are marked instead. The log says why. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, one whose instance was [deleted](#deletion-of-ended-instances) is 410 `instanceDeleted`, as is an action on it, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A look at the audit is 503 `operatorNeeded` in local mode while an event that cannot be read waits for its delivery, and in both modes where nobody can tell [which record is right](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness), which does not pass by itself. Single damaged entries, and in shared mode those that are not delivered two seconds after the look began, are marked instead. The log says why. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
@@ -1237,7 +1239,8 @@ type IncidentListApiErrorCode =
 
 type IncidentDetailApiErrorCode =
   | IncidentListApiErrorCode
-  | "notFound";
+  | "notFound"
+  | "instanceDeleted";
 
 type IncidentActionApiErrorCode =
   | "invalidRequest"
@@ -1247,6 +1250,7 @@ type IncidentActionApiErrorCode =
   | "conflict"
   | "forbidden"
   | "notFound"
+  | "instanceDeleted"
   | "incidentSnapshotUnavailable"
   | "internalFailure";
 
@@ -1258,7 +1262,7 @@ type IncidentAuditApiErrorCode =
   | "internalFailure";
 ```
 
-Snapshot list accepts only its list union, detail adds only `notFound`, action accepts only its action union, and audit accepts only its audit union. Error bodies use the existing generic `PublicApiErrorResponse<Code>`. The new `incidentSnapshotUnavailable` code has route-owned messages: the list answers `The current incident snapshot is unavailable.`, and the detail and an action answer `Whether this incident or held step is still current is not known at the moment. Try again in a moment.`, or say that the entry was not found or that its instance is [not taken up yet](#one-entry-without-the-list), and when to try again. A client goes by the code and shows the sentence as it is, whichever it is (corrected 2026-12-31: the page took only the sentence of the list and reported a broken contract for the others). Existing codes retain their current canonical messages. GET routes have no request body and therefore do not claim unsupported-media or payload-too-large failures. Action bodies retain the 4,096-byte limit used by existing platform mutations. HTTP 404 is of the detail and of the [cancellation of an instance](#cancelling-an-instance) alone. An unseen action whose exact interaction is no longer published returns 409; if its required fresh snapshot is incomplete it returns 503 `incidentSnapshotUnavailable` and reserves nothing.
+Snapshot list accepts only its list union, detail adds only `notFound` and `instanceDeleted`, action accepts only its action union, and audit accepts only its audit union. Error bodies use the existing generic `PublicApiErrorResponse<Code>`. The new `incidentSnapshotUnavailable` code has route-owned messages: the list answers `The current incident snapshot is unavailable.`, and the detail and an action answer `Whether this incident or held step is still current is not known at the moment. Try again in a moment.`, or say that the entry was not found or that its instance is [not taken up yet](#one-entry-without-the-list), and when to try again. A client goes by the code and shows the sentence as it is, whichever it is (corrected 2026-12-31: the page took only the sentence of the list and reported a broken contract for the others). Existing codes retain their current canonical messages. GET routes have no request body and therefore do not claim unsupported-media or payload-too-large failures. Action bodies retain the 4,096-byte limit used by existing platform mutations. HTTP 404 is of the detail and of the [cancellation of an instance](#cancelling-an-instance) alone. An unseen action whose exact interaction is no longer published returns 409; if its required fresh snapshot is incomplete it returns 503 `incidentSnapshotUnavailable` and reserves nothing.
 
 ## Operations workspace
 

@@ -592,6 +592,10 @@ The page Incidents now tells the operations group [how many ended instances are 
 - The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time. For a million of them that took 5 minutes and added about 6 GB to PostgreSQL's write-ahead log (hosted runner with 4 processors, 2027-01-02). Plan for it where the log is archived or sent to a replica.
 - The operations group can already set a default for models that name no days. It has no effect but on these numbers.
 
+Migration 0065 prepares the lists and the starts for [instances that were deleted](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances). No version can delete one yet, so nothing looks different.
+
+- Nine answers of the interface can be 410 with the new code `instanceDeleted` once an instance was deleted: those to a start, a Message that starts, a task, a claim, a completion, an incident, an operator's action, the execution and the waiting steps. A program that refuses a code it does not know has to learn it before the first release that deletes.
+
 ## Tests
 
 The ordinary package loop is database-free:

@@ -57,6 +57,8 @@ export type WorkCompletionServiceOptions = WorkCompletionSubmissionOptions & Rea
   details: Pick<WorkTaskDetailService, "findVisibleTaskDetail">;
   actors: ActorResolver;
   repository: WorkCompletionRepository;
+  /** Throws `InstanceDeletedError` where the instance ended and its data was deleted. Nothing is stored for it then, not even that somebody asked again. */
+  refuseDeleted?(processInstanceId: string): Promise<void>;
 }>;
 
 /** Owns who may complete a task with which values, and binds that durably before the submission takes over. */
@@ -83,6 +85,7 @@ export class WorkCompletionService {
       if (!await this.#requestMatches(retained.binding, actionId, request)) {
         return { kind: "conflict" };
       }
+      await this.options.refuseDeleted?.(retained.binding.task.hostingProcessInstanceId);
       return submissionResult(await this.#thenDelivered(this.#submission.advanceRetained(retained)));
     }
 

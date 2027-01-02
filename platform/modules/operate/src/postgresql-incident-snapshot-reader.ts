@@ -212,7 +212,7 @@ const instanceWaitingSql = `
   FROM bpmn_platform.operate_process_instances AS registered
   LEFT JOIN bpmn_platform.instance_readings AS reading USING (process_instance_id)
   LEFT JOIN bpmn_platform.operate_instance_readings AS part USING (process_instance_id)
-  WHERE registered.process_instance_id = $1
+  WHERE registered.process_instance_id = $1 AND registered.observation <> 'deleted'
 `;
 
 /**

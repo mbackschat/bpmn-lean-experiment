@@ -329,7 +329,7 @@ const listErrorStatus: ErrorStatus = {
   incidentSnapshotUnavailable: 503,
   internalFailure: 500,
 };
-const detailErrorStatus: ErrorStatus = { ...listErrorStatus, notFound: 404 };
+const detailErrorStatus: ErrorStatus = { ...listErrorStatus, notFound: 404, instanceDeleted: 410 };
 const actionErrorStatus: ErrorStatus = {
   invalidRequest: 400,
   methodNotAllowed: 405,
@@ -338,6 +338,7 @@ const actionErrorStatus: ErrorStatus = {
   conflict: 409,
   forbidden: 403,
   notFound: 404,
+  instanceDeleted: 410,
   incidentSnapshotUnavailable: 503,
   internalFailure: 500,
 };

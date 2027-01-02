@@ -88,7 +88,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   }
   database.exec(`ATTACH ':memory:' AS bpmn_platform; ${earlier}`);
   const files = await readdir(migrations);
-  for (const [number, wanted] of [["0047", /instance_action_heads|lost_instance_records/u], ["0052", /./u]] as const) {
+  for (const [number, wanted] of [["0047", /instance_action_heads/u], ["0052", /./u], ["0065", /lost_instance_records/u]] as const) {
     const text = await readFile(new URL(files.find((name) => name.startsWith(`${number}_`))!, migrations), "utf8");
     for (const [statement, named] of text.matchAll(/^CREATE (?:OR REPLACE )?(?:TABLE|VIEW) bpmn_platform\.([a-z_]+)[\s\S]*?;$/gmu)) {
       // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.

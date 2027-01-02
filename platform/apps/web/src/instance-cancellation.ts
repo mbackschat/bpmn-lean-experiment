@@ -40,7 +40,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
     // Only a repeat throws a conflict. The server answers so where it holds no such cancellation and the instance is over,
     // so this one can do nothing any more. Whether it ended the instance is left open, since its first request may have
     // been recorded between the server's two looks.
-    if (cause instanceof IncidentOperationsApiError && cause.status === 409 && cause.code === "conflict") {
+    if (cause instanceof IncidentOperationsApiError && (cause.code === "conflict" || cause.code === "instanceDeleted")) {
       return known("The instance is over.", "status", "known");
     }
     // The server looks for the stored cancellation before it looks for the instance, so it holds neither.
@@ -59,7 +59,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
       return known(unknownIncidentActionMessage(cancellation), "status", "open");
     case "refused":
       // The page or list the button stood on was older than the end of the instance, so this is an answer and no failure.
-      if (cancellation.code === "conflict") return known("The instance is over.", "status", "known");
+      if (cancellation.code === "conflict" || cancellation.code === "instanceDeleted") return known("The instance is over.", "status", "known");
       return cancellation.code === "notFound"
         ? known("Nothing was cancelled: this platform does not know the instance. Its database may have been put back to an older state since this page was opened. Search for the instance again.", "error", "none")
         : known(`The cancellation was refused, and this submission sent nothing to the Process. ${refusalAdvice(cancellation)}`, "error", "none");

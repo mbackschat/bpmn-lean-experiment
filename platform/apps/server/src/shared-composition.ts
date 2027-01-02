@@ -16,7 +16,7 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { InstanceDeletedError, currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
@@ -399,7 +399,11 @@ function composeSharedPlatformServer(
     incidentActions,
     incidentAuditRepository,
   );
-  const withoutRecord = new InstanceWithoutRecord({ engine: engine.processOperations, population: enginePopulation, sharedForMs: listedInstancesSharedForMs });
+  const refuseDeleted = async (processInstanceId: string): Promise<void> => {
+    const deletion = (await confirmed.get(processInstanceId))?.deletion;
+    if (deletion !== undefined) throw new InstanceDeletedError(processInstanceId, deletion);
+  };
+  const withoutRecord = new InstanceWithoutRecord({ engine: engine.processOperations, population: enginePopulation, refuseDeleted, sharedForMs: listedInstancesSharedForMs });
   const releases = new PostgresqlInstanceReleaseRepository(database);
   const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentAggregation = new PostgresqlIncidentMutationAggregation({
@@ -411,7 +415,7 @@ function composeSharedPlatformServer(
     withoutRecord: async (processInstanceId) => await withoutRecord.ask(processInstanceId),
   });
   const incidentMutations = new IncidentMutationService({
-    isReleased,
+    isReleased, refuseDeleted,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
     aggregation: incidentAggregation,
     repository: incidentActions,
@@ -471,7 +475,7 @@ function composeSharedPlatformServer(
     actors,
     operationsAuthorization,
     repository: workRepository,
-    isReleased,
+    isReleased, refuseDeleted,
     gateway: engine.processWork,
     outbox: backgroundAuditDelivery,
     auditEvents: new AuditEventFactory({
@@ -517,6 +521,7 @@ function composeSharedPlatformServer(
     workDetails,
     workMutations,
     readingWishes,
+    refuseDeleted,
     stepNames: new DefinitionStepNameService({ repository: definitions, artifacts, reportFailure: reportIncidentTexts }),
     reportIncidentTexts,
     reportServiceFailure,
@@ -580,6 +585,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   workDetails: WorkTaskDetailService;
   workMutations: WorkMutationService;
   readingWishes: PostgresqlReadingWishes;
+  refuseDeleted(processInstanceId: string): Promise<void>;
   reportServiceFailure: ServiceFailureReporter;
   reportInternalFailure: InternalFailureReporter;
 }>;
@@ -643,13 +649,18 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
       runtime: database,
       maxAgeMs: projectionMaxAgeMs,
       wishes: dependencies.readingWishes,
+      refuseDeleted: dependencies.refuseDeleted,
     }),
     reportInternalFailure,
   });
   const instanceWaitingStepsRoutes = new InstanceWaitingStepsHttpRoutes({
     actors,
     authorization: operationsAuthorization,
-    read: async (processInstanceId) => await dependencies.incidentReader.waitingStepsOf(processInstanceId),
+    read: async (processInstanceId) => {
+      const told = await dependencies.incidentReader.waitingStepsOf(processInstanceId);
+      if (told === null) await dependencies.refuseDeleted(processInstanceId);
+      return told;
+    },
     reportInternalFailure,
   });
   const metricsReader = new PostgresqlFlowNodeMetricsReader({

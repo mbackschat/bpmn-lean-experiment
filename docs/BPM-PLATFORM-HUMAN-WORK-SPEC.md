@@ -489,7 +489,7 @@ type WorkAuditRequest = DeepReadonly<{
   limit?: number;
 }>;
 
-type WorkApiErrorCode = PublicApiErrorCode | "forbidden" | "formValueIncompatible" | "formValidationFailed" | "workSnapshotUnavailable" | "operatorNeeded" | "completionUnderway";
+type WorkApiErrorCode = PublicApiErrorCode | "forbidden" | "formValueIncompatible" | "formValidationFailed" | "workSnapshotUnavailable" | "operatorNeeded" | "completionUnderway" | "instanceDeleted";
 
 type PublicApiErrorResponse<Code extends string> = DeepReadonly<{
   error: { code: Code; message: string };

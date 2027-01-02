@@ -1,6 +1,8 @@
 import {
   ExecutionPublicationUnavailableMessage,
+  InstanceDeletedError,
   PublicApiErrorCode,
+  deletedInstanceWords,
   matchExecutionPublicationExportPath,
   matchExecutionPublicationPath,
   projectionFreshnessResponseHeaders,
@@ -166,6 +168,7 @@ export class ExecutionPublicationHttpRoutes {
             : await this.#export(publications, route.processInstanceId);
       }
     } catch (error: unknown) {
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("This Process instance", error));
       return error instanceof ExecutionPublicationCursorError
         ? invalidRequest()
         : this.#internalFailure(request, error);

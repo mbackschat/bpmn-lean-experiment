@@ -264,7 +264,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         FROM (SELECT process_instance_id FROM ${historyFaultsTable} WHERE part = 'execution' LIMIT ${maximumCountedHistories}) AS fault
         JOIN ${processes} AS process USING (process_instance_id)
         LEFT JOIN ${executions} AS execution USING (process_instance_id)
-        WHERE ${hasStoredEndSql} IS NOT TRUE
+        WHERE ${hasStoredEndSql} IS NOT TRUE AND process.observation <> 'deleted'
         ORDER BY random() LIMIT $1
       `,
       values: [limit],
@@ -279,7 +279,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
       await session.query({
         text: `
           UPDATE ${processes} AS process SET unknown_to_engine_since_epoch_ms = COALESCE(process.unknown_to_engine_since_epoch_ms, ${nowSql})
-          WHERE process.process_instance_id = ANY($1::bytea[])
+          WHERE process.process_instance_id = ANY($1::bytea[]) AND process.observation <> 'deleted'
             AND NOT EXISTS (SELECT 1 FROM ${executions} AS execution WHERE execution.process_instance_id = process.process_instance_id AND ${hasStoredEndSql})
         `,
         values: [processInstanceIds.map(encodePostgresqlByteText)],
@@ -318,7 +318,7 @@ async function readHeld(session: Reader, processInstanceIds: readonly string[]):
         (${lastReadSql})::text AS last_read_at_epoch_ms,
         COALESCE(execution.head_revision, 0)::text AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end
       FROM ${processes} AS process LEFT JOIN ${executions} AS execution USING (process_instance_id)
-      WHERE process.process_instance_id = ANY($1::bytea[])
+      WHERE process.process_instance_id = ANY($1::bytea[]) AND process.observation <> 'deleted'
     `,
     values: [processInstanceIds.map(encodePostgresqlByteText)],
   });

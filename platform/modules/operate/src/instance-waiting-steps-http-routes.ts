@@ -1,5 +1,7 @@
 import {
+  InstanceDeletedError,
   PublicApiErrorCode,
+  deletedInstanceWords,
   decodePublicInstanceWaitingSteps,
   matchInstanceWaitingStepsPath,
   reportInternalFailure,
@@ -57,6 +59,7 @@ export class InstanceWaitingStepsHttpRoutes {
         ? errorResponse(404, PublicApiErrorCode.NotFound, "The Process instance is not known.")
         : jsonResponse(200, decodePublicInstanceWaitingSteps(told));
     } catch (error: unknown) {
+      if (error instanceof InstanceDeletedError) return errorResponse(410, PublicApiErrorCode.InstanceDeleted, deletedInstanceWords("This Process instance", error));
       return this.#internalFailure(request, error);
     }
   }
