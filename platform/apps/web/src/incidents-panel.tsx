@@ -19,6 +19,9 @@ import { InstanceSearchSection, tellsUnrecordedInstance, useInstanceSearch } fro
 import type { InstanceSearchView } from "./instance-search.tsx";
 import { HistoryLossesSection, mayLoseSteps, useHistoryLosses } from "./history-losses.tsx";
 import type { HistoryLossesView } from "./history-losses.tsx";
+import { HistoryDeletionSection } from "./history-deletion.tsx";
+import { useHistoryDeletion, useHistoryDeletionChanges } from "./use-history-deletion.ts";
+import type { HistoryDeletionChanges, HistoryDeletionView } from "./use-history-deletion.ts";
 import { UnknownInstancesSection, tellsUnknownInstance, useInstanceReleases, useUnknownInstances } from "./unknown-instances.tsx";
 import type { InstanceReleases, UnknownInstancesView } from "./unknown-instances.tsx";
 import { FindEntries } from "./find-entries.tsx";
@@ -108,6 +111,8 @@ export function IncidentsPanel({
 
   const { view: failing, load: loadFailing, loadAgain: loadFailingAgain } = useFailingInstances(api);
   const { view: losses, load: loadLosses, loadAgain: loadLossesAgain } = useHistoryLosses(api);
+  const { view: deletion, load: loadDeletion, loadAgain: loadDeletionAgain } = useHistoryDeletion(api);
+  const deletionChanges = useHistoryDeletionChanges(api, loadDeletion);
   const { view: stopped, isAged: isStoppedAged, older: olderStopped, load: loadStopped, loadAgain: loadStoppedAgain, loadOlder: loadOlderStopped } = useStoppedInstances(api);
   const { view: engine, load: loadEngine, loadAgain: loadEngineAgain } = useEnginePopulation(api);
   const { view: search, load: loadSearch, loadAgain: loadSearchAgain } = useInstanceSearch(api);
@@ -145,6 +150,7 @@ export function IncidentsPanel({
     setLoading(true);
     void loadFailing();
     void loadLosses();
+    void loadDeletion();
     void loadStopped();
     void loadEngine();
     void loadSearch();
@@ -169,7 +175,7 @@ export function IncidentsPanel({
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadStopped, loadUnknown, refuse, show]);
+  }, [api, loadDeletion, loadEngine, loadFailing, loadLosses, loadSearch, loadStopped, loadUnknown, refuse, show]);
   // The matches of a search do not tell whether a hold still stands, so a release that ends in doubt looks at the whole list.
   const releases = useHeldStepReleases(api, useCallback(async () => {
     const snapshot = await loadCollection();
@@ -242,8 +248,8 @@ export function IncidentsPanel({
   });
   useReadAgain({
     isOn: isOpen, readAtMs: null, afterMs: readAgainAfterMs.quiet,
-    read: useCallback(async () => { await Promise.all([loadFailingAgain(), loadLossesAgain(), loadEngineAgain(), loadSearchAgain()]); },
-      [loadEngineAgain, loadFailingAgain, loadLossesAgain, loadSearchAgain]),
+    read: useCallback(async () => { await Promise.all([loadFailingAgain(), loadLossesAgain(), loadEngineAgain(), loadSearchAgain(), loadDeletionAgain()]); },
+      [loadDeletionAgain, loadEngineAgain, loadFailingAgain, loadLossesAgain, loadSearchAgain]),
   });
 
   useEffect(() => {
@@ -359,7 +365,7 @@ export function IncidentsPanel({
   return (
     <IncidentsOverview
       find={find} onFind={seek} result={isAnswered ? answered?.result ?? null : null}
-      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} waiting={waiting} unread={unread} aged={aged} oldSinceEpochMs={oldSinceEpochMs} askedSinceEpochMs={askedSinceEpochMs} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} waiting={waiting} unread={unread} aged={aged} oldSinceEpochMs={oldSinceEpochMs} askedSinceEpochMs={askedSinceEpochMs} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases} deletion={deletion} deletionChanges={deletionChanges}
       loading={loading || (!isAnswered && error === null)} shown={readAtMs !== null && isAnswered} notReadSinceMs={isFailing && error === null ? readAtMs : null} oldSinceMs={isReadingOld && (!isFailing || loading) && error === null && isAnswered ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -410,6 +416,8 @@ type IncidentsOverviewProps = Readonly<{
   search: InstanceSearchView;
   unknown: UnknownInstancesView;
   instanceReleases: InstanceReleases;
+  deletion: HistoryDeletionView;
+  deletionChanges: HistoryDeletionChanges;
   loading: boolean;
   /** Whether a snapshot stands on the page, which another reading leaves in its place. */
   shown: boolean;
@@ -428,7 +436,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  find, onFind, result, incidents, unsupported, held, untaken, waiting, unread, aged, oldSinceEpochMs = null, askedSinceEpochMs = null, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, oldSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  find, onFind, result, incidents, unsupported, held, untaken, waiting, unread, aged, oldSinceEpochMs = null, askedSinceEpochMs = null, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, deletion, deletionChanges, loading, shown, notReadSinceMs, oldSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -497,6 +505,7 @@ export function IncidentsOverview({
       {tellsUnrecordedInstance(search) ? null : <InstanceSearchSection view={search} />}
       {tellsForeignEngine(engine) ? null : <EnginePopulationSection view={engine} />}
       <NoUnansweredMessages view={failing} />
+      <HistoryDeletionSection view={deletion} changes={deletionChanges} />
     </section>
   );
 }

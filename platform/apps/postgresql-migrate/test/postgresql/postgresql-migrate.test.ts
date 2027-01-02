@@ -79,6 +79,7 @@ const expectedMigrationNames = [
   "0061_sent-messages__f200ca7872b8bb752acc57dc5cc3dda1d028d877de22b5aa43b43ba5aae14c7e",
   "0062_starts-that-hold-their-starter__73db552db0ee00930fb26b36b1d218df8b0dd585340c9589b84042b87070b30b",
   "0063_history-days-of-versions__bc282a5fa3873ce72c52bb637701ea5e872043b1300631f56e7faf7ada972d88",
+  "0064_ends-and-deletion-setting__b265d17226cc399d329b4ad4f3ae4ada4d903f182c81c834fb162d32aaaa5d15",
 ] as const;
 const requiredRelations = [
   "bpmn_platform.exact_artifacts",

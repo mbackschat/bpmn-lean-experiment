@@ -983,6 +983,54 @@ Two cases have no remedy, and in both the step metrics of the version go on coun
 - An ended instance whose steps contradict what Temporal tells of it, or of which one is open after the end, though the engine ends all open steps with their instance. They are given up, but not as missing ones. The instance stays in `givenUp`, and the log names the reason.
 - An instance whose history was given up and in whose place Temporal has another instance. Temporal does not answer that the instance is missing, so it never counts as unknown and cannot be released. It stays in `givenUp` and open in the lists.
 
+### Deletion of ended instances
+
+Nothing deletes an instance yet. What is there is what has to be known and decided before: when an instance ended, [the days of its version](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names), a setting that is off, and what would go by it. `GET /api/v1/history-deletion` tells it to the operations group, and the page Incidents shows it behind everything that asks for somebody. It is no incident.
+
+```ts
+type HistoryDeletionWish = Readonly<{ isOn: boolean; defaultDays: number | null }>;
+
+type PublicHistoryDeletionChange = DeepReadonly<HistoryDeletionWish & {
+  revision: number;
+  actorId: string;
+  changedAt: string;
+  /** From when on ended instances may be deleted, `null` while it is off. */
+  deletesFrom: string | null;
+}>;
+
+/** Each number up to 10,000, which then stands for any higher one, too. */
+type PublicHistoryDeletionCount = DeepReadonly<{
+  countedAt: string;
+  /** The change of the setting that it was made for, 0 for none. */
+  revision: number;
+  due: number;
+  dueSoon: number;
+  notUnderstood: { instances: number; versions: { processId: string; version: number }[] };
+  notRead: number;
+  notWhole: number;
+}>;
+
+type PublicHistoryDeletion = DeepReadonly<{
+  /** `null` in local mode, which never deletes an instance. */
+  deletion: { canBeTurnedOn: boolean; changes: PublicHistoryDeletionChange[]; counted: PublicHistoryDeletionCount | null } | null;
+}>;
+```
+
+**The end of an instance** is the time at which the platform had its whole history, written together with the mark that says so. The days count from there. An instance that ended before migration 0064, or whose end a recovery Worker from before it noted, has none: a recovery Worker gives it the time at which it finds it. That is later than the real end, so such an instance stays longer than its days and never shorter. An ended instance whose history is not read whole has no end at all. It stays, and `notWhole` counts it. One that ended a moment ago is among these until a recovery Worker has read its last steps.
+
+**The setting** is the last of its changes, and without any change it is off and has no default. `defaultDays` is for the versions whose model names no days and for no other; `null` keeps their instances. `PUT /api/v1/history-deletion/changes/{revision}` makes the change that follows the last one that the person saw. Of two people who saw the same one the second gets 409 `conflict`, on whichever server, and the same change sent again after a lost answer is answered as the first time. The changes stay, with who made them, and the answer names the last 20.
+
+| Change | May delete from |
+|---|---|
+| turned on | 24 hours later |
+| a shorter default, or a first one, while it is on | 24 hours later, and until then nothing at all is deleted |
+| a longer default, or none any more, while it is on | as before |
+| turned off | never, at once |
+
+**Nobody can turn it on yet,** and that does not rest on the page. `canBeTurnedOn` is `false` in every installation, the server refuses the change with 409 `deletionNotAvailable`, and the table itself refuses a row that is on. The migration of the first release that can delete takes that condition away. The default can be set before.
+
+**What would go** is counted by a recovery Worker and not by whoever opens the page: again after ten minutes, and at once after a change of the setting. The answer names the time and the change that it was counted for. An instance counts as `due` once it is past the days of its version, or past the default where the model names none; `dueSoon` has those that will be within 30 more days. `notUnderstood` and `notRead` stay whatever the setting is. Of the versions whose days were not understood the first ten are named, without one whose name is damaged. The count steps through an index from one version with ended instances to the next and reads at most 10,000 entries for each number, so neither the open instances nor those within their days cost anything.
+
 ### Cancelling an instance
 
 The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** until the instance is known to be over: it was read as ended or stopped, a cancellation was answered so, or an operator released it. While nothing can be read of the instance, for a moment or for good because its history is damaged or was given up, the button stays, the page says that the state is not known, and the engine decides what a confirmation then does. The server needs the registration alone. A cancellation of an instance that ended meanwhile is told how it ended, one that the platform knows to be over is refused with 409 `conflict` and told as over, and one that the platform does not hold, as after its database was put back, is refused with 404 `notFound` and told as unknown, never as over.
@@ -1164,6 +1212,7 @@ The public routes are:
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
 - `GET /api/v1/history-losses` for the [incomplete histories](#incomplete-histories), with the error codes of the audit route.
+- `GET /api/v1/history-deletion` for the [deletion of ended instances](#deletion-of-ended-instances), with the codes `invalidRequest` (400), `methodNotAllowed` (405), `forbidden` (403) and `internalFailure` (500), and `PUT /api/v1/history-deletion/changes/{revision}` for a change of its setting, which adds `unsupportedMediaType` (415), `payloadTooLarge` (413, above 1,024 bytes), `conflict` (409) and `deletionNotAvailable` (409).
 - `GET /api/v1/unknown-instances` for the [instances Temporal does not know](#instances-temporal-does-not-know), with the error codes of the audit route, and `PUT /api/v1/unknown-instances/releases/{releaseId}` for [their release](#releasing-them), which adds `unsupportedMediaType` (415), `payloadTooLarge` (413, above 262,144 bytes), `conflict` (409) and `engineUnanswered` (503).
 - `GET /api/v1/engine-population` for [the engine of this environment](#the-engine-of-this-environment), with the error codes of the audit route.
 - `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.

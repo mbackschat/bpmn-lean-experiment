@@ -12,7 +12,7 @@ import {
   createSharedPlatformServer,
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
-import { FailureDiagnosis, mePath, decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, decodePublicStoppedInstances, enginePopulationPath, failingInstancesPath, historyLossesPath, stoppedInstancesPath } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, mePath, decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, decodePublicStoppedInstances, enginePopulationPath, failingInstancesPath, historyDeletionChangePath, historyDeletionPath, historyLossesPath, stoppedInstancesPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
@@ -279,6 +279,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
           if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
           if (asked.text.includes("action_history_checks")) return { rows: [{ histories: "2", checked_at: "1000", is_late: false, is_compared: true, entries: "9", damaged: "1", missing: "0", unmarked: "1", index_losses: [], uncounted_tables: [] }], rowCount: 1 } as never;
           if (asked.text.includes("AS stopped_count")) return { rows: [{ stopped_count: "3", process_instance_id: null, public_identity_json: null, stopped: null, stop_reason: null }], rowCount: 1 } as never;
+          if (asked.text.includes("operate_history_deletion_")) return { rows: [], rowCount: 0 };
           if (asked.text.includes("operate_engine_population")) return { rows: [], rowCount: 1 };
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
         },
@@ -307,6 +308,11 @@ test("shared composition tells the instances the engine keeps failing at, and as
     assert.deepEqual(decodePublicStoppedInstances(await stopped.json()), { count: 3, named: [], nextCursor: null, everyInstance: true });
     const engineOf = await fetch(`${origin}${enginePopulationPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.deepEqual([engineOf.status, decodePublicEnginePopulation(await engineOf.json()).look], [200, "ended"]);
+    const deletion = await fetch(`${origin}${historyDeletionPath()}`, { signal: AbortSignal.timeout(2_000) });
+    assert.deepEqual([deletion.status, await deletion.json()], [200, { deletion: { canBeTurnedOn: false, changes: [], counted: null } }]);
+    statements.length = 0;
+    const turnedOn = await fetch(`${origin}${historyDeletionChangePath(1)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ isOn: true, defaultDays: null }), signal: AbortSignal.timeout(2_000) });
+    assert.deepEqual([turnedOn.status, (await turnedOn.json() as { error: { code: string } }).error.code, statements], [409, "deletionNotAvailable", []], "no release can delete yet, and the store is not even asked");
   } finally {
     await runtime.close();
   }

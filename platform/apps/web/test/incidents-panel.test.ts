@@ -268,6 +268,7 @@ async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway
     listFailingInstances: async () => { state.parts += 1; return await answered(() => state.part); },
     listStoppedInstances: async () => { state.stoppedReadings += 1; return await answered(() => state.stopped); },
     readHistoryLosses: async () => await answered(() => ({})),
+    readHistoryDeletion: async () => await answered(() => ({ deletion: null })),
     readEnginePopulation: async () => await answered(() => ({})),
     readInstanceSearch: async () => await answered(() => ({})),
     readUnknownInstances: async () => { state.unknown += 1; return await answered(() => unknown); },

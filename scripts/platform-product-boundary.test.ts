@@ -479,6 +479,7 @@ test("only the named files ask who acts, and one file alone reads the headers of
     "platform/modules/operate/src/execution-publication-http-routes.ts",
     "platform/modules/operate/src/failing-instances-http-routes.ts",
     "platform/modules/operate/src/flow-node-metrics-http-routes.ts",
+    "platform/modules/operate/src/history-deletion-http-routes.ts",
     "platform/modules/operate/src/history-losses-http-routes.ts",
     "platform/modules/operate/src/incident-http-routes.ts",
     "platform/modules/operate/src/instance-release-http-routes.ts",

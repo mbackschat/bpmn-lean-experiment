@@ -83,6 +83,8 @@ import {
   InstanceWithoutRecord,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
+  HistoryDeletionHttpRoutes,
+  HistoryDeletionService,
   HistoryLossesHttpRoutes,
   InstanceWaitingStepsHttpRoutes,
   StoppedInstancesHttpRoutes,
@@ -93,6 +95,7 @@ import {
   OperatorAuditExportHttpRoutes,
   OperatorAuditExportService,
   PostgresqlEnginePopulationRepository,
+  PostgresqlHistoryDeletionRepository,
   PostgresqlInstanceReleaseRepository,
   PostgresqlSentMessageRepository,
   PostgresqlInstanceSearchRepository,
@@ -693,6 +696,11 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     reportDamaged: (failure) => dependencies.reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
     reportInternalFailure,
   });
+  const historyDeletionRoutes = new HistoryDeletionHttpRoutes({
+    actors, authorization: operationsAuthorization, reportInternalFailure,
+    // Nothing in this release deletes an instance, so nobody can be told that it will. The table refuses a setting that is on as well.
+    deletion: new HistoryDeletionService({ repository: new PostgresqlHistoryDeletionRepository(database), canBeTurnedOn: false }),
+  });
   const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
     actors,
     authorization: operationsAuthorization,
@@ -792,6 +800,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => incidentRoutes.handle(request),
     (request: Request) => failingInstanceRoutes.handle(request),
     (request: Request) => historyLossRoutes.handle(request),
+    (request: Request) => historyDeletionRoutes.handle(request),
     (request: Request) => stoppedInstanceRoutes.handle(request),
     (request: Request) => enginePopulationRoutes.handle(request),
     (request: Request) => instanceSearchRoutes.handle(request),

@@ -87,6 +87,7 @@ import {
   BusinessKeyCollector,
   businessKeyRoundEveryMs,
   FailingInstancesHttpRoutes,
+  HistoryDeletionHttpRoutes,
   HistoryLossesHttpRoutes,
   InstanceWaitingStepsHttpRoutes,
   StoppedInstancesHttpRoutes,
@@ -598,6 +599,7 @@ async function createLocalPlatformServer(
       reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
       reportInternalFailure,
     });
+    const historyDeletionRoutes = new HistoryDeletionHttpRoutes({ actors, authorization: operationsAuthorization, deletion: null, reportInternalFailure });
     const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -773,6 +775,7 @@ async function createLocalPlatformServer(
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),
         (request) => historyLossRoutes.handle(request),
+        (request) => historyDeletionRoutes.handle(request),
         (request) => stoppedInstanceRoutes.handle(request),
         (request) => enginePopulationRoutes.handle(request),
         (request) => instanceSearchRoutes.handle(request),

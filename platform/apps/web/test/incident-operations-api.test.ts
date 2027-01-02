@@ -55,13 +55,15 @@ test("uses exact public routes and accepts only route-specific success statuses"
     { events: [], nextCursor: null, ...wholeHistory },
     { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null } } },
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
+    { deletion: null },
+    { revision: 3, actorId: "anna", changedAt: "2027-01-02T10:00:00.000Z", isOn: false, defaultDays: 90, deletesFrom: null },
     { count: 4, named: [], nextCursor: "v1.W10", everyInstance: true },
     { count: 4, named: [], nextCursor: null, everyInstance: true },
     { look: "absent", hasRegisteredVersion: false, known: null },
     { looking: true, searchedAt: null, versions: [], deployments: [], moreVersions: false, undecided: 3, takenUp: 0, foreign: 0 },
     { population: "same", olderSince: null, withoutEnd: 7, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], unreadableReleases: 0, runningAgain: { count: 0, first: [] } },
   ];
-  const statuses = [200, 200, 202, 200, 200, 200, 200, 200, 200, 200, 200];
+  const statuses = [200, 200, 202, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
     const url = new URL(String(input));
     requests.push({
@@ -78,6 +80,8 @@ test("uses exact public routes and accepts only route-specific success statuses"
   await client.readAudit({ actorId: "operator-1", limit: 25 });
   assert.equal((await client.listFailingInstances()).unnamed, 1);
   assert.equal((await client.readHistoryLosses()).withGap.count, 0);
+  assert.equal((await client.readHistoryDeletion()).deletion, null);
+  assert.equal((await client.changeHistoryDeletion(3, { isOn: false, defaultDays: 90 })).actorId, "anna");
   assert.equal((await client.listStoppedInstances()).count, 4);
   assert.equal((await client.listStoppedInstances("v1.W10")).nextCursor, null);
   assert.equal((await client.readEnginePopulation()).look, "absent");
@@ -108,6 +112,14 @@ test("uses exact public routes and accepts only route-specific success statuses"
     method: "GET",
     path: "/api/v1/history-losses",
     body: null,
+  }, {
+    method: "GET",
+    path: "/api/v1/history-deletion",
+    body: null,
+  }, {
+    method: "PUT",
+    path: "/api/v1/history-deletion/changes/3",
+    body: '{"isOn":false,"defaultDays":90}',
   }, {
     method: "GET",
     path: "/api/v1/stopped-instances",

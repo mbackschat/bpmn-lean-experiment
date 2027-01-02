@@ -55,7 +55,8 @@ type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefini
 
 /**
  * Makes the stored contribution of an instance, which is `prior`, to `next`, in the transaction that writes a projection, under the instance's lock.
- * The registration says whether the totals hold the instance for good, for an index of those they do not. Recovery's lists look at
+ * The registration says whether the totals hold the instance for good, for an index of those they do not, and since when: from then on the
+ * days count that its history is kept, which begin anew where the history turns out not to be whole. Recovery's lists look at
  * no closed instance that they hold and whose projections have a usual status, so a contribution is final only where neither
  * projection needs another reading.
  */
@@ -67,7 +68,11 @@ export async function settleStepContribution(
 ): Promise<void> {
   if (next?.final !== prior?.value.final) {
     await session.query({
-      text: "UPDATE bpmn_platform.operate_process_instances SET counted = $2 WHERE process_instance_id = $1 AND counted <> $2",
+      text: `
+        UPDATE bpmn_platform.operate_process_instances
+        SET counted = $2, ended_at_epoch_ms = CASE WHEN $2 THEN floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint END
+        WHERE process_instance_id = $1 AND counted <> $2
+      `,
       values: [encodePostgresqlByteText(instance.processInstanceId), next?.final === true],
     });
   }

@@ -56,7 +56,14 @@ if (baseUrl === undefined) {
     });
   });
 
-  afterEach(async () => { await assertListsAreWhole(runtime); });
+  afterEach(async () => {
+    await assertListsAreWhole(runtime);
+    const { rows } = await runtime.query({ text: `
+      SELECT count(*)::int AS wrong FROM bpmn_platform.operate_process_instances
+      WHERE counted <> (ended_at_epoch_ms IS NOT NULL) OR ended_at_epoch_ms NOT BETWEEN (extract(epoch FROM clock_timestamp()) - 600) * 1000 AND extract(epoch FROM clock_timestamp()) * 1000
+    ` });
+    assert.equal(rows[0]?.wrong, 0, "an instance has the time of its end exactly while the totals hold it");
+  });
 
   const start = async (processInstanceId: string, processId: string = definition.processId): Promise<OperateProcessRegistration> => {
     const instance = { processInstanceId, definition: { ...definition, processId } };
@@ -93,7 +100,7 @@ if (baseUrl === undefined) {
     await runtime.query({
       text: `
         TRUNCATE bpmn_platform.operate_step_contributions, bpmn_platform.operate_step_population_totals, bpmn_platform.operate_step_totals;
-        UPDATE bpmn_platform.operate_process_instances SET counted = false
+        UPDATE bpmn_platform.operate_process_instances SET counted = false, ended_at_epoch_ms = NULL
       `,
     });
   };

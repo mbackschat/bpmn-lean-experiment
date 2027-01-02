@@ -7,6 +7,7 @@ import {
   definitionVersionStartPath,
   definitionsCollectionPath,
   freedClaimPath,
+  historyDeletionChangePath,
   incidentActionPath,
   instanceReleasePath,
   messageStartPublicationPath,
@@ -41,6 +42,7 @@ export const changingRoutes: readonly ChangingRoute[] = [
   { file: `${definitions}/definition-timer-start-http-routes.ts`, method: "POST", path: definitionTimerStartDonePath("P", 1), mayUse: "operationsGroup" },
   { file: "modules/operate/src/incident-http-routes.ts", method: "PUT", path: incidentActionPath("a"), mayUse: "operationsGroup" },
   { file: "modules/operate/src/instance-release-http-routes.ts", method: "PUT", path: instanceReleasePath("3f0c1b52-6a5e-4a55-9a51-0d9c7f1f2b10"), mayUse: "operationsGroup" },
+  { file: "modules/operate/src/history-deletion-http-routes.ts", method: "PUT", path: historyDeletionChangePath(1), body: JSON.stringify({ isOn: true, defaultDays: null }), mayUse: "operationsGroup" },
   // Whoever may begin a process may do so by a Message too. What reaches an instance that waits is the group's.
   { file: "modules/operate/src/sent-message-http-routes.ts", method: "PUT", path: sentMessagePath("sent-1"), body: JSON.stringify({ name: "M", receivers: "waiting" }), mayUse: "operationsGroup" },
   { file: "modules/operate/src/sent-message-http-routes.ts", method: "PUT", path: sentMessagePath("sent-2"), body: JSON.stringify({ name: "M", receivers: "waitingOrStart" }), mayUse: "operationsGroup" },
@@ -61,6 +63,7 @@ export const namedMethods: Readonly<Record<string, Readonly<Partial<Record<strin
   [`${definitions}/definition-timer-start-http-routes.ts`]: { POST: 1, PUT: 1 },
   [`${definitions}/http-routes.ts`]: { POST: 1, PUT: 3 },
   [`${definitions}/message-start-publication-http-routes.ts`]: { PUT: 2 },
+  "modules/operate/src/history-deletion-http-routes.ts": { PUT: 1 },
   "modules/operate/src/incident-http-routes.ts": { PUT: 3 },
   "modules/operate/src/instance-release-http-routes.ts": { PUT: 1 },
   "modules/operate/src/sent-message-http-routes.ts": { PUT: 1 },

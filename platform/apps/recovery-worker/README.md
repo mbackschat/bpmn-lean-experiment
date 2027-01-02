@@ -1,6 +1,6 @@
 # PostgreSQL recovery worker
 
-This application is the thin shared-mode composition root for the eighteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
+This application is the thin shared-mode composition root for the nineteen bounded Product 2 recovery families. It owns one PostgreSQL runtime, one engine-gateway runtime, one lease store, readiness, supervision, and shutdown. Business recovery decisions and candidate identity stay in their owning modules.
 
 The ordinary package loop is database-free:
 
@@ -50,6 +50,8 @@ The family `definitions.timer-start` brings the engine what is wanted of [the ti
 The family `definitions.history-days` reads the file of each version that was stored before migration 0063 for [the days that its ended instances are kept](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names), one version in each item, and has nothing to do afterwards. When a Worker begins, and about once a day, it also looks at all versions for some that an old server stored beside the new release. Such a version has no record of its days yet: it gets one and its file is then read like the others.
 
 Some of these files rest for a day before they are tried again, so after an update or a repaired file it can take a day until the page of the version tells its days. Until then its ended instances stay. A file that the engine cannot read as it is set up now rests without a line in the log, and its version's page says so. One that is missing or damaged has a line at each try. Where the reader itself fails, the pauses of this family grow up to a day and not to the five minutes of the others, since nobody waits for it.
+
+The family `operate.history-deletion` deletes nothing. It gives [a time to ended instances that have none](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), a thousand in each item, and then counts about every ten minutes how many ended instances are past their days, for the page Incidents. After the update to migration 0064 every instance that ended before it needs a time, which changes its row once. No number is shown before all have one.
 
 ### What the Worker writes
 

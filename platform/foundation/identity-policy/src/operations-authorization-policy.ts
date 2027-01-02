@@ -26,6 +26,9 @@ export enum OperationsAuthorizationSurface {
   InstanceStarters = "instanceStarters",
   /** Sending a Message to an instance that waits, and seeing what became of one that another person sent. */
   Messages = "messages",
+  /** Whether and after how long ended instances are deleted, and how many would go. */
+  HistoryDeletion = "historyDeletion",
+  HistoryDeletionChange = "historyDeletionChange",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -77,6 +80,8 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.BusinessKeys:
       case OperationsAuthorizationSurface.InstanceStarters:
       case OperationsAuthorizationSurface.Messages:
+      case OperationsAuthorizationSurface.HistoryDeletion:
+      case OperationsAuthorizationSurface.HistoryDeletionChange:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

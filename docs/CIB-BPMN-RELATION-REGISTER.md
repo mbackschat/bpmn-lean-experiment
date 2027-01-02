@@ -4097,7 +4097,7 @@ BPMN 2.0.2 instantiates a Process when one of its Start Events occurs (§13.2), 
 
 **Status:** Recorded extension of Product 2 from the pinned source; the engine's rule for the text under every profile, selected by no profile
 
-BPMN 2.0.2 gives `camunda:historyTimeToLive` no meaning, and no run of a process reads it (CIB-AGR-0034). In CIB Seven `2.2.0` it names the days after which the history of an ended root instance may be removed. Product 2 reads it for the same purpose and under every profile. The engine publishes what its one reader makes of the value (`historyTimeToLive` of an accepted compilation), and Product 2 stores that with the version and shows it. Nothing is removed yet, and the version's page says so.
+BPMN 2.0.2 gives `camunda:historyTimeToLive` no meaning, and no run of a process reads it (CIB-AGR-0034). In CIB Seven `2.2.0` it names the days after which the history of an ended root instance may be removed. Product 2 reads it for the same purpose and under every profile. The engine publishes what its one reader makes of the value (`historyTimeToLive` of an accepted compilation), and Product 2 stores that with the version and shows it. Nothing is removed yet, and the version's page says so. The page Incidents tells how many ended instances [would go by it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances).
 
 A version has one of four states:
 

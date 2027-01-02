@@ -578,6 +578,12 @@ The page of each version now says how long its model lets [ended instances](../.
 - **Look at the versions with days too,** above all at `0`, which means that an instance may go as soon as it has ended, and at 180, which many models carry only because CIB Seven demands a value. The days of a stored version cannot be changed later: another number needs a new version, and the instances of the old one keep theirs.
 - The answers to a deployment and of `GET /api/v1/definitions/{processId}/versions/{version}/notices` have the new field `historyDays`, and the notices `reader.historyDaysNotUnderstood`, `reader.historyDaysNameNotRead` and `reader.historyDaysOfOtherProcess` are new. A program that refuses what it does not know has to learn them first.
 
+The page Incidents now tells the operations group [how many ended instances are past those days](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances) and which ones stay because their days were not understood or not read. Migration 0064 belongs to it. Nothing is deleted yet, and nobody can turn that on.
+
+- **The days count from the update for every instance that ended before it.** Nobody noted until now when an instance ended, so a recovery Worker gives each of them the time at which it finds it. None is kept shorter for that, and all are kept longer than their model says.
+- The page shows its first numbers only after that, and the database does more for that while. Each of these instances has its row written once anew, a thousand at a time.
+- The operations group can already set a default for models that name no days. It has no effect but on these numbers.
+
 ## Tests
 
 The ordinary package loop is database-free:

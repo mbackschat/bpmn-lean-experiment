@@ -7,6 +7,8 @@ import {
   decodeFailingInstancesApiResponse,
   decodeEnginePopulationApiResponse,
   decodeInstanceSearchApiResponse,
+  decodeHistoryDeletionApiResponse,
+  decodeHistoryDeletionChangeApiResponse,
   decodeHistoryLossesApiResponse,
   decodeStoppedInstancesApiResponse,
   decodeInstanceReleaseApiResponse,
@@ -18,6 +20,8 @@ import {
   enginePopulationPath,
   instanceSearchPath,
   instanceWaitingStepsPath,
+  historyDeletionChangePath,
+  historyDeletionPath,
   historyLossesPath,
   stoppedInstancesPath,
   instanceReleasePath,
@@ -29,6 +33,8 @@ import {
   unknownInstancesPath,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  HistoryDeletionChangeApiErrorCodes,
+  HistoryDeletionWish,
   IncidentActionApiErrorCode,
   IncidentActionRequest,
   IncidentActionResult,
@@ -46,6 +52,8 @@ import type {
   PublicEnginePopulation,
   PublicInstanceSearch,
   PublicInstanceWaitingSteps,
+  PublicHistoryDeletion,
+  PublicHistoryDeletionChange,
   PublicHistoryLosses,
   PublicStoppedInstances,
   PublicIncident,
@@ -65,6 +73,10 @@ export type IncidentOperationsApi = Readonly<{
   getInstanceWaitingSteps(processInstanceId: string): Promise<PublicInstanceWaitingSteps>;
   /** How many histories lack steps and how many may come to. */
   readHistoryLosses(): Promise<PublicHistoryLosses>;
+  /** Whether ended instances are deleted, and how many would go. */
+  readHistoryDeletion(): Promise<PublicHistoryDeletion>;
+  /** Makes the change `revision` of that setting, which follows the last one that the person saw. */
+  changeHistoryDeletion(revision: number, wish: HistoryDeletionWish): Promise<PublicHistoryDeletionChange>;
   /** The stopped instances noticed last, or those before `cursor`, which an answer gave. */
   listStoppedInstances(cursor?: string): Promise<PublicStoppedInstances>;
   readEnginePopulation(): Promise<PublicEnginePopulation>;
@@ -87,7 +99,8 @@ export class IncidentOperationsApiError extends Error {
     | IncidentAuditApiErrorCode
     | IncidentDetailApiErrorCode
     | IncidentListApiErrorCode
-    | typeof InstanceReleaseApiErrorCodes[number];
+    | typeof InstanceReleaseApiErrorCodes[number]
+    | typeof HistoryDeletionChangeApiErrorCodes[number];
 
   constructor(status: number, code: IncidentOperationsApiError["code"], message: string) {
     super(message);
@@ -157,6 +170,29 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     const decoded = await decodeJson(response, decodeHistoryLossesApiResponse, "History losses response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "History losses");
+    return decoded;
+  }
+
+  async readHistoryDeletion(): Promise<PublicHistoryDeletion> {
+    const response = await this.#get(historyDeletionPath());
+    const decoded = await decodeJson(response, decodeHistoryDeletionApiResponse, "History deletion response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    requireStatus(response.status, 200, "History deletion");
+    return decoded;
+  }
+
+  async changeHistoryDeletion(revision: number, { isOn, defaultDays }: HistoryDeletionWish): Promise<PublicHistoryDeletionChange> {
+    const response = await this.#fetch(this.#url(historyDeletionChangePath(revision)), {
+      method: "PUT",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ isOn, defaultDays }),
+    });
+    const decoded = await decodeJson(response, decodeHistoryDeletionChangeApiResponse, "History deletion change response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, deletionErrorStatus);
+    requireStatus(response.status, 200, "History deletion change");
+    if (decoded.revision !== revision || decoded.isOn !== isOn || decoded.defaultDays !== defaultDays) {
+      throw new IncidentOperationsProtocolError("History deletion change response names another change");
+    }
     return decoded;
   }
 
@@ -315,6 +351,7 @@ const auditErrorStatus: ErrorStatus = {
 };
 
 const releaseErrorStatus: ErrorStatus = { ...auditErrorStatus, unsupportedMediaType: 415, payloadTooLarge: 413, conflict: 409, engineUnanswered: 503 };
+const deletionErrorStatus: ErrorStatus = { ...auditErrorStatus, unsupportedMediaType: 415, payloadTooLarge: 413, conflict: 409, deletionNotAvailable: 409 };
 
 function hasError(value: unknown): value is Readonly<{ error: ApiError }> {
   return value !== null && typeof value === "object" && Object.hasOwn(value, "error");

@@ -1,0 +1,43 @@
+.deletion {
+  display: grid;
+  gap: var(--ui-space-3);
+  justify-items: start;
+  min-width: 0;
+}
+
+.deletion h3,
+.deletion p,
+.deletion ul {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.default {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+.default label {
+  color: var(--ui-color-text);
+  display: grid;
+  flex: 0 1 16rem;
+  font: var(--ui-font-label);
+  gap: var(--ui-space-2);
+}
+
+.default input {
+  background: var(--ui-color-surface);
+  border: var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  color: var(--ui-color-text);
+  min-height: 44px;
+  padding: var(--ui-space-3);
+  width: 100%;
+}
+
+.default > span {
+  color: var(--ui-color-muted);
+  flex-basis: 100%;
+}

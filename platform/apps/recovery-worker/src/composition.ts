@@ -59,6 +59,7 @@ import {
   PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
   PostgresqlSentMessageRepository,
+  PostgresqlHistoryDeletionStep,
   PostgresqlInstanceHistory,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
@@ -348,6 +349,7 @@ function createDomainRecoveryBindings(
   const sentMessages = new SentMessageRecovery({
     repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention: new EngineRetention(engine.processOperations),
   });
+  const historyDeletion = new PostgresqlHistoryDeletionStep(database);
   const instanceLook = new InstanceLookService({
     repository: new PostgresqlInstanceLookRepository(database),
     ...listRequests.look,
@@ -562,6 +564,15 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
       ),
       handle: async (_lease, context) => await handleStepOfMany(sentMessages, context),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateHistoryDeletion,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.HistoryDeletion,
+        config.candidateLimit,
+      ),
+      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: (await historyDeletion.step()).apply, cause: null }),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,

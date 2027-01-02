@@ -176,6 +176,8 @@ export const PublicApiErrorCode = {
   ScheduleIdTaken: "scheduleIdTaken",
   ScheduleNotInForce: "scheduleNotInForce",
   NoDiagram: "noDiagram",
+  /** This installation cannot delete ended instances, so nobody can turn that on. Nothing was changed. */
+  DeletionNotAvailable: "deletionNotAvailable",
   /** Nobody is signed in, or the request did not come through the gateway. Nothing was read or done. */
   NotSignedIn: "notSignedIn",
   /** Another person is signed in than the page was opened for. Nothing was done. */
