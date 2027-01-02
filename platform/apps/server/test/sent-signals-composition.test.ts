@@ -22,7 +22,7 @@ const task = (id: string) => `<bpmn:userTask id="${id}" camunda:candidateGroups=
 /** Begins with it. */
 const catalogue = model("Catalogue", `<bpmn:startEvent id="Start">${trigger}</bpmn:startEvent>${task("Print")}<bpmn:endEvent id="End"/>${flow("a", "Start", "Print")}${flow("b", "Print", "End")}`);
 
-const reached = (delivered: number, started: number): SignalResult => ({ kind: "broadcast", delivered, started, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 });
+const reached = (delivered: number, started: number): SignalResult => ({ kind: "broadcast", delivered, started, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 });
 const prices: SendSignalRequest = { name: "price list changed", variables: [{ name: "percent", value: { kind: "integer", value: 3 } }] };
 
 function using({ dataDirectory, send, deploy, close }: SilenceableServer) {
@@ -66,7 +66,8 @@ test("a Signal wakes every offer and begins the catalogue, and a model of the sa
     const { signals } = decodePublicSentSignals((await server.send("GET", sentSignalsPath())).body);
     assert.deepEqual(signals.map(({ commandId, sentBy }) => [commandId, sentBy]), [["nobody", "demo-user"], ["prices-2027-01", "demo-user"]]);
     await server.actAs("reviewers");
-    assert.deepEqual([(await server.send("PUT", sentSignalPath("x"), JSON.stringify(prices))).status, (await server.send("GET", sentSignalsPath())).status], [403, 403]);
+    assert.deepEqual([(await server.send("PUT", sentSignalPath("x"), JSON.stringify(prices))).status, (await server.send("GET", sentSignalsPath())).status, (await server.send("GET", sentSignalPath("nobody"))).status], [403, 403, 403],
+      "its sender, who has left the group, is somebody else from then on");
     assert.deepEqual(server.failures.reports, []);
   });
 });

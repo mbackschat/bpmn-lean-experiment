@@ -536,7 +536,7 @@ With migration 0061 a program can send a Message by its name, to an instance tha
 
 - A Message or a Signal that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
 - The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages and Signals whose sending told no answer.
-- The table grows by one row for each Message and Signal and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages, Signals and variables, business keys and who sent them, and no value.
+- The table grows by one row for each Message and Signal and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). A Signal that many did not take needs more, since its row names each of them: about 192 KB before PostgreSQL compresses it where 870 instances with UUIDs failed, and 384 KiB at most. One such Signal an hour is about 1.7 GB a year (calculated). The rows hold the names of Messages, Signals and variables, business keys, who sent them, the identifiers of the instances that a Message reached or that did not take a Signal, and no value.
 - The service failures in the log have two more families, `sentMessage` and `sentSignal`.
 
 ### Deploying and planning need the operations group

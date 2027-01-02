@@ -14,7 +14,8 @@ export type SentCommandRoutesOptions<Wanted, Sent, Page> = Readonly<{
   requestByteLimit: number;
   decodeRequest(value: unknown): Wanted;
   send(commandId: string, request: Wanted): Promise<Readonly<{ kind: "sent"; sent: Sent }> | SendRefusal>;
-  find(commandId: string): Promise<Sent | null>;
+  /** `"forbidden"` where this person may see none of the kind. */
+  find(commandId: string): Promise<Sent | "forbidden" | null>;
   list(before: SentPlace | null): Promise<Page | null>;
   /** The status of the answer, and its body as it is public. */
   answer(sent: Sent): Readonly<{ status: number; retryAfterSeconds?: number; body: unknown }>;
@@ -109,6 +110,7 @@ export class SentCommandHttpRoutes<Wanted, Sent, Page> {
     if (await hasBody(request)) return invalidRequest(`The question for a ${noun} has no body.`);
     try {
       const sent = await this.options.find(commandId);
+      if (sent === "forbidden") return errorResponse(403, PublicApiErrorCode.Forbidden, `Only the operations group sees what became of a ${noun}.`);
       return sent === null ? errorResponse(404, PublicApiErrorCode.NotFound, `No ${noun} that you may see has this identifier.`) : this.#told(sent);
     } catch (error: unknown) {
       this.#report(request, error);

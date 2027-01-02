@@ -2,13 +2,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { MessageResult, SendMessageRequest, SentMessage } from "@bpmn-lean/platform-contracts";
+import type { MessageResult, SendMessageRequest, SentMessage, SentSignal } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiError } from "../src/definitions-api.ts";
 import { MessageNotSentError, openMessageRepeats, sendMessage } from "../src/message-sending.ts";
 import { OpenRequestKind, OpenRequests, noVersion, openRequestsKey } from "../src/open-requests.ts";
 import { NotAdmittedError } from "../src/page-person.ts";
+import { sendOnce } from "../src/sending.ts";
 import { MessageUnansweredError } from "../src/sent-messages-api.ts";
+import { signalKind } from "../src/signal-sending.ts";
 
 const request: SendMessageRequest = { name: "paid", receivers: "waiting", businessKey: "4711" };
 const delivered: MessageResult = { kind: "delivered", instance: { processInstanceId: "i", hostingProcessInstanceId: "i" } };
@@ -96,7 +98,9 @@ test("only the first sending is told as one that sent nothing, and its identifie
     assert.match(first, words);
     assert.deepEqual(open, []);
     const [repeat, still] = await told([undecided, cause]);
-    assert.match(repeat, /What became of the earlier sending of this Message is still open\. Send the same entries again here/u);
+    // Whoever has left the group is refused the same entries too, and a colleague's sending would be a second Message.
+    if (words.source.includes("operations group")) assert.equal(repeat, `This try sent nothing. Only members of the operations group can send a Message to an instance that waits. What became of the earlier sending of this Message is still open: choose “Ask what became of it” before anybody sends it anew, since from another person it is a second Message.`);
+    else assert.match(repeat, /What became of the earlier sending of this Message is still open\. Send the same entries again here/u);
     assert.deepEqual(still, ["id-1"]);
   }
   for (const cause of [new MessageUnansweredError("No answer came back."), error(500, "internalFailure"), new TypeError("no JSON")]) {
@@ -108,6 +112,19 @@ test("only the first sending is told as one that sent nothing, and its identifie
   const [conflict, open] = await told([undecided, error(409, "conflict")]);
   assert.match(conflict, /^This try sent nothing\. Its identifier id-1 belongs to a Message with other content or from another person\. Before you send it anew, look/u);
   assert.deepEqual(open, ["id-1 taken"]);
+});
+
+test("whoever leaves the operations group while their Signal is open is sent to a member, who sees it among those sent last", async () => {
+  const answers: (SentSignal | Error)[] = [{ commandId: "id-1", result: { kind: "undecided" } } as SentSignal, error(403, "forbidden")];
+  const send = async (): Promise<SentSignal> => {
+    const answer = answers.shift();
+    if (answer === undefined || answer instanceof Error) throw answer ?? new Error("no further answer");
+    return answer;
+  };
+  const requests = new OpenRequests({ getItem: () => null, setItem: () => undefined });
+  await assert.rejects(sendOnce({ kind: signalKind, api: { send }, requests, request: { name: "price list changed" }, onOpen: () => undefined, createId: () => "id-1", wait: async () => undefined }), {
+    message: "This try sent nothing. Only members of the operations group can send a Signal. What became of the earlier sending of this Signal is still open: ask one of them to look for it among the Signals sent last before anybody sends it anew, since that is a second Signal, which reaches everybody who waits by then.",
+  });
 });
 
 test("the Messages of Operations and the starts of Definitions overwrite nothing of each other", async () => {

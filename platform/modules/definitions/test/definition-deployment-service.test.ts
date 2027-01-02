@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,11 +9,13 @@ import { test } from "node:test";
 import {
   ArtifactConflictError,
   ArtifactPutStatus,
+  FileArtifactStore,
 } from "@bpmn-lean/platform-artifact-store";
 import type {
   ArtifactPutRequest,
   ArtifactPutResult,
 } from "@bpmn-lean/platform-artifact-store";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   createBpmnEngineGatewayRuntime,
   DefinitionCompilationStatus,
@@ -509,6 +511,37 @@ test("continues a process ordinal after reopening the SQLite file", async () => 
       reopened.close();
     }
   });
+});
+
+test("a damaged stored file is named to the operator, and deploying the same file again repairs it for every version that has it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-damaged-file-"));
+  try {
+    await withRepository(async ({ repository }) => {
+      const reported: unknown[] = [];
+      const service = new DefinitionDeploymentService(
+        new AcceptedCompiler("Order"), new FileArtifactStore(root), repository, undefined, undefined, undefined, (error) => { reported.push(error); });
+      const source = (await deployText(service, "the model")).definition!.source;
+      await writeFile(join(root, "sha256", source.sha256), "another model");
+
+      const entry = { kind: DamagedEntryKind.DefinitionFile, processId: "Order", version: 1, sha256: source.sha256 };
+      await assert.rejects(service.getDefinitionSource({ processId: "Order", version: 1 }), (error: unknown) => {
+        assert.ok(error instanceof DefinitionArtifactIntegrityError && error instanceof DiagnosedFailure);
+        assert.deepEqual([error.diagnosis, error.entry], [FailureDiagnosis.DefinitionFileDamaged, entry]);
+        return true;
+      });
+      assert.equal(reported.length, 0);
+
+      assert.equal((await deployText(service, "the model")).definition?.version, 2);
+      assert.deepEqual(reported.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.entry]), [
+        [FailureDiagnosis.DefinitionFileRepaired, { kind: DamagedEntryKind.DefinitionFile, processId: "Order", sha256: source.sha256 }],
+      ], "a file that changed by itself may have others beside it");
+      for (const version of [1, 2]) assert.deepEqual(await service.getDefinitionSource({ processId: "Order", version }), encoder.encode("the model"));
+      await deployText(service, "the model");
+      assert.equal(reported.length, 1);
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("aborts metadata insertion when artifact publication conflicts", async () => {

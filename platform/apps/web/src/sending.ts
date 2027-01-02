@@ -54,7 +54,7 @@ export async function sendOnce<Request, Sent extends SentAnswer>({ kind, api, re
 }
 
 /** What is told of a sending that failed. Only the answer to a first one says that nothing was sent at all. */
-function failureText(cause: unknown, commandId: string, sentBefore: boolean, { noun, onlyOperators }: Pick<SendKind<SentAnswer>, "noun" | "onlyOperators">): string {
+function failureText(cause: unknown, commandId: string, sentBefore: boolean, { noun, onlyOperators, openWithoutRight }: Pick<SendKind<SentAnswer>, "noun" | "onlyOperators" | "openWithoutRight">): string {
   const sameAgain = `Send the same entries again here, or choose “Ask what became of it”: neither delivers the ${noun} twice.`;
   if (isTaken(cause)) {
     if (!sentBefore) return `This try sent nothing, because its identifier belongs to another ${noun} already. Send the same again: it gets another identifier.`;
@@ -62,7 +62,7 @@ function failureText(cause: unknown, commandId: string, sentBefore: boolean, { n
   }
   const earlier = sentBefore ? ` What became of the earlier sending of this ${noun} is still open. ${sameAgain}` : "";
   if (cause instanceof NotAdmittedError) return `${cause.message}${earlier}`;
-  if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden) return `This try sent nothing. ${onlyOperators}${earlier}`;
+  if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden) return `This try sent nothing. ${sentBefore ? openWithoutRight : onlyOperators}`;
   if (cause instanceof DefinitionApiError && cause.status < 500) return `This try sent nothing. ${cause.message}${earlier}`;
   return `It is not known whether the platform took the ${noun}${cause instanceof DefinitionApiError ? `: ${cause.message}` : ", since no answer came back."} ${sameAgain}`;
 }

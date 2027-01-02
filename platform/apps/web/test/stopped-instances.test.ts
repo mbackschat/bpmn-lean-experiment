@@ -155,7 +155,7 @@ test("a Signal that left somebody out tells how many it reached, who waits still
   const cut = { at: "2026-12-01T00:00:00.000Z", instance, reached: 1_000 };
   const html = render(CutSignalsSection, saying({ cutSignals: [cut, { ...cut, instance: null }] }));
   for (const text of ["reaches about 1,000 waiting instances at most", "together with the Signals that those send in turn", "How many is not known", "A waiting instance that was left out still waits", "a Process that the Signal starts may not have begun", "start it yourself",
-    "The operations group can send the Signal again under Messages and Signals", "reaches everybody who waits by then, about 1,000 at most again", "begins once more as well", "carries no values of the instance", "1,000, and left others out", "Only the newest are kept, eight at most", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
+    "The operations group can send the Signal again under Messages and Signals", "reaches everybody who waits by then, about 1,000 at most again", "begins once more as well", "It comes first to those who failed before, and where they are many it can end at them again, so first correct or end those.", "carries no values of the instance", "1,000, and left others out", "Only the newest are kept, eight at most", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
   for (const quiet of [null, "unknown" as const, saying({}), saying({ cutSignals: [{ ...cut, at: "2026-11-30T00:00:00.000Z" }] })]) assert.equal(render(CutSignalsSection, quiet), "");
 });
 

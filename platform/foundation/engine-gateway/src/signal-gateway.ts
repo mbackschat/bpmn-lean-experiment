@@ -18,12 +18,19 @@ import {
   type EnginePopulationCommandResult,
   type EngineSignalBroadcastRequest,
 } from "@bpmn-lean/engine-api";
-import { namedFailedReceivers } from "@bpmn-lean/platform-contracts";
-import type { FailedReceiver, FinalSignalResult, MessageInstance, SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
+import { failedReceiversByteLimit, listedFailedReceivers } from "@bpmn-lean/platform-contracts";
+import type { EngineRefusal, FailedReceiver, FinalSignalResult, SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
 
 import { publicCode } from "./message-answer.js";
 import { engineRefusal } from "./refusal-reason.js";
 import { hostingAskedMs, sendOnce, sendingCommandId, settledSending, type SendingAnswer } from "./sending.js";
+
+/**
+ * How many questions for who hosts a called instance are under way at once, and after which time no further one is asked. By then the Signal has
+ * reached everybody and its sender waits for the numbers alone, so those left are named without their host.
+ */
+const hostsAskedAtOnce = 10;
+const hostsAskedWithinMs = 5_000;
 
 /** The identifier under which the engine gets the Signal that its sender calls `commandId`, apart from those of every other route. */
 function signalCommandId(commandId: string): string {
@@ -61,7 +68,7 @@ export class BpmnSignalGateway {
         const count = (kind: EngineFanOutEntry["kind"]) => entries.filter((entry) => entry.kind === kind).length;
         return {
           kind: "broadcast", delivered: count("delivered"), started: count("started"), noLongerWaiting: count("skipped"), failed: failed.length,
-          firstFailed: await Promise.all(failed.slice(0, namedFailedReceivers).map(async (entry) => await this.#failed(entry))),
+          failedReceivers: await this.#withHosts(namedFailed(failed)),
           cutShort: failed.some(({ code }) => engineFanOutCutCodes.includes(code)), startsNotAsked: lostDeployments?.count ?? 0,
         };
       }
@@ -77,20 +84,55 @@ export class BpmnSignalGateway {
     }
   }
 
-  async #failed({ receiver, outcome, code }: Extract<EngineFanOutEntry, { kind: "failed" }>): Promise<FailedReceiver> {
-    const refusal = engineRefusal(outcome, code);
-    return receiver.kind === "start" ? { instance: null, startEventId: receiver.startEventId, refusal }
-      : { instance: await this.#instance(receiver.occurrence.processInstanceId), startEventId: null, refusal };
-  }
-
   /** The identity of a called instance names its callers, and the nearest one that somebody started has the page. */
-  async #instance(processInstanceId: string): Promise<MessageInstance> {
-    const callers = engineCallersOf(processInstanceId);
-    if (callers.length === 0) return { processInstanceId, hostingProcessInstanceId: processInstanceId };
-    const held = await Promise.all([processInstanceId, ...callers].map(async (candidate) =>
-      await engineInstanceIdAt(this.host, engineProcessLocatorForCanonicalProcess(this.host.population.population, candidate), hostingAskedMs)));
-    return { processInstanceId, hostingProcessInstanceId: held.find((candidate) => candidate !== null) ?? null };
+  async #withHosts(named: readonly FailedReceiver[]): Promise<readonly FailedReceiver[]> {
+    const called = named.flatMap(({ instance }) => instance !== null && instance.hostingProcessInstanceId === null ? [instance.processInstanceId] : []);
+    const asked = new Map<string, Promise<string | null>>();
+    const startedAt = (candidate: string): Promise<string | null> => {
+      const answer = asked.get(candidate) ?? engineInstanceIdAt(this.host, engineProcessLocatorForCanonicalProcess(this.host.population.population, candidate), hostingAskedMs);
+      asked.set(candidate, answer);
+      return answer;
+    };
+    const hosts = new Map<string, string>();
+    const lastAskedEpochMs = Date.now() + hostsAskedWithinMs;
+    const waiting = new Set(called).values();
+    await Promise.all(Array.from({ length: hostsAskedAtOnce }, async () => {
+      for (const processInstanceId of waiting) {
+        for (const candidate of [processInstanceId, ...engineCallersOf(processInstanceId)]) {
+          if (Date.now() >= lastAskedEpochMs) return;
+          const host = await startedAt(candidate);
+          if (host === null) continue;
+          hosts.set(processInstanceId, host);
+          break;
+        }
+      }
+    }));
+    return named.map((each) => each.instance === null || each.instance.hostingProcessInstanceId !== null ? each
+      : { ...each, instance: { ...each.instance, hostingProcessInstanceId: hosts.get(each.instance.processInstanceId) ?? null } });
   }
+}
+
+type FailedEntry = Extract<EngineFanOutEntry, { kind: "failed" }>;
+
+/** As many of those that failed as an answer has room for, called ones without their host as yet. */
+function namedFailed(failed: readonly FailedEntry[]): readonly FailedReceiver[] {
+  const named: FailedReceiver[] = [];
+  let bytes = 0;
+  for (const { receiver, outcome, code } of failed) {
+    const each = failedReceiver(receiver, engineRefusal(outcome, code));
+    // The identity of a called instance holds that of its host, so this is more than the host will take.
+    const host = each.instance?.hostingProcessInstanceId === null ? each.instance.processInstanceId : "";
+    bytes += Buffer.byteLength(`${JSON.stringify(each)},${host}`);
+    if (named.length >= listedFailedReceivers && bytes > failedReceiversByteLimit) break;
+    named.push(each);
+  }
+  return named;
+}
+
+function failedReceiver(receiver: FailedEntry["receiver"], refusal: EngineRefusal): FailedReceiver {
+  if (receiver.kind === "start") return { instance: null, startEventId: receiver.startEventId, refusal };
+  const { processInstanceId } = receiver.occurrence;
+  return { instance: { processInstanceId, hostingProcessInstanceId: engineCallersOf(processInstanceId).length === 0 ? processInstanceId : null }, startEventId: null, refusal };
 }
 
 function broadcastOf(commandId: string, { name, variables = [] }: SendSignalRequest): Omit<EngineSignalBroadcastRequest, "host"> {

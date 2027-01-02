@@ -395,7 +395,7 @@ export function NoticesOfVersion({ answer: { notices, isRegisteredOtherwise } }:
   if (notices !== null) {
     return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices notices={notices} /></>;
   }
-  return <div className={styles.notices}><p>This version&apos;s files cannot be read, so nobody can tell what of the model the engine ignores. Either the engine is set up otherwise than when they were deployed, or a stored file is missing or damaged. Asking again does not change that. Deploy the files again: the answer says why, or you get a version whose files can be read. If it fails without a reason, a stored file may be damaged, and deploying the same files does not repair it. Then tell an operator of the platform the process and the version.</p></div>;
+  return <div className={styles.notices}><p>This version&apos;s files cannot be read, so nobody can tell what of the model the engine ignores. Either the engine is set up otherwise than when they were deployed, or a stored file is missing or damaged. Asking again does not change that. Deploy the same files again: either the answer says why, or a missing or damaged file is repaired, and you get a new version, which is then the one in use. If it fails without a reason, tell an operator of the platform the process and the version.</p></div>;
 }
 
 /** Of a version whose start by hand is refused as `host.deployment.programChanged`, before anybody tries it. */

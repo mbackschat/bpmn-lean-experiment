@@ -1,5 +1,5 @@
-import { serializeSendSignalRequest } from "@bpmn-lean/platform-contracts";
-import type { FinalSignalResult, PublicSentSignals, SendSignalRequest, SentPlace, SentSignal } from "@bpmn-lean/platform-contracts";
+import { listedFailedReceivers, serializeSendSignalRequest } from "@bpmn-lean/platform-contracts";
+import type { FinalSignalResult, PublicSentSignals, SendSignalRequest, SentPlace, SentSignal, SignalResult } from "@bpmn-lean/platform-contracts";
 
 import { SentCommandRecovery, SentCommandService } from "./sent-commands.js";
 import type { CommandSender, SendRefusal, SentCommandKind, SentCommandRepository, SentCommandServiceOptions } from "./sent-commands.js";
@@ -35,7 +35,9 @@ export class SentSignalService {
     return answer.kind === "sent" ? { kind: "sent", signal: signalOf(answer.sent) } : answer;
   }
 
-  async find(commandId: string): Promise<SentSignal | null> {
+  /** Its answer names instances of everybody, so a sender who has left the operations group gets it no more. */
+  async find(commandId: string): Promise<SentSignal | "forbidden" | null> {
+    if (!this.#commands.isForOperator()) return "forbidden";
     const sent = await this.#commands.find(commandId);
     return sent === null ? null : signalOf(sent);
   }
@@ -44,13 +46,18 @@ export class SentSignalService {
     const page = await this.#commands.list(before);
     if (page === null) return null;
     const { sent, ...rest } = page;
-    return { signals: sent.map((each) => ({ ...signalOf(each), sentBy: each.sentBy })), ...rest };
+    return { signals: sent.map((each) => ({ ...signalOf(each), result: listed(each.result), sentBy: each.sentBy })), ...rest };
   }
 }
 
 /** Without what only a Message says of its receivers. */
 function signalOf({ commandId, sentAt, name, result }: SentSignal): SentSignal {
   return { commandId, sentAt, name, result };
+}
+
+/** A page of Signals of which each named all that failed could have 20 million bytes, so the others are read with one Signal. */
+function listed(result: SignalResult): SignalResult {
+  return result.kind === "broadcast" ? { ...result, failedReceivers: result.failedReceivers.slice(0, listedFailedReceivers) } : result;
 }
 
 export class SentSignalRecovery extends SentCommandRecovery<null, FinalSignalResult> {

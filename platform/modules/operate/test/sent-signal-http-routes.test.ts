@@ -8,14 +8,14 @@ import { SentSignalHttpRoutes } from "@bpmn-lean/platform-operate";
 import type { SendSignalAnswer } from "@bpmn-lean/platform-operate";
 
 const signal = (result: SignalResult): SentSignal => ({ commandId: "prices", sentAt: "2027-01-02T10:00:00.000Z", name: "price list changed", result });
-const reached = { kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 } as const;
+const reached = { kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 } as const;
 
 function routes(answer: SendSignalAnswer) {
   const sent: unknown[] = [];
   const handler = new SentSignalHttpRoutes({
     signals: {
       send: async (...given) => { sent.push(given); return answer; },
-      find: async () => answer.kind === "sent" ? answer.signal : null,
+      find: async () => answer.kind === "sent" ? answer.signal : answer.kind === "forbidden" ? "forbidden" : null,
       list: async () => answer.kind === "sent" ? { signals: [{ ...answer.signal, sentBy: "shop" }], next: null } : null,
     },
     reportInternalFailure: ({ error }) => { assert.ifError(error); },
@@ -38,7 +38,7 @@ test("a PUT and a GET answer with the whole Signal under the status of its resul
   }
 });
 
-test("a Signal meant for one receiver is refused before anything is sent, and only the operations group sends one", async () => {
+test("a Signal meant for one receiver is refused before anything is sent, and only the operations group sends one or sees it", async () => {
   const { ask, sent } = routes({ kind: "sent", signal: signal(reached) });
   for (const member of ["executionId", "tenantId", "withoutTenantId"]) {
     const answer = await ask("PUT", sentSignalPath("prices"), { name: "price list changed", [member]: "x" });
@@ -50,5 +50,8 @@ test("a Signal meant for one receiver is refused before anything is sent, and on
   assert.equal(forbidden?.status, 403);
   assert.match(forbidden!.body.error.message, /operations group.*everybody/u);
   assert.equal((await routes({ kind: "forbidden" }).ask("GET", sentSignalsPath()))?.status, 403);
+  const unseen = await routes({ kind: "forbidden" }).ask("GET", sentSignalPath("prices"));
+  assert.deepEqual([unseen?.status, unseen?.body.error], [403, { code: "forbidden", message: "Only the operations group sees what became of a Signal." }]);
+  assert.equal((await routes({ kind: "conflict" }).ask("GET", sentSignalPath("prices")))?.status, 404);
   assert.equal(await ask("PUT", "/api/v1/messages/a", { name: "S" }), null);
 });

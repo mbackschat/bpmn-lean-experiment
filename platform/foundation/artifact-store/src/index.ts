@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -29,7 +29,7 @@ export type {
 /**
  * Stores exact bytes under their verified SHA-256 identity on one local filesystem.
  *
- * Publication is atomic and never replaces an existing path. The caller retains ownership of both
+ * Publication is atomic. It replaces an existing file only where that does not fit its own name, as after damage to the disk. The caller retains ownership of both
  * input and returned arrays: `put` snapshots input synchronously and `get` returns a fresh copy.
  */
 export class FileArtifactStore {
@@ -40,9 +40,9 @@ export class FileArtifactStore {
   }
 
   /**
-   * Verifies and publishes one caller-owned byte array without replacing existing content.
-   * Returns whether this call stored the artifact or found an exact duplicate. Invalid identities,
-   * mismatched bytes, and occupied paths with different content reject with their typed errors.
+   * Verifies and publishes one caller-owned byte array. Returns whether this call stored the artifact, found an exact
+   * duplicate, or took the place of a damaged one. Invalid identities, mismatched bytes, and a path that cannot be
+   * replaced, as that of a directory, reject with their typed errors.
    */
   async put(request: ArtifactPutRequest): Promise<ArtifactPutResult> {
     const { sha256, bytes: snapshot } = snapshotVerifiedArtifact(request);
@@ -72,7 +72,7 @@ export class FileArtifactStore {
         if (!hasCode(error, "EEXIST")) {
           throw error;
         }
-        return await this.#verifyExisting(targetPath, sha256, snapshot);
+        return await this.#keepOrRepair(temporaryPath, targetPath, sha256, snapshot);
       }
     } finally {
       if (temporaryFile !== null) {
@@ -99,24 +99,26 @@ export class FileArtifactStore {
     }
   }
 
-  async #verifyExisting(
+  /** Whoever reads meanwhile gets the whole old file or the whole new one. */
+  async #keepOrRepair(
+    temporaryPath: string,
     targetPath: string,
     sha256: string,
     expectedBytes: Uint8Array,
   ): Promise<ArtifactPutResult> {
-    let existingBytes: Uint8Array;
     try {
-      existingBytes = await readFile(targetPath);
+      const existingBytes = await readFile(targetPath);
+      verifyStoredArtifactBytes(sha256, existingBytes.byteLength, existingBytes, expectedBytes);
+      return { status: ArtifactPutStatus.AlreadyPresent };
     } catch {
-      throw new ArtifactConflictError(sha256);
+      // One that cannot be read at all, as from a broken sector, is replaced too: only these bytes belong there.
+      try {
+        await rename(temporaryPath, targetPath);
+      } catch (cause: unknown) {
+        throw new ArtifactConflictError(sha256, { cause });
+      }
+      return { status: ArtifactPutStatus.Repaired };
     }
-    verifyStoredArtifactBytes(
-      sha256,
-      existingBytes.byteLength,
-      existingBytes,
-      expectedBytes,
-    );
-    return { status: ArtifactPutStatus.AlreadyPresent };
   }
 }
 

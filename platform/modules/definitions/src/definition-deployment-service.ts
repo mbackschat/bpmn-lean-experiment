@@ -15,7 +15,8 @@ import type {
   HumanTaskCatalogProjectionBinding,
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess, PublicMessageName, VersionHistoryDays } from "@bpmn-lean/platform-contracts";
 import type { RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -53,7 +54,7 @@ import {
   equalSourceOverlayIdentity,
 } from "./definition-values.js";
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
-import { readRetainedDecisionFile, readRetainedDefinition, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
+import { readRetainedDecisionFile, readRetainedDefinition, readRetainedDefinitionArtifacts, readRetainedSourceBytes } from "./definition-artifacts.js";
 import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
 import { readCalledDefinition, readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
@@ -224,14 +225,12 @@ export class DefinitionDeploymentService {
         }
         const unrecordedAfter = async (above: number): Promise<number> => await unrecordedNumber(this.#compiler, content, above, untilEpochMs);
         let unrecorded = unreadable.length === 0 ? null : await unrecordedAfter(Math.max(plan.above, ...stored.all));
-        await this.#artifacts.put({
-          sha256: source.sha256,
-          bytes: sourceBytes,
-        });
-        if (sourceOverlay !== null) {
-          await this.#artifacts.put({ sha256: sourceOverlay.sha256, bytes: sourceOverlay.bytes });
+        for (const { sha256, bytes } of [{ sha256: source.sha256, bytes: sourceBytes }, ...sourceOverlay === null ? [] : [sourceOverlay], ...resources]) {
+          const { status } = await this.#artifacts.put({ sha256, bytes });
+          if (status === ArtifactPutStatus.Repaired) {
+            this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.DefinitionFileRepaired, { entry: { kind: DamagedEntryKind.DefinitionFile, processId, sha256 } }));
+          }
         }
-        for (const { sha256, bytes } of resources) await this.#artifacts.put({ sha256, bytes });
         // Where the platform lost this version, or the one it follows without saying what it wants, the engine tells the timer's state.
         const afterLoss = plan.restore !== null || (timerChoice === null && plan.current?.lost === true);
         const timerStart = this.#timerStarts?.ofNewVersion(timerChoice, compilation.timerStartSchedule, afterLoss);
@@ -375,14 +374,7 @@ export class DefinitionDeploymentService {
     if (definition === null) {
       return null;
     }
-    const bytes = await this.#artifacts.get(definition.source.sha256);
-    if (bytes === null) {
-      throw new DefinitionArtifactIntegrityError(
-        reference,
-        definition.source.sha256,
-      );
-    }
-    return Uint8Array.from(bytes);
+    return await readRetainedSourceBytes(this.#artifacts, definition);
   }
 
   /** What a stored version calls in other files and who calls it; `null` for a version not stored. */

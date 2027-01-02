@@ -153,6 +153,11 @@ export class SentCommandService<Request, Receivers extends SentReceivers, Final 
     return result === "conflict" ? { kind: "conflict" } : { kind: "sent", sent: told(stored, result) };
   }
 
+  /** Whether the person who asks may see what others sent. */
+  isForOperator(): boolean {
+    return this.options.mayOperate(this.options.actors.resolveActor());
+  }
+
   /** What became of a command, `null` for one that is not known or that another person sent, whom only an operator may ask for. */
   async find(commandId: string): Promise<SentCommand<Receivers, Final> | null> {
     const actor = this.options.actors.resolveActor();
@@ -163,7 +168,7 @@ export class SentCommandService<Request, Receivers extends SentReceivers, Final 
 
   /** The commands sent last, or those before the place that a page named, `null` for a person who is no operator. */
   async list(before: SentPlace | null) {
-    if (!this.options.mayOperate(this.options.actors.resolveActor())) return null;
+    if (!this.isForOperator()) return null;
     const { sent, next } = await this.options.repository.newest(sentPageSize, before === null ? null : { sentAtEpochMs: Date.parse(before.sentAt), commandId: before.commandId });
     const named = sent.filter((command) => command !== null);
     const unnamed = sent.length - named.length;

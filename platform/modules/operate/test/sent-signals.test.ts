@@ -14,7 +14,7 @@ import type { MessageSender, SignalSender } from "@bpmn-lean/platform-operate";
 const second = 1_000;
 const day = 86_400 * second;
 const prices: SendSignalRequest = { name: "price list changed", variables: [{ name: "iban", value: { kind: "string", value: "DE02 secret" } }] };
-const reached: FinalSignalResult = { kind: "broadcast", delivered: 3, started: 1, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 };
+const reached: FinalSignalResult = { kind: "broadcast", delivered: 3, started: 1, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 };
 const delivered: FinalMessageResult = { kind: "delivered", instance: { processInstanceId: "waiting", hostingProcessInstanceId: "waiting" } };
 
 /** Both kinds over one store in a file, each with an engine whose words a test sets. */
@@ -43,16 +43,22 @@ function platform(context: TestContext) {
     contentSha256: () => "34".repeat(32),
     settled: async (id) => { engine.asked.push(`message ${id}`); return answered(await engine.messageSettled(id)); },
   };
-  const options = (who: string) => ({
-    retention, actors: { resolveActor: () => ({ id: who, groups: [] }) }, mayOperate: ({ id }: Readonly<{ id: string }>) => id.startsWith("operator"), answerWithinMs: 5_000, reportFailure: assert.ifError,
+  const options = (who: string, isOperator = () => who.startsWith("operator")) => ({
+    retention, actors: { resolveActor: () => ({ id: who, groups: [] }) }, mayOperate: isOperator, answerWithinMs: 5_000, reportFailure: assert.ifError,
   });
   const recoveries = [new SentMessageRecovery({ repository: messages, sender: messageSender, retention }), new SentSignalRecovery({ repository: signals, sender: signalSender, retention })];
   return {
     at, engine, signals,
-    signalsOf: (who = "operator") => new SentSignalService({ ...options(who), repository: signals, sender: signalSender }),
+    signalsOf: (who = "operator", isOperator?: () => boolean) => new SentSignalService({ ...options(who, isOperator), repository: signals, sender: signalSender }),
     messagesOf: (who = "operator") => new SentMessageService({ ...options(who), repository: messages, sender: messageSender }),
     step: async (withinMs = 10_000) => await stepOfEveryKind(recoveries, Date.now() + withinMs),
   };
+}
+
+/** What an operator is told of one. */
+async function found(service: SentSignalService, commandId: string) {
+  const signal = await service.find(commandId);
+  return signal === "forbidden" ? assert.fail(signal) : signal;
 }
 
 test("a Signal is sent once, for the operations group alone, and its list tells what it reached", async (context) => {
@@ -64,9 +70,32 @@ test("a Signal is sent once, for the operations group alone, and its list tells 
   assert.deepEqual(engine.sent, ["prices-2027-01"]);
   for (const [who, request] of [["operator", { name: prices.name }], ["operator 2", prices]] as const) assert.deepEqual(await signalsOf(who).send("prices-2027-01", request), { kind: "conflict" });
   assert.deepEqual(await signalsOf("operator 2").find("prices-2027-01"), sent);
-  assert.equal(await signalsOf("clerk").find("prices-2027-01"), null);
+  assert.equal(await signalsOf("clerk").find("prices-2027-01"), "forbidden");
   assert.deepEqual(await signalsOf().list(null), { signals: [{ ...sent, sentBy: "operator" }], next: null });
   assert.equal(await signalsOf("clerk").list(null), null);
+});
+
+test("a sender who has left the operations group reads no Signal any more, not even the own one", async (context) => {
+  const { signals, signalsOf } = platform(context);
+  let isOperator = true;
+  const sender = signalsOf("ann", () => isOperator);
+  await sender.send("prices", prices);
+  assert.deepEqual((await found(sender, "prices"))?.result, reached);
+  isOperator = false;
+  for (const id of ["prices", "unknown"]) assert.equal(await sender.find(id), "forbidden", "nobody is told whether there is one");
+  assert.deepEqual([await sender.send("prices", prices), await sender.list(null)], [{ kind: "forbidden" }, null]);
+  assert.deepEqual((await signals.find("prices"))?.result, reached);
+});
+
+test("whoever may see a Signal reads all who did not take it, also later and if somebody else sent it, and the list names the first", async (context) => {
+  const { engine, signalsOf } = platform(context);
+  const failedReceivers = Array.from({ length: 1_000 }, (_, number) => ({ instance: null, startEventId: `Start_${String(number)}`, refusal: { outcome: "rejected", code: "x" } }) as const);
+  const result: SignalResult = { kind: "broadcast", delivered: 0, started: 0, noLongerWaiting: 0, failed: 1_200, failedReceivers, cutShort: false, startsNotAsked: 0 };
+  engine.signal = async () => result;
+  const told = await signalsOf().send("prices", prices);
+  assert.deepEqual(told.kind === "sent" ? told.signal.result : told, result);
+  assert.deepEqual((await found(signalsOf("operator 2"), "prices"))?.result, result);
+  assert.deepEqual((await signalsOf("operator 2").list(null))?.signals.map((signal) => signal.result), [{ ...result, failedReceivers: failedReceivers.slice(0, 20) }]);
 });
 
 test("a Message and a Signal may have the same identifier, and neither hears of the other", async (context) => {
@@ -89,10 +118,10 @@ test("a Signal that no answer tells of is asked for, and in the end nobody knows
   engine.signalSettled = async (id) => id === "settled" ? reached : null;
   at.now += 31 * second;
   assert.deepEqual(await step(), { again: false, failure: null });
-  assert.deepEqual([(await signalsOf().find("settled"))?.result, (await signalsOf().find("forgotten"))?.result], [reached, { kind: "undecided" }]);
+  assert.deepEqual([(await found(signalsOf(), "settled"))?.result, (await found(signalsOf(), "forgotten"))?.result], [reached, { kind: "undecided" }]);
   at.now += 3 * day;
   await step();
-  assert.deepEqual((await signalsOf().find("forgotten"))?.result, { kind: "mayHaveBeenDelivered" });
+  assert.deepEqual((await found(signalsOf(), "forgotten"))?.result, { kind: "mayHaveBeenDelivered" });
   assert.deepEqual(engine.sent, ["settled", "forgotten"], "nobody sends it again");
 });
 
@@ -106,7 +135,7 @@ test("questions for Signals that nobody answers hold back no Message, however ma
   }
   const openOf = async (find: (id: string) => Promise<Readonly<{ result: Readonly<{ kind: string }> }> | null>, letter: string) =>
     (await Promise.all(Array.from({ length: many }, async (_, number) => (await find(`${letter}${String(number)}`))?.result.kind))).filter((kind) => kind === "undecided").length;
-  const open = async () => [await openOf(async (id) => await messagesOf().find(id), "m"), await openOf(async (id) => await signalsOf().find(id), "s")];
+  const open = async () => [await openOf(async (id) => await messagesOf().find(id), "m"), await openOf(async (id) => await found(signalsOf(), id), "s")];
   const silence = () => {
     let release: () => void = () => undefined;
     const answer = new Promise<null>((resolve) => { release = () => { resolve(null); }; });

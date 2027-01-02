@@ -27,7 +27,7 @@ const catalogue = `${head}<bpmn:signal id="Changed" name="price list changed"/><
 
 const { database, temporal } = sentCommandsHost("signals");
 const change: SendSignalRequest = { name: "price list changed" };
-const reached = (delivered: number): SignalResult => ({ kind: "broadcast", delivered, started: 1, noLongerWaiting: 0, failed: 0, firstFailed: [], cutShort: false, startsNotAsked: 0 });
+const reached = (delivered: number): SignalResult => ({ kind: "broadcast", delivered, started: 1, noLongerWaiting: 0, failed: 0, failedReceivers: [], cutShort: false, startsNotAsked: 0 });
 
 test("a Signal reaches every offer once and begins the catalogue, however often it is sent, and no model under the BPMN profile", async (context) => {
   await withPlatform(database, temporal(), async (platform) => {

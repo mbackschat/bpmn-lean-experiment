@@ -23,7 +23,7 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 | one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.5 KB; more with more steps or large variables |
 | 200 instances a day with 10 such inputs each | about 5 MB a day, 1.8 GB a year |
 | one instance with a Timer every minute | about 1.3 GB a year |
-| one [Message or Signal that a program sends](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#how-a-sent-message-is-kept), beside the input that it is to each instance | about 1 KB with its indexes (calculated 2027-01-01) |
+| one [Message or Signal that a program sends](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#how-a-sent-message-is-kept), beside the input that it is to each instance | about 1 KB with its indexes (calculated 2027-01-01). A Signal that hundreds did not take has [up to 384 KiB](../platform/apps/postgresql-migrate/README.md#messages-and-signals-sent-by-their-names) |
 
 - **Watch the size and plan the disk for years.** `SELECT pg_size_pretty(pg_database_size(current_database()));` tells it. Measure your own growth over a few weeks, since the numbers above are only a guide. Each backup and each restore takes longer with it.
 - **Never delete rows by hand,** not even those of instances that ended long ago. Rows of several tables belong together, and sums of them are stored beside them. A missing one makes the pages of the instance or the numbers of its version unavailable or wrong, and can let a repeated start begin a second instance.
@@ -138,7 +138,7 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 ## If a single record cannot be read
 
-A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version, the planned start, the release or the number of an audit event, as far as they can be read, or in `processInstanceId`. A page only counts them.
+A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version, the checksum of a file, the planned start, the release or the number of an audit event, as far as they can be read, or in `processInstanceId`. A page only counts them.
 
 **In local mode, a line of the log can say that a file is damaged, with its name in `file`,** and has `errcode` 11 or 26 beside it. Then go on [there](#if-a-file-of-the-local-mode-is-damaged-or-missing) and not here.
 
@@ -154,6 +154,8 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. Its timer goes on as the engine had it. Where the engine cannot be asked about the damaged version, the new timer is held: release it under Operations, Timers, if it should run. |
 | `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. | [Bring the version on](#bringing-a-waiting-version-on). |
 | `definitionVersion` without its process or without its version | The version is missing from the lists or stands there under a name that is not its own, and an older one can stand there as the newest. Its instances run on. If the engine had not taken it yet, neither it nor a later version of its process comes into use. Where the process is missing, then no waiting version of any process does, nor a file deployed meanwhile, which is stored and waits. In local mode a new file of its process can be refused with an internal error. | What comes [before every repair](#before-every-repair) can give it its process back, and tells what to do where it cannot. |
+| `definitionFile`, and the line says that a file is missing or does not fit its checksum | Nobody can start the version here, and its page shows no diagram. What runs goes on in the engine, with the timer of the version. | [Deploy the same files again](#repairing-a-stored-file). |
+| `definitionFile`, and the line says that the file is repaired | Nothing. | Do step 2 above: the file did not change by itself. |
 | `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. **Where the entry lacks the process or the version, a newer version does not know that the timer was held, and can start instances.** So as long as the record lacks one of them, deploy a process with a timer only with “Hold the timer” or “Start instances by itself” chosen, never with “Same as the version before”. | [Have the timer read anew](#having-a-timer-read-anew), if the record is not whole after what comes [before every repair](#before-every-repair). |
 | `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
 | `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
@@ -170,6 +172,16 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 In local mode, stop the server first and copy the data directory. The statements run in the root directory of the checkout with `node scripts/local-database.ts .data/platform/definitions.sqlite`: paste them, then press Enter and Ctrl-D. The tables have no `bpmn_platform.` before their names there, and that of the search is `instance_search` in `process-instances.sqlite`. Write `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
 
 If the log still names the record after its repair, when you started the server and the recovery Workers again, repair nothing more by hand and report the line.
+
+### Repairing a stored file
+
+The platform keeps each file of a version, the BPMN file, a source overlay and the DMN files, under its checksum. If one is missing or damaged, deploying the same file puts the right one in its place, for every version that has it.
+
+1. **Find the files as they were deployed,** byte for byte. `sha256sum` with the name of the file must show the checksum that stands in `sha256` of the log line; on an older macOS it is `shasum -a 256`. If nobody has the file, [get it from a backup](#getting-the-file-of-a-lost-version) that was put back as a database of its own, beside the one in use. In local mode the copy of the data directory has it.
+2. **Deploy them together, with the same profile.** The files are repaired as soon as they are stored, and the log says so once for each damaged one. One that was missing is stored again without a line.
+3. **The deployment also makes a new version, and that is then the one in use.** If the named version is not the newest, deploy the files of the newest again afterwards. Until then new instances follow the old model, also those that a timer starts.
+
+If the log says that a recovery Worker gave up an item of this version because of `missingArtifact`, the repair does not bring that item back. Plan a planned start again under another ID, and repeat any other start in the same way. **If the deployment fails and the log shows the code `XX001`,** PostgreSQL itself cannot read that part of the table and refuses to replace it. Then only [putting back the database](#putting-back-product-2s-database) helps.
 
 ### Before every repair
 
