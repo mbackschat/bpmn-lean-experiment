@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { EngineCallRefusalCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
-  CapacityBound, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode, inputSkippedCode,
+  CapacityBound, PopulationGoneError, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode, inputSkippedCode,
   endsByItself, historyBudget, keyShardCapacity, populationAbsentCode, populationCapacity, populationEndedCode, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -136,6 +136,16 @@ const tables: Readonly<Record<HostLimitTable, Readonly<Record<string, number>>>>
   [HostLimitTable.KeyShard]: keyShardCapacity,
   [HostLimitTable.History]: historyBudget,
 };
+
+test("a new population is offered only to an engine that no version was ever registered with", () => {
+  const told = (code: string): string => hostRestrictions.find((row) => row.code === code)?.restriction ?? "";
+  assert.match(new PopulationGoneError(populationAbsentCode, "p").message, /create-population makes once, before the first version is registered/u);
+  assert.match(told(populationAbsentCode), /Only where no version was ever registered, create it once/u);
+  assert.match(told(populationEndedCode), /Only where no version was ever registered, set the engine up on another Task Queue/u);
+  for (const code of [populationAbsentCode, populationEndedCode]) {
+    assert.match(told(code), /Otherwise a new one knows neither the versions nor the instances: put back Temporal and the platform's database together, each from its backup/u);
+  }
+});
 
 test("every disclosed limit equals the host's capacity table", () => {
   for (const { code, limit } of hostRestrictions) {

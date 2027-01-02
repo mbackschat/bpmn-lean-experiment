@@ -15,7 +15,7 @@ export class PopulationGoneError extends Error {
 
   constructor(readonly code: typeof populationAbsentCode | typeof populationEndedCode, readonly population: string) {
     super(code === populationEndedCode ? `the ingress of population ${population} ended (${code})`
-      : `there is no population ${population}, which create-population makes once (${code})`);
+      : `there is no population ${population}, which create-population makes once, before the first version is registered (${code})`);
   }
 }
 

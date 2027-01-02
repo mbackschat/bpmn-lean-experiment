@@ -5,6 +5,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
 import styles from "./failing-instances.module.css";
+import { putBackBoth } from "./engine-population.tsx";
 import { failingReasonText, failingStepsHeading } from "./failing-instances.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { NamedInstance } from "./named-instance.tsx";
@@ -34,7 +35,7 @@ const mostlyWaits = `Mostly it waits for a Process instance or for a part of its
 const standText: Readonly<Record<Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>, Readonly<{ what: string; then: string }>>> = {
   gone: {
     what: "What takes them in the engine has ended, or was never set up.",
-    then: "This environment takes no Message, Signal, Timer start or new deployment. A start or a step, Cancel Process included, is not confirmed if it changes which Messages or Signals a Process waits for, or sends a Signal. Check the address, the Namespace and the Task Queue first. If they are right, it matters whether the engine ever took a definition version of this environment: the section \"The engine of this environment\" on this page tells it. If it did, make no new engine, with which the platform cannot go on: restore Temporal from its backup. If it never did, nothing is lost: make an engine with the engine Worker's command create-population, and where one has ended, choose another Task Queue for the platform and its engine Worker before.",
+    then: `This environment takes no Message, Signal, Timer start or new deployment. A start or a step, Cancel Process included, is not confirmed if it changes which Messages or Signals a Process waits for, or sends a Signal. Check the address, the Namespace and the Task Queue first. If they are right, it matters whether the engine ever took a definition version of this environment: the section "The engine of this environment" on this page tells it. If it did, make no new engine, with which the platform cannot go on. ${putBackBoth} If it never did, nothing is lost: make an engine with the engine Worker's command create-population, and where one has ended, choose another Task Queue for the platform and its engine Worker before.`,
   },
   shardLost: {
     what: "Something the engine keeps its records in was ended or deleted in Temporal.",

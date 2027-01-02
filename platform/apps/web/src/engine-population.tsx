@@ -9,6 +9,9 @@ import type { PartView } from "./page-part.ts";
 
 const heading = "The engine of this environment";
 
+/** What is left where the engine is lost for good after a version was registered. Temporal alone would then know less than the platform. */
+export const putBackBoth = "Put back Temporal and the platform's database together, each from its backup, the platform's from the older one. The backup and restore guide says how, under \"Putting back everything\".";
+
 export type EnginePopulationView = PartView<PublicEnginePopulation>;
 
 /** Whether Temporal shows something else than the engine as the platform knows it, so that much of the page may be wrong. */
@@ -52,14 +55,14 @@ function Finding({ view: { look, hasRegisteredVersion, known } }: Readonly<{ vie
         : (
           <p role="alert">
             This Temporal server does not have the engine that the platform worked with before. Check the address, the Namespace and the Task
-            Queue first. If they are right, the server was emptied or replaced: stop here, make no new engine, and restore Temporal from its backup.
+            Queue first. If they are right, the server was emptied or replaced: stop here and make no new engine. {putBackBoth}
           </p>
         );
     case "ended":
       return !hasRegisteredVersion
         ? <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. Check the address, the Namespace and the Task Queue. Nothing was deployed yet, so nothing is lost: choose another Task Queue for the platform and its engine Worker, and make a new engine there with create-population.</p>
         : <p role="alert">The engine at this address has ended in Temporal, and nothing begins it again. If the address, the Namespace or the Task Queue was changed, check that
-        first. If it is right, restore Temporal from its backup.</p>;
+        first. If it is right, make no new engine. {putBackBoth}</p>;
     case "unanswered":
       return <p role="status">Temporal does not answer, or the connection lacks a right. {known === null ? "Which engine it has" : "Whether it still shows this engine"} is not known at the moment. Reload the page to ask again.</p>;
     case "same":
