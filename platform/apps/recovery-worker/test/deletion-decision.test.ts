@@ -34,15 +34,21 @@ test("nothing is looked for while the deletion is off, and nothing is written wh
   assert.equal(off.sent.length, 1);
   const idle = answering(isOn);
   assert.deepEqual(await decideDeletions(idle.session), { deleted: 0, heldBack: 0 });
-  assert.equal(idle.sent.length, 2);
+  assert.equal(idle.sent.length, 3);
 });
 
 test("the instances are told before anything is written, and one that is tried alone is picked by its name", async () => {
   const { session, sent } = answering(isOn, [/FOR UPDATE OF process SKIP LOCKED/u, [{ key: key("alone"), days: 1 }]]);
   const told: [keys: readonly string[], sent: number][] = [];
   assert.deepEqual(await decideDeletions(session, { only: key("alone"), onPicked: (keys) => { told.push([keys, sent.length]); } }), { deleted: 0, heldBack: 1 });
-  assert.deepEqual(told, [[[key("alone")], 2]]);
-  assert.deepEqual(sent[1]!.values, [30, Buffer.from("alone")]);
+  assert.deepEqual(told, [[[key("alone")], 3]]);
+  assert.deepEqual(sent[2]!.values, [30, Buffer.from("alone")]);
+});
+
+test("nothing is picked and nobody is held back while an entry waits that does not name its instance", async () => {
+  const { session, sent } = answering(isOn, [/hosting_process_instance_id IS NULL/u, [{ waits: true }]], [picks, [{ key: key("any"), days: 1 }]]);
+  assert.deepEqual(await decideDeletions(session), { deleted: 0, heldBack: 0 });
+  assert.equal(sent.length, 2);
 });
 
 test("no row that a start locks is written for instances that are all held back", async () => {
@@ -71,5 +77,5 @@ test("an instance is marked in all three records or in none, one that cannot go 
   });
   assert.deepEqual(sent.slice(-2).map(({ text, values }) => [/UPDATE bpmn_platform\.(\w+) SET settled_losses/u.exec(text)?.[1], values]), [["operate_incident_snapshot_control", [2]], ["work_snapshot_control", [2]]]);
   assert.ok(sent.every(({ text }, index) => index >= sent.length - 2 || !text.includes("snapshot_control")));
-  assert.equal(sent.length, 13, "whatever the number of instances");
+  assert.equal(sent.length, 14, "whatever the number of instances");
 });

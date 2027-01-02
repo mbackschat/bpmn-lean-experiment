@@ -55,5 +55,15 @@ function deletedEntriesOf({ history, source, sink }: PostgresqlAuditTables) {
   };
 }
 
+/**
+ * Whether an entry waits to be copied that does not name its instance, as none did that was written before entries had a column for it. It may be about
+ * any instance. All later ones name theirs, so only the first that waits has to be looked at, and once none waits none comes again.
+ */
+export async function isUnnamedEntryWaiting(session: Pick<PostgresqlSession, "query">): Promise<boolean> {
+  const first = ({ source }: PostgresqlAuditTables) => `COALESCE((SELECT entry.hosting_process_instance_id IS NULL FROM ${source} AS entry WHERE NOT entry.delivered ORDER BY entry.ordinal LIMIT 1), false)`;
+  const { rows: [row] } = await session.query({ text: `SELECT ${first(workStream)} OR ${first(incidentStream)} AS waits` });
+  return row?.waits === true;
+}
+
 /** The entries of ended instances in both histories. Those about operators' actions refer to the actions, which go after them. */
 export const historyRows = [deletedEntriesOf(workStream), deletedEntriesOf(incidentStream)] as const;

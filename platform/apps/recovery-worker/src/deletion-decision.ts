@@ -1,4 +1,5 @@
 /** Which ended instances are deleted. The decision marks them in the records of all three modules at once; their data is cleared later. */
+import { isUnnamedEntryWaiting } from "@bpmn-lean/platform-audit";
 import { DeletionObstacle } from "@bpmn-lean/platform-contracts";
 import { noteDeletions } from "@bpmn-lean/platform-definitions";
 import {
@@ -19,13 +20,14 @@ export type PickOfInstances = Readonly<{
 
 /**
  * Decides on up to 50 instances whose days are over, in the transaction of `session`: nothing of them is deleted, or all three records say so. One
- * that cannot go is held back with the reason and looked at again later. Both numbers are 0 while the deletion is off.
+ * that cannot go is held back with the reason and looked at again later. Both numbers are 0 while the deletion is off, and while an entry of the action
+ * history waits that does not name its instance: it may be about any of them, and the notice of entries that are not copied tells of it.
  */
 export async function decideDeletions(
   session: Pick<PostgresqlSession, "query">, { only, onPicked }: PickOfInstances = { only: null, onPicked: () => undefined },
 ): Promise<Readonly<{ deleted: number; heldBack: number }>> {
   const inForce = await readDeletionInForce(session);
-  if (inForce === null) return { deleted: 0, heldBack: 0 };
+  if (inForce === null || await isUnnamedEntryWaiting(session)) return { deleted: 0, heldBack: 0 };
   const due = await pickDueInstances(session, inForce.defaultDays, decidedAtOnce, only);
   onPicked(due.map(({ key }) => key));
   if (due.length === 0) return { deleted: 0, heldBack: 0 };

@@ -94,12 +94,6 @@ function dueInstances(rows: readonly PostgresqlRow[]): readonly DueInstance[] {
   return rows.map(({ key, days }) => ({ key: key as string, days: Number(days) }));
 }
 
-/** An entry of the instance that is not in the second record yet. The first that waits may be from before entries named their instance; all later ones name it. */
-const uncopiedSql = (outbox: string, instance: string): string => `(
-  EXISTS (SELECT 1 FROM ${outbox} AS entry WHERE entry.hosting_process_instance_id = ${instance} AND NOT entry.delivered)
-  OR (SELECT entry.hosting_process_instance_id IS NULL FROM ${outbox} AS entry WHERE NOT entry.delivered ORDER BY entry.ordinal LIMIT 1)
-)`;
-
 /**
  * What keeps each picked instance from going, `null` where nothing in this module does, and whether an operator released it. A released one may still
  * run, and it goes only after the engine has answered, 30 days or more after the release, that it does not.
@@ -116,7 +110,10 @@ export async function operateObstacles(session: Session, keys: readonly string[]
           SELECT 1 FROM bpmn_platform.operate_incident_actions AS action
           WHERE action.hosting_process_instance_id = process.process_instance_id AND action.state IN ('reserved', 'submitting', 'indeterminate')
         ) THEN '${DeletionObstacle.ActionUndecided}'
-        WHEN ${uncopiedSql("bpmn_platform.operate_incident_action_audit_outbox", "process.process_instance_id")} THEN '${DeletionObstacle.EntryNotCopied}'
+        WHEN EXISTS (
+          SELECT 1 FROM bpmn_platform.operate_incident_action_audit_outbox AS entry
+          WHERE entry.hosting_process_instance_id = process.process_instance_id AND NOT entry.delivered
+        ) THEN '${DeletionObstacle.EntryNotCopied}'
         WHEN ${String(!decided)} AND released.process_instance_id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM bpmn_platform.operate_released_instance_watch AS watch
           JOIN bpmn_platform.operate_instance_releases AS release ON release.release_id = released.release_id

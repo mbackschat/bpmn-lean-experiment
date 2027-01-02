@@ -139,17 +139,19 @@ if (baseUrl === undefined) {
     });
   }
 
-  test("an entry from before entries named their instance holds all back until it is copied", async () => {
-    await ended(2, "held", "other");
-    await keep("days", 1);
-    await set(true);
-    await entry("work_audit_outbox", null, 1);
-    await entry("work_audit_outbox", "somebody", 2);
-    assert.deepEqual(await decide(), { deleted: 0, heldBack: 2 });
-    await unchecked("UPDATE bpmn_platform.work_audit_outbox SET delivered = true WHERE ordinal = 1");
-    await again();
-    assert.deepEqual(await decide(), { deleted: 2, heldBack: 0 });
-  });
+  for (const table of ["work_audit_outbox", "operate_incident_action_audit_outbox"]) {
+    test(`an entry of ${table} from before entries named their instance lets nothing go until it is copied, and sets nobody aside`, async () => {
+      await ended(2, "held", "other");
+      await keep("days", 1);
+      await set(true);
+      await entry(table, null, 1);
+      await entry(table, "somebody", 2);
+      assert.deepEqual(await decide(), nothing);
+      assert.deepEqual(await states("held", "other"), [stays, stays]);
+      await unchecked(`UPDATE bpmn_platform.${table} SET delivered = true WHERE ordinal = 1`);
+      assert.deepEqual(await decide(), { deleted: 2, heldBack: 0 });
+    });
+  }
 
   test("a completion that lost its claim before it was sent holds nothing up, nor does one of a released instance, which gets no answer any more", async () => {
     await ended(2, "held");

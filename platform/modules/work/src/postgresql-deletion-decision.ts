@@ -41,8 +41,6 @@ export async function workObstacles(session: Session, instances: readonly Instan
             AND (completion.state IN ('submitting', 'indeterminate') OR (completion.state = 'reserved' AND ${holdsItsClaimSql}))
         ) THEN '${DeletionObstacle.ActionUndecided}'
         WHEN EXISTS (SELECT 1 FROM ${outbox} AS entry WHERE entry.hosting_process_instance_id = process.process_instance_id AND NOT entry.delivered)
-          -- The first that waits may be from before entries named their instance; all later ones name it.
-          OR (SELECT entry.hosting_process_instance_id IS NULL FROM ${outbox} AS entry WHERE NOT entry.delivered ORDER BY entry.ordinal LIMIT 1)
           THEN '${DeletionObstacle.EntryNotCopied}'
       END AS obstacle
       FROM ${processes} AS process WHERE process.process_instance_id = ANY($1::bytea[])
