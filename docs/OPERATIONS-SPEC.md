@@ -119,6 +119,7 @@ The [evaluation distribution](../README.md#evaluate-the-current-kernel) starts a
 
 ### Starting and stopping
 
+- **Before the very first start** choose what can never be changed: [Temporal's history shards](#the-two-databases).
 - **Start** PostgreSQL, then Temporal, the engine Workers, the recovery Workers and the servers. A server and a recovery Worker end at once if the database or Temporal does not answer as they start, or if the database was made by another release (a delivered version of the product). Let Compose, Kubernetes or a service manager start them again until it works.
 - **Stop** in the other order. First stop the programs that send starts and Messages.
 - **Give each part time to end:** a recovery Worker 35 seconds, a server as long as its requests may take and 5 more (35 in all), an engine Worker 8 seconds for its Scripts. Docker ends a container after 10 seconds unless you set `stop_grace_period`, and Kubernetes after 30 unless you set `terminationGracePeriodSeconds`. Compose here sets 45 for the server and 40 for the recovery Worker. What is cut off is not lost, but can wait some minutes longer for its repeat.
@@ -225,8 +226,16 @@ It keeps nothing, so run two behind one address and replace them one by one, exc
 
 - **The platform's database only grows.** About 2.5 KB for each input to an instance that passes two steps, so 1.8 GB a year at 200 instances a day with ten inputs each. An instance with a timer every minute takes 1.3 GB a year. A sent Message or Signal takes about 1 KB, and up to 384 KiB if hundreds did not take a Signal. Measure your own growth over some weeks ([numbers](BACKUP-AND-RESTORE-GUIDE.md#how-much-the-database-grows)).
 - **Its write-ahead log grows faster,** by 5 to 9 KB for each step.
+- **The disk of this log sets the pace.** Whatever is stored counts only once the disk has confirmed it, and everything that enters the action history is stored one after another. So its time for one confirmed write matters more than its size. Measure it before the first real use, and again before you move to a rented or a network disk: `pg_test_fsync -f <a new file on that disk>`, a program that comes with PostgreSQL, prints the time of each write under `fdatasync`.
+
+| Time for one confirmed write | What we saw (trial of 2 January 2027: 450,000 open instances, 80 of them read anew each second, four processors, list storage that is not in a release yet) |
+|---|---|
+| 0.4 to 0.65 ms | The recovery Workers kept up |
+| 2.3 to 2.8 ms | They fell behind although the processors were not full, so the lists grew older and older |
+
 - **Connections that PostgreSQL has to allow:** 16 for each server, which no setting changes, 16 for each recovery Worker (`PLATFORM_POSTGRESQL_MAX_CONNECTIONS`), one for the migration program, and some for you and your backups. Two servers and two recovery Workers need 64 and a reserve. If Temporal uses the same PostgreSQL server, its own come on top.
 - **Temporal's database** keeps what runs, and what ended for as long as the **retention period** says, which is how long Temporal keeps an ended Workflow. Set it to at least 30 days, and to at least twice the age of the oldest backup that you would still put back. The 7 days of the evaluation are for trying out. Its growth is not measured.
+- **Before the first start of Temporal choose its number of history shards** (`numHistoryShards`). **It can never be changed afterwards:** Temporal ignores a new value. Each shard does one thing at a time in the database, so the number limits all later growth, and too many cost processor time and memory. Another number means another Temporal, and open instances do not move there. Temporal's sample configuration has 512. Our trials used less, and we have not tried 512 ourselves yet. `temporal operator cluster describe --detail` shows the number of a running server.
 - **Temporal's list is a shared good.** It takes 10 questions a second for each Namespace (a separate area in one Temporal server) and frontend, and a recovery Worker takes up to 3 of them. Do not point other tools at it every second.
 
 ### What no size changes
@@ -838,7 +847,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 - **You see:** single requests fail after some seconds, lists are old, the action history is refused as too long, and the same lines come every five minutes.
 - **It means:** a server waits 5 seconds at most for each statement and 2 for a lock. What takes longer fails, and the recovery Worker tries it again after a growing pause. What was refused was not stored, or is found again under its identifier.
-- **Do:** look at its processor and disk, and for long statements of others, such as a report or a backup. A database that was just put back can be slow until `ANALYZE` and a first cleaning (`VACUUM`) have run.
+- **Do:** look at its processor and at the time that its disk needs [for one confirmed write](#the-two-databases), and for long statements of others, such as a report or a backup. A database that was just put back can be slow until `ANALYZE` and a first cleaning (`VACUUM`) have run.
 
 #### The platform's database was put back
 
