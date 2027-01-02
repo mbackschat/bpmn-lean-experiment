@@ -531,7 +531,7 @@ The engine asks every instance that waits for the name, one Message after anothe
 - **By itself:** nothing, for ever.
 - **Do** (for hundreds at once see [below](#many-incidents-after-an-outage)):
   1. **Find out whether the failed call did its work,** in the service itself. An error or a time-out does not prove that it did not. The text of the error stands in the log of your handler or of the engine Worker, never on the page.
-  2. Did it, and the service [does not recognise a repeat](#service-steps)? Then do not choose Retry, which calls it again under another key. End the instance, and finish this one case by hand.
+  2. Did it, and the service [does not recognise a repeat](#service-steps)? Then do not choose Retry, which calls it again under another key. End the instance and finish this one case by hand. That ends all its other open paths too, and if the step is in a called instance, the one that called it.
   3. Otherwise remove the cause, for example the service that was away, and choose Retry. The step gets one more run, with the values that it was first given.
   4. If the cause is in the model or in those values, end the instance with Cancel Process, deploy a corrected version and start again.
 
@@ -549,7 +549,7 @@ The engine asks every instance that waits for the name, one Message after anothe
   1. Search the list by the name of the step. It shows 500 at a time; others move up.
   2. Sort the handler's log by instance and step, if it [writes each call and its end](../packages/effect-handlers/README.md#writing-a-handler).
   3. Ask the service about the rest, by your reference.
-- **Then** retry one and look in the service, then a few, then the others, as fast as the service can bear. Where the work was done, [end the instance](#an-incident) instead and finish the case by hand.
+- **Then** retry one and look in the service, then a few, then the others, as fast as the service can bear. Where the work was done, [end the instance](#an-incident) instead, with everything else that is open in it, and finish the case by hand.
 - **A program** can do it [by the same rule](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#many-incidents-after-an-outage).
 - **Avoid it:** let the model repeat the step for longer, as with `R5/PT10M` for five runs ten minutes apart, or let the handler wait.
 
@@ -819,7 +819,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 - **This is not supported,** because the platform then knows more than the engine.
 - **It means:** instances that began since are unknown. Instances that ended since run again and stand in no list. Messages that were answered since are undone, and their identifiers still give the old answer. Versions deployed since are lost in the engine.
-- **Do:** deploy and start nothing. Put back a backup of the platform's database that is **older** than that of Temporal. If there is none, go through [this list](BACKUP-AND-RESTORE-GUIDE.md#if-only-temporal-was-put-back).
+- **Do:** stop the servers, the recovery Workers, the engine Workers and your handlers at once, since overdue timers fire and services are called again. Deploy and start nothing. Then [put back](#you-back-up-or-restore) a backup of the platform's database that is **older** than that of Temporal. If there is none, go through [this list](BACKUP-AND-RESTORE-GUIDE.md#if-only-temporal-was-put-back).
 
 #### Instances that Temporal does not know
 
@@ -866,7 +866,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 - **"Is missing here, because the platform cannot read its record":** a stored row is damaged. Everything else goes on. The log names the record once after each start.
   1. Was the product updated shortly before? Then repair nothing and put nothing back. Report the line.
   2. Otherwise check the disk, and copy the database as it is now.
-  3. Repair the one record as [the table of the guide](BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read) says. **For a damaged file of a version,** [deploy the same files again](BACKUP-AND-RESTORE-GUIDE.md#repairing-a-stored-file). That makes a new version, which is in use at once and ends the timer of the one before. So if the file was not the newest version's, choose "Hold the timer", and **at once deploy the files of the newest again,** with the timer as it was. Its dates count anew, and a fixed date that has passed starts an instance at once. Until then Messages begin the old model.
+  3. Repair the one record as [the table of the guide](BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read) says. **For a damaged file of a version,** [deploy the same files again](BACKUP-AND-RESTORE-GUIDE.md#repairing-a-stored-file). That makes a new version, which is in use at once and ends the timer of the one before. So if the file was not the newest version's, choose "Hold the timer", and **at once deploy the files of the newest again.** With the newest's files choose "Start instances by itself" if its timer was active, otherwise "Hold the timer"; hold it too if it has a fixed date that has passed and that start has already happened. "Same as the version before" would take over the hold of the old files. Until then Messages begin the old model.
   4. Put back a backup only if many records are damaged.
 - **The action history is damaged:** it is kept twice, and a recovery Worker compares both once a day. The history marks what is damaged, and every action goes on. Keep the backups from before the damage. An export then has `INCOMPLETE` in its name ([more](BACKUP-AND-RESTORE-GUIDE.md#when-entries-of-the-action-history-are-damaged)). If the page says that the daily check is late, no recovery Worker has ended one for two days.
 
