@@ -92,6 +92,9 @@ if (baseUrl === undefined) {
     }
     return plans;
   }
+  /** What looked at more rows than `most`, each such step of a plan for itself. */
+  const beyond = (plans: Awaited<ReturnType<typeof explained>>, most: number): readonly string[] => plans.flatMap(({ setting, query, nodes }) => nodes.filter((node) => rowsSeen(node) > most)
+    .map((node) => `${setting}: ${String(rowsSeen(node))} rows by ${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"] ?? ""}, of ${query.text.trim().slice(0, 80).replaceAll(/\s+/gu, " ")}`));
   const mostOf = (nodes: readonly PlanNode[]): PlanNode => nodes.reduce((most, node) => rowsSeen(node) > rowsSeen(most) ? node : most);
   const told = ({ setting, query, nodes, ms }: Awaited<ReturnType<typeof explained>>[number]): string => {
     const most = mostOf(nodes);
@@ -105,8 +108,7 @@ if (baseUrl === undefined) {
         assert.deepEqual([page.value.tasks.length, page.tasksOfList, page.value.unread], [expected, countedTasks + 1, undefined]);
       });
       for (const plan of plans) context.diagnostic(told(plan));
-      const tooMuch = plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > mostRows).map(told);
-      assert.deepEqual(tooMuch, []);
+      assert.deepEqual(beyond(plans, mostRows), []);
     });
   }
 
@@ -117,9 +119,7 @@ if (baseUrl === undefined) {
         assert.deepEqual([page.value.tasks.length, page.tasksOfList, page.value.unsearchedBusinessKeys], [expected, countedTasks + 1, undefined]);
       });
       for (const plan of plans) context.diagnostic(told(plan));
-      // A later page of the claimed tasks also passes over those of the holders before its place.
-      const most = which === WorkTaskList.Claimed && place !== null ? held + mostRows : mostRows;
-      assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > most).map(told), []);
+      assert.deepEqual(beyond(plans, mostRows), []);
     });
   }
 
@@ -130,7 +130,7 @@ if (baseUrl === undefined) {
         assert.deepEqual([page.value.tasks.length, page.tasksOfList], [0, 0]);
       });
       for (const plan of plans) context.diagnostic(told(plan));
-      assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > open).map(told), []);
+      assert.deepEqual(beyond(plans, which === WorkTaskList.Claimed ? held : open - held), []);
       // Without statistics PostgreSQL may take the other index, which reads the rows, until the table is analyzed.
       const own = plans.filter(({ setting, query }) => setting === "the statistics of these rows" && query.text.includes("strpos("));
       const large = own.flatMap(({ nodes }) => nodes.filter((node) => node["Relation Name"] === "work_open_tasks" && rowsSeen(node) > mostRows));
@@ -147,7 +147,7 @@ if (baseUrl === undefined) {
       assert.equal(sent.length, 2, "the page, and what was done after the number of the reading that the looks share");
     }, { sharedForMs: 600_000, doneSharedForMs: 600_000 });
     for (const plan of plans) context.diagnostic(told(plan));
-    assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > mostRows).map(told), []);
+    assert.deepEqual(beyond(plans, mostRows), []);
   });
 
   // The last tests, as they leave the instances old.
@@ -175,13 +175,13 @@ if (baseUrl === undefined) {
       const ofBehind = plans.filter(({ query }) => query.text.includes("AS behind"));
       assert.ok(ofBehind.length > 0);
       for (const plan of ofBehind) context.diagnostic(told(plan));
-      assert.deepEqual(ofBehind.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > most).map(told), []);
+      assert.deepEqual(beyond(ofBehind, most), []);
     }
   });
 
   test("while the looks at the engine's list stand still, no more readings are looked at than are counted", async (context) => {
     await runtime.query({ text: `UPDATE bpmn_platform.instance_look SET began_at_epoch_ms = began_at_epoch_ms - ${String(2 * maxAgeMs)}, listed_at_epoch_ms = listed_at_epoch_ms - ${String(2 * maxAgeMs)}` });
-    await runtime.query({ text: `UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - ${String(2 * maxAgeMs)}, listed_at_epoch_ms = listed_at_epoch_ms - ${String(2 * maxAgeMs)}` });
+    await runtime.query({ text: `UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - ${String(2 * maxAgeMs)}, listed_at_epoch_ms = listed_at_epoch_ms - ${String(2 * maxAgeMs)}, behind_since_epoch_ms = CASE WHEN read_mark = 'missing' THEN 1 ELSE behind_since_epoch_ms - ${String(2 * maxAgeMs)} END` });
     await runtime.query({ text: "VACUUM (ANALYZE) bpmn_platform.instance_readings" });
     const plans = await explained(async (list) => {
       await list.read(WorkTaskList.Inbox);
@@ -192,6 +192,6 @@ if (baseUrl === undefined) {
     const ofAges = plans.filter(({ query }) => query.text.includes("AS old"));
     assert.ok(ofAges.length > 0);
     for (const plan of ofAges) context.diagnostic(told(plan));
-    assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > mostRows).map(told), []);
+    assert.deepEqual(beyond(plans, mostRows), []);
   });
 }

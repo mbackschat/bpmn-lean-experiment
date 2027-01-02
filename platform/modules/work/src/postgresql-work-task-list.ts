@@ -27,6 +27,8 @@ import type { WorkTaskPolicies } from "./work-task-projection.js";
 export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOpenTaskPagesOptions, "countedTasks" | "shownTasks"> & Readonly<{
   businessKeys: Pick<InstanceBusinessKeys, "ownAndOriginal" | "reasonsFor" | "searchFor">;
   runtime: Pick<PostgresqlRuntime, "query">;
+  /** So many instances are counted of one cause, as many as in every list (`countedInstances`) without this. */
+  countedInstances?: number;
   /** The age from which on the list says how old it is. No age takes it away. */
   maxAgeMs: number;
   /** Told once when something stored begins to be unreadable or lost, because the list itself goes on, and once while nothing was ever read. */
@@ -107,7 +109,7 @@ export class PostgresqlWorkTaskList {
     this.#options = options;
     this.#pages = new PostgresqlOpenTaskPages({ ...options, report: (key, failure) => { this.#reportOfPage(key, failure); } });
     const reportFailure = (cause: unknown) => { options.reportUnread(new DiagnosedFailure(FailureDiagnosis.ListNumberUncounted, { cause })); };
-    this.#facts = new PostgresqlListFacts({ ...tables, runtime, maxAgeMs, actedOnSharing, reportFailure });
+    this.#facts = new PostgresqlListFacts({ ...tables, countedInstances: options.countedInstances ?? countedInstances, runtime, maxAgeMs, actedOnSharing, reportFailure });
     this.#lost = new LostRecords({ runtime, reportFailure, registrations: tables.registrations, control: "bpmn_platform.work_snapshot_control" });
     this.#shared = sharedForMs === undefined ? null : new SharedReading(async () => await this.#readWhole(), sharedForMs, undefined, servedMeanwhileForMs);
   }

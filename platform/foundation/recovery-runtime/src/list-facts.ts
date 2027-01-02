@@ -9,9 +9,14 @@ import { actionsSinceSql, anyKeySql, committedSinceReadSql, decodeLaterActions, 
 import { isReadSql, latestTimeSql, nowSql } from "./reading-clock.js";
 
 /** The tables of the module whose list it is: the registrations, and what the last reading of each instance told for this list. */
-export type ListTables = Readonly<{ registrations: string; part: string }>;
+export type ListTables = Readonly<{
+  registrations: string;
+  part: string;
+  /** So many instances are counted of one cause. A number above it only says that there are more, and not how many. */
+  countedInstances: number;
+}>;
 
-/** So many instances are counted of one cause. A number above it only says that there are more, and not how many. */
+/** So many of them every list of a server counts. */
 export const { countedInstances } = currentListSizes;
 
 /** An open instance that the list lacks for a failure, with the row of its registration. */
@@ -98,7 +103,7 @@ export class PostgresqlListFacts {
       if (isOld(atRestUntilEpochMs)) {
         // Until all ages are read for the first time all instances are told as old, as they are but for those that were read one by one meanwhile.
         const whole = this.#whole.look();
-        age = whole === null ? { aged: await this.#open.need(), oldestEpochMs: atRestUntilEpochMs } : { aged: whole.aged, oldestEpochMs: oldestOf(whole, atRestUntilEpochMs, maxAgeMs) };
+        age = whole === null ? { aged: await this.#open.need(), oldestEpochMs: atRestUntilEpochMs } : { aged: whole.aged, oldestEpochMs: oldestOf(whole, atRestUntilEpochMs, this.options) };
       } else {
         const { rows: [behind] } = await runtime.query({ text: behindSql(this.options), values: [maxAgeMs] });
         age = { aged: Number(behind!.aged), oldestEpochMs: earliest(atRestUntilEpochMs, timeOrNull(behind!.oldest_epoch_ms)) };
@@ -128,7 +133,7 @@ export class PostgresqlListFacts {
     if (this.#acted === null) return (await this.#readActedOn()).told;
     const { value: { heads, instances, told }, isEarlier } = await this.#acted.look();
     if (!isEarlier) return told;
-    const { rows } = await this.options.runtime.query({ text: actedOnSql(this.options, actedOnAfterSql), values: heads });
+    const { rows } = await this.options.runtime.query({ text: actedOnSql(this.options, actedOnAfterSql(this.options)), values: heads });
     const later = actedInstances(rows);
     return later.size === 0 ? told : actedOnOf(new Map([...instances, ...later]));
   }
@@ -175,8 +180,8 @@ function actedOnOf(instances: ActedInstances): ActedOn {
 type WholeAge = Readonly<{ aged: number; nowEpochMs: number; oldestFoundEpochMs: number | null; oldestBehindEpochMs: number | null }>;
 
 /** Since when no instance has changed in the list, where the looks stand still. None at rest is older than `atRestUntilEpochMs`. */
-function oldestOf({ aged, nowEpochMs, oldestFoundEpochMs, oldestBehindEpochMs }: WholeAge, atRestUntilEpochMs: number, maxAgeMs: number): number {
-  if (aged > 0 && aged <= countedInstances && oldestFoundEpochMs !== null) return oldestFoundEpochMs;
+function oldestOf({ aged, nowEpochMs, oldestFoundEpochMs, oldestBehindEpochMs }: WholeAge, atRestUntilEpochMs: number, { countedInstances: counted, maxAgeMs }: Readonly<{ countedInstances: number; maxAgeMs: number }>): number {
+  if (aged > 0 && aged <= counted && oldestFoundEpochMs !== null) return oldestFoundEpochMs;
   const noneIsOlder = earliest(atRestUntilEpochMs, oldestBehindEpochMs) ?? atRestUntilEpochMs;
   return aged === 0 ? Math.max(noneIsOlder, nowEpochMs - maxAgeMs) : noneIsOlder;
 }
@@ -198,6 +203,21 @@ const isListed = ({ registrations, part }: ListTables): string => `
     AND COALESCE((SELECT part.unread_cause IS NULL FROM ${part} AS part WHERE part.process_instance_id = reading.process_instance_id), false)
 `;
 
+/**
+ * That the reading `reading` is not the last one of an instance that ended. Its row stays until a whole look finds the instance gone, which beside very many open
+ * ones takes minutes, in which thousands end, and while the looks stand still it stays as long. No list has these instances, and in the order of time they
+ * would stand in front of the others. Two indexes leave them out by the very words of this condition.
+ */
+const isNotEnded = "(reading.read_mark = 'missing' AND reading.incomplete_readings = 0) IS NOT TRUE";
+
+/**
+ * A range of `column` in the order of one of these two indexes, whose second column is the key. With a range for that as well, which leaves nothing out, PostgreSQL
+ * expects hardly any row also where nothing was analyzed, and begins at the first one. With the first range alone it collected and sorted all that are in
+ * it, however few of them are wanted (run 53302039815).
+ */
+const inOrderOf = (column: string, until: string): string =>
+  `reading.${column} BETWEEN (SELECT 0::bigint) AND (SELECT ${until}) AND ${anyKeySql("reading.process_instance_id")} AND ${isNotEnded}`;
+
 const stateSql = (tables: ListTables): string => `
   SELECT ${nowSql} AS now_epoch_ms,
     EXISTS (SELECT 1 FROM ${look} WHERE began_at_epoch_ms IS NOT NULL) OR EXISTS (SELECT 1 FROM ${readings} WHERE read_at_epoch_ms IS NOT NULL) AS has_begun,
@@ -206,20 +226,16 @@ const stateSql = (tables: ListTables): string => `
     (SELECT listed_at_epoch_ms FROM ${look} WHERE listed_at_epoch_ms <= ${latest}) AS listed_at_epoch_ms,
     (SELECT since_epoch_ms FROM bpmn_platform.engine_silence) AS silent_since_epoch_ms,
     (SELECT max(read_at_epoch_ms) FROM ${readings} WHERE read_at_epoch_ms <= ${latest}) AS last_read_at_epoch_ms,
-    (SELECT reading.read_at_epoch_ms FROM ${readings} AS reading WHERE reading.read_at_epoch_ms <= ${latest} AND ${isListed(tables)} ORDER BY reading.read_at_epoch_ms LIMIT 1) AS first_read_at_epoch_ms
+    (SELECT reading.read_at_epoch_ms FROM ${readings} AS reading WHERE ${inOrderOf("read_at_epoch_ms", latest)} AND ${isListed(tables)} ORDER BY reading.read_at_epoch_ms LIMIT 1) AS first_read_at_epoch_ms
 `;
 
 /**
  * Since when the instances are behind of which the engine's list has shown another step than was read, the first `atMost` of them up to the time `until`.
- * A range for the reason of `anyKeySql`, over an index in the order of these times that has them alone. `isReadSql` keeps PostgreSQL from
- * taking the index of the times of the readings beside it, and with that all of them.
- *
- * An instance that ended is behind, too, until a whole look finds it gone. Beside very many open ones that takes minutes, in which thousands end, and they would
- * be the first ones here. No list has them, so the index leaves them out by the very words of this condition.
+ * `isReadSql` keeps PostgreSQL from taking the index of the times of the readings beside the one of these times, and with that all of them.
  */
 const behindFirstSql = (tables: ListTables, until: string, atMost: number): string => `
   SELECT reading.behind_since_epoch_ms FROM ${readings} AS reading
-  WHERE reading.behind_since_epoch_ms BETWEEN (SELECT 0::bigint) AND (SELECT ${until}) AND (reading.read_mark = 'missing' AND reading.incomplete_readings = 0) IS NOT TRUE
+  WHERE ${inOrderOf("behind_since_epoch_ms", until)}
     AND ${isReadSql("reading")} AND ${isListed(tables)}
   ORDER BY reading.behind_since_epoch_ms LIMIT ${String(atMost)}
 `;
@@ -227,7 +243,7 @@ const oldestBehindSql = (tables: ListTables): string => `(${behindFirstSql(table
 
 /** How many of them are older than `$1`, `countedInstances` and one more at the most, and how old the oldest is. */
 const behindSql = (tables: ListTables): string => `
-  SELECT (SELECT count(*) FROM (${behindFirstSql(tables, `${nowSql} - $1::bigint - 1`, countedInstances + 1)}) AS behind) AS aged,
+  SELECT (SELECT count(*) FROM (${behindFirstSql(tables, `${nowSql} - $1::bigint - 1`, tables.countedInstances + 1)}) AS behind) AS aged,
     ${oldestBehindSql(tables)} AS oldest_epoch_ms
 `;
 
@@ -237,8 +253,8 @@ const wholeSql = (tables: ListTables): string => `
   FROM (
     SELECT fresh.fresh_at_epoch_ms FROM ${readings} AS reading
     ${joinByKeySql("bpmn_platform.fresh_readings", "fresh", "fresh.process_instance_id = reading.process_instance_id")}
-    WHERE reading.read_at_epoch_ms BETWEEN (SELECT 0::bigint) AND (SELECT ${latest}) AND fresh.fresh_at_epoch_ms < ${nowSql} - $1::bigint AND ${isListed(tables)}
-    ORDER BY reading.read_at_epoch_ms LIMIT ${String(countedInstances + 1)}
+    WHERE ${inOrderOf("read_at_epoch_ms", latest)} AND fresh.fresh_at_epoch_ms < ${nowSql} - $1::bigint AND ${isListed(tables)}
+    ORDER BY reading.read_at_epoch_ms LIMIT ${String(tables.countedInstances + 1)}
   ) AS old
 `;
 
@@ -246,8 +262,8 @@ const wholeSql = (tables: ListTables): string => `
  * The open instances that the list lacks, by why. A reading of a time to come counts as none (`isReadSql`). Each cause has at most
  * `countedInstances` and one more, and the failures come with their registrations, of which the list names some.
  */
-const lackedSql = ({ registrations, part }: ListTables): string => {
-  const counted = String(countedInstances + 1);
+const lackedSql = ({ registrations, part, countedInstances: most }: ListTables): string => {
+  const counted = String(most + 1);
   const registrationOf = (row: string) => joinByKeySql(registrations, "process", `process.process_instance_id = ${row}.process_instance_id`);
   const neverAnswered = `
     SELECT '${UnreadCause.Unanswered}' AS cause, 1 AS process_instances, reading.unanswered_since_epoch_ms AS since_epoch_ms, ${registration}
@@ -266,7 +282,7 @@ const lackedSql = ({ registrations, part }: ListTables): string => {
   const notReadYet = `
     SELECT '${UnreadCause.NotReadYet}', count(*), NULL::bigint, NULL::bytea, NULL::text, NULL::bytea, NULL::text
     FROM (
-      SELECT process.process_instance_id FROM ${registrations} AS process WHERE NOT process.has_part AND ${isOpen} AND ${anyKeySql("process.process_instance_id")} LIMIT ${String(2 * countedInstances + 2)}
+      SELECT process.process_instance_id FROM ${registrations} AS process WHERE NOT process.has_part AND ${isOpen} AND ${anyKeySql("process.process_instance_id")} LIMIT ${String(2 * most + 2)}
     ) AS process
     ${joinByKeySql(readings, "reading", "reading.process_instance_id = process.process_instance_id")}
     WHERE (${isReadSql("reading")} OR (reading.read_at_epoch_ms IS NULL AND reading.unanswered_since_epoch_ms IS NULL))
@@ -292,10 +308,10 @@ const actedOnSql = (tables: ListTables, owed: string): string => `
 /** The same of all instances, with the numbers that this statement saw, also where nothing was done with any. */
 const sharedActedOnSql = (tables: ListTables): string => `
   SELECT heads.work_action_head, heads.operate_action_head, acted.process_instance_id, acted.later_actions, acted.fresh_at_epoch_ms
-  FROM bpmn_platform.instance_action_heads AS heads LEFT JOIN (${actedOnSql(tables, committedSinceReadSql(countedInstances + 1))} OFFSET 0) AS acted ON true
+  FROM bpmn_platform.instance_action_heads AS heads LEFT JOIN (${actedOnSql(tables, committedSinceReadSql(tables.countedInstances + 1))} OFFSET 0) AS acted ON true
 `;
 
 /** The instances with which something was done after the numbers `$1` and `$2`. */
-const actedOnAfterSql = `
-  SELECT DISTINCT later.process_instance_id AS candidate_key FROM (${actionsSinceSql({ work: "$1", operate: "$2" })}) AS later LIMIT ${String(countedInstances + 1)}
+const actedOnAfterSql = ({ countedInstances: most }: ListTables): string => `
+  SELECT DISTINCT later.process_instance_id AS candidate_key FROM (${actionsSinceSql({ work: "$1", operate: "$2" })}) AS later LIMIT ${String(most + 1)}
 `;

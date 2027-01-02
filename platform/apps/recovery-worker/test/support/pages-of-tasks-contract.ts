@@ -422,29 +422,28 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     assert.deepEqual([second.lostRecordsNotCounted, second.lostRecords, second.aged?.processInstances, second.aged?.ofProcessInstances], [undefined, 1, 1, 2]);
   },
 
-  "however many are too old, no more than a thousand and one are counted, and the oldest is told, whether the looks go on or stand still": async (runtime) => {
+  "however many are too old, only one more than are counted is looked for, and the oldest is told, whether the looks go on or stand still": async (runtime) => {
     const p = openLists(runtime);
-    const ids = Array.from({ length: 1_010 }, (_, index) => `i-${String(index).padStart(4, "0")}`);
+    const ids = Array.from({ length: 6 }, (_, index) => `i-${String(index)}`);
     await p.start(...ids);
-    await p.turn();
     await p.turn();
     await p.look();
     await p.pass(2 * maxAgeMs);
     p.engine.step(...ids);
     await p.look();
     const agedOf = async () => {
-      const { list } = tasksFor(runtime, maxAgeMs, ada);
+      const { list } = tasksFor(runtime, maxAgeMs, ada, { countedInstances: 3 });
       await list.read(WorkTaskList.Inbox);
       await list.settled();
       return (await list.read(WorkTaskList.Inbox)).value.aged!;
     };
     const { rows: [behind] } = await runtime.query({ text: "SELECT min(behind_since_epoch_ms) AS oldest FROM bpmn_platform.instance_readings" });
     const going = await agedOf();
-    assert.deepEqual([going.processInstances, going.ofProcessInstances, going.oldestEpochMs, going.nothingReadSinceEpochMs], [1_001, 1_010, Number(behind!.oldest), null]);
+    assert.deepEqual([going.processInstances, going.ofProcessInstances, going.oldestEpochMs, going.nothingReadSinceEpochMs], [4, 6, Number(behind!.oldest), null]);
     p.engine.isListed = false;
     await p.pass(2 * maxAgeMs);
     const standing = await agedOf();
-    assert.deepEqual([standing.processInstances, standing.ofProcessInstances, standing.oldestEpochMs], [1_001, 1_010, Number(behind!.oldest) - 2 * maxAgeMs]);
+    assert.deepEqual([standing.processInstances, standing.ofProcessInstances, standing.oldestEpochMs], [4, 6, Number(behind!.oldest) - 2 * maxAgeMs]);
     assert.ok(standing.nothingReadSinceEpochMs !== null);
   },
 
@@ -462,19 +461,16 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     await comparePagesWithWholeList(runtime, maxAgeMs);
   },
 
-  "more than a thousand instances without a reading are only told to be more than that, and a hundred are named": async (runtime) => {
+  "more instances without a reading than are counted are only told to be more, and a hundred are named": async (runtime) => {
     const p = openLists(runtime);
     await p.start("read");
     await p.turn();
-    const ids = Array.from({ length: 1_100 }, (_, index) => `silent-${String(index)}`);
+    const ids = Array.from({ length: 105 }, (_, index) => `silent-${String(index)}`);
     await p.start(...ids);
-    const first = (await look(runtime, otto))[0];
-    assert.ok(causes(first).notReadYet! > 1_000);
-    // A turn takes a thousand.
+    const first = (await look(runtime, otto, undefined, { countedInstances: 101 }))[0];
+    assert.ok(causes(first).notReadYet! > 101);
     await p.turn();
-    await p.turn();
-    const second = (await look(runtime, otto))[0];
-    assert.ok(causes(second).unanswered! > 1_000);
-    assert.deepEqual([Object.keys(causes(second)), second.value.unread?.instances?.length], [["unanswered"], 100]);
+    const second = (await look(runtime, otto, undefined, { countedInstances: 101 }))[0];
+    assert.deepEqual([causes(second), second.value.unread?.instances?.length], [{ unanswered: 102 }, 100]);
   },
 };

@@ -66,9 +66,12 @@ CREATE INDEX work_instance_readings_notices_idx ON bpmn_platform.work_instance_r
 
 -- How old a list is: the instances that the engine's list showed with another step than was read, the one that is behind for longest first, and when a page of
 -- that list was asked for last. For both, every look went through all that are behind, or all readings there are while the looks stand still.
--- Those that ended are left out, as in the index of what is due (migration 0056): they stay behind until a whole look finds them gone.
-CREATE INDEX instance_readings_behind_since_idx ON bpmn_platform.instance_readings (behind_since_epoch_ms)
+-- Those that ended are left out, as in the index of what is due (migration 0056): they stay behind until a whole look finds them gone. The second index has
+-- the same for the times of the readings, by which a list says how old it is while the looks stand still.
+CREATE INDEX instance_readings_behind_since_idx ON bpmn_platform.instance_readings (behind_since_epoch_ms, process_instance_id)
   WHERE behind_since_epoch_ms IS NOT NULL AND (read_mark = 'missing' AND incomplete_readings = 0) IS NOT TRUE;
+CREATE INDEX instance_readings_listed_read_at_idx ON bpmn_platform.instance_readings (read_at_epoch_ms, process_instance_id)
+  WHERE (read_mark = 'missing' AND incomplete_readings = 0) IS NOT TRUE;
 ALTER TABLE bpmn_platform.instance_look ADD COLUMN listed_at_epoch_ms bigint CHECK (listed_at_epoch_ms BETWEEN 0 AND 9007199254740991);
 
 ANALYZE bpmn_platform.work_processes;
