@@ -142,7 +142,7 @@ if (baseUrl === undefined) {
   } as const;
 
   /** How many pages of the database the statements of `list` read, of its first page and of the one that goes on after it. */
-  const pagesRead = async ([found, list]: (typeof lists)[keyof typeof lists]): Promise<number> => {
+  const pagesRead = async ([found, list]: readonly [number, (over: PostgresqlRuntime) => () => Promise<Readonly<{ length: number }>>]): Promise<number> => {
     const asked: PostgresqlQuery[] = [];
     const ask = list({ query: async (query: PostgresqlQuery) => { asked.push(query); return await runtime.query(query); } } as unknown as PostgresqlRuntime);
     for (let turn = 0; turn < 2; turn += 1) assert.equal((await ask()).length, found);
