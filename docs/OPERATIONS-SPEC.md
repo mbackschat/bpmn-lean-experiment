@@ -4,7 +4,7 @@ This document is for whoever runs the product for others: what to do when someth
 
 **Three rules hold in every situation:**
 
-1. **When in doubt, send the same again, under the same identifier. Never begin a new one in its place.** Two exceptions: a deployment has no identifier, so look at the list of versions first, and after a restore [other rules](#you-back-up-or-restore) hold.
+1. **When in doubt, send the same again, under the same identifier. Never begin a new one in its place.** A final answer, such as `noReceiver` or `refused`, leaves no doubt: what you send after it is new. Two exceptions: a deployment has no identifier, so look at the list of versions first, and after a restore [other rules](#you-back-up-or-restore) hold.
 2. **Never end, reset or complete anything in Temporal by hand** unless a section here or the guide that it links says so. What is ended there does not come back.
 3. **Never change or delete rows in the platform's database** outside the repairs of the [backup guide](BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read).
 
@@ -28,7 +28,7 @@ This document is for whoever runs the product for others: what to do when someth
 | Messages and new starts stand still, or Messages and new starts | [Messages and new starts stand still](#messages-and-new-starts-stand-still) |
 | Steps the engine fails to carry out | [One instance does not answer](#one-instance-does-not-answer) |
 | Messages refused because an instance did not answer | [One instance does not answer](#one-instance-does-not-answer) |
-| Current incidents | [An incident](#an-incident) |
+| Current incidents | [An incident](#an-incident), or [many at once after an outage](#many-incidents-after-an-outage) |
 | Held steps | [A held step](#a-held-step) |
 | Steps waiting for a Worker or a service | [A step waits for a Worker or a service](#a-step-waits-for-a-worker-or-a-service) |
 | Steps that are due and wait | [Steps that are due and wait](#steps-that-are-due-and-wait) |
@@ -47,6 +47,9 @@ This document is for whoever runs the product for others: what to do when someth
 
 | They say | Go to |
 |---|---|
+| "The server answers 503" | [Something answers 503](#something-answers-503) |
+| "Somebody ended something in Temporal" | [A Workflow was ended by hand](#a-workflow-was-ended-by-hand) |
+| "Who did that?" | [How long things are kept](#5-how-long-things-are-kept) |
 | "May I send it again?" | [The table of repeats](#what-holds-for-everything-that-is-sent) |
 | "I started it and do not know whether it runs" (`startUndecided`) | [A start without a certain answer](#a-start-without-a-certain-answer) |
 | "An instance began that nobody asked for now" | [A start that goes out late](#a-start-that-goes-out-late) |
@@ -59,6 +62,7 @@ This document is for whoever runs the product for others: what to do when someth
 | "Was it charged twice?" | [Service steps](#service-steps), [an incident](#an-incident) |
 | "It waits for the service for hours" | [A step waits for a Worker or a service](#a-step-waits-for-a-worker-or-a-service) |
 | "A task should have appeared and is not there" | [Something should show and does not](#something-should-show-and-does-not) |
+| "I had claimed a task and it is gone" | [A claimed task is gone](#a-claimed-task-is-gone) |
 | "I completed a task and it is still there" | [A completed task without an answer](#a-completed-task-without-an-answer) |
 | "The task refuses every completion" | [An instance that cannot go on](#an-instance-that-cannot-go-on) |
 | "The task is held by somebody who is away", or "a colleague has left" | [A task in the hands of somebody who is away](#a-task-in-the-hands-of-somebody-who-is-away) |
@@ -90,17 +94,17 @@ An **instance** is one run of a process model, for example one order. A **step**
 | Part | What it does | What it holds | How many |
 |---|---|---|---|
 | **Platform server** | Serves the web pages and the HTTP interface for programs | Nothing that is lost with it | One or more, all equal |
-| **Recovery Worker** | Reads from the engine what the lists show, and sends again what got no answer | Nothing that is lost with it | One; a second one only to take over |
+| **Recovery Worker** | Reads from the engine what the lists show, and sends again what got no answer | Nothing that is lost with it | One; a second one beside it where it must not fail |
 | **Engine Worker** | Calculates the steps of all instances, and runs their Scripts (pieces of JavaScript in the model) in up to four processes of its own | Instances in memory, as copies that it can rebuild | One or more, all equal |
 | **Your handlers** | Do the work of service steps, such as charging a card. They run in programs of your own ([how](../packages/effect-handlers/README.md)) | What you build into them | At least one program for each kind of service step |
 | **Temporal** | A server of its own that keeps every running instance, its timers and its waiting work, and hands the work to the Workers | In its database: every running instance, every deployed version that the engine has, the record of who waits for which Message. In a second store, often a database of its own: its list of Workflows | As you run it |
 | **The platform's database** (PostgreSQL 18) | Keeps what people and programs see | Files of the deployed versions, tasks and who holds them, histories, who did what, starts and Messages that were sent | One |
 
-A **Workflow** is what Temporal calls one thing that it keeps running. Each instance is a Workflow. The engine has a few more for itself. One of them, `runPopulationIngress`, takes every Message, every Signal and every start by a timer or a Message, one after another, and notes every new deployment. This document calls it **the entrance**. There is one for the whole installation.
+A **Workflow** is what Temporal calls one thing that it keeps running. Each instance is a Workflow. The engine has a few more for itself. One of them takes every Message, every Signal and every start by a timer or a Message, one after another, and notes every new deployment. It is called **the entrance** here. There is one for the whole installation. In Temporal it is the Workflow `runPopulationIngress`; codes, settings and logs call it the ingress or the population.
 
 Losing Temporal's database is the end of all running instances. Losing the platform's loses the names, the histories and the records, while the instances go on.
 
-The [evaluation distribution](../README.md#evaluate-the-current-kernel) starts all parts with Docker Compose on one computer. It has fixed passwords, no limits of memory and a development server of Temporal with a file as its store. It is for trying out, never for real use.
+The [evaluation distribution](../README.md#evaluate-the-current-kernel) starts all parts with Docker Compose on one computer. It has fixed passwords and a development server of Temporal. It is for trying out, never for real use.
 
 ### What happens when one part stops
 
@@ -154,14 +158,25 @@ The logs of the server and the recovery Worker have one JSON line for each failu
 
 ## 2. Sizes
 
-There is no table "so many instances need so many computers": the whole installation was never measured under a real load for days. What follows is what was measured or calculated of each part.
+The whole installation was never measured under a real load for days. What follows is what was measured or calculated of each part.
+
+**First see whether your load was ever tried.** Instances open at once are the starts a minute × 1,440 × the days that one lasts: 200 a minute for three days each are 864,000.
+
+| Your number | Tried or possible up to | Beyond it |
+|---|---|---|
+| Instances open at once | [10,000 to 21,000](#recovery-worker) | Lists always say that they are old and exports are refused, unless you permit a higher age. With 864,000 a round takes 17 to 35 minutes (calculated) |
+| Of these, waiting for a Message or a Signal | 8,192, a fixed limit | Each further one is stopped for good |
+| Messages a minute, also those that begin an instance | [130](#messages), far fewer where many wait for one name | Senders get no final answer |
+| Starts a minute by hand or by programs | 60 | Never tried |
+
+A larger computer changes little here. Divide the load among [several installations](../platform/apps/postgresql-migrate/README.md#two-versions-side-by-side).
 
 ### Engine Worker
 
-**For 3,000 instances that wait for one Message, take `NODE_OPTIONS=--max-old-space-size=6144`, a container of 8 GiB and one whole processor** (calculated, never tried in a container). With two Workers give each the same: if one fails, the other has to hold all. Setting it is a restart, so [the first Message afterwards takes about two minutes](#you-restart-something). The reasons:
+**For 3,000 instances that wait for one Message, take `NODE_OPTIONS=--max-old-space-size=6144`, a container of 8 GiB and one whole processor** (calculated, never tried in a container). With two Workers give each the same: if one fails, the other has to hold all. Setting it is [a restart](#you-restart-something). The reasons:
 
-- **One whole processor at least.** All instances of a Worker share one thread, so more than one processor helps only its Scripts and the checks of models. With an eighth of a processor and about a hundred waiting instances, the first start after a restart was answered after 17 to 30 seconds and the first Message after 70 to 128 (measured 2 January 2027).
-- **Room in memory for all instances that wait for a Message or a Signal of the same name.** For each Message the engine asks every one of them. One that is not in memory is first rebuilt from its history, one after another. Instances that nobody asks need no room.
+- **One whole processor at least.** All instances of a Worker share one thread, so more than one processor helps only its Scripts and the checks of models. With an eighth of one, [starts and Messages after a restart took far too long](#you-restart-something).
+- **Room in memory for all instances that wait for a Message or a Signal of the same name.** For each Message the engine asks every one of them. One that is not in memory is first rebuilt from its history, one after another.
 
 | 3,000 wait for one name, one Worker | A Message took (measured 1 January 2027) |
 |---|---|
@@ -179,8 +194,8 @@ There is no table "so many instances need so many computers": the whole installa
 | more than 6 GiB, such as 8, with `NODE_OPTIONS=--max-old-space-size=6144` | 3,539 |
 
 - **More memory alone often changes nothing.** The number in `NODE_OPTIONS` is 1.7 MiB for each Workflow and 100 more: for 3,000 instances and the engine's 256 it is 5,635.
-- **The container needs more than that number.** A Worker that kept 3,263 small instances took 4.2 GiB. Add 600 MB for the Scripts and a reserve, and more where instances have much data.
-- **How many Workers?** Two, so that one can fail. More of them run more Scripts at once, four each, and probably rebuild more instances at once, one each (not measured). **They do not make Messages faster:** all go through the one entrance. How Messages fare when the waiting instances are spread over several Workers is not measured.
+- **The container needs more than that number:** 3,263 small instances took 4.2 GiB. Add 600 MB for the Scripts and a reserve, and more where instances have much data.
+- **How many Workers?** Two, so that one can fail. More of them run more Scripts at once, four each, and probably rebuild more instances at once, one each (not measured). **They do not make Messages faster:** all go through the one entrance.
 - **The most** that one frontend of a Temporal server takes is 75 engine Workers, and fewer if they serve handlers.
 - **On a Temporal server of your own leave `history.maxInFlightUpdates` at 10.** With a higher value Temporal can end an instance, or the entrance itself.
 
@@ -189,14 +204,14 @@ Owner: [the memory of an engine Worker](ARCHITECTURE.md#the-memory-of-an-engine-
 ### Recovery Worker
 
 - **Processor and memory: not measured.** Most of its work is done by PostgreSQL, so give the database a processor of its own.
-- **One is enough; run a second one only to take over when the first fails.** Two make the lists older, because both read the same list of Temporal.
+- **One is enough.** A second one that runs beside it goes on when the first fails, but makes the lists older, because both read the same list of Temporal.
 
 | Time that Temporal needs for a page of its list | 0.25 s | 0.46 s | 0.6 s |
 |---|---|---|---|
 | Open instances with one recovery Worker | 21,000 | 13,000 | 10,000 |
 | With two | 12,000 | 9,000 | 7,000 |
 
-The numbers are calculated from measured times. They say how many can be confirmed within the 30 seconds that a list may be old. From half of them on, the lists say now and then that they are old. If that is normal for your load, set `PLATFORM_PROJECTION_MAX_AGE_MS` of the servers higher. [What more instances mean for the lists](#pages-and-lists).
+Calculated from measured times: how many can be confirmed within the 30 seconds that a list may be old. From half of them on, the lists say now and then that they are old. If that is normal for your load, set `PLATFORM_PROJECTION_MAX_AGE_MS` of the servers higher. [What more instances mean for the lists](#pages-and-lists).
 
 - **It asks the engine up to 160 questions at once** when many instances do not answer. Four Workers together ask 640.
 
@@ -277,7 +292,7 @@ A Message goes to one receiver: an instance that waits for its name, or a proces
 | 3,000 | 7 s | 9 |
 | 8,192 | 20 s | 3 |
 
-Measured once, on 27 December 2026, with Messages that carry a correlation key and with all instances in memory. Messages sent by their name were not measured.
+Measured once, on 27 December 2026 (the 10 to 13 seconds [above](#engine-worker) are another measurement), with Messages that carry a correlation key and with all instances in memory. Messages sent by their name were not measured.
 
 | | |
 |---|---|
@@ -341,8 +356,7 @@ A service step calls a handler, which is your program. A step has three runs, un
 | Is not running | The step waits without an end | After five minutes, at the same place |
 | Gives an answer that the engine cannot use | The step is held | At once: Incidents, "Held steps" |
 
-- **A service can be called more than once for the same work:** after every error, every time-out, every lost Worker and every Retry. So it has to recognise a repeat.
-- **The technical key that the handler gets does not do that.** It is the same only within one run. The second and the third run have another one, although nobody pressed anything, and so has a Retry.
+- **A service can be called more than once for the same work,** so it has to recognise a repeat. **The technical key that the handler gets does not do that.** It is the same only within one run: the second and the third run have another one, and so has a Retry.
 - **Give the service a reference that names this one payment,** and not only the order, for which a deposit and a remainder may be paid. The service has to remember it for as long as an incident may stay open.
 - One instance has 32 service steps under way at most. Silent ones give their place to others after an hour.
 - Owner: [writing a handler](../packages/effect-handlers/README.md#writing-a-handler), [services that never answer](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#a-service-that-never-answers).
@@ -359,11 +373,10 @@ A service step calls a handler, which is your program. A step has three runs, un
 
 Three actions of the operations group. **Retry** gives a failed step one more run, with the values that it was first given; that is up to five calls of a handler that throws errors. **Release** gives a held step one more attempt. **Cancel Process** ends an instance with everything it called.
 
-- **The first answer is nearly always "not known yet".** The platform stores the action, and the recovery Worker sends it until it has an end, with pauses of a minute at most. Beside 100 instances that gave no answer, the last of 200 actions on others was through after about 4 seconds (measured with a stand-in for the engine). Only an action whose stored record is damaged is given up.
+- **The first answer is nearly always "not known yet".** The platform stores the action, and the recovery Worker sends it until it has an end, with pauses of a minute at most. 200 at once were through after about 4 seconds (measured with a stand-in for the engine). Only an action whose stored record is damaged is given up.
 - **A cancellation cannot be taken back.** Without an answer it still goes out later. Chosen on the page of the instance, it ends the instance even if somebody has repaired it meanwhile. Chosen at an incident, it is refused once that step was repaired.
 - **After a cancellation of either kind every later Retry and release is refused** [until it has an end](#a-retry-while-a-cancellation-is-open).
 - **At most three Retries and releases of one instance are under way at once.** Others wait. Cancellations never wait.
-- **There is no Retry for [many incidents](#many-incidents-after-an-outage) at once.**
 
 ### Pages and lists
 
@@ -382,9 +395,9 @@ The page reads its list again every 5 seconds. What the list shows is what the r
 | 50,000 | 1 to 2 minutes | half a minute to a minute |
 | 450,000 | 9 to 20 minutes | 5 to 10 minutes |
 
-**Calculated, not measured,** for a Temporal that needs 0.25 to 0.6 seconds for a page of its list. The recovery Worker reads 500 instances a page, three pages a second at most, and then rests for as long as Temporal needed for all pages. With few instances it rests longer, 5 to 12 seconds. So with many instances a round is `instances / 500 × (the time from page to page + Temporal's time for a page)`, where the time from page to page is a third of a second, or Temporal's own if that is longer. More recovery Workers make it no faster.
+**Calculated, not measured,** for a Temporal that needs 0.25 to 0.6 seconds for a page of its list. The recovery Worker reads 500 instances a page, three pages a second at most, and then rests for as long as Temporal needed for all pages. With few instances it rests longer. So with many a round is `instances / 500 × (the time from page to page + Temporal's time for a page)`, where the time from page to page is a third of a second, or Temporal's own if that is longer. More recovery Workers make it no faster.
 
-- **From about 10,000 to 21,000 instances on,** a round takes longer than the 30 seconds that a list may be old. The list then says how many instances were read some time ago, **but not which ones.**
+- **A list that says it is old** tells how many instances were read some time ago, but not which ones.
 - Owner: [how the open instances are read](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#readings-of-the-open-instances).
 
 ## 4. Situations
@@ -403,7 +416,7 @@ The [three rules](#operating-the-product) hold in all of them.
 | Another answer of a start | It means | Do |
 |---|---|---|
 | 503 `startFailing` | The engine has the instance, and one of its first steps failed at least five times in a row | Look into the log of the engine Worker |
-| 503 `operatorNeeded`, without `Retry-After` | Nothing goes on before you act. Mostly the engine at this address is gone or belongs to another release | Do what its text says |
+| 503 `operatorNeeded`, without `Retry-After` | Nothing goes on before you act. Mostly the engine at this address is gone or belongs to another release | Do what its text says. A start that is stored then goes out by itself, so begin no new one |
 | 422 `refused` | There is no instance and never was | Correct the values or the model, then start under a new ID. Right after an update, look whether an engine Worker is older than the server |
 
 #### A start that goes out late
@@ -414,17 +427,22 @@ The [three rules](#operating-the-product) hold in all of them.
 
 #### A process must not start any more
 
-- **No switch stops the new starts of one process.** What begins its instances is stopped in different places:
+No switch stops one process. Go in this order:
+
+1. **If it does harm through a service, stop that handler at once.** Its steps then wait, also those of other processes, and nothing is lost. Calls under way still end.
+2. **Close every way in.** The list of instances says who started each, or that a date, a timer, a Signal or a Message did:
 
 | It begins by | Stop it |
 |---|---|
 | A timer of the process | Operations → Timers: hold it |
 | A planned start | Cancel each one |
-| A Message or a Signal | Deploy a version whose process does not begin with it. Only the newest version is begun by either |
+| A Message sent by its name, or a Signal | Deploy a version whose process does not begin with it. Only the newest version is begun by either |
+| A Message sent to one version, also an old one | Only at the gateway: refuse `PUT` to `/api/v1/message-start-publications/…`, which stops such Messages for every process |
 | People and programs, which name the process and a version | Not in the product: everybody signed in may start every version, old ones too. Let the gateway refuse `PUT` to `/api/v1/definitions/PROCESS/versions/…/starts/…`, or tell everybody |
+| Another process that calls it | Stop that one too. It goes on calling the version that it was deployed with |
 
-- **Starts that are stored already** still go out.
-- **What runs** goes on. End it with Cancel Process, one instance at a time.
+3. **End what runs** with Cancel Process, one instance at a time, or by [a program](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#cancelling-an-instance). What services did stays done.
+4. **Look again after some minutes,** since stored starts still go out. Then start the handler again.
 
 #### A deployment is refused or waits
 
@@ -442,8 +460,8 @@ The [three rules](#operating-the-product) hold in all of them.
 
 - **You see:** a program gets 503 with `undecided` or `notTaken`, or the page says "Not decided yet" or "Not taken yet".
 - **It means:** the entrance is busy, or there is no engine Worker, or an instance does not answer. `undecided`: nobody knows yet. `notTaken`: there was no room, and nothing happened.
-- **By itself:** the platform only asks what became of it, after 30 seconds and then ever more rarely, at least every hour. **It never sends it again.**
-- **Do:** let the sender send the same again under the same identifier, after the 5 seconds that `Retry-After` names. Look whether [Messages and new starts stand still](#messages-and-new-starts-stand-still). If not, it is load: [hundreds of instances wait for one Message](#hundreds-of-instances-wait-for-one-message).
+- **By itself:** the platform only asks what became of it, at least every hour. **It never sends it again.**
+- **Do:** let the sender send the same again under the same identifier. Look whether [Messages and new starts stand still](#messages-and-new-starts-stand-still). If not, it is load: [hundreds of instances wait for one Message](#hundreds-of-instances-wait-for-one-message).
 
 | Another answer | Do |
 |---|---|
@@ -463,20 +481,20 @@ The [three rules](#operating-the-product) hold in all of them.
 
 #### Hundreds of instances wait for one Message
 
-This is a known weakness of the present release: the engine asks every instance that waits for the name, one Message after another ([times](#messages)).
+The engine asks every instance that waits for the name, one Message after another ([times](#messages)).
 
 - **You see:** Messages take seconds and then minutes, and senders get `undecided`. Nothing is lost: each Message that is sent again gets its turn.
 - **Do, in this order:**
-  1. Compare the number of waiting instances with the number of Workflows that the engine Worker keeps, which [its log says at the start](#engine-worker). If it does not hold all of them, give it more memory **and** raise `NODE_OPTIONS`. In the test this brought 3,000 waiting instances from two minutes for each Message to 10 to 13 seconds.
+  1. Compare the number of waiting instances with the number of Workflows that the engine Worker keeps, which [its log says at the start](#engine-worker). If it does not hold all of them, give it more memory **and** raise `NODE_OPTIONS`.
   2. Restart engine Workers only when few Messages come.
   3. Have models wait for Messages with names of their own, for example one for each kind of order or region.
   4. Have senders keep to the pace: one after another, and the same again after `undecided`.
-- **What does not help:** more engine Workers, as far as is known; a business key in the Message, which finds the right one but does not spare the others the question; sending faster.
+- **What does not help:** more engine Workers, as far as is known; a business key in the Message; sending faster.
 
 #### A Signal goes to many
 
 - **You see:** for up to two minutes [Messages and other Signals wait](#signals). The sender of the Signal gets `undecided` several times.
-- **By itself:** the Signal goes on, also when its sender gives up or a server ends. Everything that waited follows after it. In the test with 1,000 receivers the last Message was through 40 seconds after the Signal.
+- **By itself:** the Signal goes on, also when its sender gives up or a server ends. What waited follows after it.
 - **Do:** send it when few Messages come. Let its sender repeat the same request until the answer is 200, and read the numbers in it.
 - **More than 1,000 would receive it** (422 `tooManyReceivers`): nobody got it, and nobody can send it until fewer wait. Nothing tells beforehand how many wait. With instance IDs of 200 bytes the limit is about 620. Let models wait for Signals of their own names, one for each group.
 
@@ -490,17 +508,17 @@ This is a known weakness of the present release: the engine asks every instance 
 #### Messages and new starts stand still
 
 - **You see:** this heading on the page Incidents. Messages, Signals, starts by timers and deployments get no answer. So may starts and completed tasks after which an instance waits for another Message.
-- **It means:** something holds the entrance (`runPopulationIngress`, the one Workflow through which all of these go). The section begins with one of these sentences, and says since when:
+- **It means:** something holds [the entrance](#the-parts), through which all of these go. The section begins with one of these sentences, and says since when:
 
 | The section says | By itself | Do |
 |---|---|---|
 | The engine waits for an instance that does not answer | It gives the instance up after ten minutes or more, and then goes on | Wait first, mostly after a restart. If the same instance alone stands there after an hour, follow [the guide](BACKUP-AND-RESTORE-GUIDE.md#if-the-engine-waits-for-one-instance-without-an-end) |
-| The engine began an instance that does not confirm its start | It asks again about every two minutes, **without an end** | Act at once. In Temporal, the pending activity `startPopulation` of `runPopulationIngress` has the Workflow ID in its last heartbeat. Follow [the table for a silent instance](#one-instance-does-not-answer), but **never terminate this one** |
+| The engine began an instance that does not confirm its start | It asks again about every two minutes, **without an end** | Act at once. In Temporal, the pending activity `startPopulation` of `runPopulationIngress` has the Workflow ID in its last heartbeat. Read [the log about it](#one-instance-does-not-answer). Unless that says to wait, give the ID and the log to the maintainers. **Neither terminate it nor go back to another release on your own** |
 | The engine handed something to an instance that does not confirm it | The same | Act at once, with [the same table](#one-instance-does-not-answer) |
 | What the engine does now, or a new deployment, has taken more than 15 minutes | It goes on once what it waits for answers | Look in Temporal at the pending activity of `runPopulationIngress`, which names the Workflow that does not answer |
 | Temporal refuses a call that the engine needs, or somebody failed it there | It tries again every minute | Read the cause at the same place. Never complete that activity by hand |
 | Something the engine keeps its records in was ended or deleted in Temporal | Nothing | Reset that one Workflow to its last Workflow Task, without leaving out Updates, while Temporal still keeps it. The section says how |
-| What takes them in the engine has ended, or was never set up | Nothing, for good | Before the first version is deployed: create it once with the engine Worker's command `create-population`; one that ended does not begin again and needs another Task Queue. After that, make no new engine: this installation takes no Message, Signal, timer start or deployment until [Temporal is restored](#temporal-was-emptied-or-another-one-answers) |
+| What takes them in the engine has ended, or was never set up | Nothing, for good | Before the first version is deployed, create it with the engine Worker's command `create-population`, and where one has ended, on another Task Queue. After that make no new engine: see [there](#temporal-was-emptied-or-another-one-answers) |
 | The engine fails at its own steps | It tries again every ten minutes at the latest | The log of the engine Worker says why. Mostly another release runs than before: go back to the one before |
 | Whether Messages and new starts go on is not known | It is asked again all the time | No engine Worker answers: see [an engine Worker stopped or died](#an-engine-worker-stopped-or-died) |
 
@@ -511,7 +529,7 @@ This is a known weakness of the present release: the engine asks every instance 
 - **You see:** an entry under Incidents → Current incidents, with the step and, for a Script, the reason.
 - **It means:** the step failed as often as the model lets it. The instance waits there. Its other paths go on.
 - **By itself:** nothing, for ever.
-- **Do:**
+- **Do** (for hundreds at once see [below](#many-incidents-after-an-outage)):
   1. **Find out whether the failed call did its work,** in the service itself. An error or a time-out does not prove that it did not. The text of the error stands in the log of your handler or of the engine Worker, never on the page.
   2. Did it, and the service [does not recognise a repeat](#service-steps)? Then do not choose Retry, which calls it again under another key. End the instance, and finish this one case by hand.
   3. Otherwise remove the cause, for example the service that was away, and choose Retry. The step gets one more run, with the values that it was first given.
@@ -519,9 +537,21 @@ This is a known weakness of the present release: the engine asks every instance 
 
 #### Many incidents after an outage
 
-- **It means:** each step that failed during the outage stands there by itself. There is no Retry for all of them, and nothing repeats them when the service is back.
-- **Do:** search the list by the name of the step, and choose Retry for each. A program can do the same through the HTTP interface ([how](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#many-incidents-after-an-outage)). The list shows 500 at a time; others move up.
-- **Avoid it:** let the model repeat the step for longer, for example `R5/PT10M` for five runs ten minutes apart, or let the handler wait instead of failing.
+- **It means:** each failed step stands there by itself. Nothing repeats them when the service is back, and there is no Retry for all.
+- **Do not simply retry all.** A Retry calls the service under another key. Behind each incident are up to 15 calls, and one whose answer alone was lost did its work: a Retry would pay twice. So divide them first:
+
+| Retry these together | Look these up one by one, in the service itself |
+|---|---|
+| The service recognises a repeat by [a reference of your own](#service-steps) and still remembers it, or the step only reads | The service does not, and a call ran out of its time, lost its connection or got an error back |
+| No call reached the service: for each one the handler's log shows that no connection came about, such as "connection refused" | The log lacks a call, or the end of one |
+
+- **Find both so:**
+  1. Search the list by the name of the step. It shows 500 at a time; others move up.
+  2. Sort the handler's log by instance and step, if it [writes each call and its end](../packages/effect-handlers/README.md#writing-a-handler).
+  3. Ask the service about the rest, by your reference.
+- **Then** retry one and look in the service, then a few, then the others, as fast as the service can bear. Where the work was done, [end the instance](#an-incident) instead and finish the case by hand.
+- **A program** can do it [by the same rule](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#many-incidents-after-an-outage).
+- **Avoid it:** let the model repeat the step for longer, as with `R5/PT10M` for five runs ten minutes apart, or let the handler wait.
 
 #### A Retry while a cancellation is open
 
@@ -529,7 +559,7 @@ This is a known weakness of the present release: the engine asks every instance 
 - **It means:** somebody cancelled the instance or one of its incidents, and that has no result yet. Who cancels wants the work to stop, so it comes first.
 - **By itself:** the recovery Worker sends the cancellation until it has an answer, usually in a moment.
 - **Do:** look at the instance a little later. If it ended, there is nothing to retry. If the cancellation was refused and the instance still runs, choose Retry again. If it stays open, see the next section.
-- **If its stored record is damaged,** choose Cancel Process on the page of the instance again. That is always taken and ends the instance.
+- **If its stored record is damaged,** choose Cancel Process on the page of the instance again. That is always taken.
 - **A Retry that was stored before the cancellation** is not held back. Either of the two can reach the engine first.
 
 #### A cancellation without a result
@@ -537,7 +567,7 @@ This is a known weakness of the present release: the engine asks every instance 
 - **You see:** "It is not known yet whether the instance is cancelled."
 - **It means, in most cases:** the recovery Worker has not sent it yet. It is stored and will be sent.
 - **If it lasts longer than a few minutes,** one of these holds: no recovery Worker runs; no engine Worker runs or Temporal is away; the instance [does not answer](#one-instance-does-not-answer); [the entrance stands](#messages-and-new-starts-stand-still).
-- **Do:** remove that cause. Nobody has to cancel again. "Ask again" tells how it stands and never cancels twice. It cannot be taken back.
+- **Do:** remove that cause. Nobody has to cancel again. "Ask again" tells how it stands and never cancels twice.
 - **"Too many steps are open to end the instance at once":** nothing was changed. Complete some of its tasks, then cancel again.
 
 #### A held step
@@ -556,7 +586,7 @@ This is a known weakness of the present release: the engine asks every instance 
 - **Do:**
   1. See whether something can still change what the step meets: other entries in the task, a corrected answer of the handler, or another open task of the instance. No page sets a variable.
   2. **If nothing can, the only way is to end the instance** with Cancel Process, have the model corrected, deploy it and start anew.
-- **What is lost then:** everything that the instance still had to do, on all its paths and in every instance that it called. Its history stays. Nothing carries its values over: whoever starts anew has to enter them again. What its services did stays done and is not taken back: make sure that the new instance does not do it a second time.
+- **What is lost then:** everything that the instance and those it called still had to do. Its history stays. Whoever starts anew has to enter its values again. What its services did stays done: make sure that the new instance does not do it a second time.
 - **Do not** allow attempt after attempt for a service step: each one calls the service again.
 
 | Three examples, traced in the code | What can be done |
@@ -577,7 +607,7 @@ This is a known weakness of the present release: the engine asks every instance 
 | The Workers that take it are lost | Look at that program: one call makes it hang or crash, again and again. Its own log has to say which call began and never ended. Correct the handler. Other steps in the line can be mere neighbours |
 | A Script gets no process | The engine Worker lacks memory or may not start processes. Its log says which |
 
-- **If the process must not wait for the service,** only Cancel Process ends the wait of an instance that runs already. The service may still have done the work, so look there. For later instances give the step a boundary timer in the model, which takes another path when its time is over.
+- **If the process must not wait,** only Cancel Process helps an instance that runs already. The service may still have done the work, so look there. For later ones give the step a boundary timer in the model.
 
 #### Steps that are due and wait
 
@@ -594,10 +624,10 @@ This is a known weakness of the present release: the engine asks every instance 
 
 | The log says | Was the release changed since the instance began? | Do |
 |---|---|---|
-| `this release cannot continue it` | Yes, at any time | **Go back.** Waiting does not help. Stop all engine Workers. Put the servers of the release before in place, with [the copy of the database from before](BACKUP-AND-RESTORE-GUIDE.md#putting-back-product-2s-database) if the change had changed the database too. Then start the engine Workers of that release. Never run both at once |
+| `this release cannot continue it` | Yes, at any time | **Go back,** unless Temporal shows its Workflow as closed. Waiting does not help. Stop all servers, recovery Workers and engine Workers, then start those of the release before, the engine Workers last and never both at once. If the database was changed too, they need [the copy from before](#the-platforms-database-was-put-back), which lacks what was done since. What the present release began can then stand still in its turn |
 | The same | No, never | **Terminate** this one Workflow in Temporal, if the instance had confirmed its start. Use Terminate, not Cancel. Its work is lost for good. If the page then names another instance, stop and ask the maintainers |
 | `ran out while others were rebuilt` | | **Wait.** With a thousand long instances that takes an hour or more (calculated). After an hour: go back as above if the release was changed, otherwise ask the maintainers |
-| `An instance takes longer to be rebuilt from its history than its Workflow Task may last` | | **Wait:** it usually comes through after some minutes. Only if the same one is named again and again for hours, terminate it |
+| `An instance takes longer to be rebuilt from its history than its Workflow Task may last` | | **Wait:** it usually comes through after some minutes. Only if the same one is named again and again for hours, terminate it as above, if it had confirmed its start. Its work is lost for good |
 | `an instance does not say which Signals it threw` | | Nothing. If the page names this instance alone after an hour, follow [the guide](BACKUP-AND-RESTORE-GUIDE.md#if-the-engine-waits-for-one-instance-without-an-end) |
 | `the step failed`, or another error | | Terminate nothing. Ask the maintainers |
 | Nothing about it | | Wait. After an hour ask the maintainers |
@@ -615,19 +645,34 @@ This is a known weakness of the present release: the engine asks every instance 
 #### Too many instances wait
 
 - **Do first:** end instances that are not needed any more, since only an instance that ends surely makes room. Start nothing that will wait.
-- **You see:** a warning on the page Incidents from 80 percent on: 6,554 of 8,192 waiting instances, or as much of the 65,536 waiting points. An open task counts too if a Message or a Signal can interrupt it.
-- **It means:** at the limit the engine stops for good each further instance that comes to such a wait, also old ones that come to their next wait.
+- **You see:** a warning on the page Incidents from 80 percent of [the limit](#what-no-size-changes) on. An open task counts too if a Message or a Signal can interrupt it.
+- **It means:** at the limit the engine stops each further one for good, also old ones that come to their next wait.
 - **Later:** no setting raises the limit. Fewer instances must wait at once, or [a second installation](../platform/apps/postgresql-migrate/README.md#two-versions-side-by-side) has to take a part.
+
+#### A Workflow was ended by hand
+
+| Its type in Temporal | It was | Do |
+|---|---|---|
+| `runProcess` | An instance | [Start its work again](#the-engine-stopped-an-instance) |
+| `runRegistryShard` or `runKeyShard` | Records of the engine | **At once,** while Temporal still keeps it: [reset it](#messages-and-new-starts-stand-still) as the page Incidents says |
+| `runPopulationIngress` | The entrance | Only [putting back everything](#you-back-up-or-restore) helps. Until then instances go on that need no Message and no Signal |
+| Another one | | Ask the maintainers, with its type and ID |
 
 ### Tasks that do not go on
 
 #### Something should show and does not
 
 - **You see:** a task, an incident or the end of an instance is missing in a list, and no list says that something is wrong.
-- **It means, mostly:** the engine went on by itself, and the recovery Worker has not come to this instance yet. What a timer, a Message or another program moved shows only with the next round through all running instances: after seconds with 5,000 of them, after one or two minutes with 50,000, and **after up to ten or twenty minutes with 450,000** ([calculated](#pages-and-lists)). The list may say that some entries are old, but not that it is this one.
+- **It means, mostly:** the engine went on by itself, and the recovery Worker has not come to this instance yet. What a timer, a Message or another program moved shows only with the next round through all running instances: after seconds with few, and **after up to twenty minutes with very many** ([times](#pages-and-lists)).
 - **By itself:** it appears.
 - **Do:** open the page of the instance. If its state is older than about 15 seconds, this alone has the instance read before its turn, and the lists follow. If the instance itself has not come to the step, look there for what it waits for.
 - **If it does not appear within the time of one round:** see [a list is old or incomplete](#a-list-is-old-or-incomplete). A task can also be missing because [somebody has claimed it](#a-task-in-the-hands-of-somebody-who-is-away), because the person is not in its group, or because [it cannot be shown](#a-task-that-nobody-can-do-here).
+
+#### A claimed task is gone
+
+- **Look first at Operations → Claimed tasks.** If it stands there, the person is signed in under another name, which `GET /api/v1/me` shows.
+- **Otherwise open its instance.** Its tab Operator history says who completed the task, or gave it back to the group. If nobody did, a timer, a Message or a cancellation took it away, or [the engine stopped the instance](#the-engine-stopped-an-instance).
+- **After a restore** claims since the backup are lost: claim it again.
 
 #### A completed task without an answer
 
@@ -664,7 +709,7 @@ This is a known weakness of the present release: the engine asks every instance 
 | "Outcome no longer known" | Nothing that Temporal still keeps tells whether it began | Search the instances of that time. Then "Remove from the list" |
 | "Not confirmed" | The start in Temporal is not as it was stored | [What to do](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#not-as-stored) |
 
-- **A timer starts something that it should not:** hold it. Then cancel what began. A start that was under way at that moment may still begin its instance.
+- **A timer starts something that it should not:** [stop the process](#a-process-must-not-start-any-more).
 
 ### Pages and people
 
@@ -679,7 +724,7 @@ Owner: [how old a list is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-li
 #### A page that is older than the server
 
 - **You see:** "The platform was updated." The page was loaded before the update. It never reloads by itself, because that would lose what was typed.
-- **Do:** copy what you need, then reload. If a start or a Message had no answer, send the same values again in the same tab: the page remembers its identifier, unless the browser forbids pages to store anything.
+- **Do:** copy what you need, then reload. If a start or a Message had no answer, send the same values again in the same tab: the page remembers its identifier.
 
 #### People who are not admitted
 
@@ -700,9 +745,21 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 ### When a part has trouble
 
+**Who has to send again** after each outage stands in [one table](#what-happens-when-one-part-stops). An error does not prove that nothing happened.
+
+#### Something answers 503
+
+**Restart nothing yet, and ask `/readyz` of a server itself,** past the proxy:
+
+| `/readyz` says | Go to |
+|---|---|
+| 503 | [The platform's database is away](#the-platforms-database-is-away) |
+| 200, and the 503 elsewhere has a code in its body | For a whole list [the recovery Worker](#the-recovery-worker-stopped-hangs-or-is-too-small). For starts, Messages and deployments mostly [the engine Workers](#an-engine-worker-stopped-or-died) or [Temporal](#temporal-is-away). Else look up [the code](OPERATIONS-REFERENCE-GUIDE.md#codes-in-an-answer) |
+| 200, and the 503 elsewhere has no code | The proxy in front of the servers |
+| Nothing | [The platform server stopped](#the-platform-server-stopped) |
+
 #### An engine Worker stopped or died
 
-- **Who has to send again:** the senders of every Message and every Signal without a final answer, under the old identifier. People press again what got an error: a claim, a completed task, a Retry, a deployment. Nobody repeats a start, a timer or a service step.
 - **You see, if it was the only one:** starts and Messages get 503 after 24 seconds, tasks cannot be completed, and lists are old.
 - **With another Worker running** the work moves there. What the lost one had begun waits until its time is over: a step of an instance at most 30 seconds, a Script or a service call about a minute. Then it is done again, so a service can be called twice.
 - **Do:** start it. Find out why it ended, and look first whether it had reached its limit of memory. Then expect [what follows a restart](#you-restart-something).
@@ -712,36 +769,31 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 - **You see:** the line `Evaluation BPMN Worker hangs and ends itself`.
 - **By itself:** it ends after 60 seconds without a sign of life, and Compose or Kubernetes starts it again. Until then Messages, Signals and starts can wait, **also with a healthy second Worker**.
-- **Do:** nothing, unless the line comes again and again. Then the log around it is what the maintainers need. If the line says that the Worker **still** hangs, its container has no init process: restart the container, and add one.
-- **Not noticed:** if only the inner part of the Temporal library stands still, `/healthz` still says that all is well, and nothing restarts the Worker. So restart an engine Worker that is not ready for more than a few minutes while Temporal is healthy, or when no instance goes on and no log says why.
+- **Do:** nothing, unless the line comes again and again: then give the log around it to the maintainers. If the line says that the Worker **still** hangs, its container has no init process: restart the container, and add one.
+- **Not noticed:** if only the inner part of the Temporal library stands still, nothing restarts the Worker. So restart one that is not ready for more than a few minutes while Temporal is healthy, or when no instance goes on and no log says why.
 
 #### An engine Worker is too small
 
 - **Too little processor:** after each restart the first start takes longer than 10 seconds and the first Message more than a minute, with only a hundred waiting instances. Give it a whole processor.
-- **Too little memory for the waiting instances:** [each Message takes as long as the first one after a restart](#hundreds-of-instances-wait-for-one-message).
-- **Too little memory in all:** the system ends the container again and again, and each time all instances are rebuilt. Or Scripts fail because their process is ended from outside. Give more, and count 600 MB for the Scripts.
+- **Too little memory:** the system ends the container again and again, or Scripts fail because their process is ended from outside. Give more, with 600 MB for the Scripts.
 
 #### The recovery Worker stopped, hangs or is too small
 
-- **Who has to send again:** nobody. Starts, completed tasks, Retries and cancellations are stored and go out when it runs again. Messages do not need it.
 - **You see:** lists that say they are old, next tasks that do not appear, cancellations and Retries without a result. Everything else goes on.
 - **By itself:** a Worker that hangs ends after 60 seconds with the line `Recovery Worker hangs and ends itself`. After its restart it takes up everything. What it had begun is free again after 30 seconds.
 - **Do:** start it. Look at the line `recoveryWorkerFailure` in its log, which says why it ended. A Worker ends itself only when the database refuses it: another release, a full disk, a database that can only be read, missing rights. It waits for a database that is slow or away, however long that lasts.
 - **If an item ends it again and again,** the line with `claims` names the item that comes back each time. It is then tried more and more rarely, so that all others go on.
 - **An item that it gave up for good** is never tried again. A line of the log says so, and [the database keeps the reason](../platform/apps/recovery-worker/README.md#items-given-up-for-good).
 - **Too small:** lists are old while nothing else is wrong. See first whether [Temporal is slow](#temporal-is-slow).
-- **Down for long:** histories lose steps once the outage has lasted longer than Temporal's retention period. The page Incidents warns at half of it.
 
 #### The platform server stopped
 
-- **Who has to send again:** programs and people what had no answer, under the same identifiers.
 - **You see:** the address does not answer, or a proxy gives an error. An open page keeps what it shows and says since when it could not be read. The engine and the recovery Worker go on.
 - **Do:** start it. If it ends right after its start, its log says why, mostly the database, its release or Temporal.
 
 #### Temporal is away
 
-- **Who has to send again:** as when [the engine Workers are away](#an-engine-worker-stopped-or-died). Besides, whoever planned a start for a date more than a minute before the return, which is now `missed`.
-- **By itself:** servers and Workers connect again, or end and have to be started again by what watches them. What waited for a repeat comes back after about as long again as the outage lasted, and after five minutes at the latest. Actions of operators wait a minute at most. Timers fire late.
+- **By itself:** servers and Workers connect again, or end and have to be started again by what watches them. What waited for a repeat comes back after five minutes at the latest. Timers fire late.
 - **Do:** bring Temporal back. Then look at the planned starts and at Operations → Timers.
 - **A wrong certificate or key looks the same** as a server that is away. The log of the engine Worker says at its start what was refused.
 
@@ -758,14 +810,14 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 - **You see:** under "The engine of this environment" that Temporal does not have the engine, or shows another one, and the line `engineOther` in the log. New starts and deployments would go to the wrong place.
 - **Do, in this order:**
   1. Check the address, the Namespace and the Task Queue (the name under which Workers get their work) in the settings of servers and Workers. If one is wrong, correct it soon: for as long as it is wrong, nothing is read from the real engine, and histories can lose steps.
-  2. If they are right, Temporal has lost its data. **Stop here,** and [restore both databases](#you-back-up-or-restore).
+  2. If they are right, Temporal has lost its data. **Stop here,** and [put back everything](#you-back-up-or-restore), not Temporal alone.
 - **Do not** run `create-population` to make a new engine for the old database. The platform does not go on with it, and no instance comes back.
 - **Without a backup of Temporal** all running instances are lost. The platform's database then is an archive, and a new installation begins with empty databases.
 - **At the first installation:** compare the line `engineRecorded` with the address you mean before the first deployment. From then on the database belongs to that engine for good. Until then it can be [corrected](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#an-engine-recorded-by-mistake).
 
 #### Temporal was put back alone
 
-- **This is not supported,** because the platform then knows more than the engine, and notices it only while Temporal shows less than before.
+- **This is not supported,** because the platform then knows more than the engine.
 - **It means:** instances that began since are unknown. Instances that ended since run again and stand in no list. Messages that were answered since are undone, and their identifiers still give the old answer. Versions deployed since are lost in the engine.
 - **Do:** deploy and start nothing. Put back a backup of the platform's database that is **older** than that of Temporal. If there is none, go through [this list](BACKUP-AND-RESTORE-GUIDE.md#if-only-temporal-was-put-back).
 
@@ -773,12 +825,11 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 - **You see:** a section with the number, since when, and what may have happened: Temporal kept them no longer after their end, somebody deleted them there, Temporal lost data, or the address is wrong.
 - **By itself:** the platform asks again, every five minutes at the latest, and goes on if Temporal knows one again.
-- **Do:** check the address first. Find out what happened to those that are missing "too early". Then release them, an hour after they were first missed. Nothing is sent to Temporal. Their tasks and incidents leave the lists, and their history stays and is marked as incomplete.
-- **A release cannot be undone.** If one of them runs after all, the page says so for a month, and somebody has to end it in Temporal.
+- **Do:** check the address first. If Temporal lost data, release nothing and see [there](#temporal-was-emptied-or-another-one-answers). Otherwise find out what happened to those that are missing "too early". Then release them, an hour after they were first missed. Nothing is sent to Temporal. Their tasks and incidents leave the lists, and their history stays and is marked as incomplete.
+- **That cannot be undone.** If one of them runs after all, the page says so for a month, and somebody has to end it in Temporal.
 
 #### The platform's database is away
 
-- **Who has to send again:** programs and people what got an error, under the same identifiers. An error does not prove that nothing happened.
 - **You see:** `/readyz` of the servers answers 503, pages and programs get errors (500 or 503), and the log has a line of the family `readiness`. All instances go on with their timers, services and Scripts.
 - **By itself:** servers and recovery Workers wait for it and connect again. Nobody has to restart them. Instances can be read up to five minutes late after its return.
 - **Do:** bring it back.
@@ -793,7 +844,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 **Before you start a recovery Worker:**
 
-1. **Stop all servers, all recovery Workers and every program that deploys, starts or sends.** The engine Workers and Temporal go on.
+1. **Stop all servers, all recovery Workers and every program that deploys, starts or sends.** The engine Workers and Temporal go on. [Keep the old database](BACKUP-AND-RESTORE-GUIDE.md#keeping-the-database-that-is-there) under another name: it alone knows what was done since the backup.
 2. **Look which actions of operators were open** at the time of the backup, with [this query](../platform/apps/postgresql-migrate/README.md#if-you-go-on-all-the-same). A recovery Worker sends each of them at once, a cancellation too, however far its instance has gone on since. **Nothing takes one back. If one must not be sent, do not go on:** put back a backup from before somebody asked for it.
 3. **Look which versions waited for the engine,** with [this query](BACKUP-AND-RESTORE-GUIDE.md#seeing-which-versions-waited-for-the-engine). If there are any, start only the servers, and restore the lost versions (step 6) before the first recovery Worker runs.
 
@@ -805,7 +856,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 7. Look at all timers, and for [planned starts that nothing here shows](BACKUP-AND-RESTORE-GUIDE.md#single-starts-that-somebody-planned) any more. They still fire. One that was cancelled since the backup shows as "Not confirmed": cancel it again.
 8. Let the others in and start the programs. They send again only what had no final answer.
 
-- **Never comes back:** who held a task, who did what since the backup, and who started an instance. So keep the old database.
+- **Never comes back:** who held a task, who did what since the backup, and who started an instance.
 - Owner: [all steps](BACKUP-AND-RESTORE-GUIDE.md#putting-back-product-2s-database).
 
 #### Histories lack steps, or entries are damaged
@@ -815,15 +866,16 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 - **"Is missing here, because the platform cannot read its record":** a stored row is damaged. Everything else goes on. The log names the record once after each start.
   1. Was the product updated shortly before? Then repair nothing and put nothing back. Report the line.
   2. Otherwise check the disk, and copy the database as it is now.
-  3. Repair the one record as [the table of the guide](BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read) says. For a damaged file of a version, deploy the same file again; for any but the newest version [choose the version to restore](BACKUP-AND-RESTORE-GUIDE.md#repairing-a-stored-file).
+  3. Repair the one record as [the table of the guide](BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read) says. **For a damaged file of a version,** [deploy the same files again](BACKUP-AND-RESTORE-GUIDE.md#repairing-a-stored-file). That makes a new version, which is in use at once and ends the timer of the one before. So if the file was not the newest version's, choose "Hold the timer", and **at once deploy the files of the newest again,** with the timer as it was. Its dates count anew, and a fixed date that has passed starts an instance at once. Until then Messages begin the old model.
   4. Put back a backup only if many records are damaged.
 - **The action history is damaged:** it is kept twice, and a recovery Worker compares both once a day. The history marks what is damaged, and every action goes on. Keep the backups from before the damage. An export then has `INCOMPLETE` in its name ([more](BACKUP-AND-RESTORE-GUIDE.md#when-entries-of-the-action-history-are-damaged)). If the page says that the daily check is late, no recovery Worker has ended one for two days.
 
 #### The disk is full
 
 - **You see:** `No space left on device` or `53100` in a log. Actions fail, and PostgreSQL may stop. A recovery Worker ends itself. Nothing stored is damaged, so nothing has to be put back.
-- **Do:** stop everything that writes, also the programs that send. Enlarge the disk. Start PostgreSQL, then Temporal, the engine Workers, the recovery Workers and the servers. Then repeat what was refused ([steps](BACKUP-AND-RESTORE-GUIDE.md#when-the-disk-is-full)).
+- **Do:** stop the programs that send, the servers, both kinds of Workers, Temporal and PostgreSQL. Enlarge the disk. Start PostgreSQL, then Temporal, the engine Workers, the recovery Workers and the servers. Then repeat what was refused ([steps](BACKUP-AND-RESTORE-GUIDE.md#when-the-disk-is-full)).
 - **Do not** delete files in the directories of PostgreSQL or Temporal, least of all in `pg_wal`, and no rows. **Never** use `docker system prune` or `docker volume prune` for this: they can delete both databases.
+- **Full again soon?** Mostly `pg_wal` grows, because the archiving of PostgreSQL's log fails or an old replication slot holds it. Ask `pg_stat_archiver` and `pg_replication_slots`.
 
 #### A clock was set back
 
@@ -850,7 +902,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 | Twelve of them at once | 47 to 78 seconds |
 | A thousand of them | An hour or more (calculated) |
 
-- **Meanwhile** an instance whose turn has not come gives no answer, and the page Incidents may name it under "Steps the engine fails to carry out". That is no fault. Terminate none.
+- **Meanwhile** the page Incidents may name instances whose turn has not come under "Steps the engine fails to carry out". Terminate none.
 - **So restart engine Workers** when few Messages come, and one after the other.
 
 #### You change a password, a certificate or a key
@@ -865,14 +917,25 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 
 #### You update
 
-- **Until the first release an update replaces everything that is stored.** The new version begins with an empty database and an empty Temporal. Running instances do not move. You have two ways:
-  1. Let the instances end or cancel them, export the histories that you need, and begin anew.
-  2. Run [both versions side by side](../platform/apps/postgresql-migrate/README.md#two-versions-side-by-side), each with its own databases and Workers, until the last old instance has ended.
-- **Before:** hold all timers, and delete the starts that programs planned for a date. A hold does not stop those.
+**No release so far takes over what another one stored, and that holds for yours too.** Each begins with empty databases, and your versions count from 1 again. Running instances do not move. You have two ways:
+
+1. **Begin anew:** let the instances end or cancel them, and export the histories that you need.
+2. [**Both versions side by side:**](../platform/apps/postgresql-migrate/README.md#two-versions-side-by-side) a second installation, with databases, Workers and handlers of its own, takes all new starts and Messages. The old one runs until its last instance has ended.
+
+- **In the old installation, before either,** hold all timers and delete the starts that programs planned for a date, which a hold does not stop. Plan those again in the new one.
+- **You can go back** as long as you keep the old databases: release the timers there and send new work there again.
 - **Never let two versions of the engine Worker serve one Task Queue.** Messages can then stand still without an end.
-- **If you exchange parts of one installation all the same,** which nobody tests: make a backup of both databases, and look [which actions of operators are open](../platform/apps/postgresql-migrate/README.md#if-you-go-on-all-the-same), since the new version sends them. Stop all servers and recovery Workers before the migration program runs. Replace the engine Workers first and the server last; when you go back, the server first. An engine Worker that is older than the server refuses starts for good.
-- **The migration program failed:** what it did not finish changed nothing. Run it again after you removed the cause, which [its code names](../platform/apps/postgresql-migrate/README.md#when-the-command-fails).
-- **Afterwards** everybody reloads the page.
+
+**If you exchange the programs of one installation all the same,** which nobody tests and nobody repairs:
+
+1. Look [which actions of operators are open](../platform/apps/postgresql-migrate/README.md#if-you-go-on-all-the-same), since the new version sends them.
+2. Stop the sending programs, the servers, the recovery Workers, your handlers and **all** engine Workers. Only now back up all three stores: then nothing is newer than the backup.
+3. Run the migration program. If it fails, what it did not finish changed nothing: remove the cause, which [its code names](../platform/apps/postgresql-migrate/README.md#when-the-command-fails), and run it again.
+4. Start the new engine Workers and handlers, then the recovery Workers, the servers last. An engine Worker that is older than the server refuses starts for good.
+
+**Until the first new engine Worker starts, you can go back without a loss:** put back the platform's database, since older programs refuse a migrated one and nothing migrates backwards, and start the old programs. **Afterwards** an instance that the new version has moved can stand still under the old one. Then only all three stores together with the old programs are a sure way back, and that [undoes everything since](#you-back-up-or-restore), but not what services did. So let only operators in at first.
+
+Everybody reloads the page in the end.
 
 #### You back up or restore
 
@@ -881,6 +944,7 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 | Lost | Only the platform's database | Temporal, alone or with the platform's database |
 |---|---|---|
 | Put back | Only that. Temporal goes on meanwhile | **All three,** the platform's from the older backup |
+| Keep first | The old database, under another name | Both old ones. The platform's is often whole, and alone knows what was done since |
 | Stop first | Servers, recovery Workers, programs that deploy, start or send | The same, the engine Workers, and **your handlers**. Leave those stopped whose services cannot bear a repeat |
 | Goes out by itself afterwards | Every action of an operator that was open in the backup | The same. Timers that are overdue fire, and services are called again. Tasks are open again |
 | Who sends again | Programs, only what had no final answer | Programs, **everything since the platform's backup,** in the order below |
@@ -892,20 +956,21 @@ Owner: [sign-in](SIGN-IN-GUIDE.md#when-people-cannot-work).
 2. **Messages, each only once its instance waits for it again,** which can need people to complete its tasks anew. Sent too early, a Message gets `noReceiver`, and that answer stands for its identifier. Then it needs a new one.
 3. **Signals last,** once those who should receive them wait again. Sent too early, a Signal answers 200 and reaches nobody, and that stands as well. Under a new identifier it reaches everybody who waits by then and begins its processes once more.
 
-**If the backup is older than Temporal's retention period,** neither side knows the old identifiers any more, and the same identifier begins the work anew. Then send no payment before you have looked at its instance, and no Signal at all unless everybody may get it twice. **Reload every open page** after a restore.
+**If the backup is older than Temporal's retention period,** neither side knows the old identifiers any more, and the same identifier begins the work anew. Then send no start before you know from elsewhere that its instance never ran, no payment before you have looked at its instance, and no Signal at all unless everybody may get it twice. **Reload every open page** after a restore.
 
 Owner: [backup and restore](BACKUP-AND-RESTORE-GUIDE.md#before-anything-happens).
 
 ## 5. How long things are kept
 
-**The product itself deletes no instance, no history and no record.** The page Incidents has a section "Deletion of ended instances". It counts what would be old enough, and cannot be turned on in this release: the answer is 409 `deletionNotAvailable`. So the platform's database only grows.
+**The product itself deletes no instance, no history and no record.** The page Incidents has a section "Deletion of ended instances". It only counts, and cannot be turned on in this release: the answer is 409 `deletionNotAvailable`.
 
+- **Who did what,** such as completing a task, stands for operators in the tab Operator history of the instance, also to download. Operations → Action history has the operators' actions, and of tasks only your own. After a restore the entries since the backup stand [in the old database alone](BACKUP-AND-RESTORE-GUIDE.md#who-acted-on-an-instance).
 - **For ever, in the platform's database:** instances, histories, tasks, who did what, sent Messages, starts, and the identifiers of all of them. Plan the disk for years ([numbers](#the-two-databases)).
-- **For the retention period, in Temporal:** an ended instance with its steps, and the engine's first answers. What the platform has not read by then is lost for its history.
+- **For the retention period, in Temporal:** an ended instance with its steps, and the engine's first answers.
 - **For 30 days at most:** the notices of Signals that left somebody out or failed, the newest eight of each kind.
-- **Until Docker replaces them, with Compose:** the logs, five files of 10 MB for each part. Collect them yourself if you need them for longer.
+- **With Compose,** the logs: the newest five files of 10 MB for each part.
 - [Everything else](OPERATIONS-REFERENCE-GUIDE.md#what-is-removed-and-when) stands in the reference.
 
-**When the database is getting large,** give it more disk. Do not delete rows by hand, not even old ones: rows of several tables belong together, and a start that is repeated would begin a second instance.
+**When the database is getting large,** give it more disk. Never delete rows by hand, not even old ones: a start that is repeated would begin a second instance.
 
 Owner: [deletion of ended instances](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#deletion-of-ended-instances), [growth of the database](BACKUP-AND-RESTORE-GUIDE.md#how-much-the-database-grows).
