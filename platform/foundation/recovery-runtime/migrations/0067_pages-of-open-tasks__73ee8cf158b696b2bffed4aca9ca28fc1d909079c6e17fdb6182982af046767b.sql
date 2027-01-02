@@ -73,6 +73,8 @@ CREATE INDEX instance_readings_behind_since_idx ON bpmn_platform.instance_readin
 CREATE INDEX instance_readings_listed_read_at_idx ON bpmn_platform.instance_readings (read_at_epoch_ms, process_instance_id)
   WHERE (read_mark = 'missing' AND incomplete_readings = 0) IS NOT TRUE;
 ALTER TABLE bpmn_platform.instance_look ADD COLUMN listed_at_epoch_ms bigint CHECK (listed_at_epoch_ms BETWEEN 0 AND 9007199254740991);
+-- Up to when Temporal was asked what has ended, between two whole looks at its list. Without it the next question begins where the last whole look did.
+ALTER TABLE bpmn_platform.instance_look ADD COLUMN ended_asked_to_epoch_ms bigint CHECK (ended_asked_to_epoch_ms BETWEEN 0 AND 9007199254740991);
 
 ANALYZE bpmn_platform.work_processes;
 
