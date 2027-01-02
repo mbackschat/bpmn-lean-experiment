@@ -52,7 +52,7 @@ These are expectations and no bars.
 The small job of the first form (hosted run 53245216309) took 46 ms of a server's thread for a look at 500 tasks, so one server could not serve 200 people and the large jobs did not begin. The second form has pages of 100, and the server decodes no task at a look:
 
 - **The reading stores the public text of each task** beside it, with the number of the form in which it was written and a checksum over the text, the task's identity, its group and the person whom the model names. A look checks both, decides by the group, the person and the claim who may see the task, adds the claim and joins the texts. A text of another form, or one that is damaged, is not used.
-- **The statement takes the groups as a list** and reads at most one page from each, so it is the same text for nobody's groups and for three hundred.
+- **The statement takes the groups as a list** and reads at most one page from each, so it is the same text for somebody without a group and for somebody in 300.
 
 What that changes in the parts, told openly:
 
@@ -73,5 +73,7 @@ What that changes in the parts, told openly:
 p3 is measured with the second form, as that is what the people look at then.
 
 **v1 and v1a are in danger, and for a reason that says little of the design.** The database, its servers and the trial share four processors, which are two cores. In the small job the same look took 46 ms of a processor with one server and 59 ms with two, so the computer was full and not the database. Where they fall, the line of each form tells by the time for one look whether that was so again.
+
+**Expected, and no bar:** on the development computer the server's own part of a look at 100 tasks took 0.15 ms in the second form against 4.1 ms with decoding, and at 500 tasks 0.75 ms against 21 ms. What is left of a look is the driver's work with the rows. So v2a should hold with at most a fifth of a thread. The part **same** also tells for which letters the lower case of PostgreSQL differs from that of the search, since the migration would fill in the searched texts by it.
 
 The second form does not show what the writers pay for the longer rows, nor business keys: these belong into the stored text, and today each look asks for them by a statement of its own, which the first form left out as well.
