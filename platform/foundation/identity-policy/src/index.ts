@@ -12,7 +12,7 @@ export {
   OperationsAuthorizationPolicy,
   OperationsAuthorizationSurface,
 } from "./operations-authorization-policy.js";
-export type { TaskAuthorizationFacts } from "./task-authorization-policy.js";
+export type { TaskAuthorizationFacts, TaskScopes } from "./task-authorization-policy.js";
 export {
   AuditActorSelectionDecision,
   isTaskClaimable,

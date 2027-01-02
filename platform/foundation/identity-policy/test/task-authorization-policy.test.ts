@@ -115,3 +115,21 @@ test("permits only omitted or exact self audit selection", () => {
     AuditActorSelectionDecision.Forbidden,
   );
 });
+
+test("the sets of tasks that somebody may see hold exactly those that the decision shows, whoever asks and whoever holds them", () => {
+  const groups = ["reviewers", "clerks", "operators"];
+  const memberships = Array.from({ length: 1 << groups.length }, (_, bits) => groups.filter((_, index) => (bits >> index) % 2 === 1));
+  let shown = 0;
+  for (const id of ["anna", "ben"]) for (const own of memberships) {
+    const scopes = policy.scopesOf({ id, groups: own });
+    for (const candidateGroupId of [...groups, null]) for (const claimActorId of ["anna", "ben", null]) for (const namedPersonId of ["anna", "ben", undefined]) {
+      const isOfGroup = scopes.groups.includes(candidateGroupId);
+      const inSets = claimActorId === null ? isOfGroup : claimActorId === scopes.holder && (isOfGroup || namedPersonId === scopes.holder);
+      const isSeen = isTaskVisible(policy.decideTask({ id, groups: own }, { candidateGroupId, claimActorId, namedPersonId }));
+      assert.equal(inSets, isSeen, JSON.stringify({ id, own, candidateGroupId, claimActorId, namedPersonId }));
+      shown += Number(isSeen);
+    }
+  }
+  assert.ok(shown > 100, "the sets were compared over tasks that are seen");
+  assert.deepEqual(policy.scopesOf({ id: "ada", groups: [] }), { groups: [], holder: "ada" }, "whoever has no group still has what they hold");
+});

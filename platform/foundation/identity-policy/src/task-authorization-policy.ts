@@ -10,6 +10,15 @@ export type TaskAuthorizationFacts = DeepReadonly<{
   namedPersonId?: string | undefined;
 }>;
 
+/**
+ * What one person may see of all tasks, as sets that a statement can ask for: those of `groups` that nobody holds, and those that `holder`
+ * holds and that are of `groups` or name `holder` in the model. `null` among the groups stands for the tasks that name none.
+ */
+export type TaskScopes = DeepReadonly<{
+  groups: (string | null)[];
+  holder: string;
+}>;
+
 export enum TaskAuthorizationDecision {
   Hidden = "hidden",
   VisibleClaimable = "visibleClaimable",
@@ -33,18 +42,19 @@ export class TaskAuthorizationPolicy {
     this.#operationsGroupId = operationsGroupId;
   }
 
+  /** The one statement of the rule. `decideTask` answers for a single task from these same sets. */
+  scopesOf(actor: ActorContext): TaskScopes {
+    return { groups: [...actor.groups, ...(actor.groups.includes(this.#operationsGroupId) ? [null] : [])], holder: actor.id };
+  }
+
   decideTask(
     actor: ActorContext,
     facts: TaskAuthorizationFacts,
   ): TaskAuthorizationDecision {
-    const isNamedHolder = facts.claimActorId === actor.id && facts.namedPersonId === actor.id;
-    if (!isNamedHolder && !actor.groups.includes(facts.candidateGroupId ?? this.#operationsGroupId)) {
-      return TaskAuthorizationDecision.Hidden;
-    }
-    if (facts.claimActorId === null) {
-      return TaskAuthorizationDecision.VisibleClaimable;
-    }
-    return facts.claimActorId === actor.id
+    const { groups, holder } = this.scopesOf(actor);
+    const isOfGroup = groups.includes(facts.candidateGroupId);
+    if (facts.claimActorId === null) return isOfGroup ? TaskAuthorizationDecision.VisibleClaimable : TaskAuthorizationDecision.Hidden;
+    return facts.claimActorId === holder && (isOfGroup || facts.namedPersonId === holder)
       ? TaskAuthorizationDecision.VisibleClaimedByCurrentActor
       : TaskAuthorizationDecision.Hidden;
   }
