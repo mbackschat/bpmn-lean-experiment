@@ -192,12 +192,11 @@ const lastBytes = "decode(repeat('ff', 3000), 'hex')";
 /**
  * True of every row, by the conditions of the table. Where PostgreSQL has analyzed the table it knows that they leave nothing out. Where it has
  * not, as after a restore, it takes a range for one row in 200. Without them it expected so many rows that it collected all tasks of a group, or of
- * all people, before it counted the first thousand (run 53267841188). Behind a place they have no lower end, since a scan begins at the
+ * all people, before it counted the first thousand (runs 53267841188 and 53270802670). They only help on columns by which the index is searched: an
+ * included one leaves the number of rows to fetch as large as before. Behind a place they have no lower end, since a scan begins at the
  * first one that it is given, and that would be the beginning of the group in place of the place.
  */
 const anyRankSql = (after: TaskPlace | null): string => after === null ? "rank BETWEEN 0 AND 100" : "rank <= 100";
-const anyHolderSql = (after: TaskPlace | null): string =>
-  `${after === null ? "holder_key >= ''::bytea AND " : ""}holder_key <= ${lastBytes} AND group_key BETWEEN ''::bytea AND ${lastBytes}`;
 
 /** That a row comes after the place whose values are the parameters from the number `first` on. Both indexes have the columns in this order. */
 const afterSql = (first: number): string => `AND (${inOrder}) > (${orderTypes.map((type, index) => `$${String(first + index)}::${type}`).toString()})`;
@@ -255,14 +254,19 @@ function inboxQuery({ holder, groups }: TaskScopes, after: TaskPlace | null, row
   };
 }
 
-/** Every task that somebody holds, by who holds it. The bytes of names in UTF-8 are in the order of their characters, of which the first 200 count. */
+/**
+ * Every task that somebody holds, by who holds it. The bytes of names in UTF-8 are in the order of their characters, of which the first 200 count.
+ * Behind a place come the further tasks of the same holder and then those of the later ones, at most one page of each, sorted together.
+ */
 function claimedQuery(after: TaskPlace | null, rows: number, countTo: number): PostgresqlQuery {
-  const claimed = (from: TaskPlace | null) => `${openTasks} WHERE holder_key IS NOT NULL AND ${anyHolderSql(from)}`;
-  const isAfter = after === null ? "" : `AND (holder_key, ${inOrder}) > ($3::bytea, ${orderTypes.map((type, index) => `$${String(4 + index)}::${type}`).toString()})`;
+  const claimed = (columns: string, from: string, limit: string) => `SELECT ${columns} FROM ${openTasks} WHERE holder_key IS NOT NULL AND holder_key ${from} ORDER BY holder_key, ${inOrder} LIMIT ${limit}`;
+  const ofAll = (lowest: string) => `${lowest} AND holder_key <= ${lastBytes} AND ${anyRankSql(null)}`;
   return {
     text: withPage(`
-      counted AS MATERIALIZED (SELECT count(*) AS tasks_of_list FROM (SELECT rank FROM ${claimed(null)} ORDER BY holder_key, ${inOrder} LIMIT $2) AS claimed_ones),
-      page AS MATERIALIZED (SELECT 2 AS section, ${pageKeys} FROM ${claimed(after)} ${isAfter} ORDER BY holder_key, ${inOrder} LIMIT $1)
+      counted AS MATERIALIZED (SELECT count(*) AS tasks_of_list FROM (${claimed("rank", ofAll(">= ''::bytea"), "$2")}) AS claimed_ones),
+      ${after === null ? "" : `of_same AS MATERIALIZED (${claimed(pageKeys, `= $3::bytea AND ${anyRankSql(after)} ${afterSql(4)}`, "$1")}),`}
+      of_others AS MATERIALIZED (${claimed(pageKeys, ofAll(after === null ? ">= ''::bytea" : "> $3::bytea"), "$1")}),
+      page AS MATERIALIZED (${after === null ? "" : "SELECT 2 AS section, of_same.* FROM of_same UNION ALL "}SELECT 2 AS section, of_others.* FROM of_others ORDER BY holder_key, ${inOrder} LIMIT $1)
     `),
     values: [rows, countTo, ...(after?.part === TaskPart.Claimed ? [boundedKey(after.holder), ...orderValues(after.order)] : [])],
   };
