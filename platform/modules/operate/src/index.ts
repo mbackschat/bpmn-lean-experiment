@@ -300,9 +300,12 @@ export type {
   PostgresqlIncidentAuditRecoverySink,
   PostgresqlIncidentAuditRecoverySource,
 } from "./postgresql-incident-audit-recovery-step.js";
-export { PostgresqlSentMessageRepository } from "./postgresql-sent-command-repository.js";
-export { SqliteSentMessageRepository } from "./sqlite-sent-command-repository.js";
-export { openAskedAfterMs, openAskedAtLeastEveryMs, openAskedAtOnce } from "./sent-commands.js";
+export { PostgresqlSentMessageRepository, PostgresqlSentSignalRepository } from "./postgresql-sent-command-repository.js";
+export { SqliteSentMessageRepository, SqliteSentSignalRepository } from "./sqlite-sent-command-repository.js";
+export { openAskedAfterMs, openAskedAtLeastEveryMs, openAskedAtOnce, stepOfEveryKind } from "./sent-commands.js";
+export { SentSignalRecovery, SentSignalService } from "./sent-signals.js";
+export type { SendSignalAnswer, SentSignalRepository, SentSignalServiceOptions, SignalSender } from "./sent-signals.js";
+export { SentSignalHttpRoutes } from "./sent-signal-http-routes.js";
 export { SentMessageRecovery, SentMessageService } from "./sent-messages.js";
 export type {
   MessageSender, OpenSentMessage, SendMessageAnswer, SentMessageRepository, SentMessageServiceOptions, SentMessageToStore, StoredSentMessage,

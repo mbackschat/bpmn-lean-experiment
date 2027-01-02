@@ -1,9 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { FinalMessageResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
+import type { FinalMessageResult, FinalSignalResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
 import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 
-import { askedAgainSql, readNewest, readOpenSentCommand, readResult, readSentCommand, storedMessages } from "./sent-command-storage.js";
+import { askedAgainSql, readNewest, readOpenSentCommand, readResult, readSentCommand, storedMessages, storedSignals } from "./sent-command-storage.js";
 import type { StoredKind } from "./sent-command-storage.js";
 import { openAskedAfterMs } from "./sent-commands.js";
 import type { FinalSendResult, OpenSentCommand, SentCommandRepository, SentCommandToStore, SentReceivers, StoredPlace, StoredSentCommand } from "./sent-commands.js";
@@ -84,5 +84,11 @@ class SqliteSentCommandRepository<Receivers extends SentReceivers, Final extends
 export class SqliteSentMessageRepository extends SqliteSentCommandRepository<MessageReceivers, FinalMessageResult> {
   constructor(databaseFile: string, now: () => number = Date.now, busyTimeoutMs = 5_000) {
     super(storedMessages, databaseFile, now, busyTimeoutMs);
+  }
+}
+
+export class SqliteSentSignalRepository extends SqliteSentCommandRepository<null, FinalSignalResult> {
+  constructor(databaseFile: string, now: () => number = Date.now, busyTimeoutMs = 5_000) {
+    super(storedSignals, databaseFile, now, busyTimeoutMs);
   }
 }

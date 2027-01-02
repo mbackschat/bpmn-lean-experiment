@@ -221,6 +221,8 @@ export class SentCommandService<Request, Receivers extends SentReceivers, Final 
   }
 }
 
+export type RecoveryStep = Readonly<{ again: boolean; failure: Readonly<{ error: unknown }> | null }>;
+
 /**
  * Stores what the engine settled of the commands of one kind whose sending told no answer, because its server ended or for its length. It sends nothing,
  * since no value is kept: whoever sent asks again, or learns here in the end that nobody knows.
@@ -236,7 +238,7 @@ export class SentCommandRecovery<Receivers extends SentReceivers, Final extends 
    * Asks for those whose turn has come until half of the time to `deadlineEpochMs` is over, or so many questions in a row fail that the engine
    * seems silent. Whoever was not asked for then waits for its next turn. `failure` is the first one, and `again` where others may be waiting.
    */
-  async step(deadlineEpochMs: number): Promise<Readonly<{ again: boolean; failure: Readonly<{ error: unknown }> | null }>> {
+  async step(deadlineEpochMs: number): Promise<RecoveryStep> {
     const { repository, sender, retention } = this.options;
     const lastQuestionEpochMs = (Date.now() + deadlineEpochMs) / 2;
     const open = [...await repository.takeDue(openAskedAtOnce)];
@@ -264,6 +266,29 @@ export class SentCommandRecovery<Receivers extends SentReceivers, Final extends 
     await Promise.all(Array.from({ length: questionsAtOnce }, ask));
     return { again: again && failedInARow < questionsAtOnce, failure };
   }
+}
+
+/**
+ * Takes the questions for every kind further at once. Each kind goes on with its next ones until half of the time is over, whether or not the
+ * engine answers those for another, so that none waits behind another.
+ */
+export async function stepOfEveryKind(
+  recoveries: readonly Readonly<{ step(deadlineEpochMs: number): Promise<RecoveryStep> }>[], deadlineEpochMs: number,
+): Promise<RecoveryStep> {
+  const lastBeginsEpochMs = (Date.now() + deadlineEpochMs) / 2;
+  const steps = await Promise.allSettled(recoveries.map(async (recovery) => {
+    let failure: RecoveryStep["failure"] = null;
+    for (;;) {
+      const step = await recovery.step(deadlineEpochMs);
+      failure ??= step.failure;
+      if (!step.again || Date.now() >= lastBeginsEpochMs) return { again: step.again, failure };
+    }
+  }));
+  const ended = steps.map((step) => {
+    if (step.status === "rejected") throw step.reason;
+    return step.value;
+  });
+  return { again: ended.some(({ again }) => again), failure: ended.find(({ failure }) => failure !== null)?.failure ?? null };
 }
 
 /**

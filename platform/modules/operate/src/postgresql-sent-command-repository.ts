@@ -1,9 +1,9 @@
-import type { FinalMessageResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
+import type { FinalMessageResult, FinalSignalResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import { encodePostgresqlByteText } from "./process-instance-values.js";
-import { askedAgainSql, readNewest, readOpenSentCommand, readResult, readSentCommand, storedMessages } from "./sent-command-storage.js";
+import { askedAgainSql, readNewest, readOpenSentCommand, readResult, readSentCommand, storedMessages, storedSignals } from "./sent-command-storage.js";
 import type { StoredKind } from "./sent-command-storage.js";
 import { openAskedAfterMs } from "./sent-commands.js";
 import type { FinalSendResult, OpenSentCommand, SentCommandRepository, SentCommandToStore, SentReceivers, StoredPlace, StoredSentCommand } from "./sent-commands.js";
@@ -13,10 +13,10 @@ const table = "bpmn_platform.operate_sent_commands";
 const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
 const columns = "command_id, actor_id, sent_at_epoch_ms::text, content_sha256, engine_sha256, name, receivers, result_json";
 
-/** Whether the turn of a Message without an answer has come. */
-export const sentMessagesDueSql = `
+/** Whether the turn of a Message or a Signal without an answer has come. */
+export const sentCommandsDueSql = `
   SELECT 1 FROM ${table}
-  WHERE kind = 'message' AND answered_at_epoch_ms IS NULL AND asks_at_epoch_ms <= ${nowSql}
+  WHERE kind IN ('message', 'signal') AND answered_at_epoch_ms IS NULL AND asks_at_epoch_ms <= ${nowSql}
   LIMIT 1
 `;
 
@@ -108,6 +108,12 @@ class PostgresqlSentCommandRepository<Receivers extends SentReceivers, Final ext
 export class PostgresqlSentMessageRepository extends PostgresqlSentCommandRepository<MessageReceivers, FinalMessageResult> {
   constructor(runtime: Pick<PostgresqlRuntime, "query">) {
     super(runtime, storedMessages);
+  }
+}
+
+export class PostgresqlSentSignalRepository extends PostgresqlSentCommandRepository<null, FinalSignalResult> {
+  constructor(runtime: Pick<PostgresqlRuntime, "query">) {
+    super(runtime, storedSignals);
   }
 }
 

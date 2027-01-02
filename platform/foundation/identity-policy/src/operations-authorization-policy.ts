@@ -26,6 +26,8 @@ export enum OperationsAuthorizationSurface {
   InstanceStarters = "instanceStarters",
   /** Sending a Message to an instance that waits, and seeing what became of one that another person sent. */
   Messages = "messages",
+  /** Sending a Signal, which reaches everybody who waits for it, and seeing which were sent. */
+  Signals = "signals",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -77,6 +79,7 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.BusinessKeys:
       case OperationsAuthorizationSurface.InstanceStarters:
       case OperationsAuthorizationSurface.Messages:
+      case OperationsAuthorizationSurface.Signals:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

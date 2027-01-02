@@ -1,5 +1,5 @@
-import { UndecodableValueError, decodeMessageResult, isFinalMessageResult, messageReceivers, parseStoredJson } from "@bpmn-lean/platform-contracts";
-import type { FinalMessageResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
+import { UndecodableValueError, decodeMessageResult, decodeSignalResult, isFinalMessageResult, isFinalSignalResult, messageReceivers, parseStoredJson } from "@bpmn-lean/platform-contracts";
+import type { FinalMessageResult, FinalSignalResult, MessageReceivers } from "@bpmn-lean/platform-contracts";
 
 import { openAskedAfterMs, openAskedAtLeastEveryMs } from "./sent-commands.js";
 import type { FinalSendResult, ListedSentCommand, OpenSentCommand, SentCommandRepository, SentReceivers, StoredSentCommand } from "./sent-commands.js";
@@ -7,7 +7,7 @@ import type { FinalSendResult, ListedSentCommand, OpenSentCommand, SentCommandRe
 /** How the commands of one kind are kept beside those of the others in one table. */
 export type StoredKind<Receivers extends SentReceivers, Final extends FinalSendResult> = Readonly<{
   /** The value of the column `kind`, as it stands in a statement. */
-  kind: "message";
+  kind: "message" | "signal";
   noun: string;
   /** `undefined` for a value that no command of this kind has. */
   receivers(value: unknown): Receivers | undefined;
@@ -26,6 +26,16 @@ export const storedMessages: StoredKind<MessageReceivers, FinalMessageResult> = 
 };
 
 type Row = Readonly<Record<string, unknown>>;
+
+export const storedSignals: StoredKind<null, FinalSignalResult> = {
+  kind: "signal",
+  noun: "Signal",
+  receivers: (value) => value === null ? null : undefined,
+  result(value) {
+    const result = decodeSignalResult(value);
+    return isFinalSignalResult(result) ? result : null;
+  },
+};
 
 /** The pause until a command without an answer is asked for again, by the time `now` and the time `sent` of the store's words. */
 export const askedAgainSql = (now: string, sent: string, least: string, most: string): string =>

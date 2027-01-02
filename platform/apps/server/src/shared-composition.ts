@@ -95,6 +95,7 @@ import {
   PostgresqlEnginePopulationRepository,
   PostgresqlInstanceReleaseRepository,
   PostgresqlSentMessageRepository,
+  PostgresqlSentSignalRepository,
   PostgresqlInstanceSearchRepository,
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
@@ -111,7 +112,6 @@ import {
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
 } from "@bpmn-lean/platform-operate";
-import type { SentMessageHttpRoutes } from "@bpmn-lean/platform-operate";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -152,7 +152,7 @@ import {
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
-import { createSentMessageRoutes } from "./sent-messages.js";
+import { createSentCommandRoutes } from "./sent-commands.js";
 import { createGatewaySignIn, createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
@@ -499,8 +499,8 @@ function composeSharedPlatformServer(
     scheduleService,
     messageStartService,
     correlatedMessageService,
-    sentMessageRoutes: createSentMessageRoutes({
-      repository: new PostgresqlSentMessageRepository(database), engine, actors, authorization: operationsAuthorization, answerLimitMs, reportServiceFailure, reportInternalFailure,
+    sentCommandRoutes: createSentCommandRoutes({
+      messages: new PostgresqlSentMessageRepository(database), signals: new PostgresqlSentSignalRepository(database), engine, actors, authorization: operationsAuthorization, answerLimitMs, reportServiceFailure, reportInternalFailure,
     }),
     processInstances,
     processRepository,
@@ -562,7 +562,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   scheduleService: DefinitionScheduleService;
   messageStartService: MessageStartPublicationService;
   correlatedMessageService: DefinitionCorrelatedMessageService;
-  sentMessageRoutes: SentMessageHttpRoutes;
+  sentCommandRoutes: ReturnType<typeof createSentCommandRoutes>;
   processInstances: ProcessInstanceSearchService;
   processRepository: PostgresqlProcessInstanceRepository;
   stepNames: DefinitionStepNameService;
@@ -803,7 +803,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => processRoutes.handle(request),
     (request: Request) => messageStartRoutes.handle(request),
     (request: Request) => correlatedMessageRoutes.handle(request),
-    (request: Request) => dependencies.sentMessageRoutes.handle(request),
+    (request: Request) => dependencies.sentCommandRoutes.handle(request),
     (request: Request) => scheduleRoutes.handle(request),
     (request: Request) => timerStartRoutes.handle(request),
     (request: Request) => definitionRoutes.handle(request),
