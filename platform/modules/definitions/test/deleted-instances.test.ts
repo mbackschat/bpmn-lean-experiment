@@ -88,6 +88,7 @@ async function platform(model: string) {
       if (isCleared) Object.assign(row, { direct_intent_json: null, direct_start_command: null, starter_kind: null, started_by: null });
       delivered.length = 0;
     },
+    removeNote: () => { database.empty("confirmed_process_instances"); },
     forget: async () => { engine = await forgetfulEngine(bytes); },
     losePublications: () => { publications = new SqliteMessageStartPublicationRepository(":memory:"); },
     instances: async () => (await engine.host.processes.instancesSince(taskQueue, null, null)).chains.length,
@@ -166,6 +167,27 @@ for (const isCleared of [false, true]) {
     assert.deepEqual(delivered, []);
   });
 }
+
+test("once the note of a deleted instance is gone, the same start and the same Message begin a new instance, which is delivered to both lists", async () => {
+  const direct = await platform("user-task-preserved-notation");
+  await direct.startDirect("anna", "a");
+  direct.note(true);
+  await direct.forget();
+  assertGone(await direct.startDirect("anna", "a"));
+  direct.removeNote();
+  assert.equal((await direct.startDirect("bruno", "b")).status, 201);
+  assert.deepEqual([await direct.instances(), direct.delivered, (await direct.rows.get("instance"))?.deletion], [1, ["instance"], undefined]);
+  const message = await platform("message-start-event");
+  await message.publish("anna", "4711");
+  message.note(true);
+  await message.forget();
+  message.losePublications();
+  assertGone(await message.look());
+  message.removeNote();
+  assert.equal((await message.look()).status, 404);
+  assert.equal((await message.publish("anna", "4711")).status, 201);
+  assert.deepEqual([await message.instances(), message.delivered.length], [1, 1]);
+});
 
 test("a planned start whose instance was deleted is confirmed again without an error and delivered to no list", async () => {
   const { confirmed, rows, note, delivered, definition } = await platform("user-task-preserved-notation");

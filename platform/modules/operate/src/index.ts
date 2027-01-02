@@ -216,8 +216,8 @@ export {
 } from "./postgresql-deletion-decision.js";
 export type { DueInstance } from "./postgresql-deletion-decision.js";
 export {
-  bringOperateBack, instancesWithMessages, isDeletionResting, longestDeletionRestMs, noteClearingBegan, operateRegistrationTables, operateRows, pickInstancesToClear, removeOperateRegistrations,
-  restFromDeletion, sentMessageRows,
+  bringOperateBack, inOrderOfIndex, instancesWithMessages, isDeletionResting, isRegisteredSql, longestDeletionRestMs, noteClearingBegan, operateRegistrationTables, operateRows, pickInstancesToClear,
+  pickOldMessages, removeMessages, removeOperateRegistrations, restFromDeletion, sentMessageRows,
 } from "./postgresql-deletion-clearing.js";
 export type { InstanceToClear, PickedToClear } from "./postgresql-deletion-clearing.js";
 export { InstanceWaitingStepsHttpRoutes } from "./instance-waiting-steps-http-routes.js";

@@ -8,7 +8,7 @@ import { decodeOperateRecoveryCandidateKey, PostgresqlOperateRecoveryFailureCode
 import { isUnrecoverableKey, RecoveryItemGivenUpError, RecoveryItemLeftBehindError, unrecoverableKeyReason } from "@bpmn-lean/platform-recovery-runtime";
 import { workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
 
-import { InstanceDeletionFailedError, InstanceEntriesDisagreeError } from "./deletion-turn.js";
+import { InstanceDeletionFailedError, InstanceEntriesDisagreeError, LeftoverStep } from "./deletion-turn.js";
 import { RecoveryWorkerFamily } from "./family-loops.js";
 
 /** What the worker's log tells failures of: each recovery family, and the engine's reads, which serve every family. */
@@ -39,7 +39,7 @@ export function createRecoveryFailureReporter(options: FailureReporterOptions = 
       return;
     }
     if (family !== "engine" && error instanceof InstanceDeletionFailedError) {
-      writeFailureLine({ event, family, step: error.step, ...error.tries === null ? {} : { tries: error.tries }, ...instanceOf(error.key) }, new DiagnosedFailure(FailureDiagnosis.InstanceDeletionFails, { cause: error.cause }), writeLine);
+      writeFailureLine({ event, family, step: error.step, ...error.tries === null ? {} : { tries: error.tries }, ...error.step === LeftoverStep.Message ? digestOf(Buffer.from(error.key, "hex")) : instanceOf(error.key) }, new DiagnosedFailure(FailureDiagnosis.InstanceDeletionFails, { cause: error.cause }), writeLine);
       return;
     }
     if (family === "engine" || !(error instanceof RecoveryItemGivenUpError)) {
@@ -70,8 +70,10 @@ function identityOf(family: RecoveryWorkerFamily, itemKey: Uint8Array): Readonly
   } catch {
     // The digest finds the item's row all the same.
   }
-  return { itemKeySha256: createHash("sha256").update(itemKey).digest("hex") };
+  return digestOf(itemKey);
 }
+
+const digestOf = (itemKey: Uint8Array) => ({ itemKeySha256: createHash("sha256").update(itemKey).digest("hex") });
 
 function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array): string | null {
   switch (family) {

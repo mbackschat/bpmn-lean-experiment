@@ -31,6 +31,11 @@ export class ByteKeyedPostgresql {
     return [...this.#table(table).values()];
   }
 
+  /** Takes all rows out of a table, as a module does whose statements are not asked here. */
+  empty(table: string): void {
+    this.#table(table).clear();
+  }
+
   #table(name: string): Map<string, Record<string, unknown>> {
     if (primaryKeys[name] === undefined) throw new Error(`unexpected table ${name}`);
     const table = this.#tables.get(name) ?? new Map<string, Record<string, unknown>>();

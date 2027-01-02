@@ -11,6 +11,8 @@ import type { RecoveryHandlerContext, RecoveryHandlerOutcome } from "@bpmn-lean/
 
 import { clearDeletions } from "./deletion-clearing.js";
 import { decidedAtOnce, decideDeletions } from "./deletion-decision.js";
+import { removeMessagesToNobody, removeOldNotes } from "./deletion-leftovers.js";
+import type { PickOfLeftovers } from "./deletion-leftovers.js";
 
 type Session = Pick<PostgresqlSession, "query">;
 type Context = Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs" | "signal">;
@@ -18,6 +20,10 @@ type Context = Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs
 /** What a transaction does of an instance. */
 export const DeletionStep = Object.freeze({ Clearing: "clearing", Deciding: "deciding" } as const);
 export type DeletionStep = typeof DeletionStep[keyof typeof DeletionStep];
+
+/** What a transaction removes by its own age: the note of an instance that was deleted long ago, or a Message that reached nobody. */
+export const LeftoverStep = Object.freeze({ Note: "note", Message: "message" } as const);
+export type LeftoverStep = typeof LeftoverStep[keyof typeof LeftoverStep];
 
 /** One after the other at most, and after each a pause at least as long as it took, so that this never takes more than half of the time. */
 const everyMs = 1_000;
@@ -31,15 +37,18 @@ const [leastLeftMs, mostLeftMs] = [1_000, 5_000] as const;
 const askedAgainAtOnce = 500;
 /** How long one that could not even be set aside is left out, as long as one that could waits at first, and how many of them at most. */
 const [leftOutForMs, leftOutAtMost] = [600_000, 10] as const;
+/** How many of a part that failed are tried together next. One that fails alone is left out. */
+const smallerPart = 10;
 /** How long the time is kept for which Temporal keeps an ended Run. */
 const retentionKnownForMs = 600_000;
 
 /**
  * An ended instance that could not be decided on or cleared. It is held back, so that it holds up no other, and tried again later. Without `tries` the database
- * refused that as well, `cause` is why, and only this Worker leaves the instance out for a while.
+ * refused that as well, `cause` is why, and only this Worker leaves the instance out for a while. So it is with what is left of older ones: of a Message `key` has the
+ * bytes of its identifier.
  */
 export class InstanceDeletionFailedError extends Error {
-  constructor(readonly key: string, readonly step: DeletionStep, readonly tries: number | null, cause: unknown) {
+  constructor(readonly key: string, readonly step: DeletionStep | LeftoverStep, readonly tries: number | null, cause: unknown) {
     super("an ended instance could not be deleted", { cause });
     this.name = "InstanceDeletionFailedError";
   }
@@ -59,7 +68,7 @@ class DeletionTurnOverError extends Error {}
 export type InstanceDeletionOptions = Readonly<{
   retention: Pick<EngineRetention, "read">;
   reportFailure: (error: unknown) => void;
-  steps?: Readonly<{ decide: typeof decideDeletions; clear: typeof clearDeletions }>;
+  steps?: Readonly<{ decide: typeof decideDeletions; clear: typeof clearDeletions; removeNotes: typeof removeOldNotes; removeMessages: typeof removeMessagesToNobody }>;
   now?: () => number;
   pause?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 }>;
@@ -71,6 +80,8 @@ type Beat = Readonly<{ hasMore: boolean; everyMs: number }>;
  * Takes one turn after the other: decides on instances whose days are over and clears those that were decided on an hour before, at most 50 of each
  * in a second. A transaction that fails is taken back for all its instances, so they are then tried one by one, and one that fails alone is held
  * back. Which are still to be tried alone is kept from one turn to the next, so a turn that is over after the first failure loses nothing.
+ *
+ * Once nothing is left to clear or decide on, old notes and Messages that reached nobody go. They never make a turn fail, or they would hold up the instances.
  */
 export class InstanceDeletion {
   readonly #suspects: Record<DeletionStep, string[]> = { clearing: [], deciding: [] };
@@ -78,12 +89,15 @@ export class InstanceDeletion {
   #failed: Readonly<{ key: string; error: unknown }> | null = null;
   /** Those that could not be set aside either, with the time until which they are left out. */
   readonly #leftOut = new Map<string, number>();
+  readonly #leftoversLeftOut: Readonly<Record<LeftoverStep, Map<string, number>>> = { note: new Map(), message: new Map() };
+  /** The parts of what failed together that are still to be tried. */
+  readonly #parts: Record<LeftoverStep, (readonly string[])[]> = { note: [], message: [] };
   readonly #options: Required<InstanceDeletionOptions>;
   #retention: Readonly<{ ms: number | null; askedAtMs: number }> | null = null;
 
   constructor(options: InstanceDeletionOptions) {
     this.#options = {
-      steps: { decide: decideDeletions, clear: clearDeletions }, now: Date.now, pause: async (ms, signal) => await pauseFor(ms, undefined, { signal }), ...options,
+      steps: { decide: decideDeletions, clear: clearDeletions, removeNotes: removeOldNotes, removeMessages: removeMessagesToNobody }, now: Date.now, pause: async (ms, signal) => await pauseFor(ms, undefined, { signal }), ...options,
     };
   }
 
@@ -109,7 +123,7 @@ export class InstanceDeletion {
         beganAtMs = now();
         const { hasMore, everyMs: least } = await this.#beat(context, endsAtMs, retentionMs, isFirst);
         const tookMs = now() - beganAtMs;
-        if (!hasMore) return resting(longestDeletionRestMs);
+        if (!hasMore) return resting(await this.#leftovers(context, endsAtMs, retentionMs, tookMs));
         longestMs = Math.max(longestMs, tookMs);
         const restMs = Math.max(least - tookMs, tookMs);
         if (now() + restMs + Math.min(mostLeftMs, Math.max(leastLeftMs, 4 * longestMs)) > endsAtMs) return resting(Math.min(restMs, longestDeletionRestMs));
@@ -137,6 +151,44 @@ export class InstanceDeletion {
     if (!cleared.keepsUp) return { hasMore: true, everyMs };
     const decided = await this.#together(context, endsAtMs, DeletionStep.Deciding, async (session, onPicked) => await decide(session, { only: null, except: this.#except(), onPicked }));
     return { hasMore: cleared.hasMore || decided === null || decided.deleted + decided.heldBack >= decidedAtOnce, everyMs };
+  }
+
+  /** Removes old notes and Messages that reached nobody, and answers how long to rest. `restMs` is the pause that the last transaction still has to have. */
+  async #leftovers(context: Context, endsAtMs: number, retentionMs: number | null, restMs: number): Promise<number> {
+    const { now, pause, steps: { removeNotes, removeMessages } } = this.#options;
+    let hasMore = false;
+    for (const [step, remove] of [[LeftoverStep.Note, removeNotes], [LeftoverStep.Message, removeMessages]] as const) {
+      const parts = this.#parts[step];
+      const leftOut = this.#leftoversLeftOut[step];
+      do {
+        if (now() + restMs + leastLeftMs > endsAtMs) return Math.min(Math.max(everyMs, restMs), longestDeletionRestMs);
+        await pause(restMs, context.signal);
+        const beganAtMs = now();
+        const only = parts.shift() ?? null;
+        let picked: readonly string[] = [];
+        const pick: PickOfLeftovers = { only, except: this.#except(leftOut), onPicked: (keys) => { picked = keys; }, retentionMs };
+        try {
+          const { isFull } = await this.#owned(context, endsAtMs, async (session) => await remove(session, pick));
+          hasMore ||= isFull;
+        } catch (error: unknown) {
+          if (endsTheTurn(error) || context.signal.aborted) throw error;
+          const isOver = error instanceof DeletionTurnOverError;
+          const [key] = picked;
+          if (picked.length > 1) parts.unshift(...partsOf(picked, picked.length > smallerPart ? smallerPart : 1));
+          else if (isOver) parts.unshift(...picked.length === 0 ? [] : [picked]);
+          else if (key !== undefined && this.#except(leftOut).length < leftOutAtMost) {
+            leftOut.set(key, now() + leftOutForMs);
+            this.#options.reportFailure(new InstanceDeletionFailedError(key, step, null, error));
+          } else {
+            // It is about none of them.
+            parts.length = 0;
+            this.#options.reportFailure(error);
+          }
+        }
+        restMs = Math.max(aloneEveryMs, now() - beganAtMs);
+      } while (parts.length > 0);
+    }
+    return hasMore ? Math.min(Math.max(everyMs, restMs), longestDeletionRestMs) : longestDeletionRestMs;
   }
 
   /** `null` where the transaction failed and its instances are to be tried one by one. */
@@ -197,10 +249,10 @@ export class InstanceDeletion {
   }
 
   /** Those that are left out now. A time further ahead is from before the clock was put back. */
-  #except(): readonly string[] {
+  #except(leftOut = this.#leftOut): readonly string[] {
     const nowMs = this.#options.now();
-    for (const [key, untilMs] of this.#leftOut) if (untilMs <= nowMs || untilMs > nowMs + leftOutForMs) this.#leftOut.delete(key);
-    return [...this.#leftOut.keys()];
+    for (const [key, untilMs] of leftOut) if (untilMs <= nowMs || untilMs > nowMs + leftOutForMs) leftOut.delete(key);
+    return [...leftOut.keys()];
   }
 
   /** Runs a transaction that proves the lease first. No statement of it begins after `endsAtMs`, or one on a slow database could go on long after its attempt. */
@@ -227,6 +279,9 @@ export class InstanceDeletion {
     return this.#retention.ms;
   }
 }
+
+const partsOf = (keys: readonly string[], length: number): readonly (readonly string[])[] =>
+  Array.from({ length: Math.ceil(keys.length / length) }, (_, index) => keys.slice(index * length, (index + 1) * length));
 
 /** Whether a failure says nothing of the instances, and the next transaction would fail as well. */
 function endsTheTurn(error: unknown): boolean {

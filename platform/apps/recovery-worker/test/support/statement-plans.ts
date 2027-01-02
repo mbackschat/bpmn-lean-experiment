@@ -28,12 +28,12 @@ export const planSettings = (histories: readonly string[]): Readonly<Record<stri
   "the size of tables with one row": statistics(1, 1),
 });
 
-/** `query` explained after `setting`, which is undone. */
-export async function explain(runtime: PostgresqlRuntime, options: string, { text, values = [] }: PostgresqlQuery, setting: string): Promise<Explained> {
+/** `query` explained after `settings`, which are undone. */
+export async function explain(runtime: PostgresqlRuntime, options: string, { text, values = [] }: PostgresqlQuery, settings: string | readonly string[]): Promise<Explained> {
   return await runtime.withDedicatedSession(async (session) => {
     await session.query({ text: "BEGIN" });
     try {
-      await session.query({ text: setting });
+      for (const setting of [settings].flat()) await session.query({ text: setting });
       const { rows: [row] } = await session.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${text}`, values });
       return (row as { "QUERY PLAN": [Explained] })["QUERY PLAN"][0];
     } finally {

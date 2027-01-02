@@ -36,6 +36,38 @@ export async function noteDeletions(session: Session, instances: readonly Readon
   return new Set(rows.map(({ key }) => key as string));
 }
 
+/** For how long the note of a deleted instance stays at least. Until then a start that is repeated under its identity is refused. */
+const noteKeptForMs = 400 * 86_400_000;
+/** How much longer than Temporal keeps an ended Run, or the search for instances without a record would find it and take it up again. */
+const notedBeyondRetentionMs = 30 * 86_400_000;
+
+/**
+ * Picks and locks the notes that are old enough to go, the oldest first. One that a planned start names stays with that for good: the recovery takes a planned start
+ * whose instance has no row here for one that is still to be confirmed. `isKeptSql` answers what else keeps the note of an instance, which its expression names. `only`
+ * are those to look at, where there are any, and `except` those to pass over.
+ */
+export async function pickOldNotes(
+  session: Session, { retentionMs, isKeptSql, limit, only, except }: Readonly<{ retentionMs: number; isKeptSql: (instance: string) => string; limit: number; only: readonly string[] | null; except: readonly string[] }>,
+): Promise<readonly string[]> {
+  const { rows } = await session.query({
+    text: `
+      SELECT encode(start.process_instance_id, 'hex') AS key FROM ${starts} AS start
+      WHERE start.state = 'deleted' AND start.deleted_at_epoch_ms <= floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint - $1::bigint
+        AND start.process_instance_id <> ALL($3::bytea[]) ${only === null ? "" : "AND start.process_instance_id = ANY($4::bytea[])"}
+        AND (SELECT true FROM bpmn_platform.definition_schedules AS planned WHERE planned.process_instance_id = start.process_instance_id AND planned.state <> 'cancelled' LIMIT 1) IS NULL
+        AND NOT ${isKeptSql("start.process_instance_id")}
+      ORDER BY start.deleted_at_epoch_ms LIMIT $2 FOR UPDATE OF start SKIP LOCKED
+    `,
+    values: [Math.max(noteKeptForMs, retentionMs + notedBeyondRetentionMs), limit, bytes(except), ...only === null ? [] : [bytes(only)]],
+  });
+  return rows.map(({ key }) => key as string);
+}
+
+/** Removes the notes. From then on nobody knows that the instances were there, and a start under the identity of one begins a new instance. */
+export async function removeNotes(session: Session, keys: readonly string[]): Promise<void> {
+  if (keys.length > 0) await session.query({ text: `DELETE FROM ${starts} WHERE ctid = ANY(${placesOfNotes})`, values: [bytes(keys)] });
+}
+
 const bytes = (keys: readonly string[]): readonly Buffer[] => keys.map((key) => Buffer.from(key, "hex"));
 
 /**

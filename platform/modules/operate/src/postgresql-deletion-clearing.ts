@@ -1,4 +1,4 @@
-import type { PostgresqlQuery, PostgresqlQueryResult, PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { rowsOfInstances } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceRows } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -51,6 +51,46 @@ export function sentMessageRows(retentionMs: number | null): InstanceRows {
   });
 }
 
+/**
+ * Whether the instance that the expression names is registered here, also as a deleted one whose data is not cleared yet. Written so that it is looked up by its key:
+ * for an `EXISTS` PostgreSQL may read all registrations once.
+ */
+export const isRegisteredSql = (named: string): string => `COALESCE((SELECT true FROM ${processes} AS registered WHERE registered.process_instance_id = ${named} LIMIT 1), false)`;
+
+/**
+ * Picks and locks Messages whose answers name no instance and are older than `days`, those answered first at the front. None goes before Temporal has forgotten its answer, or
+ * the same Message could be sent once more. Most of them reached nobody. Of a few the engine did not tell in time which instance hosts the one that it reached. The keys
+ * are their identifiers.
+ */
+export async function pickOldMessages(
+  session: Session, { days, retentionMs, limit, only, except }: Readonly<{ days: number; retentionMs: number; limit: number; only: readonly string[] | null; except: readonly string[] }>,
+): Promise<readonly string[]> {
+  const { rows } = await session.query({
+    text: `
+      SELECT encode(sent.command_id, 'hex') AS key FROM ${sentCommands} AS sent
+      WHERE sent.kind = 'message' AND sent.named_process_instance_id IS NULL AND sent.answered_at_epoch_ms <= ${nowSql} - $1::bigint
+        AND sent.command_id <> ALL($3::bytea[]) ${only === null ? "" : "AND sent.command_id = ANY($4::bytea[])"}
+      ORDER BY sent.answered_at_epoch_ms LIMIT $2 FOR UPDATE SKIP LOCKED
+    `,
+    values: [Math.max(days * dayMs, retentionMs + forgottenAnswerLaterMs), limit, keyBytes(except), ...only === null ? [] : [keyBytes(only)]],
+  });
+  return rows.map(({ key }) => key as string);
+}
+
+/** Removes Messages by their identifiers. With the limit each is looked up by its key also where PostgreSQL takes the table for small. */
+export async function removeMessages(session: Session, keys: readonly string[]): Promise<void> {
+  await session.query({
+    text: `
+      DELETE FROM ${sentCommands} WHERE ctid = ANY(ARRAY(
+        SELECT message.place FROM unnest($1::bytea[]) AS given (command_id) CROSS JOIN LATERAL (
+          SELECT sent.ctid AS place FROM ${sentCommands} AS sent WHERE sent.kind = 'message' AND sent.command_id = given.command_id LIMIT 1
+        ) AS message
+      ))
+    `,
+    values: [keyBytes(keys)],
+  });
+}
+
 /** Those of the instances that the answer to a Message names which still stays, each with the time from which the last one may go, `null` where nobody knows it. */
 export async function instancesWithMessages(session: Session, keys: readonly string[], retentionMs: number | null): Promise<ReadonlyMap<string, number | null>> {
   const { rows } = await session.query({
@@ -100,7 +140,7 @@ export async function pickInstancesToClear(
     values: [inForce?.defaultDays ?? null, limit, ...only !== null ? [Buffer.from(only, "hex")] : except.length === 0 ? [] : [keyBytes(except)]],
   };
   // The one instance is found by its key, and nothing but all the others would come in order.
-  const { rows } = only === null ? await inOrderOfIndex(session, query) : await session.query(query);
+  const { rows } = only === null ? await inOrderOfIndex(session, async () => await session.query(query)) : await session.query(query);
   const found = rows.map(({ key, is_begun: isBegun, is_due: isDue, behind_ms: behindMs }) => ({ key: key as string, isBegun: isBegun === true, isDue: isDue === true, behindMs: Number(behindMs) }));
   // Each part came from the index in order, and PostgreSQL may have mixed them when it joined the days. Those of one decision have the same time.
   found.sort((one, other) => other.behindMs - one.behindMs || (one.key < other.key ? -1 : 1));
@@ -110,11 +150,11 @@ export async function pickInstancesToClear(
 
 /**
  * Runs `query` while PostgreSQL may not sort, so that it takes the rows from an index in their order and ends at the limit. Left to choose, it reads and sorts all
- * deleted instances where it takes them for few, as after a restore, and would do so again for each fifty of them.
+ * rows where it takes them for few, as after a restore, and would do so again for each part of them.
  */
-async function inOrderOfIndex(session: Session, query: PostgresqlQuery): Promise<PostgresqlQueryResult<PostgresqlRow>> {
+export async function inOrderOfIndex<Found>(session: Session, query: () => Promise<Found>): Promise<Found> {
   const { rows: [before] } = await session.query({ text: "WITH before AS MATERIALIZED (SELECT current_setting('enable_sort') AS sorts) SELECT sorts, set_config('enable_sort', 'off', true) FROM before" });
-  const found = await session.query(query);
+  const found = await query();
   await session.query({ text: "SELECT set_config('enable_sort', $1, true)", values: [before?.sorts ?? "on"] });
   return found;
 }

@@ -18,6 +18,14 @@ WHERE answer.hosting IS NOT NULL AND sent.kind = answer.kind AND sent.command_id
 CREATE INDEX operate_sent_commands_named_idx
   ON bpmn_platform.operate_sent_commands (named_process_instance_id) WHERE named_process_instance_id IS NOT NULL;
 
+-- The others go by the time of their answer.
+CREATE INDEX operate_sent_commands_to_nobody_idx
+  ON bpmn_platform.operate_sent_commands (answered_at_epoch_ms) WHERE kind = 'message' AND named_process_instance_id IS NULL AND answered_at_epoch_ms IS NOT NULL;
+
+-- The notes of deleted instances go by the time of the decision, long after it.
+CREATE INDEX confirmed_process_instances_notes_idx
+  ON bpmn_platform.confirmed_process_instances (deleted_at_epoch_ms) WHERE state = 'deleted';
+
 -- The actions of one instance are looked up when it is deleted.
 CREATE INDEX work_actions_host_idx ON bpmn_platform.work_actions (hosting_process_instance_id);
 CREATE INDEX work_completions_host_idx ON bpmn_platform.work_completions (hosting_process_instance_id);

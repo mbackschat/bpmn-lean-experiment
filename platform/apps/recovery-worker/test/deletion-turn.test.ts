@@ -15,12 +15,12 @@ const keyOf = (name: string): string => Buffer.from(name).toString("hex");
 const keys = (count: number, prefix = "i"): string[] => Array.from({ length: count }, (_, index) => keyOf(`${prefix}-${String(index)}`));
 
 /**
- * Two stores of instances, those to clear and those to decide on, over a clock that only the statements and the pauses move. A transaction that
+ * Two stores of instances, those to clear and those to decide on, and two of what is left of older ones, their notes and the Messages that reached nobody, over a clock that only the statements and the pauses move. A transaction that
  * has an instance of `failing` fails, as `tookMs` says how long each takes, and one that sets an instance of `stuck` aside does too. The entries of those
  * of `disagreeing` are told with each decision. Nothing more is written once the attempt is over.
  */
-function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = new Set(), stuck = new Set(), disagreeing = [] }: Readonly<{
-  toClear?: string[]; toDecide?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>; stuck?: Set<string>; disagreeing?: readonly string[];
+function platform({ toClear = [], toDecide = [], notes = [], messages = [], tookMs = () => 10, failing = new Set(), stuck = new Set(), disagreeing = [] }: Readonly<{
+  toClear?: string[]; toDecide?: string[]; notes?: string[]; messages?: string[]; tookMs?: (at: number, picked: readonly string[]) => number; failing?: Set<string>; stuck?: Set<string>; disagreeing?: readonly string[];
 }> = {}) {
   const began = 1_000_000;
   let nowMs = began;
@@ -69,6 +69,18 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
       return { deleted: picked.length, heldBack: 0, disagreeing: picked.filter((key) => disagreeing.includes(key)) };
     },
   } as Steps;
+  const removed: [what: string, count: number, atMs: number][] = [];
+  const removes = (what: string, list: string[]): Steps["removeNotes"] => async (session, { only, except, onPicked }) => {
+    const picked = (only ?? list).filter((key) => list.includes(key) && !except.includes(key)).slice(0, 1_000);
+    onPicked(picked);
+    const at = nowMs - began;
+    nowMs += picked.length === 0 ? 0 : tookMs(at, picked);
+    await session.query({ text: "SELECT" });
+    if (picked.some((key) => failing.has(key))) throw new Error("the row cannot be deleted");
+    if (picked.length > 0) pending.push(() => { removed.push([what, picked.length, at]); const gone = new Set(picked); list.splice(0, list.length, ...list.filter((key) => !gone.has(key))); });
+    return { isFull: picked.length === 1_000 };
+  };
+  Object.assign(steps, { removeNotes: removes("notes", notes), removeMessages: removes("messages", messages) });
   const engine = { asked: 0 };
   const deletion = new InstanceDeletion({
     steps, now: () => nowMs, pause: async (ms) => { nowMs += ms; }, reportFailure: (error) => { reported.push(error as InstanceDeletionFailedError); },
@@ -83,7 +95,7 @@ function platform({ toClear = [], toDecide = [], tookMs = () => 10, failing = ne
     return LeaseMutationResult.Applied;
   };
   return {
-    log, reported, rests, engine, toClear, toDecide, failing, controller,
+    log, removed, reported, rests, engine, toClear, toDecide, notes, messages, failing, controller,
     loseLease: () => { isOwned = false; },
     /** One turn of ten seconds, which begins `laterMs` after the one before, and not before the rest that it left is over, unless it `isEarly`. */
     turn: async (laterMs = 0, isEarly = false) => {
@@ -127,7 +139,7 @@ test("a Worker that gets the turn while the pause of the one before lasts does n
 
 test("nothing found is not looked for again for a minute, and nothing is decided while the clearing is behind", async () => {
   const idle = platform();
-  assert.equal((await idle.turn()).tookMs, 20);
+  assert.equal((await idle.turn()).tookMs, 60, "both questions, as long a pause, and a short one before the Messages");
   assert.deepEqual([idle.rests, idle.log.map(([what]) => what)], [[60_000], ["clears", "decides"]]);
   const behind = platform({ toClear: keys(1_100), toDecide: keys(10, "d") });
   await behind.turn();
@@ -209,6 +221,59 @@ for (const [step, list] of [["clears", "toClear"], ["decides", "toDecide"]] as c
   });
 }
 
+test("old notes and Messages that reached nobody go once nothing is left to clear or decide on, a thousand in a transaction, and each has its pause", async () => {
+  const p = platform({ toClear: keys(60), notes: keys(2_500, "n"), messages: keys(300, "m"), tookMs: () => 200 });
+  await p.turn();
+  assert.deepEqual(p.removed.map(([what, count]) => [what, count]), [["notes", 1_000], ["messages", 300]]);
+  const [[, , notesAt], [, , messagesAt]] = p.removed as [[string, number, number], [string, number, number]];
+  const last = p.log.at(-1)![1];
+  assert.ok(notesAt >= last + 2 * 200 && messagesAt >= notesAt + 2 * 200, JSON.stringify([last, p.removed]));
+  assert.ok(p.rests.at(-1)! <= 1_000, "more notes may be there at once");
+  await p.turn();
+  await p.turn();
+  assert.deepEqual([p.notes, p.rests.at(-1), p.reported], [[], 60_000, []]);
+});
+
+test("while there is more to clear than fits into a turn no note goes, and one turn without the end of its work leaves them for the next", async () => {
+  const p = platform({ toClear: keys(900), notes: keys(10, "n") });
+  await p.turn();
+  assert.deepEqual([p.removed, p.notes.length], [[], 10]);
+  await p.turn();
+  await p.turn();
+  assert.deepEqual([p.toClear, p.notes], [[], []]);
+});
+
+for (const [list, step] of [["notes", "note"], ["messages", "message"]] as const) {
+  test(`one of a thousand ${list} that cannot be removed is left out for ten minutes and named, and the other 999 go in the same turn`, async () => {
+    const all = keys(1_000, "n");
+    const stuck = all[437]!;
+    const p = platform({ [list]: [...all], failing: new Set([stuck]) });
+    const { tookMs } = await p.turn();
+    assert.deepEqual([p[list], p.reported.map(({ key, step: at, tries, cause }) => [key, at, tries, (cause as Error).message])], [[stuck], [[stuck, step, null, "the row cannot be deleted"]]]);
+    assert.ok(tookMs < 9_000, String(tookMs));
+    p[list].push(keyOf("later"));
+    await p.turn(60_000);
+    assert.deepEqual([p[list], p.reported.length], [[stuck], 1]);
+    p.failing.clear();
+    await p.turn(600_000);
+    assert.deepEqual([p[list], p.reported.length], [[], 1]);
+  });
+}
+
+test("notes that take longer than a turn has are tried in smaller parts in the next ones", async () => {
+  const p = platform({ notes: keys(1_000, "n"), tookMs: (_, picked) => picked.length === 1_000 ? 9_100 : picked.length * 5 });
+  for (let turn = 0; turn < 4; turn += 1) await p.turn();
+  assert.deepEqual([p.notes, p.reported], [[], []]);
+});
+
+test("where none of the notes can be removed that is told, and it holds up no instance", async () => {
+  const all = keys(1_000, "n");
+  const p = platform({ toClear: keys(20), notes: [...all], failing: new Set(all) });
+  await p.turn();
+  assert.deepEqual([p.toClear, p.reported.length, p.rests], [[], 11, [60_000]]);
+  assert.equal((p.reported.at(-1) as Error).message, "the row cannot be deleted");
+});
+
 test("where no instance can be set aside the turn itself fails, as that is about none of them", async () => {
   const all = keys(50);
   const p = platform({ toClear: [...all], failing: new Set(all), stuck: new Set(all) });
@@ -255,6 +320,9 @@ test("the log names the instance, the step and how often it failed, and quotes n
   assert.match(JSON.stringify(disagrees.error), /action history/u);
   report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf("order-4"), "deciding", null, new Error("refused")));
   const leftOut = JSON.parse(lines.pop()!);
+  report(RecoveryWorkerFamily.OperateInstanceDeletion, new InstanceDeletionFailedError(keyOf("payment-4711"), "message", null, new Error("refused")));
+  const message = JSON.parse(lines.pop()!);
+  assert.deepEqual([message.step, message.processInstanceId, /^[0-9a-f]{64}$/u.test(message.itemKeySha256)], ["message", undefined, true], "its identifier is what a sender chose");
   assert.deepEqual([leftOut.processInstanceId, "tries" in leftOut], ["order-4", false]);
   const told = lines.map((line) => JSON.parse(line));
   assert.deepEqual(told.map(({ family, step, tries, processInstanceId, error }) => [family, step, tries, processInstanceId, error.cause.code]), [
