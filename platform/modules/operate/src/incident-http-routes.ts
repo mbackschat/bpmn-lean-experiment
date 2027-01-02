@@ -1,5 +1,4 @@
 import {
-  ActionHistoryUnusableMessage,
   AuditDeliveryStandsStillMessage,
   CallerIdentifierTooLongError,
   FindTextError,
@@ -12,7 +11,7 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
-  isHistoryUnusable,
+  historyRefusalMessage,
   isUnreadableAuditEvent,
   matchIncidentActionPath,
   matchIncidentAuditPath,
@@ -155,9 +154,10 @@ export class IncidentHttpRoutes {
             : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
           : IncidentSnapshotUnavailableMessage);
       }
-      if (isHistoryUnusable(error)) {
+      const historyRefusal = historyRefusalMessage(error);
+      if (historyRefusal !== null) {
         this.#report(request, error);
-        return errorResponse(503, PublicApiErrorCode.OperatorNeeded, ActionHistoryUnusableMessage);
+        return errorResponse(503, PublicApiErrorCode.OperatorNeeded, historyRefusal);
       }
       return isUnreadableAuditEvent(error)
         ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, AuditDeliveryStandsStillMessage)

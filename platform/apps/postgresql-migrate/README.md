@@ -404,7 +404,7 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 ### A look at the action history that cannot be answered
 
-`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history [cannot be shown](#damaged-entries-of-the-action-history-are-marked) because nobody can tell which of its records is right, and in local mode while an event that cannot be read waits for its delivery. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history [cannot be shown](#damaged-entries-of-the-action-history-are-marked) because nobody can tell which of its records is right or because the database took too long to read it, and in local mode while an event that cannot be read waits for its delivery. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
 
 ### Damaged entries of the action history are marked
 

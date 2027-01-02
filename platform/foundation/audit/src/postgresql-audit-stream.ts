@@ -2,6 +2,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 import { DiagnosedFailure, FailureDiagnosis, HistoryComparison, HistoryMarkKind } from "@bpmn-lean/platform-contracts";
 import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
+import { tookTooLong } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { historyDisagrees } from "./audit-contracts.js";
@@ -96,6 +97,14 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
 
   /** `signal` ends the wait for the delivery and the search, and no statement. */
   async read(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event>> {
+    try {
+      return await this.#comparedOrAlone(selection, signal);
+    } catch (error: unknown) {
+      throw tookTooLong(error) ? this.#stream.unavailable(new DiagnosedFailure(FailureDiagnosis.ActionHistoryTooLong, { cause: error })) : error;
+    }
+  }
+
+  async #comparedOrAlone(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event>> {
     try {
       return await this.#compared(selection, signal);
     } catch (error: unknown) {

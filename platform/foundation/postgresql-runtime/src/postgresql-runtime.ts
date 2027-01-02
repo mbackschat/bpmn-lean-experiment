@@ -201,6 +201,11 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
 }
 
 /** The code with which PostgreSQL answered, `null` for an error of the driver or the network. Each such code has a digit, which no name of a system error with five letters has. */
+/** Whether `error` tells that a statement took longer than its limit: PostgreSQL ended it, or the driver waited no longer, whichever came first. */
+export function tookTooLong(error: unknown): boolean {
+  return sqlStateOf(error) === "57014" || (error instanceof Error && error.message === "Query read timeout");
+}
+
 export function sqlStateOf(error: unknown): string | null {
   const code = error instanceof Error && "code" in error ? error.code : null;
   return typeof code === "string" && /^(?=.*[0-9])[0-9A-Z]{5}$/u.test(code) ? code : null;

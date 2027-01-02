@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
+  ActionHistoryTooLongMessage,
   ActionHistoryUnusableMessage,
   DiagnosedFailure,
   FailureDiagnosis,
@@ -543,12 +544,14 @@ test("a completion takes one full text however its JSON is escaped, and a struct
   assert.equal(structuredCalls, 2);
 });
 
-test("a look at a history whose records contradict each other tells what a person can do, and names its reason in the log", async () => {
-  const recorded = recordingInternalFailures();
-  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryDisagrees) });
-  const response = await createRoutes({}, async () => { throw failure; }, recorded.reporter).handle(new Request("http://platform.test/api/v1/work-audit"));
-  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message: ActionHistoryUnusableMessage } }]);
-  assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
+test("a look at a history whose records contradict each other, or that takes too long, tells what a person can do, and names its reason in the log", async () => {
+  for (const [diagnosis, message] of [[FailureDiagnosis.ActionHistoryDisagrees, ActionHistoryUnusableMessage], [FailureDiagnosis.ActionHistoryTooLong, ActionHistoryTooLongMessage]] as const) {
+    const recorded = recordingInternalFailures();
+    const failure = new Error("unavailable", { cause: new DiagnosedFailure(diagnosis) });
+    const response = await createRoutes({}, async () => { throw failure; }, recorded.reporter).handle(new Request("http://platform.test/api/v1/work-audit"));
+    assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message } }]);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
+  }
 });
 
 test("the page takes every code that the Work routes name", async () => {

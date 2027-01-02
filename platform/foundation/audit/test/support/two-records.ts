@@ -32,8 +32,9 @@ export function history(head: number) {
   const counts = { atMost: Number.POSITIVE_INFINITY };
   /** How many entries each statement that counts through an index asked for. */
   let parts: number[] = [];
-  /** The kinds of statement that take too long. */
+  /** The kinds of statement that take too long, and who ends them: the driver without an answer, or the database. */
   const late = new Set<string>();
+  const ends = { byDatabase: false };
   /** What happens once, right behind the first answer to a statement of this kind. */
   const following = new Map<string, () => void>();
   let statements: string[] = [];
@@ -49,7 +50,7 @@ export function history(head: number) {
   let asked: readonly number[] = [];
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
-    if (late.has(kind)) throw new Error("Query read timeout");
+    if (late.has(kind)) throw ends.byDatabase ? Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }) : new Error("Query read timeout");
     const follows = following.get(kind);
     following.delete(kind);
     follows?.();
@@ -186,7 +187,7 @@ export function history(head: number) {
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, following, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, ends, following, told,
     unusable, counts,
     /** The lengths of the parts since this was asked last. */
     parts: () => {

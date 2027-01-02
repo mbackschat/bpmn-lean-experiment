@@ -10,6 +10,8 @@ const compared = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 
 const alone = { ...compared, comparison: "oneRecordUsable" } as const;
 const standsAtOdds = (error: Error) => error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees;
 
+const tookTooLong = (error: Error) => error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryTooLong && error.cause.cause instanceof Error;
+
 /** A history of which the last `count` entries wait for their delivery. */
 function undelivered(head: number, count: number) {
   const made = history(head);
@@ -215,10 +217,13 @@ test("where the first record was put back alone from an old backup, the longer o
 });
 
 test("where the database takes too long for both records, the look fails and nothing else does", async () => {
-  const { heads, late, look } = history(3);
-  heads.first = heads.second = 1;
-  late.add("count");
-  await assert.rejects(look(), /Query read timeout/u);
+  for (const byDatabase of [false, true]) {
+    const { heads, late, ends, look } = history(3);
+    ends.byDatabase = byDatabase;
+    heads.first = heads.second = 1;
+    late.add("count");
+    await assert.rejects(look(), tookTooLong);
+  }
   // A rejection that nobody waits for ends the process, and the test runner reports it as a failure of this test.
   await new Promise((resolve) => { setImmediate(resolve); });
 });
@@ -270,4 +275,14 @@ test("where entries wait and the database cannot read the last page, those of th
   unreadableEntries.set(records.first, [2_999, 3_000]);
   const { completeness } = await look({ order: "newestFirst" });
   assert.deepEqual([completeness.comparison, completeness.damaged], ["compared", 2]);
+});
+
+test("a look at two sound records that takes too long is refused with the words for that, and another failure as it is", async () => {
+  const { late, look, unreadable, records } = history(3);
+  late.add("shown");
+  await assert.rejects(look(), tookTooLong);
+  late.clear();
+  assert.equal((await look()).events.length, 3);
+  unreadable.add(records.first).add(records.second);
+  await assert.rejects(look(), standsAtOdds);
 });
