@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { NotTakenError, PopulationStandsError } from "@bpmn-lean/engine-api";
+import { NotTakenError, PopulationStandsError, engineFanOutCutCodes } from "@bpmn-lean/engine-api";
+import { fanOutCutCodes } from "@bpmn-lean/platform-contracts";
 import type { SendSignalRequest, SignalResult } from "@bpmn-lean/platform-contracts";
 import { BpmnEngineGateway, BpmnSignalGateway, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 
@@ -102,7 +103,8 @@ test("an answer that settles nothing or reached nobody says what would help", as
   assert.deepEqual(await rejected("broadcast-variables-not-admitted"), { kind: "refused", refusal: { outcome: "rejected", code: "broadcast-variables-not-admitted" } });
 
   const start = (number: number, code: string) => ({ kind: "failed", target: { kind: "start", deploymentId: 1, startEvent: `Start_${String(number).padStart(4, "0")}` }, outcome: "unsupported", code });
-  for (const code of ["population-cascade-bound", "host.population.fanOutCapacity", "host.population.historyBudget"]) {
+  assert.deepEqual([...fanOutCutCodes].sort(), [...engineFanOutCutCodes].sort(), "the page knows each of the engine's");
+  for (const code of fanOutCutCodes) {
     const entries = [{ kind: "skipped", target: { processInstanceId: "gone", elementId: "Catch", activation: 1 } }, start(0, code)];
     const result = await resolved({ kind: "fanOut", entries }, { lostDeployments: { count: 2, first: 1 } });
     assert.deepEqual(result, broadcast({ noLongerWaiting: 1, failed: 1, cutShort: true, startsNotAsked: 2, firstFailed: [{ instance: null, startEventId: "Start_0000", refusal: { outcome: "unsupported", code } }] }));

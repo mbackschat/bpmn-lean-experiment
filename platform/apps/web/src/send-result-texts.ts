@@ -23,9 +23,14 @@ export function openResultText(noun: string, result: OpenSendResult): SendResult
   }
 }
 
+/** The engine's own word for a refusal, for whoever maintains the model; nothing where it gave none. */
+export function codeText({ code }: EngineRefusal): string {
+  return code === null ? "" : ` The engine's code is ${code}.`;
+}
+
 /** Why the engine refused what `noun` names with the values that were handed over, and what can help. */
 export function refusalText(noun: string, refused: EngineRefusal): string {
-  const code = refused.code === null ? "" : ` The engine's code is ${refused.code}.`;
+  const code = codeText(refused);
   switch (refused.reason) {
     case CompletionRefusalReason.ValueTooLarge: return `One of the values to hand over is longer than the engine stores. Enter a shorter one.${code}`;
     case CompletionRefusalReason.TooMuchData: return `With the values to hand over the instance would hold or pass on more data at once than the engine can take. Hand over less, and if that does not help, tell whoever maintains the process model.${code}`;

@@ -18,6 +18,9 @@ export type SendSignalRequest = Readonly<{ name: string; variables?: readonly Va
 /** How many of those that failed an answer names. */
 export const namedFailedReceivers = 20;
 
+/** The codes by which the engine ends a Signal because of its many receivers, whichever of its limits it met first. */
+export const fanOutCutCodes: readonly string[] = Object.freeze(["population-cascade-bound", "host.population.fanOutCapacity", "host.population.historyBudget"]);
+
 /** Somebody whom the Signal did not move on: the instance, which waits on, or the process that did not begin, by its start Event. */
 export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
   | Readonly<{ instance: MessageInstance; startEventId: null }>
@@ -29,8 +32,10 @@ export type FailedReceiver = Readonly<{ refusal: EngineRefusal }> & (
  *
  * `broadcast`: done and stored by the engine, which counts with its receivers those whom their own Signals reached. Nobody at all is such an
  * end too: a Signal is kept for nobody, and that none was there proves not that none waited. `noLongerWaiting` went on or ended before it came
- * to them, `failed` stayed as they were, and each of the others moved all the same. `cutShort`: a command reaches 1,000 at most, and these were
- * more with the Signals of its receivers, so others were left out, unnamed. `startsNotAsked` processes may begin with it and could not be asked.
+ * to them, `failed` stayed as they were, and each of the others moved all the same. `cutShort`: a command reaches 1,000 at most, and
+ * fewer where the identifiers are long, and these were more with the Signals of its receivers, so others were left out, unnamed. `startsNotAsked`
+ * processes may begin with a Signal that a receiver sent and could not be asked, since the engine has lost their versions; where it met such a one
+ * for this Signal itself, nobody was reached (`engineUnable`).
  * `tooManyReceivers`: more than that at the outset, so nobody was reached. The other kinds are those of a Message.
  */
 export type SignalResult =

@@ -1,6 +1,7 @@
+import { CompletionRefusalReason, fanOutCutCodes } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal, SignalResult } from "@bpmn-lean/platform-contracts";
 
-import { openResultText, refusalText } from "./send-result-texts.ts";
+import { codeText, openResultText, refusalText } from "./send-result-texts.ts";
 import type { SendResultText } from "./send-result-texts.ts";
 import { notByName } from "./signal-sending.ts";
 
@@ -70,27 +71,30 @@ function broadcastText(result: Broadcast): SendResultText {
   /** Those whom it did not reach although they were there. Where it was cut short, its one failure stands for all that were left out. */
   function leftOut({ failed, firstFailed }: Broadcast): readonly string[] {
     return [
-      ...cutShort ? ["One Signal reaches 1,000 at most, with those whom its receivers reach by Signals of their own, and there were more: others were left out, who wait on or did not begin. How many is not known.",
+      ...cutShort ? ["One Signal reaches at most 1,000 receivers, and fewer where the IDs are long. Those whom its receivers reach by Signals of their own count with them, and there were more: others were left out, who wait on or did not begin. How many is not known.",
         ...failed > 1 ? ["Some did not take it for a reason of their own, which stands below."] : []]
         : failed === 0 ? []
-        : [failed === 1 ? "1 did not take it and stays as it was. It stands below." : `${number(failed)} did not take it and stay as they were. ${failed === firstFailed.length ? "They" : `The first ${String(firstFailed.length)}`} stand below.`],
-      ...startsNotAsked === 0 ? [] : [`The engine has lost the deployed version of ${counted(startsNotAsked, "process", "processes")}, so nobody knows whether the Signal should have begun it. Tell whoever runs the platform to deploy what is lost again.`],
+        : [failed === 1 ? "1 did not take it and stays as it was. It stands below." : `${number(failed)} did not take it and stay as they were. ${failed === firstFailed.length ? "They stand below."
+          : `The first ${String(firstFailed.length)} stand below, and the platform names no others. Look for them among the running instances of the process, where they still wait at the same step. A process that did not begin has no instance.`}`],
+      ...startsNotAsked === 0 ? [] : [`The engine has lost the deployed version of ${counted(startsNotAsked, "process", "processes")}, so nobody knows whether a Signal that a receiver sent should have begun ${startsNotAsked === 1 ? "it" : "them"}. Tell whoever runs the platform to deploy what is lost again.`],
     ];
   }
 }
 
-/** Where the engine ended a Signal because of its many receivers, whichever of its limits it met first. */
-const pastTheLimit: readonly string[] = ["population-cascade-bound", "host.population.fanOutCapacity", "host.population.historyBudget"];
-
 function unable(code: string): string {
-  return pastTheLimit.includes(code)
+  return fanOutCutCodes.includes(code)
     ? `There are so many who wait for it that the engine cannot hold them at once. Tell whoever runs the platform the code ${code}.`
     : `Tell whoever runs the platform the code ${code}, and send the Signal again once they say that the cause is gone.`;
 }
 
-/** Why one receiver did not take the Signal. */
+/** Why one receiver did not take the Signal. None of it advises to send the Signal again, which helps a whole refused one and here would reach all the others once more. */
 export function failedReceiverText(refusal: EngineRefusal): string {
-  if (refusal.code !== null && pastTheLimit.includes(refusal.code)) return "From here on there were more than one Signal reaches.";
-  if (refusal.code === "host.population.receiverUnanswered") return "It did not answer the engine, so nobody knows whether it waited for the Signal. Open it to see whether it goes on.";
-  return refusalText("Signal", refusal);
+  if (refusal.code !== null && fanOutCutCodes.includes(refusal.code)) return "From here on there were more than one Signal reaches.";
+  const alone = (why: string): string => `${why} Nothing moves only this one on: a new Signal reaches everybody who waits by then. Tell whoever maintains the process model.${codeText(refusal)}`;
+  switch (refusal.reason) {
+    case CompletionRefusalReason.ValueTooLarge: return alone("One of the values that came with the Signal is longer than the engine stores.");
+    case CompletionRefusalReason.TooMuchData: return alone("With the values of the Signal it would hold or pass on more data at once than the engine can take.");
+    case CompletionRefusalReason.TooManyTimers: return alone("After this Signal it would wait for more Timers at once than the engine can keep.");
+    default: return refusalText("Signal", refusal);
+  }
 }

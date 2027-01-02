@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { isFinalSignalResult, sentSignalAnswer } from "@bpmn-lean/platform-contracts";
-import type { SignalResult } from "@bpmn-lean/platform-contracts";
+import { CompletionRefusalReason, fanOutCutCodes, isEngineRefusalReason, isFinalSignalResult, sentSignalAnswer } from "@bpmn-lean/platform-contracts";
+import type { EngineRefusal, SignalResult } from "@bpmn-lean/platform-contracts";
 
 import { failedReceiverText, signalResultText } from "../src/signal-result-texts.ts";
 
@@ -52,19 +52,20 @@ test("a Signal that somebody did not take is no plain success, and nobody is adv
     assert.deepEqual([title, tone], ["Sent, but not everybody took it", "open"]);
     assert.match(text, /reaches everybody who waits by then, and every process that begins with it begins once more\.$/u);
   }
-  assert.match(signalResultText(broadcast({ delivered: 3, ...failing(25) })).text, /25 did not take it and stay as they were\. The first 20 stand below\./u);
+  assert.match(signalResultText(broadcast({ delivered: 3, ...failing(25) })).text, /25 did not take it and stay as they were\. The first 20 stand below, and the platform names no others\. Look for them among the running instances/u);
+  assert.doesNotMatch(signalResultText(broadcast({ delivered: 3, ...failing(20) })).text, /names no others/u);
   assert.match(signalResultText(broadcast({ delivered: 3, ...failing(1) })).text, /1 did not take it and stays as it was\. It stands below\./u);
   const cut = signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(1) })).text;
-  assert.match(cut, /others were left out.*How many is not known/u);
+  assert.match(cut, /at most 1,000 receivers, and fewer where the IDs are long.*others were left out.*How many is not known/u);
   assert.doesNotMatch(cut, /1 did not take it/u, "the one that failed stands for all that were left out");
   assert.match(signalResultText(broadcast({ delivered: 1_000, cutShort: true, ...failing(2) })).text, /Some did not take it for a reason of their own/u);
-  assert.match(signalResultText(broadcast({ started: 1, startsNotAsked: 1 })).text, /lost the deployed version of 1 process/u);
+  assert.match(signalResultText(broadcast({ started: 1, startsNotAsked: 1 })).text, /lost the deployed version of 1 process, so nobody knows whether a Signal that a receiver sent should have begun it\./u);
 });
 
 test("whatever does not end by itself says what the person can do next", () => {
   for (const [result, next] of [
     [results.tooManyReceivers, /^Nobody received it and nothing changed\. More than 1,000.*names of their own/u], [results.instanceSilent, /^Nobody received it.*tab Incidents/u],
-    [results.engineUnable, /code some-code/u], [{ kind: "engineUnable", code: "host.population.historyBudget" }, /so many/u], [results.operatorNeeded, /code some-code.*send the same again/u],
+    [results.engineUnable, /code some-code/u], [{ kind: "engineUnable", code: fanOutCutCodes[2]! }, /so many/u], [results.operatorNeeded, /code some-code.*send the same again/u],
     [results.undecided, /whoever sent it has to send the same again/u], [results.refused, /some-code.*same answer/u],
     [results.mayHaveBeenDelivered, /Look at the instances.*every process that begins with it begins once more/u],
   ] as const) assert.match(signalResultText(result as SignalResult).text, next);
@@ -72,7 +73,20 @@ test("whatever does not end by itself says what the person can do next", () => {
 
 test("whoever failed is told with the reason, and those past the limit with the limit", () => {
   const told = (code: string) => failedReceiverText({ outcome: "rejected", code });
-  for (const code of ["population-cascade-bound", "host.population.fanOutCapacity", "host.population.historyBudget"]) assert.match(told(code), /more than one Signal reaches/u, code);
-  assert.match(told("host.population.receiverUnanswered"), /did not answer.*nobody knows whether it waited/u);
+  for (const code of fanOutCutCodes) assert.match(told(code), /more than one Signal reaches/u, code);
   assert.match(failedReceiverText({ outcome: "rolledBack", code: null }), /^After this Signal a later step fails\. Tell whoever maintains the process model\.$/u);
+});
+
+test("no reason of one receiver is answered by sending again, which would reach all the others once more", () => {
+  const refusals: readonly EngineRefusal[] = [
+    ...Object.values(CompletionRefusalReason).filter(isEngineRefusalReason).map((reason) => ({ outcome: "rejected", code: "some-code", reason }) as const),
+    ...(["rolledBack", "semanticFailure", "unsupported", "rejected"] as const).map((outcome) => ({ outcome, code: null })),
+  ];
+  for (const refusal of refusals) {
+    const text = failedReceiverText(refusal);
+    assert.doesNotMatch(text, /\b(?:Send|send|Enter|Hand) /u, `${refusal.reason ?? refusal.outcome}: ${text}`);
+    assert.match(text, /Tell who/u, `${refusal.reason ?? refusal.outcome}: ${text}`);
+  }
+  assert.match(failedReceiverText({ outcome: "rejected", code: "some-code", reason: CompletionRefusalReason.TooManyTimers }),
+    /^After this Signal it would wait for more Timers.*Nothing moves only this one on: a new Signal reaches everybody who waits by then\..*some-code\.$/u);
 });
