@@ -82,7 +82,7 @@ export function shortened(text: string, length = 80): string {
  * code is one of its own (`build.ts`), and another where the cycle counts for its own job but not for that work. For the Process
  * that the version is named after, if its days of history cannot be read (`history-time-to-live.ts`), `detail` is the value between quotation
  * marks, since it can be empty, and after its attribute's name where the profile does not read that name. A further notice has in
- * `detail` what other Processes of the file say of their days, which count nowhere.
+ * `detail` what other Processes of the file say of their days, which count nowhere, if it is not the same number.
  * A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{

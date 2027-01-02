@@ -244,7 +244,7 @@ test("a text in place of the days is told in at most 80 letters, and a line end 
   assert.deepEqual((await daysOf(withDays("5&#xD800;")) as [unknown])[0], { kind: "notUnderstood", text: "5\uFFFD" }, "half a letter, which no store can keep");
 });
 
-test("the days are those of the Process that the version stands for, and one notice for the file tells what the others say", async () => {
+test("the days are those of the Process that the version stands for, and one notice for the file tells what others say that is not the same", async () => {
   const beside = (xml: string, ...others: readonly (readonly [string, string])[]): string => xml.replace("</bpmn:definitions>", `${others.map(([id, attribute]) =>
     `<bpmn:process id="${id}" isExecutable="true"${attribute}><bpmn:startEvent id="${id}S"/><bpmn:endEvent id="${id}E"/>${flow(`${id}f`, `${id}S`, `${id}E`)}</bpmn:process>`).join("")}</bpmn:definitions>`);
   const ttl = (value: string): string => ` camunda:historyTimeToLive="${value}"`;
@@ -252,6 +252,10 @@ test("the days are those of the Process that the version stands for, and one not
   const five = { kind: "days", days: 5 };
   assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ""])), [five, []]);
   assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("P30D")])), [five, elsewhere(`Q "P30D"`)]);
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("P5D")], ["R", ttl("5")])), [five, []], "the same days, however they are written");
+  assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("5")], ["R", ttl("6")])), [five, elsewhere(`R "6"`)], "only the one that differs is named");
+  assert.deepEqual(await daysOf(beside(withDays("P5d"), ["Q", ttl("P5d")])),
+    [{ kind: "notUnderstood", text: "P5d" }, [["reader.historyDaysNotUnderstood", "P", `"P5d"`], ...elsewhere(`Q "P5d"`)]], "what was not understood is the same as nothing");
   assert.deepEqual(await daysOf(beside(withDays("P5D"), ["Q", ttl("P5d")])), [five, elsewhere(`Q "P5d"`)]);
   assert.deepEqual(await daysOf(beside(model(plain), ["Q", ttl("P3650D")])), [{ kind: "none" }, elsewhere(`Q "P3650D"`)], "the version names no days although its file does");
   assert.deepEqual(await daysOf(beside(model(plain), ["Q", ttl("1")], ["R", ttl("2")], ["X", ttl("")], ["U", ttl("4")], ["V", ttl("5")])),

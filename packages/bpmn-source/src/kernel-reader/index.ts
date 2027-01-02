@@ -185,7 +185,9 @@ function historyDaysNotices(ctx: ReadContext, processes: ReadonlyArray<ElementRe
     if (isNameRead && days.kind === "notUnderstood") ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
   }
   const element = requireId(ctx.rootProcess);
-  const others = stated.flatMap(({ process, written }) => process === ctx.rootProcess || written === null ? [] : [`${shortened(requireId(process))} ${written}`]);
+  const { days: own } = statedHistoryDays(ctx, ctx.rootProcess);
+  const isSame = (days: HistoryTimeToLive): boolean => days.kind === "days" && own.kind === "days" && days.days === own.days;
+  const others = stated.flatMap(({ process, days, written }) => process === ctx.rootProcess || written === null || isSame(days) ? [] : [`${shortened(requireId(process))} ${written}`]);
   const more = others.length - namedOtherProcesses;
   return [
     ...stated.flatMap(({ process, days, written, isNameRead }): ReaderNotice[] => process !== ctx.rootProcess || days.kind !== "notUnderstood" || written === null ? []
