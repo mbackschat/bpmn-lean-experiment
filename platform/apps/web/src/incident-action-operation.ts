@@ -127,7 +127,7 @@ export function rejectedIncidentActionMessage(
 
 /** What the platform does about an action that it recorded and whose outcome is open. Of one instance it sends only some Retries and Releases at once. */
 export function openIncidentActionText(kind: IncidentActionRequest["kind"]): string {
-  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after a start at which the engine answers.";
+  const sent = "The action is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start at which the engine answers.";
   switch (kind) {
     case "retryIncident":
     case "releaseHeldStep":
@@ -205,7 +205,7 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
     case "conflict":
       return "The incident may have changed: check its current details before you choose an action again.";
     case "cancelUnderway":
-      return "The Audit tab shows how the cancellation stands. Once it has its end, and the instance still runs, you can give the action again.";
+      return "The Audit tab shows how the cancellation stands. Give the action again in a moment if the instance still runs.";
     case "forbidden":
       return "Ask someone who may operate this incident.";
     case "incidentSnapshotUnavailable":
