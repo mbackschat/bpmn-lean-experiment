@@ -1,124 +1,24 @@
 name: Verify
-# A branch that is never merged: the trial of the causes of the intake's two faults and of a standstill of today's ingress. What refutes and what does not was written
-# before anything ran, in packages/temporal-host/test/measure/INTAKE-3-CAUSES.md. Nothing that is found turns the job red: read the lines that begin with
-# RESULT, then those that begin with READING. `first` proves the counting and tries a small round of A and of B, `first_c` one of C; each of the three
-# begins only if what it needs is whole. C measures the mainline's own code. A limit counts from the start of a job on its machine, never its waiting for one.
+# A branch that is never merged: what a customer notices when the engine's Worker is stopped and started. The bar was written before anything ran, in
+# packages/temporal-host/test/measure/RESTART-1.md. Nothing that is found turns the job red: read the lines that begin with RESULT, then those that begin
+# with READING. The code measured is the mainline's own commit, which each job checks out. `first` proves the arrangement with one restart; the arms begin only
+# if it stands, whatever its times were. Twenty minutes at most in all: 7 for `first` and 13 for the arms, which run beside each other.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-causes-3-${{ github.ref }}
+  group: measure-restart-1-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
-    name: ${{ matrix.part }}
+    name: 'first, the arrangement'
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 7
     outputs:
-      # Each name is set by one part alone.
-      whole_counting: ${{ steps.measure.outputs.whole_counting }}
-      whole_a: ${{ steps.measure.outputs.whole_a }}
-      whole_b: ${{ steps.measure.outputs.whole_b }}
-      rate: ${{ steps.measure.outputs.rate }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: 'first, the counting', mode: first, small: '', log: info }
-          - { part: 'first, small round of A', mode: small, small: 'a', log: info }
-          - { part: 'first, small round of B', mode: small, small: 'b', log: warn }
+      stands: ${{ steps.measure.outputs.stands }}
     env:
       CI: "true"
-      KIND: key
-      SERVER_LOG: ${{ matrix.log }}
-      SMALL: ${{ matrix.small }}
-      INTAKE_PER_SECOND: '10'
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        id: build
-        continue-on-error: true
-        run: |
-          echo "READING measured: $(git rev-parse HEAD)"
-          ./scripts/pnpm.sh run build:verification-typescript
-
-      - name: Start Temporal and PostgreSQL
-        id: server
-        if: ${{ steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          image=$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)
-          echo "WORKER_IMAGE=$image" >> "$GITHUB_ENV"
-          docker pull --quiet "$image"
-          timeout 240 ./.github/temporal-with-postgresql.sh
-
-      - name: the measurement's own rules
-        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'first' }}
-        continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 90 49 0 "node --test --test-timeout=30000 packages/temporal-host/test/measure/ingress-try.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
-
-      - name: ${{ matrix.part }}
-        id: measure
-        if: ${{ steps.server.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          PART: ${{ matrix.part }}
-          MODE: ${{ matrix.mode }}
-        run: |
-          left=$(( 840 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
-          export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/intake-causes.ts $MODE"
-
-      - name: Name what did not run
-        if: always()
-        env:
-          PART: ${{ matrix.part }}
-        run: node .github/trial-part.mjs end "$PART"
-
-      - name: Tell the job's time
-        if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 840 s"
-
-  first_c:
-    name: 'first, small round of C'
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    outputs:
-      whole_c: ${{ steps.measure.outputs.whole_c }}
-    env:
-      CI: "true"
-      ORDER: '10,30'
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -168,13 +68,13 @@ jobs:
         run: |
           git checkout "$TRIAL" -- .github/trial-part.mjs .github/temporal-with-postgresql.sh
           cd packages/temporal-host/test
-          git checkout "$TRIAL" -- measure/ingress-standstill.ts measure/ingress-try.test.ts measure/task-rows.ts measure/throughput-load.ts measure/throughput-model.ts measure/throughput-parts.ts
+          git checkout "$TRIAL" -- measure/restart.ts measure/restart-rows.ts measure/restart-try.test.ts measure/task-rows.ts measure/throughput-load.ts measure/throughput-model.ts measure/throughput-parts.ts
           echo "READING the code measured is $(git rev-parse HEAD); of the intake it holds $(ls ../src | grep -c '^intake' || true) files"
 
-      - name: the model's way on the mainline's code
+      - name: the measurement's own rules on the mainline's code
         if: ${{ steps.bring.outcome == 'success' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "the model's way" 60 1 0 "node --test --test-timeout=30000 packages/temporal-host/test/measure/ingress-try.test.ts"
+        run: node .github/trial-part.mjs part "rules" 60 4 0 "node --test --test-timeout=30000 packages/temporal-host/test/measure/restart-try.test.ts"
 
       - name: Start Temporal and PostgreSQL
         id: server
@@ -186,234 +86,52 @@ jobs:
           docker pull --quiet "$image"
           timeout 240 ./.github/temporal-with-postgresql.sh
 
-      - name: 'first, small round of C'
+      - name: 'first, the arrangement'
         id: measure
         if: ${{ steps.server.outcome == 'success' }}
         continue-on-error: true
         env:
-          PART: 'first, small round of C'
+          PART: 'first, the arrangement'
           MODE: small
         run: |
-          left=$(( 840 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
+          left=$(( 420 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/ingress-standstill.ts $MODE"
+          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/restart.ts $MODE"
 
       - name: Name what did not run
         if: always()
         continue-on-error: true
         env:
-          PART: 'first, small round of C'
+          PART: 'first, the arrangement'
         run: node .github/trial-part.mjs end "$PART"
 
       - name: Tell the job's time
         if: always()
         continue-on-error: true
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 840 s"
+        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 420 s"
 
-  a:
+  arms:
     name: ${{ matrix.part }}
     needs: first
-    if: ${{ !cancelled() && needs.first.outputs.whole_counting == 'true' && needs.first.outputs.whole_a == 'true' }}
+    if: ${{ needs.first.outputs.stands == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 13
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'A a as it was', mode: change, arm: 'a', busy: '', arms: '', asks: '150', log: info }
-          - { part: 'A b new Run at 1000 Events', mode: change, arm: 'b', busy: '', arms: '', asks: '150', log: info }
-          - { part: 'A c 1000 Events and 30 s', mode: change, arm: 'c', busy: '', arms: '', asks: '150', log: info }
-          - { part: 'A d 30 s alone', mode: change, arm: 'd', busy: '', arms: '', asks: '150', log: info }
-          - { part: 'A a as it was, busy Workers', mode: change, arm: 'a', busy: '1', arms: '', asks: '150', log: info }
-          - { part: 'A b new Run at 1000 Events, busy Workers', mode: change, arm: 'b', busy: '1', arms: '', asks: '150', log: info }
+          - { part: 'by key, 30 waiting', by: key, waiting: '30', share: '', loads: 'quiet,load,quiet,load' }
+          - { part: 'by key, 300 waiting', by: key, waiting: '300', share: '', loads: 'quiet,load,quiet,load' }
+          - { part: 'by a variable, 30 waiting', by: variable, waiting: '30', share: '', loads: 'quiet,load,quiet,load' }
+          - { part: 'by a variable, 300 waiting', by: variable, waiting: '300', share: '', loads: 'quiet,load,quiet,load' }
+          - { part: 'an eighth of a processor, little to do', by: variable, waiting: '30', share: '0.125', loads: 'quiet' }
+          - { part: 'an eighth of a processor, under load', by: variable, waiting: '30', share: '0.125', loads: 'load' }
     env:
       CI: "true"
-      KIND: key
-      ARM: ${{ matrix.arm }}
-      BUSY: ${{ matrix.busy }}
-      ARMS: ${{ matrix.arms }}
-      ASKS: ${{ matrix.asks }}
-      PER_SECOND: ${{ needs.first.outputs.rate }}
-      SERVER_LOG: ${{ matrix.log }}
-      INTAKE_PER_SECOND: '10'
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        id: build
-        continue-on-error: true
-        run: |
-          echo "READING measured: $(git rev-parse HEAD)"
-          ./scripts/pnpm.sh run build:verification-typescript
-
-      - name: Start Temporal and PostgreSQL
-        id: server
-        if: ${{ steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          image=$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)
-          echo "WORKER_IMAGE=$image" >> "$GITHUB_ENV"
-          docker pull --quiet "$image"
-          timeout 240 ./.github/temporal-with-postgresql.sh
-
-      - name: ${{ matrix.part }}
-        id: measure
-        if: ${{ steps.server.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          PART: ${{ matrix.part }}
-          MODE: ${{ matrix.mode }}
-        run: |
-          left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
-          export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/intake-causes.ts $MODE"
-
-      - name: Name what did not run
-        if: always()
-        env:
-          PART: ${{ matrix.part }}
-        run: node .github/trial-part.mjs end "$PART"
-
-      - name: Tell the job's time
-        if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 1680 s"
-
-  b:
-    name: ${{ matrix.part }}
-    needs: first
-    if: ${{ !cancelled() && needs.first.outputs.whole_counting == 'true' && needs.first.outputs.whole_b == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: 'B silent, without then with', mode: silent, arm: '', busy: '', arms: 'without,with', asks: '150', log: warn }
-          - { part: 'B silent, with then without', mode: silent, arm: '', busy: '', arms: 'with,without', asks: '150', log: warn }
-          - { part: 'B silent, 1500 commands', mode: silent, arm: '', busy: '', arms: 'with', asks: '1500', log: warn }
-    env:
-      CI: "true"
-      KIND: key
-      ARM: ${{ matrix.arm }}
-      BUSY: ${{ matrix.busy }}
-      ARMS: ${{ matrix.arms }}
-      ASKS: ${{ matrix.asks }}
-      PER_SECOND: ${{ needs.first.outputs.rate }}
-      SERVER_LOG: ${{ matrix.log }}
-      INTAKE_PER_SECOND: '10'
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        id: build
-        continue-on-error: true
-        run: |
-          echo "READING measured: $(git rev-parse HEAD)"
-          ./scripts/pnpm.sh run build:verification-typescript
-
-      - name: Start Temporal and PostgreSQL
-        id: server
-        if: ${{ steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          image=$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)
-          echo "WORKER_IMAGE=$image" >> "$GITHUB_ENV"
-          docker pull --quiet "$image"
-          timeout 240 ./.github/temporal-with-postgresql.sh
-
-      - name: ${{ matrix.part }}
-        id: measure
-        if: ${{ steps.server.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          PART: ${{ matrix.part }}
-          MODE: ${{ matrix.mode }}
-        run: |
-          left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
-          export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/intake-causes.ts $MODE"
-
-      - name: Name what did not run
-        if: always()
-        env:
-          PART: ${{ matrix.part }}
-        run: node .github/trial-part.mjs end "$PART"
-
-      - name: Tell the job's time
-        if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 1680 s"
-
-  ingress:
-    name: C ingress ${{ matrix.order }}
-    needs: first_c
-    if: ${{ needs.first_c.outputs.whole_c == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    strategy:
-      fail-fast: false
-      matrix:
-        order: ['10,30', '30,10']
-    env:
-      CI: "true"
-      ORDER: ${{ matrix.order }}
+      BY: ${{ matrix.by }}
+      WAITING: ${{ matrix.waiting }}
+      SHARE: ${{ matrix.share }}
+      LOADS: ${{ matrix.loads }}
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -463,8 +181,13 @@ jobs:
         run: |
           git checkout "$TRIAL" -- .github/trial-part.mjs .github/temporal-with-postgresql.sh
           cd packages/temporal-host/test
-          git checkout "$TRIAL" -- measure/ingress-standstill.ts measure/task-rows.ts measure/throughput-load.ts measure/throughput-model.ts measure/throughput-parts.ts
+          git checkout "$TRIAL" -- measure/restart.ts measure/restart-rows.ts measure/restart-try.test.ts measure/task-rows.ts measure/throughput-load.ts measure/throughput-model.ts measure/throughput-parts.ts
           echo "READING the code measured is $(git rev-parse HEAD); of the intake it holds $(ls ../src | grep -c '^intake' || true) files"
+
+      - name: the measurement's own rules on the mainline's code
+        if: ${{ steps.bring.outcome == 'success' }}
+        continue-on-error: true
+        run: node .github/trial-part.mjs part "rules" 60 4 0 "node --test --test-timeout=30000 packages/temporal-host/test/measure/restart-try.test.ts"
 
       - name: Start Temporal and PostgreSQL
         id: server
@@ -476,26 +199,26 @@ jobs:
           docker pull --quiet "$image"
           timeout 240 ./.github/temporal-with-postgresql.sh
 
-      - name: C ingress ${{ matrix.order }}
+      - name: ${{ matrix.part }}
         id: measure
         if: ${{ steps.server.outcome == 'success' }}
         continue-on-error: true
         env:
-          PART: C ingress ${{ matrix.order }}
+          PART: ${{ matrix.part }}
           MODE: run
         run: |
-          left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
+          left=$(( 780 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/ingress-standstill.ts $MODE"
+          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/restart.ts $MODE"
 
       - name: Name what did not run
         if: always()
         continue-on-error: true
         env:
-          PART: C ingress ${{ matrix.order }}
+          PART: ${{ matrix.part }}
         run: node .github/trial-part.mjs end "$PART"
 
       - name: Tell the job's time
         if: always()
         continue-on-error: true
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 1680 s"
+        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 780 s"
