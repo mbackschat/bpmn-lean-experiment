@@ -10,6 +10,7 @@ import { pipeline } from "node:stream/promises";
 import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isReadGivenUp, isRequestBrokenOff, personHeaderName, personHeaderValue, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import type { RequestActors } from "@bpmn-lean/platform-identity-policy";
+import { ConnectionUse, connectionsFor } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { errorResponse } from "./error-response.js";
 import {
@@ -226,13 +227,15 @@ async function answerOf(
   incoming: IncomingMessage,
   outgoing: ServerResponse,
 ): Promise<Response | null> {
-  const open = await dispatch(openRoutes, request);
+  // Whether the server is ready has to be told also while many look.
+  const open = await connectionsFor(ConnectionUse.Action, async () => await dispatch(openRoutes, request));
   if (open !== null || personal === null) return open;
   const { actor, refusal } = personal.signIn.admit(request.method, incoming.rawHeaders);
   // Set here, so that a failure's answer has it too.
   if (actor !== null) outgoing.setHeader(personHeaderName, personHeaderValue(actor.id));
   if (refusal !== null) return refusal;
-  return await personal.actors.within(actor, async () => await dispatch(personal.routes, request));
+  const use = isRead(request.method) ? ConnectionUse.Look : ConnectionUse.Action;
+  return await personal.actors.within(actor, async () => await connectionsFor(use, async () => await dispatch(personal.routes, request)));
 }
 
 /**

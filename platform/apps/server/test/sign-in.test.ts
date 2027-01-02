@@ -8,6 +8,7 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import { RequestActors } from "@bpmn-lean/platform-identity-policy";
+import { ConnectionUse, connectionUse } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PlatformHttpRoute } from "@bpmn-lean/platform-server";
 
 import type { SignIn } from "../src/sign-in.ts";
@@ -65,6 +66,15 @@ test("a route gets the person that the gateway names, the answer says whose it i
   });
   assert.ok(seen.includes("x-kept"));
   assert.deepEqual(seen.filter((name) => name.startsWith("bpmn-gateway")), []);
+});
+
+test("whatever somebody looks at takes the connections of looks, and what somebody does and the open addresses never wait for these", async () => {
+  const route: PlatformHttpRoute = async (request) => new URL(request.url).pathname === "/open" ? new Response(connectionUse()) : null;
+  await serving(async () => new Response(connectionUse()), async (ask) => {
+    const headers = from("Ann", "reviewers");
+    const uses = [await ask("/api/v1/tasks", { headers }), await ask("/api/v1/tasks", { headers, method: "POST", body: "{}" }), await ask("/open")];
+    assert.deepEqual(uses.map(({ body }) => body), [ConnectionUse.Look, ConnectionUse.Action, ConnectionUse.Action]);
+  }, { openRoutes: [route] });
 });
 
 test("without a believable person nothing is read or done, whatever the address and the method", async () => {

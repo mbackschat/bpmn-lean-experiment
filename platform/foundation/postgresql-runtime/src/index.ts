@@ -1,3 +1,5 @@
+export { ConnectionUse, connectionsFor, connectionUse, NoConnectionFreeError, readForEverybody } from "./connection-places.js";
+export type { ReadingPlaces } from "./connection-places.js";
 export {
   createPostgresqlRuntime,
   InvalidPostgresqlRuntimeOptionsError,

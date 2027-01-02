@@ -224,6 +224,13 @@ const besideTasksSharedForMs = 5_000;
 /** So long a server waits at most for what the list of tasks tells beside its tasks before it accepts people. Without an answer by then it accepts them, and the first ones wait for it. */
 const preparedForMs = 3_000;
 
+/**
+ * How many connections to the database one server has. Open pages ask again and again by themselves, so where the database gets slow they would soon have all of them, and
+ * a claim would be refused for want of one. So six looks are read at the same time, beside them two readings that one look makes for everybody, and eight
+ * always stay with what people do. A look waits five seconds for a connection, as anything else does. The six are calculated and not measured.
+ */
+export const databaseConnections = { maxConnections: 16, readingPlaces: { looks: 6, sharedReadings: 2 } } as const;
+
 /** How long one answer of Temporal's list about the instances without a record serves all who ask. */
 const listedInstancesSharedForMs = 2_000;
 
@@ -846,7 +853,7 @@ function createDatabaseRuntime(
   return createPostgresqlRuntime({
     connectionString: config.postgresqlRuntimeUrl!,
     applicationName: "bpmn-platform-api",
-    maxConnections: 16,
+    ...databaseConnections,
     connectionTimeoutMs: 5_000,
     idleTimeoutMs: 30_000,
     queryTimeoutMs: 5_000,

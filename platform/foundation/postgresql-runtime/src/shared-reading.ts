@@ -1,3 +1,5 @@
+import { readForEverybody } from "./connection-places.js";
+
 /** `isEarlier` says that the reading had begun before the look that got it, so that it can lack what was written in between. */
 export type SharedLook<Value> = Readonly<{ value: Value; isEarlier: boolean }>;
 
@@ -14,6 +16,8 @@ export const pauseAfterFailureMs = (tookMs: number): number => tookMs < 100 ? 0 
  * One reading of the store for everybody who looks while it runs or shortly after it. It holds one value at most, for as long as it is
  * shared, and begins no second reading beside a running one. A failed reading reaches those who waited for it, and those who look with nothing
  * else to get during the pause after it (`pauseAfterFailureMs`): nobody waits for what fails again. Whoever gets an earlier reading has to see to what must not be missing from it, and to who may see what of it.
+ *
+ * It takes its connections apart from those of the looks (`readForEverybody`), or a few slow ones would hold up what all others wait for.
  *
  * With `meanwhileForMs` nobody waits for a reading that only replaces another: for so long after it was shared, an old one is still given to who looks,
  * and the first of these looks has it read anew for those after it. Only who looks later than that, or first of all, waits.
@@ -66,7 +70,7 @@ export class SharedReading<Value> {
 
   async #begin(): Promise<Value> {
     const beganAtMs = this.#now();
-    const running = this.#read();
+    const running = readForEverybody(this.#read);
     this.#running = running;
     try {
       const value = await running;

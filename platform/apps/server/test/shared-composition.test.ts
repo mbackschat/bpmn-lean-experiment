@@ -27,6 +27,13 @@ import type {
 import { changingRoutes } from "./support/changing-routes.ts";
 import type { ChangingRoute } from "./support/changing-routes.ts";
 
+const { databaseConnections } = await import(new URL("../dist/shared-composition.js", import.meta.url).href) as typeof import("../src/shared-composition.ts");
+
+test("half of a server's connections are always left to what people do", () => {
+  const { maxConnections, readingPlaces: { looks, sharedReadings } } = databaseConnections;
+  assert.ok(maxConnections - looks - sharedReadings >= 8);
+});
+
 test("shared startup performs one bounded readiness query and closes engine before PostgreSQL", async () => {
   const events: string[] = [];
   const statements: string[] = [];

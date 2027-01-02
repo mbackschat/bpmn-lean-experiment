@@ -1,5 +1,8 @@
 import pg from "pg";
 
+import { ConnectionPlaces } from "./connection-places.js";
+import type { ReadingPlaces } from "./connection-places.js";
+
 export type PostgresqlRow = Readonly<Record<string, unknown>>;
 
 export type PostgresqlQuery = Readonly<{
@@ -41,6 +44,8 @@ export type PostgresqlRuntimeOptions = Readonly<{
   statementTimeoutMs: number;
   lockTimeoutMs: number;
   idleInTransactionSessionTimeoutMs: number;
+  /** For a server that people look at while others work with it. Without it every connection is there for everything. */
+  readingPlaces?: ReadingPlaces;
 }> & KeptPlansOption;
 
 export type KeptPlansOption = Readonly<{
@@ -89,9 +94,9 @@ export type PostgresqlPoolLike = Readonly<{
 
 export function createPostgresqlRuntimeWithPool(
   pool: PostgresqlPoolLike,
-  { keepsPlans = false }: KeptPlansOption = {},
+  { keepsPlans = false, readingPlaces, connectionTimeoutMs = 5_000 }: KeptPlansOption & Partial<Pick<PostgresqlRuntimeOptions, "connectionTimeoutMs" | "readingPlaces">> = {},
 ): PostgresqlRuntime {
-  return new PoolBackedPostgresqlRuntime(pool, keepsPlans ? new Map() : null);
+  return new PoolBackedPostgresqlRuntime(pool, keepsPlans ? new Map() : null, readingPlaces === undefined ? null : new ConnectionPlaces(readingPlaces, connectionTimeoutMs));
 }
 
 export function createPostgresqlRuntime(
@@ -137,11 +142,14 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   readonly #pool: PostgresqlPoolLike;
   /** The names of the statements whose plans are kept, by their texts; `null` where none are. */
   readonly #names: Map<string, string> | null;
+  /** `null` where nobody is kept from taking any connection. */
+  readonly #places: ConnectionPlaces | null;
   #closePromise: Promise<void> | null = null;
 
-  constructor(pool: PostgresqlPoolLike, names: Map<string, string> | null) {
+  constructor(pool: PostgresqlPoolLike, names: Map<string, string> | null, places: ConnectionPlaces | null) {
     this.#pool = pool;
     this.#names = names;
+    this.#places = places;
   }
 
   #nameOf({ text, plannedAnew }: PostgresqlQuery): string | undefined {
@@ -190,7 +198,12 @@ class PoolBackedPostgresqlRuntime implements PostgresqlRuntime {
   async withDedicatedSession<Result>(
     run: (session: PostgresqlSession) => Promise<Result>,
   ): Promise<Result> {
-    const client = await this.#pool.connect();
+    const connect = async () => await this.#pool.connect();
+    if (this.#places === null) return await this.#within(await connect(), run);
+    return await this.#places.within(connect, (client) => { client.release(); }, async (client) => await this.#within(client, run));
+  }
+
+  async #within<Result>(client: PoolClientLike, run: (session: PostgresqlSession) => Promise<Result>): Promise<Result> {
     // PostgreSQL may cut the connection while its holder computes and no query is under way. The driver then emits the error
     // on the client, to which the pool does not listen while it is checked out, and an error nobody listens to ends the
     // process. Its first word is the cause, as that the transaction was idle for too long; later queries only say that it is gone.
@@ -291,6 +304,12 @@ function validateOptions(options: PostgresqlRuntimeOptions): void {
     "idleInTransactionSessionTimeoutMs",
     2_147_483_647,
   );
+  const { maxConnections, readingPlaces } = options;
+  if (readingPlaces === undefined) return;
+  const { looks, sharedReadings } = readingPlaces;
+  if (![looks, sharedReadings].every((places) => Number.isInteger(places) && places >= 1) || looks + sharedReadings >= maxConnections) {
+    throw new InvalidPostgresqlRuntimeOptionsError("readingPlaces", "must each be a positive integer, and together leave connections to actions");
+  }
 }
 
 function validateNonemptyString(
@@ -304,7 +323,7 @@ function validateNonemptyString(
 
 function validateBoundedInteger(
   options: PostgresqlRuntimeOptions,
-  option: Exclude<keyof PostgresqlRuntimeOptions, "connectionString" | "applicationName" | "keepsPlans">,
+  option: Exclude<keyof PostgresqlRuntimeOptions, "connectionString" | "applicationName" | "keepsPlans" | "readingPlaces">,
   maximum: number,
 ): void {
   const value = options[option];

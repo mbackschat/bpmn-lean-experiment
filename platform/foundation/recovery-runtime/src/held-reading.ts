@@ -1,3 +1,4 @@
+import { readForEverybody } from "@bpmn-lean/platform-postgresql-runtime";
 import { pauseAfterFailureMs } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 /**
@@ -37,7 +38,7 @@ export class HeldReading<Value> {
   async #read(): Promise<Value> {
     const beganAtMs = this.#now();
     try {
-      const value = await this.options.read();
+      const value = await readForEverybody(this.options.read);
       this.#held = { value, untilMs: this.#now() + this.options.heldForMs };
       this.#pausedUntilMs = null;
       return value;

@@ -16,6 +16,7 @@
     "platform/foundation/artifact-store/test/*.ts",
     "platform/foundation/artifact-store/test/support/*.ts",
     "platform/foundation/bpmn-definition-projection/test/*.ts",
+    "platform/foundation/postgresql-runtime/test/connection-places.test.ts",
     "platform/foundation/postgresql-runtime/test/postgresql-migrations.test.ts",
     "platform/foundation/postgresql-runtime/test/postgresql-runtime.test.ts",
     "platform/foundation/recovery-runtime/test/lease-fenced-database.test.ts",
