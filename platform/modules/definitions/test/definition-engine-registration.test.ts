@@ -90,6 +90,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
       },
       diagnostics: [],
       notices: [],
+      historyDays: { kind: "none" },
       timerStartSchedule: null,
       userTasks: [],
       resources: [],

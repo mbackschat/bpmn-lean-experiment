@@ -41,6 +41,7 @@ function deployedResult(bytes: Uint8Array) {
       },
     },
     notices: [{ code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" }],
+    historyDays: { kind: "none" },
     timerStart: null,
   } as const;
 }
@@ -212,7 +213,7 @@ test("takes a deployed file by its bytes, whatever a proxy that compresses made 
 test("reads a version's notices only as that version's, and those nobody can tell as none told", async () => {
   const { definition } = deployedResult(encoder.encode("<definitions/>"));
   const requested: string[] = [];
-  let answered = { processId: definition.processId, version: definition.version as number, notices: [{ code: "c", element: "E", detail: "d" }] as unknown };
+  let answered = { processId: definition.processId, version: definition.version as number, notices: [{ code: "c", element: "E", detail: "d" }] as unknown, historyDays: { kind: "none" } };
   const client = new DefinitionApiClient("https://platform.test/", async (url) => { requested.push(String(url)); return jsonResponse(200, answered); });
   assert.deepEqual(await client.getNotices(definition), answered);
   assert.match(requested[0]!, /\/versions\/\d+\/notices$/u);

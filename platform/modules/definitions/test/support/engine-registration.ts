@@ -17,6 +17,6 @@ export function registeringEngine(): DefinitionVersionRegistrar & Pick<Definitio
     },
     registeredVersions: async () => ({ versions: [], unreadable: [] }),
     recordedVersion: async () => null,
-    readDefinitionNotices: async () => ({ notices: [], userTasks: [], declared: [], messageNames: [] }),
+    readDefinitionNotices: async () => ({ notices: [], historyDays: { kind: "none" }, userTasks: [], declared: [], messageNames: [] }),
   };
 }

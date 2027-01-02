@@ -39,6 +39,10 @@ test("recovery candidate keys preserve full Unicode and composite Schedule ident
       family: DefinitionsRecoveryFamily.TimerStart,
       processId: "process\u0000😀",
     },
+    {
+      family: DefinitionsRecoveryFamily.HistoryDays,
+      reference: { processId: "process\u0000😀", version: 7 },
+    },
   ] as const;
 
   for (const candidate of candidates) {

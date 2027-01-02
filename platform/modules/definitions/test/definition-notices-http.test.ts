@@ -53,7 +53,7 @@ test("a version tells later what its deployment told of a list that no repetitio
   assert.deepEqual(deployed.notices, expected);
   const later = await ask(definitionNoticesPath("Collect", 1));
   assert.equal(later.status, 200);
-  assert.deepEqual(decodeDefinitionNoticesResponse(await later.json()), { processId: "Collect", version: 1, notices: expected });
+  assert.deepEqual(decodeDefinitionNoticesResponse(await later.json()), { processId: "Collect", version: 1, notices: expected, historyDays: { kind: "none" } });
 });
 
 test("a Manual Task with two retry cycles deploys as in CIB, and its version tells that neither counts", async () => {
@@ -70,7 +70,7 @@ test("a Manual Task with two retry cycles deploys as in CIB, and its version tel
   const deployed = await deploy("manualTask");
   assert.equal(deployed.status, 201, await deployed.clone().text());
   const notices = [{ code: "reader.retryCycleIgnored", element: "Wrap", detail: "R1/PT1M" }];
-  assert.deepEqual(decodeDefinitionNoticesResponse(await (await ask(definitionNoticesPath("Pack", 1))).json()), { processId: "Pack", version: 1, notices });
+  assert.deepEqual(decodeDefinitionNoticesResponse(await (await ask(definitionNoticesPath("Pack", 1))).json()), { processId: "Pack", version: 1, notices, historyDays: { kind: "none" } });
 });
 
 test("a version that the engine holds otherwise than it reads the files now says so beside its notices", async (context) => {
@@ -83,7 +83,7 @@ test("a version that the engine holds otherwise than it reads the files now says
     return { ...(await read(request, version))!, isRegisteredOtherwise: true };
   });
   const answer = decodeDefinitionNoticesResponse(await (await platform.ask(definitionNoticesPath("Collect", 1))).json());
-  assert.deepEqual([answer, asked], [{ processId: "Collect", version: 1, notices: expected, isRegisteredOtherwise: true }, [1]]);
+  assert.deepEqual([answer, asked], [{ processId: "Collect", version: 1, notices: expected, historyDays: { kind: "none" }, isRegisteredOtherwise: true }, [1]]);
   assert.throws(() => decodeDefinitionNoticesResponse({ ...answer, isRegisteredOtherwise: false }), TypeError);
 });
 
@@ -94,21 +94,21 @@ test("an engine that gives no verdict on the model, because it is busy or slow, 
     status: DefinitionCompilationStatus.Rejected, definition: undefined, diagnostics: [{ code: "host.admission.noVerdict", element: null, evidence: "busy" }],
     source: { kind: "bpmnSource" as const, id: "s", sha256: sha256(collecting), byteLength: collecting.byteLength, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
   }));
-  assert.deepEqual(await (await platform.ask(definitionNoticesPath("Collect", 1))).json(), { processId: "Collect", version: 1, notices: expected });
+  assert.deepEqual(await (await platform.ask(definitionNoticesPath("Collect", 1))).json(), { processId: "Collect", version: 1, notices: expected, historyDays: { kind: "none" } });
   assert.equal(checks.mock.callCount(), 0, "nothing waits for a check whose answer the notices do not need");
 });
 
 test("a version compiled with its DMN files has no notice, and one the engine no longer accepts says that none can be told", async () => {
   const { ask, deploy, definitions, artifacts } = server();
   await deploy(ruleProcess("P"), files);
-  assert.deepEqual(await (await ask(definitionNoticesPath("P", 1))).json(), { processId: "P", version: 1, notices: [] });
+  assert.deepEqual(await (await ask(definitionNoticesPath("P", 1))).json(), { processId: "P", version: 1, notices: [], historyDays: { kind: "none" } });
 
   const refused = text("<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" id=\"D\" targetNamespace=\"urn:t\"/>");
   const digest = sha256(refused);
   await artifacts.put({ sha256: digest, bytes: refused });
   await definitions.allocateNext({ processId: "Old", semanticProfile: profile.id, sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
     source: { kind: "bpmnSource", id: "s", sha256: digest, byteLength: refused.byteLength, declaredEncoding: null, decodedAs: "UTF-8" } }, null, []);
-  assert.deepEqual(await (await ask(definitionNoticesPath("Old", 1))).json(), { processId: "Old", version: 1, notices: null });
+  assert.deepEqual(await (await ask(definitionNoticesPath("Old", 1))).json(), { processId: "Old", version: 1, notices: null, historyDays: { kind: "notRead" } });
 });
 
 test("the notices of an unknown version are not found, and nothing else is asked of them", async () => {

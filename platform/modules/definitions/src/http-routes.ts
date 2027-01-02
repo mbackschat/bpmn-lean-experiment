@@ -501,7 +501,7 @@ export class DefinitionHttpRoutes {
     const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
     const told = await this.#deploymentService.getNotices(reference);
     if (told === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
-    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null, ...(told.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(told.messageNames === undefined ? {} : { messageNames: told.messageNames }) } satisfies DefinitionNoticesResponse);
+    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null, historyDays: told.historyDays, ...(told.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(told.messageNames === undefined ? {} : { messageNames: told.messageNames }) } satisfies DefinitionNoticesResponse);
   }
 
   async #getCalls(rawProcessId: string, rawVersion: string, request: Request, url: URL): Promise<Response> {
@@ -792,6 +792,7 @@ function toPublicDeployment(
         status: DefinitionDeployStatus.Deployed,
         definition: toPublicDefinition(result.definition),
         notices: result.notices.map(toPublicNotice),
+        historyDays: result.historyDays,
         timerStart: result.timerStart,
         ...result.callersBehind === 0 ? {} : { callersBehind: result.callersBehind },
       };

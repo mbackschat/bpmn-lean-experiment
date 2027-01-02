@@ -1,3 +1,4 @@
+import type { StatedHistoryDays, VersionHistoryDays } from "./history-days.js";
 import type { PublicTimerStart } from "./timer-starts.js";
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
@@ -92,12 +93,13 @@ export type DeploymentNotice = Readonly<{
  * does not change; whatever passes is an error answer. `isRegisteredOtherwise` is there only where the engine is known to hold the
  * version with another program than it now reads from the files, as after an update: what the notices say need not hold for its
  * instances, and the version takes no new start from here. `messageNames` is there only where a Message with a name starts the process:
- * `startCapabilities` identify a Message, and people know it by its name.
+ * `startCapabilities` identify a Message, and people know it by its name. `historyDays` is what the platform has stored of the version.
  */
 export type DefinitionNoticesResponse = Readonly<{
   processId: string;
   version: number;
   notices: readonly DeploymentNotice[] | null;
+  historyDays: VersionHistoryDays;
   isRegisteredOtherwise?: true;
   messageNames?: readonly PublicMessageName[];
 }>;
@@ -106,6 +108,7 @@ export type DeployedDefinitionResult = Readonly<{
   status: typeof DefinitionDeployStatus.Deployed;
   definition: DeployedDefinitionVersion;
   notices: readonly DeploymentNotice[];
+  historyDays: StatedHistoryDays;
   /** The version's timer as it stands now, which is not always as the deployment chose: `setBy` tells why. `null` for a version without a Timer start. */
   timerStart: PublicTimerStart | null;
   /**
