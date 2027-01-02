@@ -88,7 +88,7 @@ if (baseUrl === undefined) {
     assert.equal((await watched.takeDue(50)).length, 50);
     const sendings = asked.length;
     const page = await watched.newest(50, null);
-    assert.equal((await watched.newest(50, page.next)).messages.length, 50);
+    assert.equal((await watched.newest(50, page.next)).sent.length, 50);
     await watched.newest(50, { sentAtEpochMs: 1_700_000_000_000 + 50_000, commandId: "seeded 50000" });
     for (const [index, query] of asked.entries()) {
       const { rows } = await runtime.query<{ "QUERY PLAN": unknown }>({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });

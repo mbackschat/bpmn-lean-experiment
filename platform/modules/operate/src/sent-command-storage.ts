@@ -47,7 +47,7 @@ export function readNewest<Receivers extends SentReceivers, Final extends FinalS
   const shown = rows.slice(0, limit);
   const last = rows.length > limit ? shown.at(-1) : undefined;
   return {
-    messages: shown.map((row) => readListed(stored, row, withTexts)),
+    sent: shown.map((row) => readListed(stored, row, withTexts)),
     next: last === undefined ? null : { sentAtEpochMs: whole(last.sent_at_epoch_ms, stored.noun), commandId: textOf(withTexts(last).command_id, stored.noun) },
   };
 }

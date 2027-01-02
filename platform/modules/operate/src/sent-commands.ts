@@ -51,7 +51,7 @@ export interface SentCommandRepository<Receivers extends SentReceivers, Final ex
    * At most `limit` commands, the one sent last first, of which those of one moment stand in the order of their identifiers, and only those after
    * `before` where it is given. A row that cannot be read is `null`. `next` names the last one where others follow.
    */
-  newest(limit: number, before: StoredPlace | null): Promise<Readonly<{ messages: readonly (ListedSentCommand<Receivers, Final> | null)[]; next: StoredPlace | null }>>;
+  newest(limit: number, before: StoredPlace | null): Promise<Readonly<{ sent: readonly (ListedSentCommand<Receivers, Final> | null)[]; next: StoredPlace | null }>>;
   /** Completes the row with that content where it has no answer yet, and returns the answer that stands, `null` without such a row. */
   answer(commandId: string, contentSha256: string, result: Final): Promise<Final | null>;
   /** Removes a row without an answer, whose command the engine never took since its identifier belongs to another. */
@@ -164,9 +164,9 @@ export class SentCommandService<Request, Receivers extends SentReceivers, Final 
   /** The commands sent last, or those before the place that a page named, `null` for a person who is no operator. */
   async list(before: SentPlace | null) {
     if (!this.options.mayOperate(this.options.actors.resolveActor())) return null;
-    const { messages, next } = await this.options.repository.newest(sentPageSize, before === null ? null : { sentAtEpochMs: Date.parse(before.sentAt), commandId: before.commandId });
-    const named = messages.filter((command) => command !== null);
-    const unnamed = messages.length - named.length;
+    const { sent, next } = await this.options.repository.newest(sentPageSize, before === null ? null : { sentAtEpochMs: Date.parse(before.sentAt), commandId: before.commandId });
+    const named = sent.filter((command) => command !== null);
+    const unnamed = sent.length - named.length;
     return {
       sent: named.map((command) => ({ ...told(command, command.result ?? { kind: "undecided" }), name: shortened(command.name), sentBy: command.actorId, businessKey: command.businessKey })),
       ...unnamed === 0 ? {} : { unnamed },
