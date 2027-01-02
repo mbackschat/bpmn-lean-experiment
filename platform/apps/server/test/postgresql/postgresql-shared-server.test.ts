@@ -91,10 +91,7 @@ if (connectionString === undefined) {
           instances: [],
           takenUp: [], released: [], businessKeys: [], startedBy: [], nextCursor: null,
         });
-        const work = await expectJson(origin, "/api/v1/work-tasks", 200, {
-          tasks: [],
-        });
-        assertFresh(work);
+        assertFresh(await expectCountedTasks(origin, { tasks: [] }));
         const incidents = await expectJson(origin, "/api/v1/incidents", 200, {
           incidents: [],
         });
@@ -370,6 +367,22 @@ async function expectJson(
   assert.equal(response.status, status);
   assert.deepEqual(await response.json(), expected);
   return response;
+}
+
+/** No look waits for the count of the lost records, which the first one begins. Until it is there a list says so, and nothing else of it differs. */
+async function expectCountedTasks(origin: string, expected: object): Promise<Response> {
+  const endsAtMs = performance.now() + 20_000;
+  for (;;) {
+    const response = await fetch(`${origin}/api/v1/work-tasks`, { signal: AbortSignal.timeout(2_000) });
+    assert.equal(response.status, 200);
+    const list = await response.json() as { lostRecordsNotCounted?: true };
+    if (list.lostRecordsNotCounted === undefined || performance.now() > endsAtMs) {
+      assert.deepEqual(list, expected);
+      return response;
+    }
+    assert.deepEqual(list, { ...expected, lostRecordsNotCounted: true });
+    await wait(200);
+  }
 }
 
 function assertFresh(response: Response): void {
