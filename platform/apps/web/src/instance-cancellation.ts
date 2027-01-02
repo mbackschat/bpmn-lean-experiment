@@ -52,7 +52,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
   }
   switch (cancellation.state) {
     case "indeterminate":
-      return uncertain("The cancellation is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start");
+      return uncertain("The cancellation is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after a start at which the engine answers");
     case "committed":
       return known("The instance is cancelled.", "success", "known");
     case "outcomeUnknown":

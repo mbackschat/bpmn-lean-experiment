@@ -449,7 +449,7 @@ test("completion retry keeps its exact operation and returns focus to the collec
   await expect(retry).toBeFocused();
   await retry.click();
   await expect(page.getByText(
-    "The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself, at the latest after its next start. Ask again how it stands: nothing is done twice.",
+    "The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself, at the latest after a start at which the engine answers. Ask again how it stands: nothing is done twice.",
     { exact: true },
   )).toBeVisible();
   const askAgain = page.getByRole("button", { name: "Ask again", exact: true });

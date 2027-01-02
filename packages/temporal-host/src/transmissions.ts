@@ -72,19 +72,6 @@ function requireTimeBefore(epochMs: number): void {
   if (Date.now() >= epochMs) throw new SendingOverError("nothing is sent any more: the caller no longer waits for it");
 }
 
-/**
- * Whether `error` says that Temporal gave no answer for now, so that the same request may get one later: its time was over, nobody was
- * reached, or the server had no room for it. Every other failure is one of the program, or a refusal that waiting does not end, as of the
- * credentials. A certificate that is refused ends the connection before any request and looks like a server that is away.
- */
-export function gaveNoAnswer(error: unknown): boolean {
-  for (let at = error; at instanceof Error; at = at.cause) {
-    if (at instanceof SendingOverError) return true;
-    if (isGrpcServiceError(at)) return at.code === resourceExhausted || at.code === unavailable || ownStatuses.includes(at.code);
-  }
-  return false;
-}
-
 /** The record of the call that is being made, for whoever carries its requests. */
 export function currentTransmissions(): Transmissions | undefined {
   return calls.getStore();

@@ -148,7 +148,7 @@ test("an uncertain cancellation says that the platform sends it by itself and it
   for (const known of [
     "No usable answer arrived. If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself,",
     "The server answered without an outcome. If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself,",
-    "The cancellation is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start,",
+    "The cancellation is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after a start at which the engine answers,",
   ]) {
     assert.deepEqual(await submitCancellation(operation),
       { message: `It is not known yet whether the instance is cancelled. ${known} ${later}`, tone: "status", resubmit: true, end: "open" });

@@ -76,7 +76,7 @@ function CompletionState({
     case WorkCompletionViewKind.Indeterminate:
       return (
         <div className={styles.completionState} role="status">
-          <p>The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself, at the latest after its next start. Ask again how it stands: nothing is done twice.</p>
+          <p>The completion was sent, and it is not known yet whether the engine took it. The platform goes on by itself, at the latest after a start at which the engine answers. Ask again how it stands: nothing is done twice.</p>
           <Button everyPress ref={retryRef} onPress={onRetry}>Ask again</Button>
         </div>
       );
