@@ -404,6 +404,7 @@ While the engine does not answer for an instance, opening, claiming, giving back
 While Temporal itself gives no answer, the requests below are answered at the latest 24 seconds after they came in, in words of their own. Before, they were 500 `internalFailure` after 30 seconds, whose message left open whether anything had happened. No migration belongs to it.
 
 - **The failing instances**, `GET /api/v1/failing-instances`: 503 `engineUnanswered` with `Retry-After`, where nobody can say whether there are any. A strict reader of the former answers refuses the code.
+- **Holding or resuming a timer**, `PUT …/versions/{version}/timer-start`: 200 with the timer and `pending` `true`, as where the engine refuses a connection. What is wanted is stored, and the platform orders it from the engine until that confirms it. A deployment of a version with a timer is 201 with such a timer, where it was that 500 although the version was deployed.
 
 ### Completions of an instance that waits for a service
 

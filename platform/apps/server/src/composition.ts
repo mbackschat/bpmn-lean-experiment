@@ -423,6 +423,7 @@ async function createLocalPlatformServer(
       host: engineRuntime.timerStarts,
       now: Date.now,
       defaultWish: snapshot.timerStartDefault,
+      inPersonsTime,
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.TimerStart, error),
     });
     const service = new DefinitionDeploymentService(

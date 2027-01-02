@@ -128,8 +128,8 @@ function silenceable() {
       };
     },
   });
-  const { processes, schedules, population } = memory.host;
-  const runtime = { ...memory, host: { ...memory.host, processes: wrap(processes), schedules: wrap(schedules), population: wrap(population) } };
+  const { processes, schedules, population, timers } = memory.host;
+  const runtime = { ...memory, host: { ...memory.host, processes: wrap(processes), schedules: wrap(schedules), population: wrap(population), timers: wrap(timers) } };
   return {
     opened: (earlierPublicationWaitMs: number | undefined) => {
       waitMs = earlierPublicationWaitMs;

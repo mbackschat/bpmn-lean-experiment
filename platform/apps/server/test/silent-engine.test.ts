@@ -4,12 +4,12 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
-  claimedTasksPath, decodeWorkTaskSnapshot, definitionNoticesPath, definitionVersionStartPath, definitionVersionsPath, enginePopulationPath, executionPublicationExportPath,
+  claimedTasksPath, decodeWorkTaskSnapshot, definitionNoticesPath, definitionTimerStartPath, definitionVersionStartPath, definitionVersionsPath, enginePopulationPath, executionPublicationExportPath,
   executionPublicationPath, failingInstancesPath, flowNodeMetricsPath, freedClaimPath, incidentActionPath, incidentDetailPath, incidentsPath, instanceSearchPath, instanceWaitingStepsPath, operatorAuditExportPath,
   processInstancesPath, stoppedInstancesPath, timerStartsPath, unknownInstancesPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
-import { repositoryFile, withSilenceableServer } from "./support/silenceable-server.ts";
+import { deploying, repositoryFile, withSilenceableServer } from "./support/silenceable-server.ts";
 import type { Answer, SilenceableServer } from "./support/silenceable-server.ts";
 
 /** Of which four fifths are longer than the second in which the notices of a version wait for the engine. */
@@ -65,6 +65,35 @@ test("what was stored and sent while the engine fell silent is told as open, and
     engine.answerAgain();
     assert.deepEqual(await told(complete("complete")), [200, "committed"]);
     assert.equal((await told(cancel("cancel")))[0], 200);
+  });
+});
+
+/** A timer that nobody reads by itself within a test. */
+const daily = (name: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><process id="Daily" name="${name}" isExecutable="true">
+<startEvent id="S"><timerEventDefinition id="T"><timeCycle>R/P1D</timeCycle></timerEventDefinition></startEvent>
+<sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`;
+
+test("a timer is told as stored and not confirmed while the engine answers nothing, also to whoever deploys its version, and is confirmed afterwards", { timeout: 30_000 }, async () => {
+  await withSilenceableServer(async ({ engine, failures, send, deploy, restart }) => {
+    const { processId, version } = await deploy("daily.bpmn", "cibseven-2.2.0", daily("one"));
+    await restart(answerLimitMs);
+    type Told = Readonly<{ state: string; pending: boolean; revision: number }>;
+    const change = async (state: string, revision: number, of = version) => {
+      const { status, body } = await send("PUT", definitionTimerStartPath(processId, of), JSON.stringify({ state, revision }));
+      const timer = (body as Readonly<{ timerStart?: Told }>).timerStart;
+      return [status, timer?.state, timer?.pending];
+    };
+    engine.fallSilent();
+    assert.deepEqual(await change("held", 1), [200, "held", true]);
+    assert.deepEqual(await change("held", 1), [200, "held", true], "the same press again is the same change");
+    engine.answerAgain();
+    assert.deepEqual(await change("held", 2), [200, "held", false]);
+    engine.fallSilent((name) => name === "order" || name === "read");
+    const { status, body } = await send(...deploying("daily.bpmn", "cibseven-2.2.0", daily("two")));
+    const { timerStart } = body as Readonly<{ timerStart?: Told }>;
+    assert.deepEqual([status, timerStart?.pending], [201, true], JSON.stringify(body));
+    assert.deepEqual(failures.reports, []);
   });
 });
 

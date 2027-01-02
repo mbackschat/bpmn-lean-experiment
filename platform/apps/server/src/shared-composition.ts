@@ -316,6 +316,7 @@ function composeSharedPlatformServer(
     host: engine.timerStarts,
     now: Date.now,
     defaultWish: config.timerStartDefault,
+    inPersonsTime: requestTime.inPersonsTime,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.TimerStart, error),
   });
   const definitionService = new DefinitionDeploymentService(
