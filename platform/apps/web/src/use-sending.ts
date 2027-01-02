@@ -14,6 +14,8 @@ import { useSpentPress } from "./use-spent-press.ts";
 /** What stands below the form: what became of a sending, or why nobody can say so. */
 export type SendingTold<Sent> = Readonly<{ sent: Sent }> | Readonly<{ failure: string }>;
 
+const isForbidden = (cause: unknown): boolean => cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden;
+
 /**
  * One press sends once: while something is under way nothing else is taken, and once it did something the same entries are sent anew only
  * after `allowAgain`. `onAnswer` is told whenever something may stand in the list of those sent that did not before.
@@ -59,7 +61,7 @@ export function useSending<Request, Sent extends SentAnswer>({ kind, api, reques
       setTold(await work());
     } catch (cause: unknown) {
       const answer = cause instanceof Error && cause.cause !== undefined ? cause.cause : cause;
-      if (answer instanceof DefinitionApiError && answer.code === PublicApiErrorCode.Forbidden) operator.askAgain();
+      if (isForbidden(answer)) operator.askAgain();
       setTold({ failure: cause instanceof Error ? cause.message : "Unknown platform failure" });
     } finally {
       isUnderWay.current = false;
@@ -106,6 +108,7 @@ export function useSending<Request, Sent extends SentAnswer>({ kind, api, reques
     await alone("ask", async () => {
       const isStillShown = requests.stillShown(openRequest);
       const sent = await api.find(commandId).catch((cause: unknown): never => {
+        if (isForbidden(cause)) throw cause;
         throw new Error(`What became of the ${noun} could not be read${cause instanceof Error ? `: ${cause.message}` : "."} Ask again after a while.`, { cause });
       });
       if (sent === null) {

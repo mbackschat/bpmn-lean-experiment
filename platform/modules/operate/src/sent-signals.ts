@@ -26,7 +26,7 @@ const signals: SentCommandKind<SendSignalRequest, null, FinalSignalResult> = {
 export class SentSignalService {
   readonly #commands: SentCommandService<SendSignalRequest, null, FinalSignalResult>;
 
-  constructor(options: SentSignalServiceOptions) {
+  constructor(private readonly options: SentSignalServiceOptions) {
     this.#commands = new SentCommandService(options, signals);
   }
 
@@ -35,7 +35,9 @@ export class SentSignalService {
     return answer.kind === "sent" ? { kind: "sent", signal: signalOf(answer.sent) } : answer;
   }
 
-  async find(commandId: string): Promise<SentSignal | null> {
+  /** Its answer names instances of everybody, so a sender who has left the operations group gets it no more. */
+  async find(commandId: string): Promise<SentSignal | "forbidden" | null> {
+    if (!this.options.mayOperate(this.options.actors.resolveActor())) return "forbidden";
     const sent = await this.#commands.find(commandId);
     return sent === null ? null : signalOf(sent);
   }

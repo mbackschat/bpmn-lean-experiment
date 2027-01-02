@@ -214,7 +214,7 @@ This is the way for a program that sent its Signals to CIB Seven's `/signal`. A 
 | `GET` | `/api/v1/signals/{commandId}` | Tells what became of it, and sends nothing |
 | `GET` | `/api/v1/signals` | Lists the Signals sent last |
 
-Sending and listing take the operations group, and anybody else gets `403`. A Signal that another person sent is `404` to whoever is not in the group. The body is one JSON object of at most 64 KiB, and `variables` go to every receiver:
+All three take the operations group, at every request anew, and anybody else gets `403`, which does not say whether there is such a Signal. That holds for a sender who has left the group too, since the answer names instances of everybody. The body is one JSON object of at most 64 KiB, and `variables` go to every receiver:
 
 ```ts
 type SendSignalRequest = Readonly<{ name: string; variables?: readonly VariableBinding[] }>;
@@ -246,7 +246,7 @@ Everything else is as for a Message: an [answer that stands](#messages-sent-by-t
 
 They make no incident, no list of instances tells them apart, and Temporal forgets the engine's own answer. So the platform stores them with the Signal.
 
-- **The answer to the Signal names everybody whom the engine names as failed.** That holds for the `PUT`, its repeat and the `GET`, for its sender and for every operator, for as long as the platform keeps the Signal. They may take 384 KiB of JSON, which is twice what the engine's whole answer may, so the engine's own limit always comes first, whatever the length of the identifiers.
+- **The answer to the Signal names everybody whom the engine names as failed.** That holds for the `PUT`, its repeat and the `GET`, for everybody in the operations group, for as long as the platform keeps the Signal. They may take 384 KiB of JSON, which is twice what the engine's whole answer may, so the engine's own limit always comes first, whatever the length of the identifiers.
 - **Where hundreds fail, the engine ends the Signal before all are reached.** A receiver that failed takes more room in its answer of 192 KiB than one that went on. Those after that wait on and are `cutShort`: nobody counts or names them, and they are found only by looking for instances that still wait at the step. Measured on 2027-01-02 with the engine in memory and receivers that all fail, with a code of 16 letters: it ended after 870 of 1,000 with UUIDs, 496 of 620 with identifiers of 200 bytes and 157 of 160 with the longest ones, of 1,024. Of 1,000 with UUIDs 500 failed beside 500 that went on, and all were reached; with 700 that fail it ended before all were.
 - **The list of Signals names the first 20 of each,** or a page of it could have 20 MB. The web page reads the others with the one Signal when somebody presses "Show all".
 - **A called instance is named with the one that has a page,** `hostingProcessInstanceId`. The platform asks Temporal for it, ten at once and for five seconds at most, so that the numbers do not wait for it. Beyond that it is `null`, and the page says how to look for it.

@@ -66,7 +66,8 @@ test("a Signal wakes every offer and begins the catalogue, and a model of the sa
     const { signals } = decodePublicSentSignals((await server.send("GET", sentSignalsPath())).body);
     assert.deepEqual(signals.map(({ commandId, sentBy }) => [commandId, sentBy]), [["nobody", "demo-user"], ["prices-2027-01", "demo-user"]]);
     await server.actAs("reviewers");
-    assert.deepEqual([(await server.send("PUT", sentSignalPath("x"), JSON.stringify(prices))).status, (await server.send("GET", sentSignalsPath())).status], [403, 403]);
+    assert.deepEqual([(await server.send("PUT", sentSignalPath("x"), JSON.stringify(prices))).status, (await server.send("GET", sentSignalsPath())).status, (await server.send("GET", sentSignalPath("nobody"))).status], [403, 403, 403],
+      "its sender, who has left the group, is somebody else from then on");
     assert.deepEqual(server.failures.reports, []);
   });
 });

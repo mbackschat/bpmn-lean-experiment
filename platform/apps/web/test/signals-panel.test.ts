@@ -10,7 +10,7 @@ import { createElement } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { DefinitionProtocolError } from "../src/definitions-api.ts";
+import { DefinitionApiError, DefinitionProtocolError } from "../src/definitions-api.ts";
 import { OpenRequestKind, OpenRequests, noVersion } from "../src/open-requests.ts";
 import { createQueryClient } from "../src/query-client.ts";
 import { MessageUnansweredError } from "../src/sent-messages-api.ts";
@@ -40,7 +40,7 @@ const signal = (commandId: string, name: string, result: SignalResult): SentSign
 function formPage(t: TestContext) {
   const sent: (readonly [id: string, request: SendSignalRequest])[] = [];
   const answers: (SignalResult | Error)[] = [];
-  const given = { isOperator: true as boolean | null, found: null as SentSignal | null };
+  const given = { isOperator: true as boolean | null, found: null as SentSignal | Error | null };
   const counts = { done: 0 };
   const requests = new OpenRequests();
   const page = pageOf(() => useSignalForm({
@@ -52,7 +52,10 @@ function formPage(t: TestContext) {
         if (answer instanceof Error) throw answer;
         return signal(id, request.name, answer);
       },
-      find: async () => given.found,
+      find: async () => {
+        if (given.found instanceof Error) throw given.found;
+        return given.found;
+      },
     },
   }));
   t.after(() => { page.leave(); });
@@ -131,6 +134,11 @@ test("a Signal without an answer stays open beside the Messages and is asked aft
   assert.match(told(), /^It is not known whether the platform took the Signal/u);
   const id = sent[0]![0];
   assert.deepEqual([requests.open(OpenRequestKind.SentSignal, noVersion).map((each) => each.id), requests.open(OpenRequestKind.SentMessage, noVersion)], [[id], []]);
+  given.found = new DefinitionApiError(403, "forbidden", "Only the operations group sees what became of a Signal.");
+  await page.result.ask(id);
+  await page.settle();
+  page.draw();
+  assert.equal(told(), "Only the operations group sees what became of a Signal.", "asking again would get the same");
   given.found = signal(id, "price list changed", broadcast({ delivered: 2 }));
   await page.result.ask(id);
   await page.settle();
