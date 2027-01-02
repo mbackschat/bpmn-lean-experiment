@@ -259,18 +259,18 @@ export async function applyRetainedRelease(
   return { kind: "idempotent", result: retained.result };
 }
 
+/**
+ * Records one event of an action, as the last statement of the caller's transaction.
+ * Every action of every server waits for the one row that numbers them until that transaction has committed, which keeps the numbers in the order of the commits.
+ * So the row is taken only together with the entry, and repeats are looked for before it. Two that meet behind that look are parted by the unique indexes: the later one fails with 23505, for which `retryIdentityRace` begins its transaction again.
+ * A caller without that retry holds the action's own row, so that nobody else can record the same outcome beside it.
+ */
 export async function writeOutbox(
   session: PostgresqlSession,
   event: WorkAuditEvent,
 ): Promise<void> {
   const exact = snapshotAuditEvent(event);
   const encoded = JSON.stringify(exact);
-  await session.query({
-    text: `
-      SELECT head FROM bpmn_platform.work_audit_source_head
-      WHERE singleton = true FOR UPDATE
-    `,
-  });
   const existing = await session.query({
     text: `
       SELECT event_json FROM bpmn_platform.work_audit_outbox
@@ -300,26 +300,20 @@ export async function writeOutbox(
     }
     return;
   }
-  const allocation = await session.query({
+  const numbered = await session.query({
     text: `
-      UPDATE bpmn_platform.work_audit_source_head
-      SET head = head + 1
-      WHERE singleton = true
-      RETURNING head AS ordinal
-    `,
-  });
-  const ordinal = allocation.rows[0]?.ordinal;
-  if (ordinal === undefined) {
-    throw new WorkRepositoryIntegrityError("Work audit source head is missing");
-  }
-  await session.query({
-    text: `
+      WITH allocated AS (
+        UPDATE bpmn_platform.work_audit_source_head
+        SET head = head + 1
+        WHERE singleton = true
+        RETURNING head
+      )
       INSERT INTO bpmn_platform.work_audit_outbox (
         ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
-      ) VALUES ($1, $2, $3, $4, $5, false, $6)
+      )
+      SELECT head, $1::bytea, $2::bytea, $3::text, $4::text, false, $5::bytea FROM allocated
     `,
     values: [
-      ordinal,
       text(exact.eventId, "eventId"),
       text(exact.action.actionId, "actionId"),
       exact.action.outcome,
@@ -327,6 +321,9 @@ export async function writeOutbox(
       text(exact.hostingProcessInstanceId, "hostingProcessInstanceId"),
     ],
   });
+  if (numbered.rowCount !== 1) {
+    throw new WorkRepositoryIntegrityError("Work audit source head is missing");
+  }
 }
 
 export async function retryIdentityRace<Result>(
