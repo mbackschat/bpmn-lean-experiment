@@ -63,6 +63,17 @@ test("an instance that nobody can name is counted among the unreadable ones", ()
   }
 });
 
+test("instances that somebody else has counted join the cause that they belong to, and none of them is named", () => {
+  const counted = [{ cause: UnreadCause.NotReadYet, processInstances: 4, sinceEpochMs: 8 }, { cause: UnreadCause.TaskCompleted, processInstances: 2, sinceEpochMs: 1 }, { cause: UnreadCause.NotReadYet, processInstances: 3, sinceEpochMs: 2 }] as const;
+  const joined = publicUnreadInstances([unread("d", UnreadCause.NotReadYet, 5), unread("a", UnreadCause.Unanswered, 7)], [6], counted);
+  assert.deepEqual(joined?.causes, [
+    { cause: "notReadYet", processInstances: 8, sinceEpochMs: 2 }, { cause: "taskCompleted", processInstances: 2, sinceEpochMs: 1 },
+    { cause: "unanswered", processInstances: 1, sinceEpochMs: 7 }, { cause: "unreadable", processInstances: 1, sinceEpochMs: 6 },
+  ]);
+  assert.deepEqual([joined?.instances?.length, joined?.unnamed], [1, 1]);
+  for (const decode of lists) assert.deepEqual(decode({ unread: joined }).unread, joined);
+});
+
 test("a list names the instances that failed the longest ago and counts the others", () => {
   const { namedInstances } = currentListSizes;
   const id = (index: number) => String(index).padStart(4, "0");

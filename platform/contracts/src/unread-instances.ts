@@ -72,16 +72,21 @@ export type PublicUnreadInstances = Readonly<{
   unnamed?: number;
 }>;
 
-/** The note of a list, `null` where every open instance was read. `unnamedSinceEpochMs` has one time for each instance without a name. */
+/**
+ * The note of a list, `null` where every open instance was read. `unnamedSinceEpochMs` has one time for each instance without a name, and `counted`
+ * what somebody else has counted of the causes that only mean that a reading is to come, since nobody names those instances.
+ */
 export function publicUnreadInstances(
   unread: readonly PublicUnreadInstance[],
   unnamedSinceEpochMs: readonly number[] = [],
+  counted: readonly (PublicUnreadCause & Readonly<{ cause: AwaitedReading }>)[] = [],
 ): PublicUnreadInstances | null {
   const failed = unread.filter(({ cause }) => isFailedReading(cause));
   const instances = failed.toSorted((left, right) => left.sinceEpochMs - right.sinceEpochMs || compareUnread(left, right))
     .slice(0, currentListSizes.namedInstances).toSorted(compareUnread);
   const omitted = failed.length - instances.length;
-  const causes = causesOf([...unread, ...unnamedSinceEpochMs.map((sinceEpochMs) => ({ cause: UnreadCause.Unreadable, sinceEpochMs }))]);
+  const each = [...unread, ...unnamedSinceEpochMs.map((sinceEpochMs) => ({ cause: UnreadCause.Unreadable, sinceEpochMs }))].map(({ cause, sinceEpochMs }) => ({ cause, processInstances: 1, sinceEpochMs }));
+  const causes = causesOf([...each, ...counted]);
   if (!isNonempty(causes)) return null;
   return {
     causes,
@@ -161,10 +166,13 @@ function decodeItems<Item>(value: unknown, label: string, decode: (value: object
   });
 }
 
-function causesOf(instances: readonly Pick<PublicUnreadInstance, "cause" | "sinceEpochMs">[]): readonly PublicUnreadCause[] {
+/** One entry for each cause that any of `parts` has. */
+function causesOf(parts: readonly PublicUnreadCause[]): readonly PublicUnreadCause[] {
   return Object.values(UnreadCause).toSorted(compareStrings).flatMap((cause) => {
-    const since = instances.filter((item) => item.cause === cause).map(({ sinceEpochMs }) => sinceEpochMs);
-    return since.length === 0 ? [] : [{ cause, processInstances: since.length, sinceEpochMs: Math.min(...since) }];
+    const same = parts.filter((item) => item.cause === cause);
+    return same.length === 0 ? [] : [{
+      cause, processInstances: same.reduce((sum, { processInstances }) => sum + processInstances, 0), sinceEpochMs: same.reduce((first, { sinceEpochMs }) => Math.min(first, sinceEpochMs), Infinity),
+    }];
   });
 }
 
