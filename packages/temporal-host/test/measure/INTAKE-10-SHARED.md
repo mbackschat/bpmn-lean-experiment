@@ -41,3 +41,15 @@ So the design with D 7 misses lines 1 and 3 and is handed back. One that may mat
 **Before any of this code goes to a mainline** two red guards have to be cured at their cause: `packages/temporal-host/src/population-port.ts` line 133 (guard 1, a kernel tag compared as a string outside its owner) and line 11 (guard 4, `orderedEntries` taken from the kernel's state, outside the host surface). They are red on every branch of these trials and stay so here.
 
 Added later the same day, and before any of these ran: **the same questions to version 9's places.** The courses above asked only the two forms of D, so nobody knows whether what refuted them refutes version 9 too. The Worker is the one that D got, 160 turns a second for one that may match and 253 for three, both at 75 % of D's need; the lines are the same three. The course with a stop ends at second 240, since a growing jam costs more than one run may compute here, so line 2 is read but not when the last Message ended. I expect version 9 to miss line 1 in both, and line 3 beside 1,000 silent instances.
+
+Read afterwards. Open at seconds 50 / 110 / 170 / 230, 11 before the stop:
+
+| Version 9's places, 20 names, the Worker that D got | | The same with D, looks give way / left |
+|---|---|---|
+| One that may match, 75 % | 201 / 385 / 597 / 799, line 1 missed | 201 / 11 / 11 / 11 in both |
+| Three, 75 % | 201 / 801 / 1,358 / 1,899, lines 1 and 2 missed | 201 / 144 / 11 / 11 and 201 / 297 / 191 / 20 |
+| 95 % of the healthy ones beside 1,000 silent, one that may match; 61 ms without them | 112 ms, **line 3 held** | 13,618 ms and 17,225 ms, missed |
+
+So what refuted D in the jam refutes version 9 more, and the 1,000 silent instances are a fault of D alone: my expectation there was wrong. Version 9's rooms wait for 24 places and took 2,678 turns; D's rooms wait for nobody and took 10,636.
+
+**Before the next run: D's room reads once a minute.** In D the instance itself tells its room that it can answer again (the summons), so the room needs the server's word only to count the silence, for which two readings may be three minutes apart. Instead of after 1, 2, 4, 8, 16 and 30 s it then reads at once and every 60 s. Asked is D with D 7, one that may match, beside 1,000 silent instances; the limit is line 3, 566 ms. It is no cure if a Message to a silent instance then hears its refusal later than 11 minutes and 35 s after it was sent.
