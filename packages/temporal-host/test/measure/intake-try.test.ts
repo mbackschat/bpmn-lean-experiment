@@ -252,6 +252,25 @@ function halves(population: string, happens: (moment: number, say: { readonly be
 }
 const foundBy = (found: Found): string => found.kind === "refused" ? found.code : found.kind;
 
+test("the senders of the trial keep their rate and take back what they put, and the part holds what is left", async () => {
+  const trial = await load("intake-trial-workflows") as typeof import("../../src/intake-trial-workflows.ts");
+  const temporal = new TemporalStandIn({ workflows: { runIntakePart: workflows.runIntakePart as never, runTrialFeeds: trial.runTrialFeeds as never, runTrialReceiver: trial.runTrialReceiver as never }, activities: createIntakeActivities(undefined, false) as never, scheduler: inOrder });
+  const begin = (type: string, workflowId: string, args: unknown): void => { void temporal.as("a client", async () => temporal.client().workflow.start(type, { workflowId, taskQueue: "q", args: [args] as never })); };
+  const limits = { most: 700, rest: 500, perSecond: 1_000, runEvents: 250, carries: true, bytesAnEvent: 1_200, settleMs: 1_000 };
+  begin("runIntakePart", "busy", { limits, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 } satisfies PartArgs);
+  const beginsMs = temporal.now + 1_000;
+  for (let first = 0; first < 6; first += 1) { begin("runTrialReceiver", `hears-${String(first)}`, null); begin("runTrialFeeds", `feeds-${String(first)}`, { part: "busy", name: paid, listener: `hears-${String(first)}`, first, of: 6, perSecond: 10, beginsMs, keeps: 2 }); }
+  await temporal.settle(() => temporal.now >= beginsMs + 30_000, { patient: true, limit: 50_000 });
+  const puts = (temporal.executions.get("busy") ?? []).reduce((sum, { signaled }) => sum + signaled.filter(({ args }) => ((args[0] as EntriesMessage | undefined)?.puts.length ?? 0) > 0).length, 0);
+  assert.ok(puts >= 299 && puts <= 301, `ten a second for half a minute: ${String(puts)}`);
+  const held = () => (temporal.peek("busy", "intakeStanding") as { readonly entries: number }).entries;
+  assert.ok(held() >= 12 && held() <= 18, `two rounds of six, and those half-way: ${String(held())}`);
+  for (let first = 0; first < 6; first += 1) void temporal.as("a client", async () => temporal.client().workflow.getHandle(`feeds-${String(first)}`).signal("trialGo"));
+  await temporal.settle(undefined, { patient: false, limit: 50_000 });
+  for (let first = 0; first < 6; first += 1) assert.ok((temporal.executions.get(`hears-${String(first)}`)?.[0]?.signaled.length ?? 0) >= 45);
+  for (const [id, runs] of temporal.executions) for (const run of runs) assert.equal(run.taskFailure, null, `no Workflow Task of ${id} fails`);
+});
+
 test("a Message finds who waits in one half of a divided part as somebody in the other half ends between the two answers", async () => {
   const all = halves("passes-on", (moment, { begins, ends }) => { if (moment === 1) { begins(1, "Y"); ends("X"); } });
   all.say.begins(0, "X");
@@ -487,7 +506,8 @@ test("a stop of an hour does not count as time in which an instance had no room"
   all.temporal.now += 3_600_000;
   const resumedMs = all.temporal.now;
   await all.until(() => message.answer !== null || all.temporal.now > resumedMs + 60_000);
-  assert.equal(message.answer, null, "it is still tried");
+  const meanwhile = message.answer;
+  assert.equal(meanwhile, null, "it is still tried");
   run.signaled.length = 0;
   await all.until(() => message.answer !== null);
   assert.equal(message.answer?.kind, "committed");

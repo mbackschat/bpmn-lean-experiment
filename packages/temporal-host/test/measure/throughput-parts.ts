@@ -29,7 +29,7 @@ export const workerEnvironment = (queue: string, index: number): Readonly<Record
   BPMN_TEMPORAL_ADDRESS: address, BPMN_TEMPORAL_TLS: "off", BPMN_TEMPORAL_NAMESPACE: namespace, BPMN_TEMPORAL_TASK_QUEUE: queue,
   BPMN_WORKER_IDENTITY: `worker-${String(index)}`, BPMN_WORKER_HEALTH_PORT: String(9_100 + index), BPMN_WORKER_SCRIPT_TIMEOUT_MS: "5000",
   BPMN_WORKER_EFFECTS_JSON: effects,
-  ...Object.fromEntries(["INTAKE_MOST", "INTAKE_REST", "INTAKE_PER_SECOND", "INTAKE_BRAKE_MS", "INTAKE_RUN_EVENTS", "INTAKE_CARRIES", "INTAKE_BYTES_AN_EVENT", "INTAKE_SETTLE_MS"].flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])) });
+  ...Object.fromEntries(["INTAKE_MOST", "INTAKE_REST", "INTAKE_PER_SECOND", "INTAKE_BRAKE_MS", "INTAKE_RUN_EVENTS", "INTAKE_CARRIES", "INTAKE_BYTES_AN_EVENT", "INTAKE_SETTLE_MS", "INTAKE_SILENCE_MS", "INTAKE_WAITS_MS"].flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])) });
 /** One word for the workflow, by the name that the job gives it. */
 export const output = (name: string, word: string): void => { if (name !== "" && process.env["GITHUB_OUTPUT"] !== undefined) appendFileSync(process.env["GITHUB_OUTPUT"], `${name}=${word}\n`); };
 
@@ -68,21 +68,28 @@ export class Workers {
 
   constructor(image: string) { this.#image = image; }
 
-  /** Starts `count` of them without a limit, so that it takes no longer than it must, or each with `bornWith` of a processor from its first moment. */
+  /** Starts `count` further ones without a limit, so that it takes no longer than it must, or each with `bornWith` of a processor from its first moment. */
   async start(queue: string, count: number, more: (index: number) => Readonly<Record<string, string>> = () => ({}), bornWith?: number): Promise<void> {
-    for (let index = 1; index <= count; index += 1) {
+    const first = this.names.length + 1;
+    for (let index = first; index < first + count; index += 1) {
       const name = `worker-${String(index)}`;
       await docker("run", "--detach", "--init", "--name", name, "--network", "host", ...bornWith === undefined ? [] : ["--cpu-period", String(period.fine), "--cpu-quota", String(Math.round(bornWith * period.fine))], "--volume", `${process.cwd()}:${process.cwd()}`, "--workdir", process.cwd(),
         ...Object.entries({ ...workerEnvironment(queue, index), ...more(index) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", workerProgram);
       this.names.push(name);
     }
-    const until = Date.now() + (bornWith === undefined ? 90_000 : 240_000);
-    for (let index = 1; index <= count; index += 1) {
-      while (!await fetch(`http://127.0.0.1:${String(9_100 + index)}/readyz`, { signal: AbortSignal.timeout(5_000) }).then(({ status }) => status === 204, () => false)) {
-        if (Date.now() > until) throw new Error(`worker-${String(index)} is not ready: ${await docker("logs", "--tail", "20", `worker-${String(index)}`)}`);
-        await sleep(500);
-      }
+    for (let index = first; index < first + count; index += 1) await this.#ready(`worker-${String(index)}`, Date.now() + (bornWith === undefined ? 90_000 : 240_000));
+  }
+  async #ready(name: string, until: number): Promise<void> {
+    while (!await fetch(`http://127.0.0.1:${String(9_100 + Number(name.slice("worker-".length)))}/readyz`, { signal: AbortSignal.timeout(5_000) }).then(({ status }) => status === 204, () => false)) {
+      if (Date.now() > until) throw new Error(`${name} is not ready: ${await docker("logs", "--tail", "20", name)}`);
+      await sleep(500);
     }
+  }
+  /** Ends these, by a kill or as an operator stops them; each keeps its container and its share, and `again` starts it. */
+  async halt(names: readonly string[], how: "kill" | "stop"): Promise<void> { await Promise.all(names.map(async (name) => await docker(how, name))); }
+  async again(names: readonly string[]): Promise<void> {
+    for (const name of names) await docker("start", name);
+    for (const name of names) await this.#ready(name, Date.now() + 90_000);
   }
 
   /** Gives each of them `share` of one processor from now on, or each its own one. */
@@ -159,6 +166,12 @@ export async function sampled(names: readonly string[]): Promise<Sample> {
 }
 
 const percent = (value: number): number => Math.round(value * 1_000) / 10;
+
+/** How many processors a running container may use, by its control group. */
+export async function processorsOf(name: string): Promise<number> {
+  const [quota, every] = (await readFile(`${await groupOf(name)}/cpu.max`, "utf8")).trim().split(" ");
+  return quota === "max" ? availableParallelism() : Number(quota) / Number(every);
+}
 
 /** Which part is full first: only where it is the engine Workers does the number of finished instances tell of them. */
 export type Full = "the workers" | "the machine" | "the senders" | "nothing";

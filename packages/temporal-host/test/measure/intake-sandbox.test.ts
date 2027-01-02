@@ -51,4 +51,8 @@ test("the part, the key and the command begin as written, and another step is no
   await replayHistory(history("runTrialSender", { to: "T", count: 2, awaits: false }, [[], [signals("T", "trialNumber", 0), signals("T", "trialNumber", 1)]]), "s");
   await replayHistory(history("runTrialReceiver", null, [[signaled("trialNumber", 1)], []]), "t");
   await replayHistory(history("runTrialUntrue", { rounds: 10 }, [[], []]), "u");
+  const starts = (timerId: string): Event => ({ eventType: "EVENT_TYPE_TIMER_STARTED", timerStartedEventAttributes: { timerId, startToFireTimeout: "1s" } });
+  const fires = (timerId: string, startedEventId: string): Event => ({ eventType: "EVENT_TYPE_TIMER_FIRED", timerFiredEventAttributes: { timerId, startedEventId } });
+  await replayHistory(history("runTrialFeeds", { part: "P", name: "n", listener: "L", first: 0, of: 2, perSecond: 1, beginsMs: 0, keeps: 1 }, [[], [starts("1")]], [[fires("1", "5")], [starts("2"), signals("P", "intakeEntries", {})]]), "f");
+  await replayHistory(history("runTrialFills", { rounds: 10, pauseMs: 1_000 }, [[], [starts("1")]], [[fires("1", "5")], [starts("2")]]), "g");
 });
