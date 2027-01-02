@@ -13,7 +13,7 @@ import { dueReadingsSql, longestUnreadSql, unsettledReadingsSql, withActivitiesS
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
-import { grownPages, itemsGiven, withItemsOf } from "../../support/statement-pages.ts";
+import { grownPages, itemsGiven, toMeasure } from "../../support/statement-pages.ts";
 import type { PagesRead } from "../../support/statement-pages.ts";
 import { copyInstance, tablesOfOne } from "../../support/statement-plans.ts";
 
@@ -114,9 +114,10 @@ if (baseUrl === undefined) {
         asked.set(kind, times);
         // Explaining takes as long as the statement, and the turn would never rest if each of its readings took so much longer.
         if (times <= 5 && !/^\s*(?:SET|LOCK)\b/u.test(query.text)) {
-          const comparable = withItemsOf(query, earlier.get(query.text));
-          const [items, pages, read] = [itemsGiven(comparable), await pagesOf(session, comparable, open), most.get(query.text) ?? new Map<number, number>()];
-          most.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
+          for (const comparable of toMeasure(query, earlier.get(query.text))) {
+            const [items, pages, read] = [itemsGiven(comparable), await pagesOf(session, comparable, open), most.get(query.text) ?? new Map<number, number>()];
+            most.set(query.text, read.set(items, Math.max(read.get(items) ?? 0, pages)));
+          }
         }
         return await session.query<Row>(query);
       },

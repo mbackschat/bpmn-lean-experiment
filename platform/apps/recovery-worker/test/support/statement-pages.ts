@@ -19,11 +19,25 @@ export function withItemsOf(query: PostgresqlQuery, earlier: PagesRead | undefin
   return { ...query, values: query.values!.map((value: unknown) => Array.isArray(value) && value.length === given ? value.slice(0, items) : value) };
 }
 
-/** What a statement read `after` beyond half as much again and 20 pages more than `before` for the nearest number of items, `null` where that is nothing. */
+/** What is measured of a statement: with the items it was given and with a single one the first time, and with as many as `earlier` from then on. */
+export function toMeasure(query: PostgresqlQuery, earlier: PagesRead | undefined): readonly PostgresqlQuery[] {
+  if (earlier !== undefined) return [withItemsOf(query, earlier)];
+  // Zero as the number of an earlier time leaves one item.
+  return itemsGiven(query) > 1 ? [query, withItemsOf(query, new Map([[0, 0]]))] : [query];
+}
+
+/**
+ * What a statement read `after` beyond what it may, `null` where that is nothing. It may read half as much again and 20 pages more than `before` for the
+ * largest number of items that is not above its own. Where it was only given more items before, it may read no more than for the fewest of those: half as
+ * much again as for a thousand could hide that it goes through a table for three. What it read for no items counts only where nothing else is known.
+ */
 export function grownPages(before: PagesRead, after: PagesRead): Readonly<{ items: number; pages: number; earlier: readonly [items: number, pages: number] | null }> | null {
+  const sorted = [...before].toSorted(([left], [right]) => left - right);
   for (const [items, pages] of after) {
-    const [earlier] = [...before].toSorted(([left], [right]) => Math.abs(left - items) - Math.abs(right - items));
-    if (pages > (earlier?.[1] ?? 0) * 1.5 + 20) return { items, pages, earlier: earlier ?? null };
+    const fewer = sorted.findLast(([earlier]) => earlier <= items && (earlier > 0 || items === 0));
+    const more = sorted.find(([earlier]) => earlier > items);
+    const earlier = fewer ?? more ?? sorted[0] ?? null;
+    if (pages > (earlier !== null && earlier[0] > items ? earlier[1] : (earlier?.[1] ?? 0) * 1.5 + 20)) return { items, pages, earlier };
   }
   return null;
 }
