@@ -34,6 +34,8 @@ interface Course {
   readonly perSecond: number; readonly sendS: number; readonly endS: number;
   /** So many instances whose step never ends, each met by one Message, ten a second. */
   readonly silent?: number;
+  /** The silent ones are met by a key as well; otherwise by a variable, for which every entry with a key alone has to be asked. */
+  readonly byKey?: true;
   /** The Message names, 20 without it. With more names than places the looks of one process stand in each other's way. */
   readonly names?: number;
 }
@@ -184,16 +186,16 @@ async function course(context: TestContext, name: string, its: Course) {
   const told: { readonly id: string; readonly isSilent: boolean; readonly fromMs: number; outcome: CommandOutcome | null }[] = [];
   const begins = (at: number, kind: string): void => {
     for (let one = 0; one < (kind === "silent" ? 1 : candidates); one += 1) {
-      start("runInstance", `${kind}-${String(at)}#${String(one)}`, { of: nameOf(at), mark: kind === "silent" ? 1_000_000 + at : at, key: candidates > 1 && kind !== "silent" ? `key ${String(at)}` : null, accepts: one === 0 });
+      start("runInstance", `${kind}-${String(at)}#${String(one)}`, { of: nameOf(at), mark: kind === "silent" ? 1_000_000 + at : at, key: candidates > 1 && (kind !== "silent" || its.byKey === true) ? `key ${kind} ${String(at)}` : null, accepts: one === 0 });
     }
   };
   const send = (at: number, kind: string): void => {
     const id = `intake-command:${kind}-${String(at)}`;
     const mine = { id, isSilent: kind === "silent", fromMs: nowMs(), outcome: null as CommandOutcome | null };
     told.push(mine);
-    const isKeyed = candidates > 1 && kind !== "silent";
-    const args: CommandArgs = { population: name, command: populationPort.decodeCommand("publish", isKeyed ? keyedPublicationOf(id, nameOf(at), `key ${String(at)}`) : publicationOf(id, nameOf(at), String(at))).command,
-      look: { name: nameOf(at), ...isKeyed ? { key: `key ${String(at)}` } : {}, vars: isKeyed ? [] : [["orderId", kind === "silent" ? 1_000_000 + at : at]] }, turn: null, search: "s", ...its.places === true ? {} : { asks: "word", leavesLooks: leaves } };
+    const isKeyed = candidates > 1 && (kind !== "silent" || its.byKey === true);
+    const args: CommandArgs = { population: name, command: populationPort.decodeCommand("publish", isKeyed ? keyedPublicationOf(id, nameOf(at), `key ${kind} ${String(at)}`) : publicationOf(id, nameOf(at), String(at))).command,
+      look: { name: nameOf(at), ...isKeyed ? { key: `key ${kind} ${String(at)}` } : {}, vars: isKeyed ? [] : [["orderId", kind === "silent" ? 1_000_000 + at : at]] }, turn: null, search: "s", ...its.places === true ? {} : { asks: "word", leavesLooks: leaves } };
     void temporal.as("a client", async () => {
       const { workflow: client } = temporal.client();
       await client.start("runIntakeCommand", { workflowId: id, taskQueue: "q", args: [args] as never });
@@ -244,6 +246,9 @@ for (const candidates of [1, 3] as const) {
   });
   for (const silent of [0, 1_000]) test(`places, ${String(candidates)} that may match, beside ${String(silent)} silent instances`, async (context) => {
     await course(context, `places-beside-${String(candidates)}-${String(silent)}`, { turns: need[candidates] / 0.75, leaves: false, places: true, candidates, perSecond: 5, sendS: 110, silent, endS: 170 });
+  });
+  if (candidates === 3) for (const way of ["places", "left"] as const) for (const silent of [0, 1_000]) test(`${way}, 3 that may match, beside ${String(silent)} silent instances, all by key`, async (context) => {
+    await course(context, `keyed-${way}-${String(silent)}`, { turns: need[3] / 0.75, leaves: way === "left", ...way === "places" ? { places: true } : {}, candidates, byKey: true, perSecond: 5, sendS: 110, silent, endS: 170 });
   });
   for (const leaves of [false, true]) {
     for (const use of [50, 75, 90] as const) test(`${leaves ? "left" : "gives way"}, ${String(candidates)} that may match, a stop of 20 s at ${String(use)} %`, async (context) => {

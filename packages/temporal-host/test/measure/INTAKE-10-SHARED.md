@@ -53,3 +53,9 @@ Read afterwards. Open at seconds 50 / 110 / 170 / 230, 11 before the stop:
 So what refuted D in the jam refutes version 9 more, and the 1,000 silent instances are a fault of D alone: my expectation there was wrong. Version 9's rooms wait for 24 places and took 2,678 turns; D's rooms wait for nobody and took 10,636.
 
 **Before the next run: D's room reads once a minute.** In D the instance itself tells its room that it can answer again (the summons), so the room needs the server's word only to count the silence, for which two readings may be three minutes apart. Instead of after 1, 2, 4, 8, 16 and 30 s it then reads at once and every 60 s. Asked is D with D 7, one that may match, beside 1,000 silent instances; the limit is line 3, 566 ms. It is no cure if a Message to a silent instance then hears its refusal later than 11 minutes and 35 s after it was sent.
+
+Read afterwards: with rooms that read once a minute 95 % of the healthy ones took **75 ms**, line 3 held, and the three Messages in the line of a silent key (INTAKE-12) had their refusal 661 s after they were sent.
+
+**The course with three that may match beside 1,000 silent instances does not ask what its name says.** Its Messages to the silent ones search by a variable, and the healthy entries there hold a key and no variable, so every one of them has to be asked, 20 to 60 for each Message. Both ways miss line 3: version 9 took all 550 healthy Messages, 95 % within 15.9 s; D with D 7 took 190 and had 360 open at second 170, after 47,821 stored questions. Version 9's questions to one instance go together, a stored one goes alone. So **where many entries show too little, D with D 7 is the worse of the two under load.**
+
+Before the next runs: the same with the silent ones met by key as well, so that three may match and no more, by both ways, each with its own course without silent ones; line 3 as before. I expect both to hold it.

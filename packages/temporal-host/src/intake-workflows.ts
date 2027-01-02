@@ -393,6 +393,8 @@ export async function runIntakeKey(args: KeyArgs): Promise<void> {
 
 /** The pauses between two questions of a room: the first ones short, for an instance that was away for a moment; the last with nobody in it, below `silenceGapMs`, or the count would begin anew with each. */
 const roomPause = { first: 1_000, longest: 30_000, idle: 120_000 } as const;
+/** A room with a summons at its instance hears from there when it is back, and reads the server only to count: often enough for `silenceGapMs`, and no more, since a thousand rooms take their steps from the healthy instances' Worker. */
+const summonedPauseMs = 60_000;
 /** From the third question without an answer in a row on most are short, but each fifth has the whole time, for an instance that is slow and well. One Worker so keeps up with 424 rooms; with more each waits longer, and none stands still: 1,000 hear it within 40 minutes instead of 11. */
 const asksShort = { from: 2, whole: 5 } as const;
 /** So many commands hear at once what the room has to say; when the next ones may, its Worker tells for all its rooms together (`mayTell`). */
@@ -522,7 +524,7 @@ export async function runIntakeRoom(args: RoomArgs): Promise<void> {
     }
     wasShort = isShort && what === Asked.Silent;
     const saidMs = Date.now();
-    const nextMs = saidMs + (waiting.size === 0 && overdueFor(known, silentMs, queuedMs) ? roomPause.idle : pauseMs);
+    const nextMs = saidMs + (waiting.size === 0 && overdueFor(known, silentMs, queuedMs) ? roomPause.idle : summons ? summonedPauseMs : pauseMs);
     pauseMs = Math.min(roomPause.longest, 2 * pauseMs);
     for (;;) {
       const over = overdue();
