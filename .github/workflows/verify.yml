@@ -1,39 +1,32 @@
 name: Verify
-# A branch that is never merged: whether short Runs end the pauses of a part whose end Temporal refused, and whether rule 32 keeps silent instances from slowing the
-# others. What refutes and what does not was written before anything ran, in packages/temporal-host/test/measure/INTAKE-5-SHORT.md. Nothing that is found
-# turns the job red: read the lines that begin with RESULT, then those that begin with READING. `first` tries a small round of each and asks the server for its
-# words; A and S begin only if the round they need is whole. A limit counts from the start of a job on its machine, never its waiting for one.
+# A branch that is never merged: how a real server shows that no Worker serves an instance, and how long a question to an instance that does not answer hangs.
+# What follows from which answer was written before anything ran, in packages/temporal-host/test/measure/INTAKE-6-FIRST.md. Nothing that is found turns a job red:
+# read the lines that begin with RESULT, then those that begin with READING.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-intake-silent-1-${{ github.ref }}
+  group: measure-intake-first-1-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:
     name: ${{ matrix.part }}
     runs-on: ubuntu-latest
-    timeout-minutes: 14
-    outputs:
-      # Each name is set by one part alone.
-      whole_a: ${{ steps.measure.outputs.whole_a }}
-      whole_with: ${{ steps.measure.outputs.whole_with }}
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 'first, the words of the server', program: intake-silent, mode: words, small: '', arm: '', log: warn }
-          - { part: 'first, small round of A', program: intake-carries, mode: small, small: 'a', arm: '', log: info }
-          - { part: 'first, small round of S', program: intake-silent, mode: small, small: '', arm: 'with', log: warn }
+          - { part: 'who serves an instance', program: intake-stops, mode: seen, minutes: 28 }
+          - { part: 'how long a question hangs', program: intake-hangs, mode: hangs, minutes: 24 }
     env:
       CI: "true"
       KIND: key
-      SERVER_LOG: ${{ matrix.log }}
-      SMALL: ${{ matrix.small }}
-      ARM: ${{ matrix.arm }}
+      SERVER_LOG: warn
+      LIMIT_MINUTES: ${{ matrix.minutes }}
+      # The parts that the Workers begin by themselves follow the third part of rule 3.
       INTAKE_PER_SECOND: '10'
-      # The parts that the Workers begin by themselves follow the third part of rule 3, as the arm f of A does.
       INTAKE_CARRIES: '1'
       INTAKE_RUN_EVENTS: '250'
       INTAKE_BYTES_AN_EVENT: '1200'
@@ -88,9 +81,9 @@ jobs:
           timeout 240 ./.github/temporal-with-postgresql.sh
 
       - name: the measurement's own rules
-        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'words' }}
+        if: ${{ steps.build.outcome == 'success' && matrix.mode == 'seen' }}
         continue-on-error: true
-        run: node .github/trial-part.mjs part "rules" 180 50 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=30000 --test-skip-pattern='^rule 32' packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
+        run: node .github/trial-part.mjs part "rules" 240 100 0 "env -u INTAKE_CARRIES -u INTAKE_RUN_EVENTS -u INTAKE_BYTES_AN_EVENT -u INTAKE_SETTLE_MS -u INTAKE_PER_SECOND node --test --test-timeout=60000 packages/temporal-host/test/measure/full-rows.test.ts packages/temporal-host/test/measure/hang-rows.test.ts packages/temporal-host/test/measure/silent-rows.test.ts packages/temporal-host/test/measure/task-rows.test.ts packages/temporal-host/test/measure/intake-judgement.test.ts packages/temporal-host/test/measure/throughput-try.test.ts packages/temporal-host/test/measure/intake-try.test.ts packages/temporal-host/test/measure/intake-room.test.ts packages/temporal-host/test/measure/intake-sandbox.test.ts"
 
       - name: ${{ matrix.part }}
         id: measure
@@ -101,7 +94,7 @@ jobs:
           MODE: ${{ matrix.mode }}
           PROGRAM: ${{ matrix.program }}
         run: |
-          left=$(( 840 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
+          left=$(( LIMIT_MINUTES * 60 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
           export SECONDS_LEFT=$(( left - 30 ))
           node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
 
@@ -113,203 +106,4 @@ jobs:
 
       - name: Tell the job's time
         if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 840 s"
-
-  a:
-    name: ${{ matrix.part }}
-    needs: first
-    if: ${{ !cancelled() && needs.first.outputs.whole_a == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: 'A 1, e then f', program: intake-carries, mode: change, arms: 'e,f', log: info }
-          - { part: 'A 2, f then e', program: intake-carries, mode: change, arms: 'f,e', log: info }
-          - { part: 'A 3, e then f', program: intake-carries, mode: change, arms: 'e,f', log: info }
-          - { part: 'A 4, f then e', program: intake-carries, mode: change, arms: 'f,e', log: info }
-          - { part: 'A 5, whole processors', program: intake-carries, mode: whole, arms: 'e,f', log: info }
-    env:
-      CI: "true"
-      KIND: key
-      ARMS: ${{ matrix.arms }}
-      PER_SECOND: '5'
-      SERVER_LOG: ${{ matrix.log }}
-      INTAKE_PER_SECOND: '10'
-      # The parts that the Workers begin by themselves follow the third part of rule 3, as the arm f of A does.
-      INTAKE_CARRIES: '1'
-      INTAKE_RUN_EVENTS: '250'
-      INTAKE_BYTES_AN_EVENT: '1200'
-      INTAKE_SETTLE_MS: '1000'
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        id: build
-        continue-on-error: true
-        run: |
-          echo "READING measured: $(git rev-parse HEAD)"
-          ./scripts/pnpm.sh run build:verification-typescript
-
-      - name: Start Temporal and PostgreSQL
-        id: server
-        if: ${{ steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          image=$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)
-          echo "WORKER_IMAGE=$image" >> "$GITHUB_ENV"
-          docker pull --quiet "$image"
-          timeout 240 ./.github/temporal-with-postgresql.sh
-
-      - name: ${{ matrix.part }}
-        id: measure
-        if: ${{ steps.server.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          PART: ${{ matrix.part }}
-          MODE: ${{ matrix.mode }}
-          PROGRAM: ${{ matrix.program }}
-        run: |
-          left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
-          export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
-
-      - name: Name what did not run
-        if: always()
-        env:
-          PART: ${{ matrix.part }}
-        run: node .github/trial-part.mjs end "$PART"
-
-      - name: Tell the job's time
-        if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 1680 s"
-
-  s:
-    name: ${{ matrix.part }}
-    needs: first
-    if: ${{ !cancelled() && needs.first.outputs.whole_with == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: 'S 1, control', program: intake-silent, mode: arm, arm: control, silent: '0', log: warn }
-          - { part: 'S 2, control', program: intake-silent, mode: arm, arm: control, silent: '0', log: warn }
-          - { part: 'S 3, one silent, with', program: intake-silent, mode: arm, arm: with, silent: '1', log: warn }
-          - { part: 'S 4, one silent, with', program: intake-silent, mode: arm, arm: with, silent: '1', log: warn }
-          - { part: 'S 5, one silent, without', program: intake-silent, mode: arm, arm: without, silent: '1', log: warn }
-          - { part: 'S 6, ten silent, with', program: intake-silent, mode: arm, arm: with, silent: '10', log: warn }
-    env:
-      CI: "true"
-      KIND: key
-      ARM: ${{ matrix.arm }}
-      SILENT: ${{ matrix.silent }}
-      SERVER_LOG: ${{ matrix.log }}
-      INTAKE_PER_SECOND: '10'
-      # The parts that the Workers begin by themselves follow the third part of rule 3, as the arm f of A does.
-      INTAKE_CARRIES: '1'
-      INTAKE_RUN_EVENTS: '250'
-      INTAKE_BYTES_AN_EVENT: '1200'
-      INTAKE_SETTLE_MS: '1000'
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        id: build
-        continue-on-error: true
-        run: |
-          echo "READING measured: $(git rev-parse HEAD)"
-          ./scripts/pnpm.sh run build:verification-typescript
-
-      - name: Start Temporal and PostgreSQL
-        id: server
-        if: ${{ steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          image=$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)
-          echo "WORKER_IMAGE=$image" >> "$GITHUB_ENV"
-          docker pull --quiet "$image"
-          timeout 240 ./.github/temporal-with-postgresql.sh
-
-      - name: ${{ matrix.part }}
-        id: measure
-        if: ${{ steps.server.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          PART: ${{ matrix.part }}
-          MODE: ${{ matrix.mode }}
-          PROGRAM: ${{ matrix.program }}
-        run: |
-          left=$(( 1680 - ($(date +%s) - JOB_STARTED_AT) - 40 ))
-          export SECONDS_LEFT=$(( left - 30 ))
-          node .github/trial-part.mjs part "$PART" "$left" 0 0 "node packages/temporal-host/test/measure/$PROGRAM.ts $MODE"
-
-      - name: Name what did not run
-        if: always()
-        env:
-          PART: ${{ matrix.part }}
-        run: node .github/trial-part.mjs end "$PART"
-
-      - name: Tell the job's time
-        if: always()
-        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its 1680 s"
+        run: echo "READING the job took $(( $(date +%s) - JOB_STARTED_AT )) s of its $(( LIMIT_MINUTES * 60 )) s"
