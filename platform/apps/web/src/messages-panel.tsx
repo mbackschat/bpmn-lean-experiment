@@ -105,7 +105,7 @@ export function MessagesPanel({ api, requests, operator, isActive, sendTo, onSen
         </form>
         <SendStatus noun="Message" sending={form} failure={told !== null && "failure" in told ? told.failure : null}
           note={told === null || !("message" in told) ? null : <MessageResultNote message={told.message} onOpenInstance={onOpenInstance} />} />
-        <OpenRequestNotice requests={requests} kind={OpenRequestKind.SentMessage} definition={noVersion} afterwards={nameField} onAsk={(id) => { void form.ask(id); }} />
+        <OpenRequestNotice requests={requests} kind={OpenRequestKind.SentMessage} definition={noVersion} afterwards={nameField} {...(operator.isOperator === false ? { whyNotAgain } : {})} onAsk={(id) => { void form.ask(id); }} />
       </section>
       {operator.isOperator === true ? <SentMessagesList api={api} isActive={isActive} operator={operator} onOpenInstance={onOpenInstance} />
         : operator.isOperator === false ? <p>Only members of the operations group see which Messages were sent.</p> : null}
@@ -129,3 +129,6 @@ function Receivers({ operator: { isOperator }, isForOperators, receivers, isDisa
     case true: return <SingleChoice label="Who may receive it" name="messageReceivers" options={receiverOptions} value={receivers} isDisabled={isDisabled} onChange={(value) => { onChange(value as MessageReceivers); }} />;
   }
 }
+
+/** The form of somebody who is no operator only begins processes, so the same entries can be another Message there. */
+const whyNotAgain = "Ask what became of it. If that is still not decided and it was to begin a process, enter the same and send it again: neither begins it twice. If it was meant for an instance that waits, only a member of the operations group can send it, and from them it is a second Message, so let them first look whether the instance still waits.";

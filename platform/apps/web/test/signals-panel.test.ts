@@ -227,6 +227,9 @@ test("a Signal without an answer is told of beside the Messages, where a reload 
   assert.doesNotMatch(workspaceMarkup(true, { requests }), /has no final answer yet/u);
   (await requests.send({ kind: OpenRequestKind.SentSignal, definition: noVersion, values: "" }, () => "signal-1")).unanswered();
   assert.match(workspaceMarkup(true, { requests }), /A Signal that this page sent has no final answer yet\. Choose “A Signal” above to ask what became of it\./u);
+  const ofWhoeverLeftTheGroup = workspaceMarkup(false, { requests });
+  assert.match(ofWhoeverLeftTheGroup, /What became of a Signal that this page sent is still open: ask one of them to look for it among the Signals sent last before anybody sends it anew/u);
+  assert.doesNotMatch(ofWhoeverLeftTheGroup, /Ask one of them to send it/u);
 });
 
 test("the list shows every Signal that was sent, and names who did not take it", async (t) => {
