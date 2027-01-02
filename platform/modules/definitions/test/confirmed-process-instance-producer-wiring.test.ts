@@ -6,6 +6,7 @@ import {
   DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleHostPhase,
@@ -118,7 +119,7 @@ test("started Schedule retry repairs recording without repeating its host action
   const schedules = new MemoryScheduleRepository();
   let hostCreates = 0;
   const service = new DefinitionScheduleService({
-    reportFailure: () => undefined,
+    reportFailure: () => undefined, inPersonsTime: withoutPerson,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -237,7 +238,7 @@ test("non-confirmed producer states never record an instance", async () => {
 
   const schedules = new MemoryScheduleRepository();
   await new DefinitionScheduleService({
-    reportFailure: () => undefined,
+    reportFailure: () => undefined, inPersonsTime: withoutPerson,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -564,7 +565,7 @@ function scheduleService(
     typeof DefinitionScheduleHostPhase.Missed,
 ): DefinitionScheduleService {
   return new DefinitionScheduleService({
-    reportFailure: () => undefined,
+    reportFailure: () => undefined, inPersonsTime: withoutPerson,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,

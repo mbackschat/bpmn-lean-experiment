@@ -78,6 +78,7 @@ test("a Retry declined for a cancellation whose answer was lost has that one ask
     });
     const actions = service(processRepository, actionRepository, gateway);
     const [retry, cancel] = published.interactions;
+    assert.ok(cancel !== undefined);
     const submit = (actionId: string, interaction: IncidentActionRequest) => actions.submitAuthorized({ actorId: "operator-a" }, actionId, interaction);
     const sent = () => gateway.actionCalls.map(({ stimulus }) => stimulus.commandId);
     const open = await submit("cancel", cancel);

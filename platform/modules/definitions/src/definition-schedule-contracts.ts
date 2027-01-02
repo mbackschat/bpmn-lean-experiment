@@ -436,6 +436,6 @@ export type DefinitionScheduleServiceDependencies = Readonly<{
   locators: ProcessWorkLocatorFactory;
   /** Told why a host call had no answer where a later failure is the one that is thrown. */
   reportFailure: FailureReport;
-  /** How long whoever plans, reads or cancels a start waits for the engine. Absent where nobody does. */
-  inPersonsTime?: InPersonsTime;
+  /** How long whoever plans, reads or cancels a start waits for the engine, `withoutPerson` where nobody does. */
+  inPersonsTime: InPersonsTime;
 }>;

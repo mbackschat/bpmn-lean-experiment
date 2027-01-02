@@ -14,6 +14,7 @@ import {
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionArtifactIntegrityError,
   DefinitionCorrelatedMessageService,
@@ -109,7 +110,7 @@ test("a schedule's occurrences and a version's correlated Messages are read with
   const { deploy, artifacts, definitions, context, confirmed } = decisionPlatform();
   await deploy(byTimer);
   const schedules = new DefinitionScheduleService({
-    reportFailure: () => undefined, artifacts, definitions, schedules: new SqliteDefinitionScheduleRepository(":memory:"),
+    reportFailure: () => undefined, artifacts, definitions, schedules: new SqliteDefinitionScheduleRepository(":memory:"), inPersonsTime: withoutPerson,
     host: new BpmnDefinitionScheduleGateway(context), identities: { hostScheduleId: definitionScheduleHostId }, now: () => 1_000,
     confirmedInstances: confirmed, locators: { canonicalLocator: (instance) => `locator:${instance}` },
   });

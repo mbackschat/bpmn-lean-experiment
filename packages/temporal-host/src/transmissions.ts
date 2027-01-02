@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
 import { saysExhausted } from "./status-detail.js";
-import { currentReading, isSentOnce, sendLimitEpochMs } from "./send-limit.js";
+import { SendingOverError, currentReading, isSentOnce, sendLimitEpochMs } from "./send-limit.js";
 
 type Interceptor = NonNullable<ConnectionOptions["interceptors"]>[number];
 type Status = Parameters<GrpcRetryOptions["delayFunction"]>[1];
@@ -69,7 +69,20 @@ export class Transmissions {
 }
 
 function requireTimeBefore(epochMs: number): void {
-  if (Date.now() >= epochMs) throw new Error("nothing is sent any more: the caller no longer waits for it");
+  if (Date.now() >= epochMs) throw new SendingOverError("nothing is sent any more: the caller no longer waits for it");
+}
+
+/**
+ * Whether `error` says that Temporal gave no answer for now, so that the same request may get one later: its time was over, nobody was
+ * reached, or the server had no room for it. Every other failure is one of the program, or a refusal that waiting does not end, as of the
+ * credentials. A certificate that is refused ends the connection before any request and looks like a server that is away.
+ */
+export function gaveNoAnswer(error: unknown): boolean {
+  for (let at = error; at instanceof Error; at = at.cause) {
+    if (at instanceof SendingOverError) return true;
+    if (isGrpcServiceError(at)) return at.code === resourceExhausted || at.code === unavailable || ownStatuses.includes(at.code);
+  }
+  return false;
 }
 
 /** The record of the call that is being made, for whoever carries its requests. */
@@ -145,7 +158,7 @@ export const recordingRetries: Interceptor = (options, nextCall) => {
   const end = Math.min(transmissions?.sendBeforeEpochMs ?? Infinity, sendLimitEpochMs());
   requireTimeBefore(end);
   const reading = currentReading();
-  if (reading?.over) throw new Error("nothing is sent any more: the reading is over");
+  if (reading?.over) throw new SendingOverError("nothing is sent any more: the reading is over");
   const once = isSentOnce();
   const defaults = defaultGrpcRetryOptions();
   let delayMs = 0;

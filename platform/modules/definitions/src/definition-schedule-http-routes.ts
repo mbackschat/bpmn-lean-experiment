@@ -137,7 +137,10 @@ function conflictWords({ conflict, scheduleId }: DefinitionScheduleConflictError
   }
 }
 
-/** What whoever sent a request is told that the engine did not answer in time: of a wish that is stored, that its end is open, and of anything else that nothing happened. */
+/**
+ * What whoever sent a request is told that the engine did not answer: of a wish that is stored, that its end is open, and of one that is not, that nothing
+ * was planned. A reading of planned starts says nothing of changes, since it takes up what is open of them.
+ */
 function unansweredResponse(method: string, isOfDates: boolean, { record }: DefinitionScheduleUnansweredError): Response {
   if (record !== null && method !== "GET") {
     const open = record.state === DefinitionScheduleState.Cancelling
@@ -146,7 +149,7 @@ function unansweredResponse(method: string, isOfDates: boolean, { record }: Defi
     return errorResponse(503, PublicApiErrorCode.StartUndecided, open, { "retry-after": String(undecidedStartRetrySeconds) });
   }
   const what = method !== "GET" ? "nobody can say whether it has this date. Nothing was planned by this request. Try again in a moment, with the same ID."
-    : `${isOfDates ? "the dates cannot be told" : "nobody can say how what is planned stands"}. Nothing was changed. Try again in a moment.`;
+    : isOfDates ? "the dates cannot be told. Nothing was changed. Try again in a moment." : "nobody can say how what is planned stands. Try again in a moment.";
   return errorResponse(503, PublicApiErrorCode.EngineUnanswered, `The engine does not answer at the moment, so ${what}`, { "retry-after": String(unansweredRetrySeconds) });
 }
 

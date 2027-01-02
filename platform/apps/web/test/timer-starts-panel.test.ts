@@ -96,6 +96,8 @@ test("a refusal of the platform is told as it stands, and after any other failur
   const api = (status: number, body: unknown) => new TimerStartsApiClient("http://test", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
   const failure = async (status: number, body: unknown) => await api(status, body).change(timer, { state: "held", revision: 7 }).then(() => assert.fail("the change was answered"), failedChangeText);
   assert.equal((await failure(409, { error: { code: "conflict", message: "Somebody changed this timer meanwhile. Nothing was changed now." } })), "Somebody changed this timer meanwhile. Nothing was changed now.");
+  const unanswered = "This timer had ended when the engine last told of it, and the engine does not answer now. Nothing was changed.";
+  assert.equal(await failure(503, { error: { code: "engineUnanswered", message: unanswered } }), unanswered);
   assert.match((await failure(500, { error: { code: "internalFailure", message: "The timer request could not be completed." } })), /^It is not known whether this was done:/u);
   assert.match(failedChangeText(new TypeError("fetch failed")), /^It is not known whether this was done: fetch failed\. Look at the timer/u);
 });

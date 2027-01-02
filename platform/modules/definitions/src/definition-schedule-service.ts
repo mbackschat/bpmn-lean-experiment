@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { DiagnosedFailure, FailureDiagnosis, withoutPerson } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
-import { askForPerson, populationTrouble } from "@bpmn-lean/platform-engine-gateway";
+import { askForPerson, isUnanswered } from "@bpmn-lean/platform-engine-gateway";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -97,13 +97,13 @@ export class DefinitionScheduleService {
   readonly #dependencies: DefinitionScheduleServiceDependencies;
   readonly #reportFailure: FailureReport;
   readonly #inPersonsTime: InPersonsTime;
-  /** The failures with which a call of the engine ended that gave no answer, as against those of what is stored. */
-  readonly #unanswered = new WeakSet<Error>();
+  /** The failures with which a call of the engine ended, as against those of what is stored: whether it only gave no answer for now. */
+  readonly #callFailures = new WeakMap<Error, boolean>();
 
   constructor(dependencies: DefinitionScheduleServiceDependencies) {
-    this.#dependencies = { ...dependencies, host: notingUnanswered(dependencies.host, this.#unanswered) };
+    this.#dependencies = { ...dependencies, host: notingFailures(dependencies.host, this.#callFailures) };
     this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
-    this.#inPersonsTime = dependencies.inPersonsTime ?? withoutPerson;
+    this.#inPersonsTime = dependencies.inPersonsTime;
   }
 
   /** What the engine answers before anything is stored. Once the person is told that it did not, the request goes no further, so nothing is planned later. */
@@ -112,23 +112,24 @@ export class DefinitionScheduleService {
       return await askForPerson(this.#inPersonsTime, question);
     } catch (error: unknown) {
       if (error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.EngineQuestionUnanswered) throw new DefinitionScheduleUnansweredError(null);
-      throw error instanceof Error && this.#unanswered.has(error) ? new DefinitionScheduleUnansweredError(null, { cause: error }) : error;
+      throw error instanceof Error && this.#callFailures.get(error) === true ? new DefinitionScheduleUnansweredError(null, { cause: error }) : error;
     }
   }
 
   /**
-   * What `work` brings the stored row to, for as long as the person waits; it goes on after that, since what is stored stays wanted. Where the
-   * engine gave no answer, `tell` says what a row tells that has its outcome by now, and of any other one nobody knows how it stands.
+   * What `work` brings the stored row to, for as long as the person waits; it goes on after that, since what is stored stays wanted. Where a call
+   * of the engine gave no answer or failed otherwise, `tell` says what a row tells that has its outcome by now, and of any other one nobody knows
+   * how it stands. Others may have cancelled it or taken it away meanwhile, so it is told as it is stored then.
    */
   async #inTime<Told>(stored: DefinitionScheduleRecord, work: () => Promise<Told>, tell: (record: DefinitionScheduleRecord) => Told): Promise<Told> {
     let isLate = false;
-    let cause: unknown;
+    let cause: Error | undefined;
     const told = await this.#inPersonsTime<Told | typeof late>(async () => {
       try {
         return await work();
       } catch (error: unknown) {
         if (isLate && !(error instanceof DefinitionScheduleConflictError || error instanceof DefinitionScheduleNotInForceError)) this.#reportFailure(error);
-        if (!(error instanceof Error && this.#unanswered.has(error))) throw error;
+        if (!(error instanceof Error && this.#callFailures.has(error))) throw error;
         cause = error;
         return late;
       }
@@ -138,11 +139,14 @@ export class DefinitionScheduleService {
     });
     if (told !== late) return told;
     const current = await this.#dependencies.schedules.get(stored.reference);
-    if (current !== null && current.dueAt === stored.dueAt && isTerminalSchedule(current.state)) {
-      if (cause !== undefined) this.#reportFailure(cause);
-      return tell(current);
+    const isTakenAway = current?.dueAt !== stored.dueAt;
+    if (!isTakenAway && !isTerminalSchedule(current.state)) {
+      if (cause === undefined) throw new DefinitionScheduleUnansweredError(current);
+      throw this.#callFailures.get(cause) === true ? new DefinitionScheduleUnansweredError(current, { cause }) : cause;
     }
-    throw new DefinitionScheduleUnansweredError(stored, cause === undefined ? {} : { cause });
+    if (cause !== undefined) this.#reportFailure(cause);
+    if (isTakenAway) throw new ScheduleRemovedError(stored.reference);
+    return tell(current);
   }
 
   /**
@@ -268,7 +272,7 @@ export class DefinitionScheduleService {
     const selected = cloneScheduleReference(reference);
     requireScheduleReference(selected);
     const requested = await this.#dependencies.schedules.requestCancellation(selected);
-    return requested === null ? null : await this.#inTime(requested, () => this.#settleCancellation(requested), cancellationTold);
+    return requested === null ? null : await unlessRemoved(this.#inTime(requested, () => this.#settleCancellation(requested), cancellationTold));
   }
 
   /**
@@ -804,13 +808,13 @@ function cancellationTold(record: DefinitionScheduleRecord): DefinitionSchedule 
   }
 }
 
-/** `host`, which adds the failure of each call that got no answer to `unanswered`; what only whoever runs the platform ends is an answer. */
-function notingUnanswered(host: DefinitionScheduleHost, unanswered: WeakSet<Error>): DefinitionScheduleHost {
+/** `host`, which notes the failure of each call in `failures`, as `true` where the engine gave no answer for now. Waiting ends no fault of the program and no refusal. */
+function notingFailures(host: DefinitionScheduleHost, failures: WeakMap<Error, boolean>): DefinitionScheduleHost {
   const noting = <Asked, Answer>(call: (asked: Asked) => Promise<Answer>) => async (asked: Asked): Promise<Answer> => {
     try {
       return await call(asked);
     } catch (error: unknown) {
-      if (error instanceof Error && populationTrouble(error) === null) unanswered.add(error);
+      if (error instanceof Error) failures.set(error, isUnanswered(error));
       throw error;
     }
   };

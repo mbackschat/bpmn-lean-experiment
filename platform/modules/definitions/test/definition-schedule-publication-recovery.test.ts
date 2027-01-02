@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { withoutPerson } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleService,
@@ -55,7 +56,7 @@ test("restart republishes a stored started Schedule after confirmation persisten
       });
       await new DefinitionScheduleService({
         reportFailure: () => undefined,
-        artifacts: unusedArtifacts(),
+        artifacts: unusedArtifacts(), inPersonsTime: withoutPerson,
         definitions: {
           allocateNext: async () => record.definition,
           listLatest: async () => [record.definition],

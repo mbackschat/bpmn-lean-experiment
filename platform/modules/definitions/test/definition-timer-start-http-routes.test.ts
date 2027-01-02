@@ -4,18 +4,20 @@ import type { TestContext } from "node:test";
 
 import {
   decodeDefinitionDeployResult, decodeTimerStartApiResponse, decodeTimerStartChangeApiResponse, decodeTimerStartListApiResponse, definitionTimerStartPath, timerStartsPath,
+  withoutPerson,
 } from "@bpmn-lean/platform-contracts";
+import type { InPersonsTime } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures, unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { DefinitionHttpRoutes, DefinitionTimerStartHttpRoutes } from "@bpmn-lean/platform-definitions";
 
 import { profile } from "./support/decision-file-platform.ts";
-import { nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
+import { hourMs, nightly, processId, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
 
-async function begin(context: TestContext, operator: () => { actorId: string } | null = () => ({ actorId: "olga" })) {
+async function begin(context: TestContext, operator: () => { actorId: string } | null = () => ({ actorId: "olga" }), inPersonsTime: InPersonsTime = withoutPerson) {
   const clock = { nowMs: Date.parse("2027-01-01T00:00:00.000Z") };
   const engine = timerEngine(clock);
   const installation = await timerInstallation(context, clock);
-  const platform = installation.open(installation.file, engine);
+  const platform = installation.open(installation.file, engine, undefined, inPersonsTime);
   const routes = new DefinitionTimerStartHttpRoutes({ timers: platform.service, operator, reportInternalFailure: unexpectedInternalFailure });
   const send = async (method: string, path: string, body?: unknown): Promise<Response> => {
     const response = await routes.handle(new Request(`http://test${path}`, {
@@ -24,7 +26,7 @@ async function begin(context: TestContext, operator: () => { actorId: string } |
     assert.ok(response !== null);
     return response;
   };
-  return { engine, platform, send, routes };
+  return { clock, engine, platform, send, routes };
 }
 
 const told = async (response: Response) => decodeTimerStartChangeApiResponse(await response.json());
@@ -66,6 +68,39 @@ test("a change that cannot be made says why and what to wait for", async (contex
   engine.silent = false;
   await platform.deploy(nightly("three"));
   assert.match((await refusal(1, "held", 2))[1], /That of version 3|that of version 3/u);
+});
+
+test("a timer that had ended is not told as ended for good while the engine does not answer whether it runs again", async (context) => {
+  let isImpatient = false;
+  const { clock, engine, platform, send } = await begin(context, undefined,
+    async (work, late) => isImpatient ? await Promise.race([work(Infinity), new Promise<void>((resolve) => { setImmediate(resolve); }).then(late)]) : await work(Infinity));
+  await platform.deploy(nightly("one", "<timeDuration>PT1M</timeDuration>"));
+  clock.nowMs += hourMs;
+  await engine.run();
+  await platform.service.settle(processId);
+  const { state, revision } = await platform.timer(1);
+  assert.equal(state, "finished");
+  const held = async () => {
+    const response = await send("PUT", definitionTimerStartPath(processId, 1), { state: "held", revision });
+    const answer = await told(response);
+    assert.ok("error" in answer);
+    return [response.status, answer.error.code, answer.error.message, response.headers.get("retry-after")];
+  };
+  const unasked = [503, "engineUnanswered",
+    "This timer had ended when the engine last told of it, and the engine does not answer now, so nobody can say whether it runs again. Nothing was changed. Try again in a moment.", "5"];
+  const ended = [409, "conflict", "This timer has ended and starts nothing more. Nothing was changed.", null];
+  assert.deepEqual(await held(), ended);
+  engine.silent = true;
+  assert.deepEqual(await held(), unasked, "the call of the engine failed");
+  engine.silent = false;
+  isImpatient = true;
+  const { read } = engine.timers;
+  engine.timers.read = async () => await new Promise<never>(() => undefined);
+  assert.deepEqual(await held(), unasked, "the person's time was over");
+  engine.timers.read = async () => { throw new TypeError("a fault"); };
+  assert.deepEqual(await held(), ended, "a fault of the program ends by no waiting");
+  engine.timers.read = read;
+  assert.deepEqual(await held(), ended);
 });
 
 test("the timer of one version is told with the revision a change must name, and a refusal for another one leads there", async (context) => {

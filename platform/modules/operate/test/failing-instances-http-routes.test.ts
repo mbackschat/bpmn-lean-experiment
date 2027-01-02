@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
 import { FailingInstancesHttpRoutes, type FailingInstancesReading } from "@bpmn-lean/platform-operate";
@@ -169,7 +170,7 @@ test("the pages that ask within the time share one question to the engine, and a
   const known: Record<string, boolean> = {};
   const { ask } = platform(async () => {
     asked += 1;
-    if (isAway) throw new Error("the engine is away");
+    if (isAway) throw new DiagnosedFailure(FailureDiagnosis.EngineQuestionUnanswered);
     return { instances: [failing("start", 1_000)], more: false, engine: goesOn };
   }, known, true, undefined, 10_000);
   const unnamed = async () => ((await ask()).body as { unnamed?: number }).unnamed;
@@ -185,10 +186,18 @@ test("the pages that ask within the time share one question to the engine, and a
 });
 
 test("an engine that cannot be asked is no empty list, and its cause goes to the internal report alone", async () => {
-  const { ask, reports, retryAfter } = platform(async () => { throw new Error("private engine detail"); });
+  const { ask, reports, retryAfter } = platform(async () => {
+    throw new DiagnosedFailure(FailureDiagnosis.EngineQuestionUnanswered, { cause: new Error("private engine detail") });
+  });
   assert.deepEqual(await ask(), { status: 503, body: { error: { code: "engineUnanswered",
     message: "The engine does not tell at the moment which steps it fails to carry out, so nobody can say whether there are any. Nothing was changed. Try again in a moment." } } });
   assert.deepEqual([reports.length, retryAfter()], [1, "5"]);
+});
+
+test("a fault of the program is not told as an engine that does not answer", async () => {
+  const { ask, reports, retryAfter } = platform(async () => { throw new TypeError("private detail"); });
+  const { status, body } = await ask();
+  assert.deepEqual([status, (body as Readonly<{ error: Readonly<{ code: string }> }>).error.code, retryAfter(), reports.length], [500, "internalFailure", null, 1]);
 });
 
 test("the route takes a plain GET alone", async () => {
