@@ -6,6 +6,8 @@
  * tells what became of each receiver it lists, never that nobody else waited. Which receiver comes first is the engine's
  * choice: the kernel command's explicit `order` replays a recorded one and is not offered.
  */
+import { populationCommandDigest } from "@bpmn-lean/temporal-host/host";
+
 import { requireWireString, snapshotValue, type EngineBinding, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import { submitPopulationCommand, type EnginePopulationCommandAnswer } from "./population-command.js";
@@ -37,9 +39,23 @@ function addressJson(signal: EngineSignalAddress): JsonValue {
 }
 
 export async function broadcastEngineSignal(request: EngineSignalBroadcastRequest): Promise<EnginePopulationCommandAnswer> {
-  return submitPopulationCommand(request.host, "broadcast", "broadcast", {
+  return submitPopulationCommand(request.host, broadcastKind, "broadcast", broadcastContent(request));
+}
+
+/**
+ * The digest of a broadcast, by which its answer is told from that of another one under the same identifier, as
+ * `engineMessageContentSha256` is that of a publication: whoever keeps it keeps it from the sending.
+ */
+export function engineSignalContentSha256(broadcast: Omit<EngineSignalBroadcastRequest, "host">): string {
+  return populationCommandDigest(broadcastKind, broadcastContent(broadcast));
+}
+
+const broadcastKind = "broadcast";
+
+function broadcastContent(request: Omit<EngineSignalBroadcastRequest, "host">) {
+  return {
     commandId: requireWireString(request.commandId, "commandId"),
     address: addressJson(request.signal),
     variables: snapshotValue(request.variables, "variables") as unknown as JsonValue,
-  });
+  };
 }

@@ -2,7 +2,8 @@
  * The refusal codes that say something to whoever completes a task or publishes a Message. Every other code names a property of
  * the model or the host, and the outcome beside it says as much as such a person can use.
  */
-import { CapacityBound, capacityCode, chainGoneCode, deploymentLostCode, historyBudgetCode, keyUnusableCodes } from "@bpmn-lean/temporal-host/host";
+import { cascadeStopCode } from "@bpmn-lean/kernel";
+import { CapacityBound, capacityCode, chainGoneCode, deploymentLostCode, fanOutCapacityCode, historyBudgetCode, keyUnusableCodes } from "@bpmn-lean/temporal-host/host";
 
 /** No such task is open in the instance, or no longer. */
 export const engineTaskNotOpenCode = "unknown-user-task";
@@ -62,3 +63,12 @@ export const engineNoLongerWaitingCodes: readonly string[] = ["unknown-message-s
  * second case once that process is deployed again.
  */
 export const engineOwnStateCodes: readonly string[] = [historyBudgetCode, deploymentLostCode];
+
+/** As the refusal of a Signal: more instances wait for it and more processes begin with it than one command may reach, so it reached nobody (CIB-LIM-0144). */
+export const engineTooManyReceiversCode = fanOutCapacityCode;
+
+/**
+ * The code of a receiver at which a command ended, having reached as many as one may or as one Run of the engine holds. Those it would have
+ * reached after it, by the Signals of its receivers too, are neither reached nor named.
+ */
+export const engineFanOutCutCodes: readonly string[] = [cascadeStopCode(), fanOutCapacityCode, historyBudgetCode];

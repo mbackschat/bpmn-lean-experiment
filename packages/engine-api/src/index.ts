@@ -168,6 +168,7 @@ export {
 } from "./message-publication.js";
 export {
   broadcastEngineSignal,
+  engineSignalContentSha256,
   type EngineSignalAddress,
   type EngineSignalBroadcastRequest,
 } from "./signal-broadcast.js";
@@ -242,7 +243,7 @@ export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUnta
 export { endWhenHung, type WatchedProgram } from "@bpmn-lean/temporal-host/host";
 export { WaitingCause as EngineWaitingCause, type WaitingStep as EngineWaitingStep, type WaitingSteps as EngineWaitingSteps } from "@bpmn-lean/temporal-host/host";
 export {
-  engineComputedValueCodes, engineEntriesExpectedCode, engineInstanceFullCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineKeyUnreadableCodes, engineNoLongerWaitingCodes, engineOwnStateCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
+  engineComputedValueCodes, engineEntriesExpectedCode, engineFanOutCutCodes, engineInstanceFullCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineKeyUnreadableCodes, engineNoLongerWaitingCodes, engineOwnStateCodes, engineTaskNotOpenCode, engineTooManyReceiversCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
 export { engineCommandIdentifierTooLongCode } from "./command-identifier.js";
 export {

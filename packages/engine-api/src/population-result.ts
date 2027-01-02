@@ -29,8 +29,7 @@ export type EnginePopulationReceiver =
  * population start hosts it at its canonical address; `version` is the kernel's version of the deployment's key, as
  * `EngineDeploymentResult.versions` gives it. `skipped` was gone before its turn; `failed` names the kernel's outcome
  * (`rejected`, `rolledBack`, `semanticFailure` or `unsupported`) and its code, or a host refusal code. Where the code is a
- * bound of one command (`population-cascade-bound`, or `host.population.fanOutCapacity`, CIB-LIM-0144), the command ended
- * at that receiver: those it would have reached after it are neither reached nor named.
+ * bound of one command (`engineFanOutCutCodes`, CIB-LIM-0144), the command ended at that receiver.
  */
 export type EngineFanOutEntry =
   | Readonly<{ kind: "delivered"; occurrence: EngineOccurrenceId }>
@@ -112,7 +111,7 @@ export enum EnginePopulationResultStatus {
   OtherContent = "otherContent",
 }
 
-/** With `contentSha256` (`engineMessageContentSha256`) only the command of that content is meant; without, whichever the identifier belongs to. */
+/** With `contentSha256` (`engineMessageContentSha256`, `engineSignalContentSha256`) only the command of that content is meant; without, whichever the identifier belongs to. */
 export type EnginePopulationResultRequest = Readonly<{ host: EngineHost; commandId: string; contentSha256?: string }>;
 
 export type EnginePopulationResultObservation =
