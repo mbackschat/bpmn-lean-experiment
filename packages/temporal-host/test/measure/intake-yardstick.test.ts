@@ -226,7 +226,7 @@ async function course(context: TestContext, name: string, its: Course) {
       } finally { gone.abort(); }
     });
     Object.assign((workflow as unknown as { readonly connection: object }).connection, connection);
-    return { workflow, options: { namespace: "default" } } as never;
+    return { workflow, get workflowService(): unknown { return (temporal.client() as unknown as { readonly workflowService: unknown }).workflowService; }, options: { namespace: "default" } } as never;
   };
   const own = await Promise.all(farm.usedMs.map(async (_, p) => {
     const intake = await load("intake-activities", `?${name}-${String(p)}`) as typeof import("../../src/intake-activities.ts");
