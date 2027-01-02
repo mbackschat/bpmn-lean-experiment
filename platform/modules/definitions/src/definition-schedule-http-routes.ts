@@ -140,7 +140,7 @@ function conflictWords({ conflict, scheduleId }: DefinitionScheduleConflictError
 /** What whoever sent a request is told that the engine did not answer in time: of a wish that is stored, that its end is open, and of anything else that nothing happened. */
 function unansweredResponse(method: string, isOfDates: boolean, { record }: DefinitionScheduleUnansweredError): Response {
   if (record !== null && method !== "GET") {
-    const open = method === "DELETE"
+    const open = record.state === DefinitionScheduleState.Cancelling
       ? `The cancellation of the planned start "${record.reference.scheduleId}" is stored, but the engine has not answered yet, so the start may still begin its instance at its date. Cancel it again in a moment: that tells how it stands, and does nothing twice.`
       : `The planned start "${record.reference.scheduleId}" is stored, but the engine has not answered yet, so nobody can say whether the engine has it. Do not count on its date until it is told as scheduled. Send the same request again in a moment, with the same ID and date: it tells how it stands, and plans nothing twice.`;
     return errorResponse(503, PublicApiErrorCode.StartUndecided, open, { "retry-after": String(undecidedStartRetrySeconds) });
