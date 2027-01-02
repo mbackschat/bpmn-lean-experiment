@@ -123,7 +123,7 @@ test("the guide's commands take a used database to a server without the roles, a
   const onFresh = async (statements: string): Promise<string> => (await inside(fresh, `psql -X --dbname="$DATABASE" --set=ON_ERROR_STOP=1 <<'SQL'\n${statements}\nSQL`)).output;
   const look = async (): Promise<string> => (await inside(fresh, (await printedBlocks(text, "Before every repair")).find((block) => block.startsWith("psql "))!)).output;
   assert.match(await onFresh("SET session_replication_role = replica;\nUPDATE bpmn_platform.definition_versions SET process_id = set_byte(process_id, 0, 255) WHERE version = 2;"), /^UPDATE 1$/mu);
-  assert.equal((await onFresh((await printedBlocks(text, "Before every repair", "sql"))[0]!)).match(/^REINDEX$/gmu)?.length, 5);
+  assert.equal((await onFresh((await printedBlocks(text, "Before every repair", "sql"))[0]!)).match(/^REINDEX$/gmu)?.length, 6);
   const found = await look();
   const repair = /^repair +\| (UPDATE .*;) *$/mu.exec(found)?.[1];
   assert.match(found, /^database +\| bpmn_platform *$/mu);

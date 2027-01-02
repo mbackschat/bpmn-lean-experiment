@@ -108,6 +108,18 @@ if (baseUrl === undefined) {
     assert.deepEqual(await round(), [version]);
   });
 
+  test("a version whose name a disk damaged gets no row under that name, which would keep the repair in the backup guide from writing the right one", async () => {
+    const [right, damaged] = [Buffer.from("Kept"), Buffer.from("\u00ffept", "latin1")];
+    const rename = (from: Uint8Array, to: Uint8Array) => ({ text: "UPDATE bpmn_platform.definition_versions SET process_id = $2 WHERE process_id = $1 AND version = 1", values: [from, to] });
+    await runtime.transaction(async (session) => {
+      await session.query({ text: "SET LOCAL session_replication_role = replica" });
+      await session.query(rename(right, damaged));
+    });
+    await new MissingHistoryDays({ runtime, now: () => 0, reportFailure: (error) => { throw error; } }).addWhenDue();
+    assert.equal((await runtime.query(rename(damaged, right))).rowCount, 1);
+    assert.deepEqual(await kept(1), { kind: "days", days: 30 });
+  });
+
   test("what every Worker asks several times a second reads a few pages, however many versions were read before", async (context) => {
     const asked: PostgresqlQuery[] = [];
     const watched: PostgresqlRuntime = {

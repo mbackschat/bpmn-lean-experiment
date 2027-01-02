@@ -175,7 +175,7 @@ If the log still names the record after its repair, when you started the server 
 A failing disk can hide a record that is whole, or take its process or its version from it. No statement finds it by its name then. These steps are the same with a shared database and in local mode:
 
 1. **Stop every server and every recovery Worker of Product 2,** with Compose by `docker compose stop platform-api platform-recovery-worker`. The engine Workers and Temporal go on. Nothing warns you if one still runs. In the published bundle set [its three names](#with-compose) first, in the same shell.
-2. **Have the database note anew where each record stands.** This changes no record, and PostgreSQL has [a statement for it](https://www.postgresql.org/docs/18/sql-reindex.html). Paste the statements into `psql -X --dbname="$DATABASE"`, with Compose into `docker compose exec postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform`. If one of the five fails, it has changed nothing. Report what it said, and leave out steps 4 and 5, since the query can then read what is damaged. Until that is solved, a list can show an entry twice.
+2. **Have the database note anew where each record stands.** This changes no record, and PostgreSQL has [a statement for it](https://www.postgresql.org/docs/18/sql-reindex.html). Paste the statements into `psql -X --dbname="$DATABASE"`, with Compose into `docker compose exec postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform`. If one of them fails, it has changed nothing. Report what it said, and leave out steps 4 and 5, since the query can then read what is damaged. Until that is solved, a list can show an entry twice.
 
 ```sql
 REINDEX TABLE bpmn_platform.definition_versions;
@@ -183,9 +183,10 @@ REINDEX TABLE bpmn_platform.definition_processes;
 REINDEX TABLE bpmn_platform.definition_engine_registrations;
 REINDEX TABLE bpmn_platform.definition_timer_starts;
 REINDEX TABLE bpmn_platform.definition_schedules;
+REINDEX TABLE bpmn_platform.definition_history_days;
 ```
 
-In local mode paste these, into `node scripts/local-database.ts .data/platform/definitions.sqlite`, then Enter and Ctrl-D:
+In local mode, which has no record of the days of history, paste these, into `node scripts/local-database.ts .data/platform/definitions.sqlite`, then Enter and Ctrl-D:
 
 ```sql
 REINDEX definition_versions;

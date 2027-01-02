@@ -39,7 +39,8 @@ export async function recordPostgresqlHistoryDays(session: PostgresqlSession, { 
 const missingRowsRestMs = 3_600_000;
 
 /**
- * Adds the rows of versions that have none. A server from before the table can still store such a version while the new release runs
+ * Adds the rows of versions that have none. One of which no other record tells is left out until the engine has taken it: a disk may have
+ * damaged its name, and a row under that name would keep the repair of the backup guide from writing the right one. A server from before the table can still store such a version while the new release runs
  * beside it, and the file of one without a row would never be read. That takes a look at every version, so a Worker does it when it begins
  * and once a day, and not in the question that it asks several times a second. `now` is in milliseconds of a clock that is never set back.
  */
@@ -55,7 +56,10 @@ export class MissingHistoryDays {
     try {
       await runtime.query({
         text: `INSERT INTO ${table} (process_id, version, kind, read_again_at_epoch_ms) SELECT process_id, version, 'notRead', 0 FROM bpmn_platform.definition_versions AS one
-          WHERE NOT EXISTS (SELECT 1 FROM ${table} AS own WHERE own.process_id = one.process_id AND own.version = one.version) ON CONFLICT DO NOTHING`,
+          WHERE NOT EXISTS (SELECT 1 FROM ${table} AS own WHERE own.process_id = one.process_id AND own.version = one.version)
+            AND (EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS other WHERE other.process_id = one.process_id AND other.version = one.version)
+              OR EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS other WHERE other.process_id = one.process_id AND other.version = one.version))
+          ON CONFLICT DO NOTHING`,
       });
       this.#dueAtMs = nowMs + unreadHistoryDaysRestMs;
     } catch (error: unknown) {

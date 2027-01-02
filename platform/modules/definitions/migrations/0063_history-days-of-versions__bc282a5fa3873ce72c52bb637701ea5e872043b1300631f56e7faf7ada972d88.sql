@@ -20,7 +20,11 @@ CREATE TABLE bpmn_platform.definition_history_days (
 );
 
 INSERT INTO bpmn_platform.definition_history_days (process_id, version, kind, read_again_at_epoch_ms)
-SELECT process_id, version, 'notRead', 0 FROM bpmn_platform.definition_versions;
+SELECT process_id, version, 'notRead', 0 FROM bpmn_platform.definition_versions AS one
+-- A version of which no other record tells can have a name that a disk damaged. A row under it would keep the repair in the backup guide
+-- from writing the right one. A recovery Worker adds the row once the engine has taken the version.
+WHERE EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS other WHERE other.process_id = one.process_id AND other.version = one.version)
+  OR EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS other WHERE other.process_id = one.process_id AND other.version = one.version);
 
 -- Every recovery Worker asks several times a second what is to be read, which this answers without the versions that were read.
 CREATE INDEX definition_history_days_unread

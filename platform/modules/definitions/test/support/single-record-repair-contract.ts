@@ -63,9 +63,12 @@ type Line = readonly [record: string, stored: string, version: number, process: 
  */
 async function begin(store: RepairedStore): Promise<Readonly<{ shown: readonly Line[]; left: readonly Line[]; failed: readonly string[] }>> {
   const [anew, inLocalWords, ...others] = await statements("Before every repair");
-  assert.deepEqual([inLocalWords, others], [inLocalMode(anew!), []]);
+  const isLocal = store.query.pathname.endsWith(".local.sql");
+  // Local mode keeps no days of history, so it has no such table.
+  const inLocalStore = anew!.split("\n").filter((statement) => !statement.includes("definition_history_days"));
+  assert.deepEqual([inLocalWords, others], [inLocalMode(inLocalStore.join("\n")), []]);
   const failed: string[] = [];
-  for (const statement of anew!.split("\n")) await store.run(statement).catch((error: unknown) => failed.push(`${statement.trim()} ${String(error)}`));
+  for (const statement of isLocal ? inLocalStore : anew!.split("\n")) await store.run(statement).catch((error: unknown) => failed.push(`${statement.trim()} ${String(error)}`));
   const query = await readFile(store.query, "utf8");
   const look = async () => {
     const rows = await store.run(query);

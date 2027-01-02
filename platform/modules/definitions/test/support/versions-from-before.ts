@@ -12,7 +12,7 @@ export const model = (attribute: string, processId = "Kept"): Uint8Array => text
 <process id="${processId}" isExecutable="true"${attribute}><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`);
 export const days = (value: string): string => ` camunda:historyTimeToLive="${value}"`;
 
-/** Versions 1, 2 and so on of the process `Kept`, each with one of `files`, in the tables as migration 62 left them. */
+/** Versions 1, 2 and so on of the process `Kept`, each with one of `files` and taken by the engine, in the tables as migration 62 left them. */
 export async function storeVersionsFromBefore(runtime: PostgresqlRuntime, files: readonly Uint8Array[]): Promise<void> {
   const artifacts = new PostgresqlExactArtifactStore(runtime);
   const bytesOf = (value: string): Buffer => Buffer.from(value, "utf8");
@@ -28,5 +28,6 @@ export async function storeVersionsFromBefore(runtime: PostgresqlRuntime, files:
       `,
       values: [bytesOf("Kept"), index + 1, bytesOf("s"), sha256, bytes.byteLength, bytesOf("UTF-8"), bytesOf(profile.id), JSON.stringify({ messageStarts: [], timerStarts: [] })],
     });
+    await runtime.query({ text: "INSERT INTO bpmn_platform.definition_engine_registrations (process_id, version, state) VALUES ($1, $2, 'registered')", values: [bytesOf("Kept"), index + 1] });
   }
 }
