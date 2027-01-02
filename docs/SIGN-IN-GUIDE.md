@@ -16,10 +16,10 @@ This works in [shared mode](../platform/apps/server/README.md#running-the-server
 
 ## Before you begin
 
-- **Choose the name by which the platform knows a person,** and take one that never changes and is never given to somebody else, such as the login name. The claims of tasks and the action history keep it for good, and a model that [names a person](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) has to write it in the same way. It has 1 to 255 bytes in UTF-8 and no control character. Letter case counts: `Anna` and `anna` are two people. `demo-user` and `*` are refused.
+- **Choose the name by which the platform knows a person,** and take one that never changes and is never given to somebody else, such as the login name. The claims of tasks and the action history keep it for good, and a model that [names a person](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) has to write it in the same way. It has 1 to 255 bytes in UTF-8 and no control character. Letter case counts: `Anna` and `anna` are two people, so the gateway has to send a name always in the same spelling, whatever somebody typed when they signed in. `demo-user` and `*` are refused.
 - **Send the groups as your models write them** in `camunda:candidateGroups`, letter case included. Send only those that the models and the platform need: the server refuses a request whose headers have more than 16 KB together.
 - **Choose the group of the operators.** [They alone](BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization) deploy models, plan starts for a date, send Messages to waiting instances, deal with incidents, and free a task whose holder is ill or has left.
-- **Know what everybody else may do.** Whoever can sign in reads all deployed models and starts every process. The platform has no finer rights yet, so let the gateway admit only people who may do that.
+- **Know what everybody else may do.** Whoever can sign in reads all deployed models, sees the list of all process instances, without their business keys and without who started them, and starts every process. The platform has no finer rights yet, so let the gateway admit only people who may do that.
 
 ## 1. Set the platform up
 
@@ -37,7 +37,7 @@ Then give the server these settings. It reads them at its start, so a change nee
 | `PLATFORM_PUBLIC_ORIGIN` | the address that people type, without a path, such as `https://process.example` | Missing: the server ends at its start. Another one: every page opens, and every change is refused with "the request comes from another address" |
 | `PLATFORM_OPERATIONS_GROUP_ID` | the group of the operators, as the gateway sends it | Missing: the server ends at its start. Another spelling: nobody can deploy or free a task, and no line in the log says so |
 | `PLATFORM_GATEWAY_SECRET_FILE` | the path of the file with the secret | Missing: the server ends at its start. Another secret than the gateway's: nobody gets in |
-| `PLATFORM_GATEWAY_GROUPS_FORMAT` | how the gateway writes the groups: `json` for a list such as `["clerks","operators"]`, or the one character between them, `,` or `;` or `\|` | Missing: the server ends at its start. `json` for a list with separators: everybody gets "does not say in a form that can be read which groups you belong to". A separator for a JSON list, or the wrong separator: people get in, and the whole list counts as one unknown group |
+| `PLATFORM_GATEWAY_GROUPS_FORMAT` | how the gateway writes the groups: `json` for a list such as `["clerks","operators"]`, or the one character between them, `,` or `;` or `\|` | Missing: the server ends at its start. `json` for a list with separators: whoever has a group gets "does not say in a form that can be read which groups you belong to". A separator for a JSON list, or the wrong separator: people get in, and their groups count as other ones that nobody knows |
 | `PLATFORM_GATEWAY_SIGN_OUT_URL` | optional: where your sign-in is ended, such as `/sign-out` or `https://login.example/logout` | The page has no **Sign out** |
 | `PLATFORM_GATEWAY_PERSON_HEADER`, `PLATFORM_GATEWAY_GROUPS_HEADER` | optional: other names for the first two headers, if your gateway cannot choose them | The server looks for the usual names, finds none and lets nobody in |
 
@@ -45,7 +45,7 @@ Remove `PLATFORM_FAKE_ACTOR_ID` and `PLATFORM_FAKE_ACTOR_GROUPS_JSON`, with whic
 
 **Keep the way between the gateway and the server closed.** The secret goes over it with every request. On one computer leave `PLATFORM_HOST` away, and the server listens there alone. If the gateway runs elsewhere, set `PLATFORM_HOST` to the server's address, let a firewall admit only the gateway, and use a private network or an encrypted tunnel between them, since the server itself speaks plain HTTP.
 
-**To change the secret** without an interruption, write the new one into a second line of the file and start the servers anew, give the new one to the gateway, then remove the old line and start the servers anew once more. The server takes either line, and at most two.
+**To change the secret** without locking anybody out, write the new one into a second line of the file and start the servers anew, give the new one to the gateway, then remove the old line and start the servers anew once more. The server takes either line, and at most two. With several servers, started anew one after the other, nobody notices. With a single one, each of its two starts is a short interruption.
 
 ## 2. Set the gateway up
 
@@ -56,9 +56,10 @@ The gateway has to do all of this. The names in the last column are for whoever 
 | asks for a sign-in at every address, `/` and the files of the page included, and not only under `/api` | After a sign-in has ended, "Sign in in a new tab" opens the page and nobody is asked to sign in |
 | answers a request under `/api` without a sign-in with 401 or a redirect, and never with its sign-in page and 200 | The page takes the sign-in page for a damaged answer, and nobody is told to sign in again |
 | removes the three headers from what visitors send and sets **each** of them with **every** request, the groups too when there are none | A person can name themselves somebody else or an operator. Where a header is missing, the person gets "does not say who you are" or "which groups you belong to" |
+| sends the name of a person always in the same spelling, whatever was typed at the sign-in | The same person has two names here: the tasks that they claimed seem gone, and the history knows them twice |
 | names only people who signed in. One that also lets visitors through without a sign-in sends no name for them | "The web server in front of this platform does not say who you are" |
 | takes bodies of `PLATFORM_MAX_SOURCE_BYTES` and 98,304 bytes more, which makes 1,146,880 without that setting | A large model with its decision files cannot be deployed, and the page speaks of an unexpected media type |
-| passes the address of a request on as it came, with `%2F` and the letter case of such codes | "Not found" for an instance or a file with a `/` or another special character in its name |
+| passes the address of a request on as it came, with codes such as `%2F` and `%3A` and their letter case | "Invalid request" or "not found" on the pages of an instance with a `/`, `:` or another special character in its name. **Every called instance and every one begun by a Message has a `:` there** |
 | passes `Origin` and `Bpmn-Page-Person` of a request on | Without the second, every change is refused with "the page does not say that it was opened for the person who is signed in now". Without the first, a change is refused with "does not pass the header Origin on" |
 | passes every answer header that begins with `Bpmn-` on | The page does not notice that somebody else signed in or that the platform was updated, and a list does not say how old it is |
 | waits more than 30 seconds for an answer, and begins to pass a long one on within 45 seconds | The page cannot say what became of a slow request, and a long history cannot be downloaded |
@@ -68,18 +69,18 @@ The gateway has to do all of this. The names in the last column are for whoever 
 
 It may compress answers. Its own log should [leave out the query of an address](../platform/apps/server/README.md#what-a-proxy-may-log). If something watches the server, let it ask [`/readyz`](../platform/apps/server/README.md#who-watches-the-server) at the server itself and not through the gateway.
 
-**A program signs in at the gateway too,** under a name of its own. It then needs the operations group if it deploys, plans or sends Messages to waiting instances. Without `Origin` and `Bpmn-Page-Person`, which only browsers and the page send, its requests are taken as they are.
+**A program signs in at the gateway too,** under a name of its own. It then needs the operations group if it deploys, plans or sends Messages to waiting instances. With that group it can also do everything else that operators may, cancel instances and repair incidents included, so give it only to programs that need it. Without `Origin` and `Bpmn-Page-Person`, which only browsers and the page send, its requests are taken as they are.
 
 ### An example for nginx
 
-**This text was not run by us.** It follows the documentation of nginx, and the tests of this project use a small gateway of their own instead. So take it as a beginning, and let [the check](#3-check-it) decide. The people sign in with the passwords of a file, which is enough to try everything out:
+**No regular test of ours runs this text.** They use a small gateway of their own instead. We tried a first version of it once, with nginx 1.28.3 on 2 January 2027, and [the check](#3-check-it) found nothing wrong. So take it as a beginning, and let the check decide. The people sign in with the passwords of a file, which is enough to try everything out:
 
 ```nginx
-# Within http { … }. Strings in a map are compared without regard to letter case.
+# Within http { … }. With "~" nginx compares letter case too, as the platform does. Without it, Olga would get the groups of olga.
 map $remote_user $process_groups {
-    default ",";
-    anna    "clerks";
-    olga    "clerks,operators";
+    default     ",";
+    "~^anna$"   "clerks";
+    "~^olga$"   "clerks,operators";
 }
 
 server {
@@ -118,7 +119,7 @@ With Apache, `AllowEncodedSlashes NoDecode` and `nocanon` at `ProxyPass` keep th
 
 ### With Compose
 
-The [`compose.yaml`](../compose.yaml) of this project starts the platform for everybody as one person. **Not run by us either:** this file beside it, `compose.sign-in.yaml`, turns the sign-in on, where the secret stands in `gateway-secret` in the same directory. The server runs as a user of its own in its container, which has to be able to read that file.
+The [`compose.yaml`](../compose.yaml) of this project starts the platform for everybody as one person. **We have not started this either,** only seen that Docker Compose joins both files as meant. This file beside it, `compose.sign-in.yaml`, turns the sign-in on, where the secret stands in `gateway-secret` in the same directory. The server runs in its container as the user `node` with the number 1000, who has to be able to read that file, or the server does not start and says so. On Linux, where the file is for its owner alone, `sudo chown 1000 gateway-secret` gives it to that user.
 
 ```yaml
 services:
@@ -155,7 +156,7 @@ echo "4. Past the gateway: $(answer "$SERVER/api/v1/me")"
 
 | Line | Right | Wrong |
 |---|---|---|
-| 1, 2 and 3 | 401, or 302 or another number from 300 to 399 | 200: the gateway lets people through without a sign-in, or answers with its sign-in page where it must not |
+| 1, 2 and 3 | 401, or 302 or another number from 300 to 399 | 200: the gateway lets people through without a sign-in, or answers with its sign-in page where it must not. In line 1 alone, such a page is no fault: open the address and look |
 | 4 | 401 | 200: the server still runs with `PLATFORM_IDENTITY=singleUser`. |
 
 Anything else says nothing about the sign-in: 000 means that nothing answered, and 502 that the gateway did not reach the server. Run the same on another computer as well. There line 4 should say 000, or else people can reach the server without the gateway.
@@ -166,7 +167,7 @@ The rest needs a person who is signed in, and every gateway signs people in diff
 
 **This is for you alone, who set the gateway up, at your own installation.** Browsers warn against pasting text into their console, and Chrome wants `allow pasting` typed first. They are right: text that you paste there can do everything that you may do. Read it before, line by line with the table below it. Never ask anybody else to paste something there, and never do it yourself when somebody asks you to.
 
-What it does: it sends seven requests to the address of the page that is open, and nowhere else. They read, or go to an address that the platform does not have, so nothing is changed and nothing is stored. It prints neither a secret nor a cookie, nor whoever you are.
+What it does: it sends eight requests to the address of the page that is open, and nowhere else. They read, or go to an address that the platform does not have, so nothing is changed and nothing is stored. It prints neither a secret nor a cookie, nor whoever you are.
 
 1. Sign in **as a person without any group**. Only for such a person does it show whether the gateway sets the groups when there are none.
 2. Open the platform's page, then the developer tools of the browser, and there the console.
@@ -201,7 +202,7 @@ What it does: it sends seven requests to the address of the page that is open, a
 
   const lost = ["Bpmn-Person", "Bpmn-Web-Build"].filter((name) => !me.headers.has(name));
   if (lost.length > 0) say("WRONG", `The gateway takes ${lost.join(" and ")} out of answers.`);
-  else say("GOOD", "The gateway passes the platform's own headers of an answer on.");
+  else say("GOOD", "The gateway passes Bpmn-Person and Bpmn-Web-Build of an answer on.");
   if (me.headers.get("Cache-Control") === "no-store") say("GOOD", "The gateway leaves Cache-Control as it is.");
   else say("WRONG", "The gateway changes Cache-Control.");
 
@@ -218,10 +219,13 @@ What it does: it sends seven requests to the address of the page that is open, a
   else if (large.status === 413) say("WRONG", `The gateway does not take ${largest} bytes.`);
   else open(`Whether the gateway passes Bpmn-Page-Person and ${largest} bytes on`, large);
 
-  const path = await ask("/api/v1/process-instances/check%2Fgateway/waiting-steps");
-  if (path.code === "forbidden" || path.words === "The Process instance is not known.") say("GOOD", "The gateway passes an address with %2F on as it came.");
-  else if (["notFound", "invalidRequest"].includes(path.code)) say("WRONG", "The gateway changes %2F in an address.");
-  else open("Whether the gateway passes an address with %2F on as it came", path);
+  const instance = (name) => ask(`/api/v1/process-instances/${name}/waiting-steps`);
+  const isTaken = ({ code, words }) => code === "forbidden" || words === "The Process instance is not known.";
+  const [special, noText] = [await instance("check%2Fof%3Athe%26gateway"), await instance("check%FF")];
+  if (!isTaken(special) && ["notFound", "invalidRequest"].includes(special.code)) say("WRONG", "The gateway changes special characters in an address.");
+  else if (isTaken(special) && isTaken(noText)) say("WRONG", "The gateway writes the sign % in an address as %25.");
+  else if (isTaken(special) && noText.code === "invalidRequest") say("GOOD", "The gateway passes an address with special characters on as it came.");
+  else open("Whether the gateway passes an address with special characters on as it came", isTaken(special) ? noText : special);
 })();
 ```
 
@@ -237,7 +241,7 @@ It prints one line for each thing. **GOOD** was seen to work. **WRONG** has to b
 | `const lost = …` to `Cache-Control` | look at the headers of the first answer |
 | `const small = …` | sends a change without saying for whom the page was opened. The platform refuses it in different words, depending on whether `Origin` arrived |
 | `const large = …` | sends as many bytes as the largest deployment has, for your page, to the address that does not exist |
-| `const path = …` | asks for an instance whose name has a `/`, which does not exist. Only an operator is told so, and everybody else that they may not ask, which shows just as well that the address arrived |
+| `const instance = …` to the end | asks for two instances that do not exist. The name of the first has a `/`, a `:` and a `&`. Only an operator is told that it is not known, and everybody else that they may not ask, which shows just as well that the address arrived. The name of the second has the code `%FF`, which stands for no character: the platform refuses it, unless the gateway wrote `%25FF` |
 
 Two things in the table of the gateway are not part of it: how long the gateway waits, and whether it stores answers. Look for them in its settings.
 
@@ -253,6 +257,8 @@ An installation that ran with `PLATFORM_IDENTITY=singleUser` changes in this ord
 4. Free the tasks that `demo-user` holds, as an operator under **Operations → Claimed tasks**. Nobody can sign in under that name, so nobody else can finish them.
 
 The action history keeps what was done before under `demo-user`, which stands for anybody who used the page then. Who of them it was, nobody can tell any more.
+
+**If you had set a `PLATFORM_FAKE_ACTOR_ID` of your own,** read that name for `demo-user` in all of this, with one difference: the platform refuses only `demo-user`. Whoever signed in under the other name would hold its tasks, and everything that anybody did before would seem to be theirs. So see to it that the gateway never sends that name.
 
 ## When people cannot work
 

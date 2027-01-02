@@ -68,11 +68,11 @@ const good = [
   `GOOD: The gateway does not let a visitor's own ${gatewayHeaders.secret} through.`,
   `GOOD: The gateway does not let a visitor's own ${gatewayHeaders.person} through. This counts only if your server reads that name.`,
   `GOOD: The gateway does not let a visitor's own ${gatewayHeaders.groups} through. This counts only if your server reads that name.`,
-  "GOOD: The gateway passes the platform's own headers of an answer on.",
+  "GOOD: The gateway passes Bpmn-Person and Bpmn-Web-Build of an answer on.",
   "GOOD: The gateway leaves Cache-Control as it is.",
   "GOOD: The gateway passes Origin on, and the platform knows this address.",
   "GOOD: The gateway passes Bpmn-Page-Person and 1146880 bytes on.",
-  "GOOD: The gateway passes an address with %2F on as it came.",
+  "GOOD: The gateway passes an address with special characters on as it came.",
 ];
 
 test("a gateway that does everything gets GOOD in every line, and nothing that it says tells who asked", async (t) => {
@@ -101,6 +101,9 @@ const { secret: Secret, person: Person, groups: Groups } = gatewayHeaders;
 const believed = (name: string) => `WRONG: The gateway lets a visitor's own ${name} through, and the platform believed it.`;
 const refused = (name: string) => `WRONG: The gateway lets a visitor's own ${name} through. The platform refused this one and may believe another.`;
 const notNamed = (what: string) => [`WRONG: The web server in front of this platform ${what}. If signing in does not help, tell whoever runs the platform. Nothing else was checked.`];
+const changesCharacters = "WRONG: The gateway changes special characters in an address.";
+const asItCame = "Whether the gateway passes an address with special characters on as it came";
+const readdressing = (change: (path: string) => string): GatewayMistake => ({ request: (passed) => { passed.path = change(passed.path); } });
 const unclear = (what: string, answer: string) => `NOT CHECKED: ${what}. The answer was ${answer}.`;
 
 for (const [name, setting, lines] of [
@@ -122,16 +125,24 @@ for (const [name, setting, lines] of [
     replaced(5, "WRONG: The gateway takes Origin out of requests, and the platform cannot tell a browser from a program.")],
   ["takes Bpmn-Page-Person away", { mistake: { request: (passed) => { without(passed, "Bpmn-Page-Person"); } } }, replaced(6, "WRONG: The gateway takes Bpmn-Page-Person out of requests.")],
   ["takes no more than 1 MB, as nginx by itself", { mistake: { largestBody: 1_048_576 } }, replaced(6, "WRONG: The gateway does not take 1146880 bytes.")],
-  ["decodes the address", { mistake: { request: (passed) => { passed.path = passed.path.replace("%2F", "/"); } } }, replaced(7, "WRONG: The gateway changes %2F in an address.")],
-  ["changes the letter case of the address", { mistake: { request: (passed) => { passed.path = passed.path.replace("%2F", "%2f"); } } }, replaced(7, "WRONG: The gateway changes %2F in an address.")],
+  ["decodes the address", { mistake: readdressing((path) => path.replaceAll("%2F", "/")) }, replaced(7, changesCharacters)],
+  ["decodes all of the address but the slash, as Apache without nocanon", { mistake: readdressing((path) => path.replaceAll(/%(?:3A|26|40|2C|2B)/gu, decodeURIComponent)) }, replaced(7, changesCharacters)],
+  ["makes the letters of such codes small", { mistake: readdressing((path) => path.replaceAll(/%../gu, (code) => code.toLowerCase())) }, replaced(7, changesCharacters)],
+  ["encodes the address a second time", { mistake: readdressing((path) => path.replaceAll("%", "%25")) }, replaced(7, "WRONG: The gateway writes the sign % in an address as %25.")],
+  ["refuses an address that is no text by itself", { mistake: { request: (passed) => { if (passed.path.includes("%FF")) passed.path = "/gone"; }, ownPage: (status) => status === 404 ? "no" : null } },
+    [...good.slice(0, 6), unclear("Whether the gateway passes Bpmn-Page-Person and 1146880 bytes on", "404 and not one of the platform"), unclear(asItCame, "404 and not one of the platform")]],
   ["replaces error answers by its own pages", { mistake: { ownPage: (status) => status >= 400 ? "<h1>Sorry</h1>" : null } },
-    [...good.slice(0, 5), "WRONG: The gateway puts a page of its own in the place of the platform's words.", unclear("Whether the gateway passes Bpmn-Page-Person and 1146880 bytes on", "404 and not one of the platform"), unclear("Whether the gateway passes an address with %2F on as it came", "403 and not one of the platform")]],
+    [...good.slice(0, 5), "WRONG: The gateway puts a page of its own in the place of the platform's words.", unclear("Whether the gateway passes Bpmn-Page-Person and 1146880 bytes on", "404 and not one of the platform"), unclear(asItCame, "403 and not one of the platform")]],
   ["stands in front of a server with another address", { origin: "https://elsewhere.example" },
     [...good.slice(0, 5), "WRONG: Nothing was done: the request comes from another address than the one this platform is set up for.", unclear("Whether the gateway passes Bpmn-Page-Person and 1146880 bytes on", "403 forbidden"), good[7]!]],
   ["stands in front of a server for one person", { isSingleUser: true }, ["WRONG: The platform does not listen to a gateway: PLATFORM_IDENTITY is singleUser. Nothing else was checked."]],
 ] as const satisfies readonly (readonly [string, Setting, readonly string[]])[]) {
   test(`the check in the browser tells of a gateway that ${name}`, async (t) => { assert.deepEqual(await checkedAs(t, "Jürgen Müller", setting), lines); });
 }
+
+test("a gateway that only makes the letters of such codes large does no harm and is not blamed", async (t) => {
+  assert.deepEqual(await checkedAs(t, "Jürgen Müller", { mistake: readdressing((path) => path.replaceAll(/%../gu, (code) => code.toUpperCase())) }), good);
+});
 
 test("whoever is not signed in is told that nothing was checked", async (t) => {
   assert.deepEqual(await checkedAs(t, "nobody"), [unclear("Nothing was checked. Are you signed in", "401 and not one of the platform")]);
@@ -169,7 +180,9 @@ test("the example for nginx sets each header that the server reads, and takes th
   for (const name of [gatewaySecretHeader, gatewayHeaders.person, gatewayHeaders.groups]) assert.match(example!, new RegExp(`proxy_set_header ${name} `, "u"));
   assert.match(example!, /client_max_body_size 1146880;/u);
   assert.match(example!, /proxy_pass http:\/\/[^/]+;/u, "a path behind the port would change each address");
-  assert.match(example!, /default ",";/u, "nginx drops a header without a value");
+  assert.match(example!, /default\s+",";/u, "nginx drops a header without a value");
+  const names = [...example!.matchAll(/^ {4}(\S+)\s+"[a-z,]+";$/gmu)].map(([, name]) => name).filter((name) => name !== "default");
+  assert.deepEqual(names, ['"~^anna$"', '"~^olga$"'], "nginx would take Olga for olga, and the platform has them as two people");
 });
 
 test("the guide names every setting of a gateway and the headers that the gateway of these tests sends", async () => {
