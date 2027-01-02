@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
@@ -31,6 +31,21 @@ test("isolates all twelve reuse-only PostgreSQL suites behind one bounded driver
     ],
   );
   assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 12);
+});
+
+// The check that every test file is run by some script pairs each package with each script named in the runner, so it takes one that only another package enters for run.
+test("every database script of a package of the platform is entered as a suite of its own", async () => {
+  const platform = new URL("../../../", import.meta.url);
+  const scripts: string[] = [];
+  for (const layer of ["apps", "foundation", "modules"]) {
+    for (const folder of await readdir(new URL(`${layer}/`, platform))) {
+      const manifest = await readFile(new URL(`${layer}/${folder}/package.json`, platform), "utf8").catch(() => null);
+      if (manifest === null) continue;
+      const { name, scripts: own = {} } = JSON.parse(manifest) as Readonly<{ name: string; scripts?: Readonly<Record<string, string>> }>;
+      scripts.push(...Object.keys(own).filter((script) => /^test:postgresql(?::.+)?:built$/u.test(script)).map((script) => `${name} ${script}`));
+    }
+  }
+  assert.deepEqual(scripts.sort(), platformPostgresqlSuites.map(({ packageName, script }) => `${packageName} ${script ?? "test:postgresql:built"}`).sort());
 });
 
 test("the jobs of the hosted workflow together run every suite once, and a run without a part runs them all", async () => {
