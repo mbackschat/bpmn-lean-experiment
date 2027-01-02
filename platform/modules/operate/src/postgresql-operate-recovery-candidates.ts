@@ -1,6 +1,6 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { columnKey, isHistoryDueSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, isHistoryDueSql, isOpenSql, latelyActedOnSql, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
@@ -106,7 +106,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
         WITH offered (process_instance_id, place) AS (
           SELECT acted.process_instance_id, 2 * row_number() OVER (ORDER BY acted.behind, acted.process_instance_id) - 1
           FROM (${latelyActedOnSql}) AS acted
-          WHERE EXISTS (SELECT 1 FROM bpmn_platform.open_instances AS open WHERE open.process_instance_id = acted.process_instance_id)
+          WHERE ${isOpenSql("acted.process_instance_id")}
           UNION ALL
           SELECT wish.process_instance_id, 2 * row_number() OVER (ORDER BY wish.asked_at_epoch_ms, wish.process_instance_id)
           FROM ${readingWishesTable} AS wish
