@@ -200,6 +200,8 @@ test("asks for a page of both lists by its place, with and without a search", as
   const client = new WorkApiClient("https://platform.example", async (input) => { const { pathname, search } = new URL(String(input)); asked.push(pathname + search); return Response.json({ tasks: [], allTasks: { counted: 0 } }); });
   await client.listTasks(undefined, "W1");
   await client.listTasks("a b", "W1");
+  await client.listTasks("a b", "W1", true);
+  await client.listTasks(undefined, "W1", true);
   await client.listClaimedTasks("ada", "K1");
-  assert.deepEqual(asked, ["/api/v1/work-tasks?after=W1", "/api/v1/work-tasks?find=a%20b&after=W1", "/api/v1/claimed-tasks?find=ada&after=K1"]);
+  assert.deepEqual(asked, ["/api/v1/work-tasks?after=W1", "/api/v1/work-tasks?find=a%20b&after=W1", "/api/v1/work-tasks?find=a%20b&after=W1&again=true", "/api/v1/work-tasks?after=W1", "/api/v1/claimed-tasks?find=ada&after=K1"]);
 });

@@ -1,5 +1,6 @@
-import { DiagnosedFailure, FailureDiagnosis, nowOfReadings, publicUnreadInstances, publicUnsupportedEntries, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, findTextWords, missingWords, nowOfReadings, publicUnreadInstances, publicUnsupportedEntries, storedFindWords, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
+import type { ActorContext } from "@bpmn-lean/platform-identity-policy";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -8,18 +9,21 @@ import type { SharedFor } from "@bpmn-lean/platform-postgresql-runtime/shared-re
 import { anyKeySql, countedInstances, isReadSql, joinByKeySql, LostRecords, PostgresqlListFacts } from "@bpmn-lean/platform-recovery-runtime";
 import type { ListFacts } from "@bpmn-lean/platform-recovery-runtime";
 
+import type { InstanceBusinessKeys } from "./instance-business-keys.js";
 import { PostgresqlOpenTaskPages } from "./postgresql-open-task-pages.js";
 import type { OpenTaskPage, PostgresqlOpenTaskPagesOptions } from "./postgresql-open-task-pages.js";
 import { storedKey } from "./postgresql-work-snapshot-reader.js";
 import { decodePostgresqlRegistration } from "./postgresql-work-values.js";
-import { WorkTaskList } from "./task-order.js";
+import { searchedTask } from "./task-business-keys.js";
+import { encodeTaskPlace, WorkTaskList } from "./task-order.js";
 import type { TaskPlace } from "./task-order.js";
 import { leftOutTasks } from "./work-repository-values.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
-import { decodeStoredUnsupportedTasks, requireClaimOverseer } from "./work-task-projection.js";
+import { decodeStoredUnsupportedTasks, requireClaimOverseer, searchedNotice } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
-export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOpenTaskPagesOptions, "businessKeys" | "countedTasks" | "shownTasks"> & Readonly<{
+export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOpenTaskPagesOptions, "countedTasks" | "shownTasks"> & Readonly<{
+  businessKeys: Pick<InstanceBusinessKeys, "ownAndOriginal" | "reasonsFor" | "searchFor">;
   runtime: Pick<PostgresqlRuntime, "query">;
   /** The age from which on the list says how old it is. No age takes it away. */
   maxAgeMs: number;
@@ -27,7 +31,21 @@ export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOp
   reportUnread(failure: DiagnosedFailure): void;
   /** For how long after it ended one reading of what holds for the whole list serves everybody. Without it each look reads it anew. */
   sharedForMs?: SharedFor;
+  /** For so long a repeated look at a search takes the tasks that it found, `searchedForMs` without this. */
+  searchedForMs?: number;
 }>;
+
+/**
+ * An open page asks for itself every few seconds. Of a search it then gets the tasks that it shows as they are, and only after so long the search goes
+ * through the whole list again, which costs many times as much as a page. So a new match may stand there so much later, and nothing else.
+ */
+const searchedForMs = 30_000;
+
+/** So many searches are remembered, each for one person and one page. Whoever's search is forgotten gets a new one. */
+const rememberedSearches = 1_000;
+
+/** A search among the tasks of a list. `isRepeated`: a page that is open asks for itself, and nobody typed, turned the page or loaded it anew. */
+export type WorkTaskSearch = Readonly<{ find: string; isRepeated?: boolean }>;
 
 /** One page of a list, and where the next one begins. */
 export type WorkTaskPage = ProjectionRead<WorkTaskSnapshot> & Pick<OpenTaskPage, "next" | "tasksOfList"> & Readonly<{
@@ -64,6 +82,8 @@ export class PostgresqlWorkTaskList {
   #reported: ReadonlySet<string> = new Set();
   readonly #reportedOfPages = new Set<string>();
   #hasToldNothingRead = false;
+  /** The pages of searches by who asked what, the one that was searched longest ago first. */
+  readonly #found = new Map<string, Readonly<{ atMs: number; page: Pick<OpenTaskPage, "lacksKeys" | "next" | "rows" | "tasksOfList"> }>>();
 
   constructor(options: PostgresqlWorkTaskListOptions) {
     const { runtime, maxAgeMs, sharedForMs } = options;
@@ -75,13 +95,13 @@ export class PostgresqlWorkTaskList {
     this.#shared = sharedForMs === undefined ? null : new SharedReading(async () => await this.#readWhole(), sharedForMs);
   }
 
-  /** The page of `list` that begins after `after`, the first one without it. */
-  async read(list: WorkTaskList, after: TaskPlace | null = null): Promise<WorkTaskPage> {
+  /** The page of `list` that begins after `after`, the first one without it, and of a search among the tasks that it finds. */
+  async read(list: WorkTaskList, after: TaskPlace | null = null, search?: WorkTaskSearch): Promise<WorkTaskPage> {
     // Before anything is read for somebody who may not have it.
     if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
     const whole = this.#shared === null ? await this.#readWhole() : (await this.#shared.look()).value;
     const actor = this.#options.actors.resolveActor();
-    const page = await this.#pages.read(actor, list, after);
+    const page = search === undefined ? await this.#pages.read(actor, list, after) : await this.#search(actor, list, after, search);
     const acted = await this.#facts.actedOn();
     const { facts, lostRecords } = whole;
     const causes = [
@@ -91,19 +111,56 @@ export class PostgresqlWorkTaskList {
       [...new Map([...whole.unread, ...page.unread]).values()], [...new Map([...whole.unnamedSinceEpochMs, ...page.unnamedSinceEpochMs]).values()], causes,
     );
     const isOperator = this.#options.operationsAuthorization.decide(actor, OperationsAuthorizationSurface.UnsupportedTasks) === OperationsAuthorizationDecision.Permitted;
-    const notices = isOperator && list === WorkTaskList.Inbox ? publicUnsupportedEntries(whole.notices.filter(({ hostingInstance }) => !acted.ended.has(hostingInstance.processInstanceId))) : null;
+    const ownNotices = isOperator && list === WorkTaskList.Inbox ? whole.notices.filter(({ hostingInstance }) => !acted.ended.has(hostingInstance.processInstanceId)) : [];
+    const found = search === undefined || ownNotices.length === 0 ? null : await this.#options.businessKeys.searchFor(search.find)(ownNotices.map(searchedNotice));
+    const notices = publicUnsupportedEntries(found === null ? ownNotices : ownNotices.filter((_, index) => found.matches[index]));
     return {
       value: {
-        tasks: page.tasks,
+        tasks: search === undefined ? page.tasks : await this.#withReasons(page.tasks, search.find, list),
         ...(lostRecords === null ? { lostRecordsNotCounted: true } : lostRecords === 0 ? {} : { lostRecords }),
         ...(facts.aged === null ? {} : { aged: facts.aged }),
         ...(facts.everyInstanceAskedSinceEpochMs === null ? {} : { everyInstanceAskedSinceEpochMs: facts.everyInstanceAskedSinceEpochMs }),
         ...(notices === null ? {} : { unsupportedTasks: notices }),
+        ...(page.lacksKeys || found?.hasAllKeys === false ? { unsearchedBusinessKeys: true } : {}),
         ...(unread === null ? {} : { unread: isOperator ? unread : { causes: unread.causes } }),
       },
       freshness: { observedAfterEpochMs: facts.observedAfterEpochMs, nowEpochMs: nowOfReadings(facts), maxAgeMs: this.#options.maxAgeMs },
-      next: page.next, tasksOfList: page.tasksOfList, hasMoreNotices: notices !== null && whole.hasMoreNotices,
+      next: page.next, tasksOfList: page.tasksOfList, hasMoreNotices: ownNotices.length > 0 && whole.hasMoreNotices,
     };
+  }
+
+  async #search(actor: ActorContext, list: WorkTaskList, after: TaskPlace | null, { find, isRepeated = false }: WorkTaskSearch): Promise<OpenTaskPage> {
+    const words = storedFindWords(find);
+    const key = JSON.stringify([actor.id, actor.groups, list, after === null ? null : encodeTaskPlace(after), words]);
+    const now = performance.now();
+    for (const [other, { atMs }] of this.#found) {
+      if (now - atMs < (this.#options.searchedForMs ?? searchedForMs) && this.#found.size <= rememberedSearches) break;
+      this.#found.delete(other);
+    }
+    const before = this.#found.get(key);
+    if (isRepeated && before !== undefined) return await this.#pages.readAgain(actor, list, after, before.page);
+    const page = await this.#pages.read(actor, list, after, words);
+    this.#found.delete(key);
+    const { lacksKeys, next, rows, tasksOfList } = page;
+    this.#found.set(key, { atMs: now, page: { lacksKeys, next, rows, tasksOfList } });
+    return page;
+  }
+
+  /** The found `tasks`, each of which also tells the key between its own and the original one that is why it was found. */
+  async #withReasons(tasks: OpenTaskPage["tasks"], find: string, list: WorkTaskList): Promise<OpenTaskPage["tasks"]> {
+    const words = findTextWords(find);
+    const searched = tasks.map((task) => searchedTask(task.task, task.hostingInstance, list === WorkTaskList.Claimed ? task.claim?.actorId : undefined));
+    const unexplained = tasks.flatMap(({ businessKeys }, index) => {
+      const shown = [businessKeys?.thisProcess, businessKeys?.originalProcess].flatMap((key) => key === undefined ? [] : [key.processId, key.businessKey]);
+      return missingWords(words, [...searched[index]!.texts, ...shown]).length === 0 ? [] : [index];
+    });
+    if (unexplained.length === 0) return tasks;
+    const reasons = await this.#options.businessKeys.reasonsFor(find, unexplained.map((index) => searched[index]!), true);
+    const reasonOf = new Map(unexplained.map((index, place) => [index, reasons[place]]));
+    return tasks.map((task, index) => {
+      const businessKeys = reasonOf.get(index);
+      return businessKeys === undefined ? task : { ...task, businessKeys };
+    });
   }
 
   /** Waits for what is being counted beside the looks. */

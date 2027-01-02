@@ -1,4 +1,4 @@
-/** The task list Current tasks as it is pressed: which task a click claims or releases, and what is asked before a release. */
+/** The task list Current tasks as it is pressed: which task a click claims or releases, what is asked before a release, and when the list is searched anew. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -69,7 +69,12 @@ function taskListPage(api: object) {
   /** The question before a release, which the list shows only where one is asked. */
   const question = () => drawn(page.result).find((props) => "onConfirm" in props) as unknown as ReleaseTaskQuestionProps | undefined;
   const rows = () => drawn(page.result).find((props) => props["aria-label"] === "Current tasks")!.rows!;
-  return { back, client, page, settle, click, question, rows };
+  /** Uses the control that has the property `mark`, as the search field or the way to another page. */
+  const use = async (mark: "onFind" | "onPage" | "onPress", value?: string): Promise<void> => {
+    (drawn(page.result).find((props) => mark in props) as unknown as Readonly<Record<string, (value?: string) => void>>)[mark]!(value);
+    await settle();
+  };
+  return { use, back, client, page, settle, click, question, rows };
 }
 
 test("a click directly after the list changed is taken, and the second click of a pair claims and releases no other task", async (t) => {
@@ -199,3 +204,24 @@ async function loadPart<Part>(file: string): Promise<Part> {
   }
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Part;
 }
+
+test("a search that the page asks again by itself is told as repeated, and another search, another page and the button to refresh are not", async (t) => {
+  const browser = visibleBrowser(t);
+  const asked: unknown[] = [];
+  const { client, page, settle, use } = taskListPage({ listTasks: async (...question: readonly unknown[]) => { asked.push(question); return { tasks: [named("A", null)], allTasks: { counted: 101 }, nextPage: "W1" }; } });
+  const comeBack = async (): Promise<void> => {
+    browser.look(false);
+    browser.look(true);
+    await settle();
+  };
+  await settle();
+  await use("onFind", "review");
+  await comeBack();
+  await use("onFind", "request");
+  await use("onPage", "W1");
+  await comeBack();
+  await use("onPress");
+  page.leave();
+  client.clear();
+  assert.deepEqual(asked, [[undefined, undefined, false], ["review", undefined, false], ["review", undefined, true], ["request", undefined, false], ["request", "W1", false], ["request", "W1", true], ["request", "W1", false]]);
+});

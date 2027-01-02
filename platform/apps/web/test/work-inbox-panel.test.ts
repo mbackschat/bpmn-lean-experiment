@@ -718,7 +718,7 @@ test("falls back to the collection heading when the selected task disappears", (
 test("surfaces a complete task snapshot failure without hidden query retries", () => {
   assert.match(
     workInboxSource,
-    /queryFn: \(\) => api\.listTasks\(find, after\),[\s\S]*retry: false,/u,
+    /queryFn: \(\) => api\.listTasks\(find, after, repeats\.current\),[\s\S]*retry: false,/u,
   );
 });
 

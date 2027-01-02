@@ -20,12 +20,14 @@ test("the address of a list of tasks carries one search, and one place after whi
   assert.equal(workTasksPath(), "/api/v1/work-tasks");
   const path = workTasksPath("Prüfung & 100% +1#");
   assert.deepEqual([matchWorkTasksPath("/api/v1/work-tasks"), matchWorkTasksPath(path), matchWorkTasksPath("/api/v1/work")], [{}, { find: "Prüfung & 100% +1#" }, null]);
-  for (const query of ["", "find", "find=", "find=%20", "find=a&find=b", "find=a&other=b", "private=value", `find=${"x".repeat(201)}`, "find=%ff", "after=a&find=b", "after=a&after=b", "find=a&after=b&after=c", "find=a&"]) {
+  for (const query of ["", "find", "find=", "find=%20", "find=a&find=b", "find=a&other=b", "private=value", `find=${"x".repeat(201)}`, "find=%ff", "after=a&find=b", "after=a&after=b", "find=a&after=b&after=c", "find=a&", "again=true", "after=a&again=true", "find=a&again=", "find=a&again=false", "find=a&again=true&again=true", "find=a&again=true&after=b"]) {
     assert.throws(() => matchWorkTasksPath(`/api/v1/work-tasks?${query}`), TypeError, query);
   }
   const longest = "a".repeat(maximumListPlaceLength);
   for (const [pathOf, match] of [[workTasksPath, matchWorkTasksPath], [claimedTasksPath, matchClaimedTasksPath]] as const) {
     assert.deepEqual([match(pathOf(undefined, longest)), match(pathOf("a&after=b", "W_-9"))], [{ after: longest }, { find: "a&after=b", after: "W_-9" }]);
+    assert.deepEqual([match(pathOf("a", "W1", true)), match(pathOf("a&again=true", undefined, true)), match(pathOf("a", "W1", false))], [{ find: "a", after: "W1", isRepeated: true }, { find: "a&again=true", isRepeated: true }, { find: "a", after: "W1" }]);
+    assert.equal(pathOf(undefined, "W1", true), pathOf(undefined, "W1"), "only a search is repeated");
     for (const after of ["", "a b", "a%20b", "a=", "%FF", `${longest}a`]) {
       assert.throws(() => match(`${pathOf()}?after=${after}`), { name: "ListPlaceError", message: "This page of the list cannot be read any more. Go to its first page." }, after);
       assert.throws(() => pathOf(undefined, after), ListPlaceError, after);

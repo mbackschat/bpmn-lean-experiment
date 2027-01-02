@@ -13,7 +13,7 @@ import { EmptyPage, isPart, ListPages, ShownOfAll } from "./list-pages.tsx";
 import { claimedSearchResult } from "./operations-search.ts";
 import { answerOf } from "./kept-reading.ts";
 import { TaskInstance } from "./listed-step.tsx";
-import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { beginReading, readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, awaitsReadings, LostRecords, NotReadAgain, OldReading, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { useFocusOnPage } from "./use-focus-on-page.ts";
 import { WhyMissing } from "./why-missing.ts";
@@ -42,9 +42,10 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   const heading = useFocusOnPage(after);
   /** The action that frees each claim. A second try after a lost answer is the same one, or the platform would refuse what the first has done. */
   const actionIds = useRef(new Map<string, string>());
+  const repeats = useRef(false);
   const tasks = useQuery({
     queryKey: [...claimedTasksKey, find ?? null, ...(after === undefined ? [] : [after])],
-    queryFn: async () => await answerOf(() => api.listClaimedTasks(find, after)),
+    queryFn: async () => await answerOf(() => api.listClaimedTasks(find, after, repeats.current)),
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -56,7 +57,7 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
     // The server orders every claimed task for each look, so an open page looks seldom unless more is to come soon.
     afterMs: tasks.isError ? readAgainAfterMs.waiting : isRefused ? null
       : awaitsReadings(list?.unread) || list?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(list?.age, readAgainAfterMs.quiet),
-    read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
+    read: async (isRepeated) => await beginReading(repeats, isRepeated, () => tasks.refetch({ cancelRefetch: false, throwOnError: true })),
   });
   const isTold = list !== undefined && (isFailing || (isOld && tasks.isError));
   const oldSinceEpochMs = useOldSince(list?.age);

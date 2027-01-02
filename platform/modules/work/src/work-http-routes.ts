@@ -84,7 +84,8 @@ type CompletionServiceResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
-export type WorkTaskPageRequest = Readonly<{ find?: string; after?: TaskPlace }>;
+/** `isRepeated`: an open page asks for its search again by itself. */
+export type WorkTaskPageRequest = Readonly<{ find?: string; isRepeated?: true; after?: TaskPlace }>;
 
 type WorkTaskOperations = Readonly<{
   /** One page of the list: its first one or that behind the place `after`, and with `find` of its tasks that match that. */
@@ -306,8 +307,8 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
 }
 
 /** A place that cannot be read is refused before anything is asked. */
-function pageRequest({ find, after }: ListPageQuery, list: WorkTaskList): WorkTaskPageRequest {
-  return { ...(find === undefined ? {} : { find }), ...(after === undefined ? {} : { after: decodeTaskPlace(after, list) }) };
+function pageRequest({ after, ...search }: ListPageQuery, list: WorkTaskList): WorkTaskPageRequest {
+  return { ...search, ...(after === undefined ? {} : { after: decodeTaskPlace(after, list) }) };
 }
 
 async function readJson<Result>(

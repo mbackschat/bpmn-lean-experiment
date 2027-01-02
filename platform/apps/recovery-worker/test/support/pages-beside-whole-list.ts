@@ -27,14 +27,15 @@ const answerOf = async <Answer>(ask: () => Promise<Answer>): Promise<Answer | nu
 };
 
 /** Every page of a list, the first one first, as it is once everything is counted that no look waits for. */
-export async function allPages(list: PostgresqlWorkTaskList, which: WorkTaskList): Promise<readonly [WorkTaskPage, ...WorkTaskPage[]]> {
-  await list.read(which);
+export async function allPages(list: PostgresqlWorkTaskList, which: WorkTaskList, find?: string): Promise<readonly [WorkTaskPage, ...WorkTaskPage[]]> {
+  const search = find === undefined ? undefined : { find };
+  await list.read(which, null, search);
   await list.settled();
-  const first = await list.read(which);
+  const first = await list.read(which, null, search);
   assert.deepEqual(decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(first.value))), JSON.parse(JSON.stringify(first.value)), "what the web page reads");
   const pages: [WorkTaskPage, ...WorkTaskPage[]] = [first];
   for (let next: TaskPlace | null = first.next; next !== null;) {
-    const page = await list.read(which, next);
+    const page = await list.read(which, next, search);
     pages.push(page);
     next = page.next;
     assert.ok(pages.length < 1_000, "the pages come to an end");
@@ -57,8 +58,8 @@ const keysOf = (runtime: PostgresqlRuntime) => ({
   callersWithin: instanceCallersWithin, reportFailure: assert.ifError,
 });
 
-/** Holds what a page tells against the whole list, field by field, for people who may see all, some and none of the tasks. */
-export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxAgeMs: number): Promise<void> {
+/** Holds what a page tells against the whole list, field by field, for people who may see all, some and none of the tasks, and with `find` what a search among them finds. */
+export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxAgeMs: number, find?: string): Promise<void> {
   for (const person of persons) {
     const policies = {
       actors: new FakeActorResolver({ id: person.id, groups: [...person.groups] }), authorization: new TaskAuthorizationPolicy(operators), operationsAuthorization: new OperationsAuthorizationPolicy(operators),
@@ -68,19 +69,20 @@ export async function comparePagesWithWholeList(runtime: PostgresqlRuntime, maxA
       const damaged: unknown[] = [];
       // The pages come first. Where nothing was read, the time that a list is from is the moment of the look, and theirs is then no later.
       const { list } = tasksFor(runtime, maxAgeMs, person);
-      const pages = await answerOf(async () => await allPages(list, which));
+      const pages = await answerOf(async () => await allPages(list, which, find));
       const whole = await answerOf(async () => {
         const reader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: (failure) => { damaged.push(failure); } });
         const service = new PostgresqlWorkSnapshotService({
           ...policies, reader, shownTasks: 10_000, countedTasks: 10_000, lookup: { find: async () => null }, registrations: { getProcessRegistration: async () => null, getClaim: async () => assert.fail() },
           callersOf: () => [], withoutRecord: async () => "none",
         });
-        const read = await service.listTasks({ list: which });
-        return { ...read, value: await new TaskBusinessKeys(keysOf(runtime)).addTo(read.value) };
+        const keys = new TaskBusinessKeys(keysOf(runtime));
+        const read = await service.listTasks(keys.questionOf(find === undefined ? {} : { find }, which));
+        return { ...read, value: await keys.addTo(read.value, find, which === WorkTaskList.Claimed) };
       });
       assert.equal(pages === null, whole === null, "both are there or neither is");
       if (pages === null || whole === null) continue;
-      const label = `${which} of ${person.id} in ${person.groups.toString()}`;
+      const label = `${which} of ${person.id} in ${person.groups.toString()}${find === undefined ? "" : ` with ${find}`}`;
       const shown = pages.flatMap(({ value }) => value.tasks);
       if (damaged.length > 0) {
         // Of a damaged instance the pages may show what is sound. Nothing that the whole list has is missing in them.

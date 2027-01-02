@@ -33,7 +33,9 @@ ALTER TABLE bpmn_platform.work_open_tasks
   ADD COLUMN group_key bytea NOT NULL GENERATED ALWAYS AS (CASE WHEN octet_length(group_id) <= 232 THEN group_id ELSE substr(group_id, 1, 200) || sha256(group_id) END) STORED,
   ADD COLUMN holder_key bytea GENERATED ALWAYS AS (CASE WHEN octet_length(holder) <= 232 THEN holder ELSE substr(holder, 1, 200) || sha256(holder) END) STORED,
   -- Whether the model itself names who holds the task, who then needs no group for it.
-  ADD COLUMN is_named boolean NOT NULL GENERATED ALWAYS AS (COALESCE(named_person = holder, false)) STORED;
+  ADD COLUMN is_named boolean NOT NULL GENERATED ALWAYS AS (COALESCE(named_person = holder, false)) STORED,
+  -- The text for a search, where an entry of the index has room for it beside the rest. A longer one is looked for in the row.
+  ADD COLUMN find_text text GENERATED ALWAYS AS (CASE WHEN octet_length(search_text) + octet_length(task_process_instance_id) + octet_length(element_id) <= 2200 THEN search_text END) STORED;
 
 -- The registration is found by the place, so its name needs no room in the entries: with it they would be longer than those of the primary key.
 -- The tasks that nobody holds, of each group in the order in which they are to be worked on, and the held ones of each person in the same order.
@@ -43,6 +45,16 @@ CREATE INDEX work_open_tasks_free_idx
 CREATE INDEX work_open_tasks_held_idx
   ON bpmn_platform.work_open_tasks (holder_key, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (group_key, is_named)
   WHERE holder_key IS NOT NULL;
+
+-- What a search of the free tasks goes through without reading a row, in the same order, and the few tasks whose text is too long for that.
+CREATE INDEX work_open_tasks_text_idx
+  ON bpmn_platform.work_open_tasks (group_key, rank, stands_back, place, task_process_instance_id, element_id, activation) INCLUDE (find_text)
+  WHERE holder_key IS NULL AND find_text IS NOT NULL;
+CREATE INDEX work_open_tasks_long_text_idx
+  ON bpmn_platform.work_open_tasks (group_key, rank, stands_back, place, task_process_instance_id, element_id, activation)
+  WHERE holder_key IS NULL AND find_text IS NULL;
+-- Hardly any task lacks a business key that could not be read, and a search has to say of each that it may have missed it.
+CREATE INDEX work_open_tasks_lacks_keys_idx ON bpmn_platform.work_open_tasks (group_key) WHERE lacks_keys;
 
 -- PostgreSQL clears up and analyzes a table by itself only after a fifth and a tenth of its rows changed. The count of a page is only cheap while
 -- it knows the rows as cleared, and tasks come and go all the time (as migration 0056 did for the readings).

@@ -32,7 +32,7 @@ import { FindEntries } from "./find-entries.tsx";
 import { EmptyPage, isPart, ListPages, ShownOfAll } from "./list-pages.tsx";
 import { taskSearchResult } from "./list-search.ts";
 import { useOldSince } from "./answer-age.ts";
-import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { beginReading, readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 import { useFocusOnPage } from "./use-focus-on-page.ts";
@@ -77,15 +77,16 @@ export function WorkInboxPanel({
   const returnFocusRef = useRef<"collection" | "task" | null>(null);
   // The task that a released submission may still complete, for as long as this page can show it.
   const [uncertainTaskId, setUncertainTaskId] = useState<string | null>(null);
+  const repeats = useRef(false);
   const tasks = useQuery({
     queryKey: listKey,
-    queryFn: () => api.listTasks(find, after),
+    queryFn: () => api.listTasks(find, after, repeats.current),
     refetchOnWindowFocus: false,
     retry: false,
   });
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
     isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
-    read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
+    read: async (isRepeated) => await beginReading(repeats, isRepeated, () => tasks.refetch({ cancelRefetch: false, throwOnError: true })),
   });
   // The page's own first reading is not one of the clock, which so does not count its failure.
   const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));

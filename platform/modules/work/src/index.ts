@@ -33,7 +33,7 @@ export { ClaimsForbiddenError } from "./work-task-projection.js";
 export { boundedKey, decodeTaskPlace, encodeTaskPlace, standsBackAfter, TaskPart, WorkTaskList } from "./task-order.js";
 export type { TaskPlace } from "./task-order.js";
 export { PostgresqlWorkTaskList } from "./postgresql-work-task-list.js";
-export type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "./postgresql-work-task-list.js";
+export type { PostgresqlWorkTaskListOptions, WorkTaskPage, WorkTaskSearch } from "./postgresql-work-task-list.js";
 export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,

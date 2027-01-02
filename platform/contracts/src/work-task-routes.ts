@@ -39,9 +39,9 @@ export type MatchedWorkReleaseRoute = Readonly<{
   request: WorkReleaseRequest;
 }>;
 
-/** Public current-actor inbox route, with `find` only for the tasks that match it, and with `after` for the page behind that place. */
-export function workTasksPath(find?: string, after?: string): string {
-  return listPagePath(workTasksBasePath, find, after);
+/** Public current-actor inbox route, with `find` only for the tasks that match it, and with `after` for the page behind that place. `isRepeated`: an open page asks for its search again by itself. */
+export function workTasksPath(find?: string, after?: string, isRepeated?: boolean): string {
+  return listPagePath(workTasksBasePath, find, after, isRepeated);
 }
 
 /** Public detail route for one complete engine-published occurrence. */
@@ -64,8 +64,8 @@ export function workTaskReleasePath(
 }
 
 /** The operator's list of all tasks that somebody has claimed, in pages and with `find` as the inbox. */
-export function claimedTasksPath(find?: string, after?: string): string {
-  return listPagePath(claimedTasksBasePath, find, after);
+export function claimedTasksPath(find?: string, after?: string, isRepeated?: boolean): string {
+  return listPagePath(claimedTasksBasePath, find, after, isRepeated);
 }
 
 /** The operator's retry-safe route that frees a task from whoever has claimed it, keyed by the identity of the action. */

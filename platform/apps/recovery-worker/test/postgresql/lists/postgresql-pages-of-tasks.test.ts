@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { emptyTables } from "../../support/open-lists.ts";
 import { pagesOfTasksContract } from "../../support/pages-of-tasks-contract.ts";
+import { searchedTasksContract } from "../../support/searched-tasks-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -15,5 +16,5 @@ if (baseUrl === undefined) {
   before(async () => { await database.createMigrated(); });
   after(async () => { await database.drop(); });
   beforeEach(async () => { await runtime.query({ text: emptyTables }); });
-  for (const [name, exercise] of Object.entries(pagesOfTasksContract)) test(name, async () => { await exercise(runtime); });
+  for (const [name, exercise] of Object.entries({ ...pagesOfTasksContract, ...searchedTasksContract })) test(name, async () => { await exercise(runtime); });
 }

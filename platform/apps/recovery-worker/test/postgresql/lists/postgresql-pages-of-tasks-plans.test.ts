@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { boundedKey, TaskPart, WorkTaskList } from "@bpmn-lean/platform-work";
-import type { TaskPlace } from "@bpmn-lean/platform-work";
+import type { PostgresqlWorkTaskList, TaskPlace } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -62,33 +62,67 @@ if (baseUrl === undefined) {
     "a later page of the claimed tasks": [WorkTaskList.Claimed, { part: TaskPart.Claimed, holderKey: boundedKey("person-5"), order: { ...middle, place: held / 2 } }, shownTasks],
   };
 
+  /** The statements that `ask` sends of a list with their plans, each in all installations that are unlike this one, without the count of the lost records, which goes through all of them every ten minutes and not for a look. */
+  async function explained(ask: (list: PostgresqlWorkTaskList) => Promise<void>) {
+    const sent: PostgresqlQuery[] = [];
+    const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
+    const { list, reported } = tasksFor(over, maxAgeMs, person, { shownTasks, countedTasks });
+    await ask(list);
+    assert.deepEqual(reported, []);
+    const plans: Readonly<{ setting: string; query: PostgresqlQuery; nodes: readonly PlanNode[]; ms: number }>[] = [];
+    for (const query of sent.filter(({ text }) => !text.includes("population_ordinal >"))) {
+      for (const [setting, statement] of Object.entries(planSettings([]))) {
+        if (setting.startsWith("histories")) continue;
+        const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, statement);
+        const nodesOf = (node: PlanNode): readonly PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
+        plans.push({ setting, query, nodes: nodesOf(plan), ms });
+      }
+    }
+    return plans;
+  }
+  const mostOf = (nodes: readonly PlanNode[]): PlanNode => nodes.reduce((most, node) => rowsSeen(node) > rowsSeen(most) ? node : most);
+  const told = ({ setting, query, nodes, ms }: Awaited<ReturnType<typeof explained>>[number]): string => {
+    const most = mostOf(nodes);
+    return `${setting}: ${String(ms)} ms, most rows of a step ${String(rowsSeen(most))} by ${most["Node Type"]} ${most["Index Name"] ?? most["Relation Name"] ?? ""}, of ${query.text.trim().slice(0, 80).replaceAll(/\s+/gu, " ")}`;
+  };
+
   for (const [name, [which, place, expected]] of Object.entries(pages)) {
     test(`${name} reads no more than it has to beside ${String(open)} open instances`, async (context) => {
-      const sent: PostgresqlQuery[] = [];
-      const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
-      const { list, reported } = tasksFor(over, maxAgeMs, person, { shownTasks, countedTasks });
-      const page = await list.read(which, place);
-      assert.deepEqual([page.value.tasks.length, page.tasksOfList, page.value.unread, reported], [expected, countedTasks + 1, undefined, []]);
-      const tooMuch: string[] = [];
-      for (const query of sent) {
-        // The count of the lost records goes through all of them, every ten minutes and not for a look.
-        if (query.text.includes("population_ordinal >")) continue;
-        for (const [setting, statement] of Object.entries(planSettings([]))) {
-          if (setting.startsWith("histories")) continue;
-          const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, statement);
-          let [most, step] = [0, ""];
-          const visit = (node: PlanNode): void => {
-            const seen = rowsSeen(node);
-            if (seen > most) [most, step] = [seen, `${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"] ?? ""}`];
-            for (const child of node.Plans ?? []) visit(child);
-          };
-          visit(plan);
-          const told = `${setting}: ${String(ms)} ms, most rows of a step ${String(most)} by ${step}, of ${query.text.trim().slice(0, 80).replaceAll(/\s+/gu, " ")}`;
-          context.diagnostic(told);
-          if (most > mostRows) tooMuch.push(told);
-        }
-      }
+      const plans = await explained(async (list) => {
+        const page = await list.read(which, place);
+        assert.deepEqual([page.value.tasks.length, page.tasksOfList, page.value.unread], [expected, countedTasks + 1, undefined]);
+      });
+      for (const plan of plans) context.diagnostic(told(plan));
+      const tooMuch = plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > mostRows).map(told);
       assert.deepEqual(tooMuch, []);
+    });
+  }
+
+  for (const [name, [which, place, expected]] of Object.entries(pages)) {
+    test(`a search for what every task has ends on ${name} after as many as are counted`, async (context) => {
+      const plans = await explained(async (list) => {
+        const page = await list.read(which, place, { find: "open review" });
+        assert.deepEqual([page.value.tasks.length, page.tasksOfList, page.value.unsearchedBusinessKeys], [expected, countedTasks + 1, undefined]);
+      });
+      for (const plan of plans) context.diagnostic(told(plan));
+      // A later page of the claimed tasks also passes over those of the holders before its place.
+      const most = which === WorkTaskList.Claimed && place !== null ? held + mostRows : mostRows;
+      assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > most).map(told), []);
+    });
+  }
+
+  for (const which of [WorkTaskList.Inbox, WorkTaskList.Claimed]) {
+    test(`a search of the ${which} for what no task has goes through its entries once, and through no row of a free task`, async (context) => {
+      const plans = await explained(async (list) => {
+        const page = await list.read(which, null, { find: "nowhere" });
+        assert.deepEqual([page.value.tasks.length, page.tasksOfList], [0, 0]);
+      });
+      for (const plan of plans) context.diagnostic(told(plan));
+      assert.deepEqual(plans.filter(({ nodes }) => rowsSeen(mostOf(nodes)) > open).map(told), []);
+      // Without statistics PostgreSQL may take the other index, which reads the rows, until the table is analyzed.
+      const own = plans.filter(({ setting, query }) => setting === "the statistics of these rows" && query.text.includes("strpos("));
+      const large = own.flatMap(({ nodes }) => nodes.filter((node) => node["Relation Name"] === "work_open_tasks" && rowsSeen(node) > mostRows));
+      if (which === WorkTaskList.Inbox) assert.deepEqual(large.map((node) => [node["Node Type"], node["Index Name"], node["Heap Fetches"]]), [["Index Only Scan", "work_open_tasks_text_idx", 0]]);
     });
   }
 }

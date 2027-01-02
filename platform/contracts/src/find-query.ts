@@ -35,21 +35,28 @@ export function decodeListQuery(query: string | null, label: string): Readonly<{
   return { find: decodeFindText(find) };
 }
 
-/** What the address of a list that comes in pages asks for: the entries that match `find`, and those behind the place `after`. */
-export type ListPageQuery = Readonly<{ find?: string; after?: string }>;
+/**
+ * What the address of a list that comes in pages asks for: the entries that match `find`, and those behind the place `after`. `isRepeated` is for a page
+ * that is open and asks for the same search again by itself: it gets what it shows as it is now, and what has come to match since only after a while.
+ */
+export type ListPageQuery = Readonly<{ find?: string; after?: string; isRepeated?: true }>;
+
+const repeatedQuery = "again=true";
 
 /** The address of one page of a list. */
-export function listPagePath(path: string, find: string | undefined, after: string | undefined): string {
+export function listPagePath(path: string, find: string | undefined, after: string | undefined, isRepeated = false): string {
   const found = listPath(path, find);
-  return after === undefined ? found : `${found}${find === undefined ? "?" : "&"}after=${decodeListPlace(after)}`;
+  const page = after === undefined ? found : `${found}${find === undefined ? "?" : "&"}after=${decodeListPlace(after)}`;
+  return isRepeated && find !== undefined ? `${page}&${repeatedQuery}` : page;
 }
 
-/** The search and after it the place, each at most once; every other query is refused. */
+/** The search, after it the place, and after these that a search is repeated, each at most once; every other query is refused. */
 export function decodeListPageQuery(query: string | null, label: string): ListPageQuery {
   if (query === null) return {};
   const parts = query.split("&");
   const find = parts[0]?.startsWith("find=") === true ? parts.shift() : undefined;
   const after = parts[0]?.startsWith("after=") === true ? parts.shift() : undefined;
-  if (parts.length > 0) throw new TypeError(`${label} query must contain find and after alone`);
-  return { ...decodeListQuery(find ?? null, label), ...(after === undefined ? {} : { after: decodeListPlace(after.slice("after=".length)) }) };
+  const isRepeated = find !== undefined && parts[0] === repeatedQuery && parts.shift() !== undefined;
+  if (parts.length > 0) throw new TypeError(`${label} query must contain find and after alone, and ${repeatedQuery} only for a search`);
+  return { ...decodeListQuery(find ?? null, label), ...(after === undefined ? {} : { after: decodeListPlace(after.slice("after=".length)) }), ...(isRepeated ? { isRepeated } : {}) };
 }

@@ -15,6 +15,7 @@ import {
   UndecodableValueError,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  PublicUnsupportedTask,
   PublicWorkTask,
   UnsupportedTask,
   WorkTaskSnapshot,
@@ -34,7 +35,7 @@ import {
   OperationsAuthorizationSurface,
 } from "@bpmn-lean/platform-identity-policy";
 
-import type { EntrySearch } from "./instance-business-keys.js";
+import type { EntrySearch, SearchedEntry } from "./instance-business-keys.js";
 import { searchedTask } from "./task-business-keys.js";
 import { boundedKey, compareTaskPlaces, encodeTaskPlace, ordersWithinInstance, TaskPart, WorkTaskList } from "./task-order.js";
 import type { TaskPlace } from "./task-order.js";
@@ -96,10 +97,7 @@ export async function findWorkTasks(
   if (search === undefined) return pageOf(system, visible, policies, size, after);
   const { matches, hasAllKeys } = await search([
     ...visible.tasks.map(({ item }) => searchedTask(item.task, item.registration.instance, list === WorkTaskList.Claimed ? holdingOf(item).claim?.actorId : undefined)),
-    ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
-      hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
-      texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
-    })),
+    ...visible.unsupportedTasks.map(searchedNotice),
   ]);
   return {
     ...pageOf(system, {
@@ -109,6 +107,12 @@ export async function findWorkTasks(
     ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }),
   };
 }
+
+/** A notice of a task that cannot be shown, as a search sees it. */
+export const searchedNotice = ({ hostingInstance, entry }: PublicUnsupportedTask): SearchedEntry => ({
+  hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
+  texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
+});
 
 /**
  * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the

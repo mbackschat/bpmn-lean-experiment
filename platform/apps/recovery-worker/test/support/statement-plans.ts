@@ -5,7 +5,7 @@ import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-pos
 
 export type PlanNode = Readonly<{
   "Node Type": string; "Relation Name"?: string; "Index Name"?: string; "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number;
-  "Rows Removed by Index Recheck"?: number; Plans?: readonly PlanNode[];
+  "Rows Removed by Index Recheck"?: number; "Heap Fetches"?: number; Plans?: readonly PlanNode[];
 }>;
 export type Explained = Readonly<{ Plan: PlanNode; "Planning Time": number; "Execution Time": number; JIT?: Readonly<{ Timing: Readonly<{ Total: number }> }> }>;
 

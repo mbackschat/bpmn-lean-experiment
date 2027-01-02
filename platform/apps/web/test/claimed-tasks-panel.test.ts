@@ -54,7 +54,7 @@ test("where the model names no group, the row says so and the question and the a
 
 /** The page with the answers of `api`, on which a person presses the button of the first row and confirms; `searched.find` is what they search for. */
 async function opened(t: TestContext, api: Props["api"], searched: { find: string | undefined } = { find: undefined }) {
-  visibleBrowser(t);
+  const browser = visibleBrowser(t);
   const client = createQueryClient();
   let ids = 0;
   const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => `free-${String(ids += 1)}`, find: searched.find, onFind: () => undefined, after: undefined, onPage: () => undefined }),
@@ -78,6 +78,12 @@ async function opened(t: TestContext, api: Props["api"], searched: { find: strin
       await settle();
     },
     settle,
+    /** The person goes to another tab and comes back, upon which the page reads by itself. */
+    comeBack: async () => {
+      browser.look(false);
+      browser.look(true);
+      await settle();
+    },
     /** Draws at once what is there, before any answer. */
     draw: () => { page.draw(); },
     alerts: () => propsOf(page.result).filter((props) => (props as { role?: string }).role === "alert").map((props) => (props as { children?: unknown }).children),
@@ -161,6 +167,19 @@ test("an earlier search brings no name back once the platform has refused the li
   assert.equal(page.isListed(), false, "before the server has answered");
   await page.settle();
   assert.equal(page.isListed(), false);
+});
+
+test("a search that the page asks again by itself is told as repeated, and one that a person asks for is not", async (t) => {
+  const asked: unknown[] = [];
+  const page = await opened(t, {
+    listClaimedTasks: async (find, after, isRepeated) => { asked.push([find, after, isRepeated]); return { tasks: [held] }; }, freeTask: async () => freedByOlga,
+  }, { find: "anna" });
+  await page.comeBack();
+  await page.refresh();
+  await page.comeBack();
+  await page.ask();
+  await page.confirm();
+  assert.deepEqual(asked, [false, true, false, true, false].map((isRepeated) => ["anna", undefined, isRepeated]));
 });
 
 test("a refused list whose next reading gets no answer is soon read again", async (t) => {

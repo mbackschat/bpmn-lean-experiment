@@ -7,8 +7,8 @@ import { decodeJson, requireTaskIdentity, WorkProtocolError } from "./work-tasks
 import type { WorkApiWay } from "./work-tasks-api.ts";
 
 /** What only the operators' page of claimed tasks asks the platform for. */
-export async function readClaimedTasks(way: WorkApiWay, find: string | undefined, after: string | undefined): Promise<Aging<WorkTaskSnapshot>> {
-  const response = await way.read(claimedTasksPath(find, after));
+export async function readClaimedTasks(way: WorkApiWay, find?: string, after?: string, isRepeated?: boolean): Promise<Aging<WorkTaskSnapshot>> {
+  const response = await way.read(claimedTasksPath(find, after, isRepeated));
   const cameAt = thisInstant();
   if (response.status !== 200) return await way.fail(response);
   return await decodeJson(response, (value) => withAge(decodeWorkTaskSnapshot(value), response.headers, cameAt), "Claimed task snapshot");

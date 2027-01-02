@@ -129,18 +129,23 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
       else if (new RegExp(`\\${name}(?![0-9])`, "u").test(statement)) parameters[name] = asSqlite(value);
     }
     if (columns.length > 0) {
-      // SQLite has no arrays, so theirs are the columns of a table.
-      const arrays = columns.map((name) => values[Number(name.slice(1)) - 1] as readonly SQLInputValue[]);
+      // SQLite has no arrays, so theirs are the columns of a table, the shorter ones with nothing in their last rows.
+      const given = columns.map((name) => values[Number(name.slice(1)) - 1] as readonly SQLInputValue[]);
+      const longest = Math.max(...given.map(({ length }) => length));
+      const arrays = given.map((array) => Array.from({ length: longest }, (_, row) => array[row] ?? null));
       database.exec(`DROP TABLE IF EXISTS temp.given; CREATE TEMP TABLE given (${columns.map((_, index) => `c${String(index)}`).toString()})`);
       for (const row of arrays[0]!.keys()) {
         database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
       // Nor does it know a subquery that looks at the rows before it, so each key is looked for among the pairs.
-      statement = statement.replace(/SELECT of_group\.\* FROM unnest\([^)]*\) AS mine \(id\)\s+CROSS JOIN LATERAL \(([\s\S]*?) ORDER BY [^()]*? LIMIT \$[12]\) AS of_group/gu,
-        (_, ofOne: string) => ofOne.replace("= mine.id", "IN (SELECT c0 FROM temp.given)"));
+      statement = statement.replace(/SELECT of_group\.\* FROM (?:unnest\([^)]*\)|(\w+)) AS mine \(id\)\s+CROSS JOIN LATERAL \(([\s\S]*?) ORDER BY [^()]*? LIMIT \$[12]\) AS of_group/gu,
+        (_, named: string | undefined, ofOne: string) => ofOne.replace("= mine.id", `IN (SELECT ${named === undefined ? "c0 FROM temp.given" : `id FROM ${named}`})`));
       statement = statement.replace(/SELECT kept\.\* FROM (unnest\([^)]*\)) AS asked \(hosting, own\)\s+CROSS JOIN LATERAL \(\s*(SELECT[\s\S]*?)\s+WHERE[\s\S]*?\) AS kept/u,
         "$2 WHERE (hosting_process_instance_id, process_instance_id) IN (SELECT asked.* FROM $1 AS asked)")
-        .replace(/unnest\([^)]*\)/u, "temp.given").replaceAll(/= ANY \(\$\d+[^)]*\)/gu, "IN (SELECT c0 FROM temp.given)");
+        .replace(/unnest\([^)]*\)/u, "temp.given").replaceAll(/= ANY \((\$\d+)[^)]*\)/gu, (_, name: string) => {
+          const column = `c${String(columns.indexOf(name))}`;
+          return `IN (SELECT ${column} FROM temp.given WHERE ${column} IS NOT NULL)`;
+        });
     }
     const prepared = database.prepare(statement);
     if (!/^\s*(?:SELECT|WITH)|RETURNING/u.test(statement) || /^\s*WITH[\s\S]*\bUPDATE bpmn/u.test(statement)) return { rows: [], rowCount: Number(prepared.run(parameters).changes) };
@@ -193,6 +198,8 @@ function inSqlite(text: string): string {
     // SQLite knows no such subquery and needs none: it finds the rows by their key.
     .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
     .replaceAll(" OFFSET 0)", ")")
+    // It goes from no row of a recursion on to the next one of a table by its order, so it takes all holders at once.
+    .replace(/WITH RECURSIVE named AS \([\s\S]*\)\s+(SELECT holder_key, holder) FROM named/u, "$1 FROM bpmn_platform.work_open_tasks WHERE holder_key IS NOT NULL GROUP BY holder_key")
     .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
     .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
     .replaceAll(/= ANY \(\(SELECT ARRAY\[('[^']*')\]\)\)/gu, "= $1")

@@ -39,9 +39,19 @@ export function readAgainWhileSeen(page: SeenPage, afterMs: number | null, read:
   };
 }
 
+/** Begins a reading of a query, which learns from `repeats` whether the clock asks. A reading that the query begins by itself is never one of the clock. */
+export function beginReading<Result>(repeats: { current: boolean }, isRepeated: boolean, begin: () => Promise<Result>): Promise<Result> {
+  repeats.current = isRepeated;
+  try {
+    return begin();
+  } finally {
+    repeats.current = false;
+  }
+}
+
 /**
  * The one clock by which a list or a part of a page is read again. `read` fails where no answer came, and `readAtMs` is when the last one
- * did, `null` before any. `isFailing` says that the page must tell since when it could not be read: after two failures in a row, or after
+ * did, `null` before any. It is told whether the clock asks (`isRepeated`) or a person. `isFailing` says that the page must tell since when it could not be read: after two failures in a row, or after
  * one of `readNow`, which is for a person who asks. `failuresBefore` counts those of a page that begins this clock only once a reading of
  * its own has failed.
  *
@@ -50,7 +60,7 @@ export function readAgainWhileSeen(page: SeenPage, afterMs: number | null, read:
  * not answer is only given up after 45 seconds.
  */
 export function useReadAgain({ isOn, afterMs, readAtMs, read, isReading = false, failuresBefore = 0 }: Readonly<{
-  isOn: boolean; afterMs: number | null; readAtMs: number | null; read: () => Promise<unknown>; isReading?: boolean; failuresBefore?: number;
+  isOn: boolean; afterMs: number | null; readAtMs: number | null; read: (isRepeated: boolean) => Promise<unknown>; isReading?: boolean; failuresBefore?: number;
 }>): Readonly<{ isFailing: boolean; isOld: boolean; isReadingOld: boolean; readNow: () => void }> {
   const latest = useRef(read);
   useEffect(() => { latest.current = read; }, [read]);
@@ -62,21 +72,21 @@ export function useReadAgain({ isOn, afterMs, readAtMs, read, isReading = false,
     if (isBeingRead && readAtMs !== null && Date.now() - readAtMs > oldAfterMs) setOldAtMs(readAtMs);
   }, [isBeingRead, readAtMs]);
   const isOld = readAtMs !== null && oldAtMs === readAtMs;
-  const attempt = useCallback(async (failureCounts: number): Promise<void> => {
+  const attempt = useCallback(async (failureCounts: number, isRepeated: boolean): Promise<void> => {
     setIsAttempting(true);
     try {
-      await latest.current();
+      await latest.current(isRepeated);
     } catch {
       setFailed((earlier) => ({ readAtMs, times: failureCounts + (earlier.readAtMs === readAtMs ? earlier.times : 0) }));
     } finally {
       setIsAttempting(false);
     }
   }, [readAtMs]);
-  useEffect(() => isOn ? readAgainWhileSeen(document, afterMs, async () => { await attempt(1); }) : undefined, [afterMs, attempt, isOn]);
+  useEffect(() => isOn ? readAgainWhileSeen(document, afterMs, async () => { await attempt(1, true); }) : undefined, [afterMs, attempt, isOn]);
   return {
     isFailing: (failed.readAtMs === readAtMs ? failed.times : 0) + failuresBefore >= (isOld ? 1 : failuresTold),
     isOld,
     isReadingOld: isOld && isBeingRead,
-    readNow: useCallback(() => { void attempt(failuresTold); }, [attempt]),
+    readNow: useCallback(() => { void attempt(failuresTold, false); }, [attempt]),
   };
 }
