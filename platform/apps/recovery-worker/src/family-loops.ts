@@ -137,6 +137,8 @@ export type CreateRecoveryLoopsOptions = Readonly<{
   concurrency: number;
   /** The same for the readings of instances, which share their places. */
   readingsAtOnce: number;
+  /** The same for the actions of operators and for the completions, which share their places too. */
+  sendingsAtOnce: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;
   reportFailure: (family: RecoveryWorkerFamily, error: unknown) => void;
@@ -154,7 +156,7 @@ export function createRecoveryLoops(
       family,
       workerId: Uint8Array.from(options.workerId),
       batchSize: options.batchSize,
-      concurrency: family === RecoveryWorkerFamily.InstancesReading ? options.readingsAtOnce : options.concurrency,
+      concurrency: placesOf(family, options),
       leaseDurationMs: options.leaseDurationMs,
       itemDeadlineMs: options.itemDeadlineMs,
       retryDelayMs: options.retryDelayMs,
@@ -175,6 +177,18 @@ export function createRecoveryLoops(
         await loop.runUntilAborted(signal, observeRun),
     };
   });
+}
+
+function placesOf(family: RecoveryWorkerFamily, { concurrency, readingsAtOnce, sendingsAtOnce }: CreateRecoveryLoopsOptions): number {
+  switch (family) {
+    case RecoveryWorkerFamily.InstancesReading:
+      return readingsAtOnce;
+    case RecoveryWorkerFamily.OperateIncidentAction:
+    case RecoveryWorkerFamily.WorkCompletion:
+      return sendingsAtOnce;
+    default:
+      return concurrency;
+  }
 }
 
 /** Runs every Definitions intermediate behind both the generic and module-specific fences. */

@@ -72,6 +72,19 @@ A third and a fourth lower it further. The lists say on and off that they are ol
 
 One lease lets one of them look at Temporal's list at a time, so the list is not asked more often for the looks. Only a look that takes more than one attempt, as from about 7,500 open instances on, may be begun by both; then the first whole one is stored, and of the other its pages. The list is then read more often, and each look ends later. The readings are shared, so each instance is still read once. But the second Worker brings places and a highest number of questions of its own. With only one Worker of the engine, whose thread eight questions at once can fill, a second recovery Worker therefore makes the lists no newer.
 
+The families `operate.incident-action` and `work.completion` send the engine what people asked for. In shared mode every Retry, Release and cancellation goes out through the first. The second sends a completion again whose answer was lost, or that nobody finished within a minute.
+
+**An instance that does not answer holds up no action and no completion of another one.** Each of the two families has two places, or as many as `PLATFORM_RECOVERY_CONCURRENCY_PER_FAMILY` where that is higher, and a question leaves its place after half a second, as with the readings. Beside 100 silent instances 200 others were all through after 3.3 seconds instead of 3.0 (simulated, for an engine that answers after 30 ms). An action given while nothing but silent ones is open goes out within three seconds (simulated), since the Worker cannot tell that from an engine that answers nobody. Once each silent one was asked, it goes out at once.
+
+| The engine | Actions under way at once in one recovery Worker, and as many completions (simulated) |
+|---|---|
+| answers, but not about many of the instances | 40 at most, 20 for each place |
+| answers nobody | 16 |
+
+With those of the readings, one Worker therefore has 160 questions under way at most with the shipped settings. After a silence of ten minutes the last of 300 completions was settled 21 seconds after the engine came back (simulated).
+
+**Of one instance at most three Retries and Releases are under way without an answer.** Temporal takes no eleventh input of an instance while ten of it have no answer, so otherwise a silent instance with many of them would not even take its cancellation, nor a completion. A fourth is accepted and waits until one of the three has its answer. Cancellations are never held back, so one that is given later can overtake a Retry that waits so. Two Workers that look at the same moment can pass the three by a few.
+
 The family `definitions.timer-start` brings the engine what is wanted of [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) and reads each of them again after five minutes at the latest. One item is one process with all its timers. An item that the engine cannot answer for is tried again for ever, after pauses that grow to five minutes. A version that the engine lost is reported once and not at each of these tries. The operations group sees its timer as `pending` where an order is open, or where the engine turned out to lack the version; otherwise the timer keeps its state, and `readAt` and the page tell how old that is.
 
 The family `definitions.history-days` reads the file of each version that was stored before migration 0063 for [the days that its ended instances are kept](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0081--product-2-reads-the-days-of-history-that-a-process-names), one version in each item, and has nothing to do afterwards. When a Worker begins, and about once a day, it also looks at all versions for some that an old server stored beside the new release. Such a version has no record of its days yet: it gets one and its file is then read like the others.

@@ -108,6 +108,29 @@ if (baseUrl === undefined) {
     assert.deepEqual(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10)), open);
   });
 
+  test("a completion without an answer is offered again once its pause is over, but not while its person sends it again and not after its claim passed on", async () => {
+    await runtime.query({ text: emptyWork });
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+    await insertCompletion(runtime, "a-sent-again", { state: "submitting", marked: true, startedSecondsAgo: 50 });
+    await insertCompletion(runtime, "b-left", { state: "submitting", marked: true, startedSecondsAgo: 61 });
+    await insertCompletion(runtime, "c-lost", { state: "indeterminate", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "d-passed-on", { state: "reserved", startedSecondsAgo: 61, holder: "other" });
+    await insertCompletion(runtime, "e-settled", { state: "committed", marked: true, startedSecondsAgo: 61 });
+    await insertCompletion(runtime, "f-paused", { state: "indeterminate", marked: true, startedSecondsAgo: 61 });
+    await insertCompletion(runtime, "g-untried", { state: "indeterminate", marked: true, startedSecondsAgo: 61 });
+    for (const [actionId, seconds] of [["a-sent-again", -9], ["b-left", -8], ["c-lost", -7], ["d-passed-on", -6], ["e-settled", -5], ["f-paused", 60]] as const) {
+      await runtime.query({
+        text: `INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, attempt_count)
+          VALUES ($1, $2, 'ready', clock_timestamp() + make_interval(secs => $3), 1)`,
+        values: [WorkPostgresqlRecoveryFamily.WorkCompletion, Buffer.from(actionId, "utf8"), seconds],
+      });
+    }
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    assert.deepEqual(textKeys(await source.listUnansweredCompletions(300_000)), ["b-left", "c-lost"]);
+    assert.deepEqual(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10)), ["g-untried"]);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+  });
+
   test("rejects unsafe bounds and unknown families before issuing SQL", async () => {
     let queryCount = 0;
     const source = new PostgresqlWorkRecoveryCandidateSource({

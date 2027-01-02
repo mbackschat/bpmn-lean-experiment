@@ -1,5 +1,5 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager, unansweredAtOnce, unansweredItemsSql, withoutAttemptSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { submissionOwnedMs } from "./work-contracts.js";
@@ -25,21 +25,19 @@ export const holdsItsClaimSql = `EXISTS (
  * user `indeterminate` and turn the engine's plain refusal to take the input into an open question. A `reserved` action
  * whose claim has passed on is never sent, so offering it would only repeat that answer without end.
  */
-const openCompletions = `
-  SELECT completion.action_id AS candidate_key
-  FROM bpmn_platform.work_completions AS completion
-  WHERE completion.state = 'indeterminate'
+const maySendSql = `(completion.state = 'indeterminate'
     OR (completion.state IN ('reserved', 'submitting')
         AND completion.submission_started_at <= clock_timestamp() - interval '${String(submissionOwnedMs)} milliseconds'
-        AND (completion.state = 'submitting' OR ${holdsItsClaimSql}))
-`;
+        AND (completion.state = 'submitting' OR ${holdsItsClaimSql})))`;
+const openCompletions = `SELECT completion.action_id AS candidate_key FROM bpmn_platform.work_completions AS completion WHERE ${maySendSql}`;
+const isOpenCompletionSql = `EXISTS (SELECT 1 FROM bpmn_platform.work_completions AS completion WHERE completion.action_id = lease.item_key AND ${maySendSql})`;
 
 export enum WorkPostgresqlRecoveryFamily {
   WorkAudit = "work.audit",
   WorkCompletion = "work.completion",
 }
 
-/** Bounded candidate discovery over a caller-owned PostgreSQL runtime; one source keeps the place of every family. */
+/** Bounded candidate discovery over a caller-owned PostgreSQL runtime; one source keeps the place of every family. Of the completions it lists those that recovery did not send yet. */
 export class PostgresqlWorkRecoveryCandidateSource {
   readonly #pager = new RecoveryCandidatePager();
 
@@ -60,12 +58,19 @@ export class PostgresqlWorkRecoveryCandidateSource {
       case WorkPostgresqlRecoveryFamily.WorkCompletion:
         return await this.#pager.page(this.runtime, {
           family,
-          text: openCompletions,
+          text: withoutAttemptSql(openCompletions, family),
           key: columnKey("candidate_key"),
         }, limit);
       default:
         throw new TypeError(`unknown Work PostgreSQL recovery family: ${String(family)}`);
     }
+  }
+
+  /** The completions that recovery sent and that had no answer, once their pause is over. `longestWaitMs` is how far ahead the time of a lease can be. */
+  async listUnansweredCompletions(longestWaitMs: number): Promise<RecoveryCandidatePage> {
+    return await this.#pager.inOrder(this.runtime, {
+      text: unansweredItemsSql(WorkPostgresqlRecoveryFamily.WorkCompletion, isOpenCompletionSql, longestWaitMs), key: columnKey("candidate_key"),
+    }, unansweredAtOnce);
   }
 }
 

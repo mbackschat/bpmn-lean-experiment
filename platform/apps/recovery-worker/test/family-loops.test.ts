@@ -15,7 +15,8 @@ import {
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
-import { FlowNodeOccurrenceStoredValueError } from "@bpmn-lean/platform-operate";
+import { FlowNodeOccurrenceStoredValueError, OperatePostgresqlRecoveryFamily } from "@bpmn-lean/platform-operate";
+import { WorkPostgresqlRecoveryFamily } from "@bpmn-lean/platform-work";
 
 import {
   createRecoveryLoops,
@@ -56,6 +57,11 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.InstancesReading,
     RecoveryWorkerFamily.ActionsHistoryCheck,
   ]);
+});
+
+test("the lists of actions and completions look for the leases of the families that send them", () => {
+  assert.deepEqual([OperatePostgresqlRecoveryFamily.IncidentAction, WorkPostgresqlRecoveryFamily.WorkCompletion],
+    [RecoveryWorkerFamily.OperateIncidentAction, RecoveryWorkerFamily.WorkCompletion]);
 });
 
 test("refuses missing, duplicate, and additional bindings", () => {
@@ -356,12 +362,13 @@ test("an item that fails again and again waits five minutes at most, less where 
   ]));
 });
 
-test("the instances are read at as many places as the setting has, from all their lists and without a batch, and every other family keeps the settings for all", async () => {
+test("the instances are read at as many places as the setting has, from all their lists and without a batch, actions and completions have places of their own, and every other family keeps the settings for all", async () => {
   const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
   const options = loopOptions();
   const paces = new Map<string, readonly number[]>();
   for (const family of recoveryWorkerFamilies) {
     const isReading = family === RecoveryWorkerFamily.InstancesReading;
+    const isSending = family === RecoveryWorkerFamily.OperateIncidentAction || family === RecoveryWorkerFamily.WorkCompletion;
     const [silent, broken] = [keys[0]!, keys[1]!];
     const waiting = [...keys];
     let [underWay, most, answered, answeredBesideTheSilent] = [0, 0, 0, 0];
@@ -406,7 +413,7 @@ test("the instances are read at as many places as the setting has, from all thei
       paces.set(family, [sums.claimed, sums.completed, sums.retried, answeredBesideTheSilent]);
     });
     // The one from the list of those without an answer is asked beside the places.
-    assert.equal(most, isReading ? 5 : 1, family);
+    assert.equal(most, isReading ? 5 : isSending ? 2 : 1, family);
   }
   assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, family === RecoveryWorkerFamily.InstancesReading ? [40, 39, 1, 38] : [10, 9, 1, 0]]));
 });
@@ -528,6 +535,7 @@ function loopOptions() {
     retryDelayMs: 1_000,
     concurrency: 1,
     readingsAtOnce: 4,
+    sendingsAtOnce: 2,
     pollingDelayMs: 250,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
     confirmStore: async () => undefined,
